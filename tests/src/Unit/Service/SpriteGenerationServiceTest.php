@@ -81,6 +81,25 @@ class SpriteGenerationServiceTest extends UnitTestCase {
     $this->assertNull($result['error']);
   }
 
+  public function testActorSpriteResolvesItsCanonicalPortrait(): void {
+    $repository = $this->createMock(GeneratedImageRepository::class);
+    $repository->expects($this->once())
+      ->method('loadImagesForObject')
+      ->with('dc_canonical_actors', 'bloat-leech', NULL, 'portrait', 'original')
+      ->willReturn([['file_uri' => 'public://leech.webp']]);
+    $repository->method('resolveClientUrl')->willReturn('/sites/default/files/leech.webp');
+    $service = new TestSpriteGenerationService(
+      $this->createMock(ImageGenerationIntegrationService::class),
+      $repository,
+      $this->buildLoggerFactory(),
+    );
+
+    $this->assertSame(
+      '/sites/default/files/leech.webp',
+      $service->lookupSprite('actor_bloat-leech'),
+    );
+  }
+
   /**
    * Builds a logger factory mock.
    */

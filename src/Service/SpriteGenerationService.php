@@ -88,6 +88,17 @@ class SpriteGenerationService {
 
     $urls = [];
 
+    $actor_sprite_ids = array_values(array_filter(
+      $clean,
+      static fn(string $sprite_id): bool => str_starts_with($sprite_id, 'actor_'),
+    ));
+    foreach ($actor_sprite_ids as $sprite_id) {
+      $url = $this->lookupActorPortrait($sprite_id, $campaign_id);
+      if ($url !== NULL) {
+        $urls[$sprite_id] = $url;
+      }
+    }
+
     // Bulk query: campaign-scoped.
     $rows = $this->generatedImageRepository->loadImagesForObjects(
       'dc_dungeon_sprites', $clean, $campaign_id, 'sprite', 'original'
@@ -112,6 +123,30 @@ class SpriteGenerationService {
     }
 
     return $urls;
+  }
+
+  private function lookupActorPortrait(string $sprite_id, ?int $campaign_id): ?string {
+    $actor_id = substr($sprite_id, strlen('actor_'));
+    if ($actor_id === '') {
+      return NULL;
+    }
+    $images = $this->generatedImageRepository->loadImagesForObject(
+      'dc_canonical_actors',
+      $actor_id,
+      $campaign_id,
+      'portrait',
+      'original'
+    );
+    if (empty($images) && $campaign_id !== NULL) {
+      $images = $this->generatedImageRepository->loadImagesForObject(
+        'dc_canonical_actors',
+        $actor_id,
+        NULL,
+        'portrait',
+        'original'
+      );
+    }
+    return empty($images) ? NULL : $this->generatedImageRepository->resolveClientUrl($images[0]);
   }
 
   /**
@@ -206,6 +241,12 @@ class SpriteGenerationService {
    * Looks up an existing sprite in the repository.
    */
   protected function findExistingSprite(string $sprite_id, ?int $campaign_id): ?string {
+    if (str_starts_with($sprite_id, 'actor_')) {
+      $portrait = $this->lookupActorPortrait($sprite_id, $campaign_id);
+      if ($portrait !== NULL) {
+        return $portrait;
+      }
+    }
     $images = $this->generatedImageRepository->loadImagesForObject(
       'dc_dungeon_sprites',
       $sprite_id,
