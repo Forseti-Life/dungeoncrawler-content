@@ -260,9 +260,19 @@ final class SchemaDrivenDefinitionForm extends FormBase {
             '#rows' => 3,
           ],
           'version' => [
-            '#type' => 'select',
-            '#title' => $this->t('Image version'),
-            '#attributes' => ['data-object-image-version' => ''],
+            '#type' => 'container',
+            'label' => [
+              '#markup' => '<label>' . $this->t('Image version') . '</label>',
+            ],
+            'control' => [
+              '#type' => 'html_tag',
+              '#tag' => 'select',
+              '#value' => '',
+              '#attributes' => [
+                'data-object-image-version' => '',
+                'aria-label' => $this->t('Image version'),
+              ],
+            ],
           ],
           'generate' => [
             '#type' => 'html_tag',
