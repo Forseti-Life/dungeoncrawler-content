@@ -643,7 +643,7 @@ class RoomEditorService {
     $room_id = $text('room_id');
     if (!$include_relations) {
       $result['name'] = $text('name');
-      $result['next_steps'] = self::recommendNextAuthoringAction($result);
+      $result['next_steps'] = [];
       return $result;
     }
     $result['storylines'] = $this->storylines === NULL || $room_id === '' ? [] : array_map(

@@ -28,10 +28,10 @@
  * Publication is available only through the server readiness and publish routes.
  */
 
-import { GameEventBus } from '../GameEventBus.js?v=20261128-proposal-resolution-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261128-proposal-resolution-1';
-import './placementTransform.js?v=20261128-proposal-resolution-1';
-import { projectDungeonMap } from './DungeonMapProjection.js?v=20261128-proposal-resolution-1';
+import { GameEventBus } from '../GameEventBus.js?v=20261128-active-room-status-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261128-active-room-status-1';
+import './placementTransform.js?v=20261128-active-room-status-1';
+import { projectDungeonMap } from './DungeonMapProjection.js?v=20261128-active-room-status-1';
 import {
   appendEditorGmMessage,
   bindEditorGmPrompts,
@@ -45,8 +45,8 @@ import {
   restoreEditorGmConversation,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261128-proposal-resolution-1';
-import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261128-proposal-resolution-1';
+} from './EditorGmChatClient.js?v=20261128-active-room-status-1';
+import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261128-active-room-status-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -2228,7 +2228,7 @@ export class DungeonEditorShell {
         }
         const envelope = await this._invokeGmTool('revalidate_child_rooms', {
           room_id: id,
-          profile: 'publication',
+          profile: 'editing',
         }, false);
         if (!envelope) {
           throw new Error('validation_request_failed');

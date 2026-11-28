@@ -14,7 +14,7 @@ import {
   renderEditorGmToolset,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261128-proposal-resolution-1';
+} from './EditorGmChatClient.js?v=20261128-active-room-status-1';
 
 function makeEl(tag, className = null, text = null) {
   const el = document.createElement(tag);

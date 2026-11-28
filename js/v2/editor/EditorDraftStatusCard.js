@@ -60,9 +60,15 @@ function linkedEntity(entry, href, kind, onRevalidate) {
   group.className = 'editor-page__linked-entity';
   const status = document.createElement('small');
   status.className = 'editor-page__linked-status';
-  const linkedStatus = (row) => row.valid
-    ? `Valid · ${Number(row.completion_percent || 0)}%`
-    : `${Number(row.error_count || 0)} error(s) · ${Number(row.completion_percent || 0)}%`;
+  const linkedStatus = (row) => {
+    const current = row.valid
+      ? `Valid · ${Number(row.completion_percent || 0)}%`
+      : `${Number(row.error_count || 0)} error(s) · ${Number(row.completion_percent || 0)}%`;
+    const pinned = Number(row.pinned_completion_percent);
+    return Number.isFinite(pinned) && pinned !== Number(row.completion_percent || 0)
+      ? `${current} · pinned ${pinned}%`
+      : current;
+  };
   status.textContent = linkedStatus(entry);
   const button = document.createElement('button');
   button.type = 'button';
