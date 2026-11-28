@@ -139,6 +139,14 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       array_filter($stored_findings, static fn(array $f): bool => $f['code'] === 'additional_property'),
       'pointer'
     )));
+    $redundant_content_id = $definition_id !== NULL
+      && trim((string) ($payload['content_id'] ?? '')) === $definition_id;
+    if ($redundant_content_id) {
+      $discard_pointers = array_values(array_filter(
+        $discard_pointers,
+        static fn(string $pointer): bool => $pointer !== '/content_id',
+      ));
+    }
     if ($stored_findings !== []) {
       $items = array_map(static fn(array $f): string => $f['pointer'] . ' — ' . $f['message'], $stored_findings);
       $form['stored_findings'] = [
@@ -147,6 +155,11 @@ final class SchemaDrivenDefinitionForm extends FormBase {
         '#title' => $this->formatPlural(count($stored_findings), 'Stored definition has 1 schema finding', 'Stored definition has @count schema findings'),
         '#attributes' => ['class' => ['messages', 'messages--warning', 'dc-sheet__section', 'dc-definition-form__section']],
         'list' => ['#theme' => 'item_list', '#items' => $items],
+        ...($redundant_content_id ? [
+          'legacy_content_id' => [
+            '#markup' => '<p>' . $this->t('The legacy content_id matches this definition ID and will be removed automatically on save; no discard confirmation is required for it.') . '</p>',
+          ],
+        ] : []),
       ];
       if ($discard_pointers !== []) {
         $form['stored_findings']['discard_confirmed'] = [

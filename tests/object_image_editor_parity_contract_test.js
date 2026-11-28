@@ -24,6 +24,7 @@ assert(definitionForm.includes('data-object-image-panel'), 'canonical definition
 assert(definitionForm.indexOf("$form['primary']") < definitionForm.indexOf("$form['definition']"), 'canonical name, description and image identity appear before schema fields');
 assert(definitionForm.includes('dc-definition-hero'), 'canonical definitions expose a shared top identity block');
 assert(definitionForm.includes('dungeoncrawler_content.object_image'), 'canonical definitions call the generic object image API');
+assert(definitionForm.includes('$redundant_content_id'), 'matching legacy content_id is safely discarded without blocking a definition save');
 assert(definitionForm.match(/'version' => \[[\s\S]*?'#tag' => 'select'[\s\S]*?data-object-image-version/), 'image version control is UI-only and cannot reject a Form API submission');
 for (const family of ['item', 'obstacle', 'trap', 'hazard']) {
   assert(objectImageService.includes(`'${family}'`), `${family} definitions use the generic image service`);
