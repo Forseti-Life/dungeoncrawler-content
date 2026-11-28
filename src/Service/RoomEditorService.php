@@ -332,10 +332,11 @@ class RoomEditorService {
       }
       $draft = $this->getDraft((string) $candidate['draft_id']);
       $validation = $this->validateDraft((string) $candidate['draft_id'], $profile);
+      $status = $this->summarizeDraftState($draft, $validation, FALSE);
       return [
         'room_id' => $room_id,
         'name' => (string) ($draft['room']['name'] ?? $room_id),
-        'completion_percent' => $validation['is_valid'] ? 100 : 0,
+        'completion_percent' => (int) $status['completion_percent'],
         'valid' => $validation['is_valid'],
         'source' => 'active_draft',
         'draft_id' => (string) $candidate['draft_id'],
@@ -363,10 +364,18 @@ class RoomEditorService {
       ];
     }
     $validation = ['profile' => $profile] + $this->validateAggregate($room, $profile);
+    $status = $this->summarizeDraftState([
+      'draft_id' => 'published-' . $room_id,
+      'room_id' => $room_id,
+      'revision' => 0,
+      'status' => 'published',
+      'published_version_id' => 'published',
+      'room' => $room,
+    ], $validation, FALSE);
     return [
       'room_id' => $room_id,
       'name' => (string) ($room['name'] ?? $room_id),
-      'completion_percent' => $validation['is_valid'] ? 100 : 0,
+      'completion_percent' => (int) $status['completion_percent'],
       'valid' => $validation['is_valid'],
       'source' => 'published',
       'canonical_valid' => $validation['is_valid'],
@@ -557,7 +566,7 @@ class RoomEditorService {
    *
    * Every value comes from the saved draft and the given validation result.
    */
-  public function summarizeDraftState(array $draft, array $validation): array {
+  public function summarizeDraftState(array $draft, array $validation, bool $include_relations = TRUE): array {
     $review = $this->warningReview?->summary('room', $draft, $validation) ?? [];
     $room = $draft['room'];
     // Room drafts may predate the aggregate contract. A field validation
@@ -632,6 +641,11 @@ class RoomEditorService {
       ],
     ], $counts) + $review;
     $room_id = $text('room_id');
+    if (!$include_relations) {
+      $result['name'] = $text('name');
+      $result['next_steps'] = self::recommendNextAuthoringAction($result);
+      return $result;
+    }
     $result['storylines'] = $this->storylines === NULL || $room_id === '' ? [] : array_map(
       static fn(array $story): array => array_intersect_key($story, array_flip(['draft_id', 'title', 'status'])),
       $this->storylines->readStoryBriefs('room', $room_id)['storylines'],

@@ -327,10 +327,11 @@ class DungeonEditorService {
       }
       $draft = $this->getDraft((string) $candidate['draft_id']);
       $validation = $this->validateDraft((string) $candidate['draft_id'], $profile);
+      $status = $this->summarizeDraftState($draft, $validation);
       return [
         'dungeon_id' => $dungeon_id,
         'name' => (string) ($draft['dungeon']['name'] ?? $dungeon_id),
-        'completion_percent' => $validation['is_valid'] ? 100 : 0,
+        'completion_percent' => (int) $status['completion_percent'],
         'valid' => $validation['is_valid'],
         'source' => 'active_draft',
         'draft_id' => (string) $candidate['draft_id'],
@@ -378,10 +379,11 @@ class DungeonEditorService {
       'dungeon' => json_decode($payload, TRUE, 512, JSON_THROW_ON_ERROR),
     ];
     $validation = $this->validateAggregate($draft, $profile);
+    $status = $this->summarizeDraftState($draft, $validation);
     return [
       'dungeon_id' => $dungeon_id,
       'name' => (string) ($draft['dungeon']['name'] ?? $dungeon_id),
-      'completion_percent' => $validation['is_valid'] ? 100 : 0,
+      'completion_percent' => (int) $status['completion_percent'],
       'valid' => $validation['is_valid'],
       'source' => 'published',
       'canonical_valid' => $validation['is_valid'],

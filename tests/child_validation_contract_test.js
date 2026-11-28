@@ -25,5 +25,6 @@ assert(harness.includes('executeChildValidation'), 'Harness executes lower-tier 
 assert(harness.includes('validationForRoom') && harness.includes('validationForDungeon'), 'Harness calls each owning child agent surface');
 assert(harness.includes('assistant_response') && harness.includes('Invalid rooms:'), 'room validation returns an author-facing confirmation summary');
 assert(harness.includes('Invalid dungeons:'), 'dungeon validation returns an author-facing confirmation summary');
+assert(statusCard.includes('completion_percent') && statusCard.includes('Valid ·'), 'linked child rows distinguish validity from authoring completion');
 
 console.log('=== Child validation controls ===\nAll child validation contract assertions passed.');

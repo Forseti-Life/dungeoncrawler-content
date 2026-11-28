@@ -60,7 +60,10 @@ function linkedEntity(entry, href, kind, onRevalidate) {
   group.className = 'editor-page__linked-entity';
   const status = document.createElement('small');
   status.className = 'editor-page__linked-status';
-  status.textContent = entry.valid ? 'Valid' : 'Needs validation';
+  const linkedStatus = (row) => row.valid
+    ? `Valid · ${Number(row.completion_percent || 0)}%`
+    : `${Number(row.error_count || 0)} error(s) · ${Number(row.completion_percent || 0)}%`;
+  status.textContent = linkedStatus(entry);
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'btn btn-secondary btn-sm';
@@ -73,9 +76,7 @@ function linkedEntity(entry, href, kind, onRevalidate) {
     try {
       const result = await onRevalidate(kind, button.dataset.revalidateId);
       const row = result?.rooms?.[0] || result?.dungeons?.[0] || null;
-      status.textContent = row
-        ? (row.valid ? 'Valid' : `${Number(row.error_count || 0)} error(s)`)
-        : 'Validation complete';
+      status.textContent = row ? linkedStatus(row) : 'Validation complete';
     }
     catch (error) {
       status.textContent = `Failed: ${error.message}`;
