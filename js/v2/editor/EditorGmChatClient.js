@@ -348,9 +348,24 @@ export function renderEditorGmProposal(transcript, result, options) {
   approve.type = 'button';
   approve.className = options.approveClass || 'btn btn-primary btn-sm';
   approve.textContent = options.approveLabel || 'Approve and run';
-  approve.addEventListener('click', () => {
+  approve.addEventListener('click', async () => {
     approve.disabled = true;
-    options.onApprove(proposal);
+    reject.disabled = true;
+    try {
+      const completed = await options.onApprove(proposal);
+      if (completed) {
+        item.remove();
+      }
+      else {
+        approve.disabled = false;
+        reject.disabled = false;
+      }
+    }
+    catch (error) {
+      approve.disabled = false;
+      reject.disabled = false;
+      throw error;
+    }
   });
   const reject = document.createElement('button');
   reject.type = 'button';

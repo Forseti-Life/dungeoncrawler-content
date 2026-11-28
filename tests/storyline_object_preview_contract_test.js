@@ -11,6 +11,7 @@ const builder = fs.readFileSync(path.resolve(__dirname, '../js/gm-storyline-buil
 const graphCss = fs.readFileSync(path.resolve(__dirname, '../css/gm-storyline-actor-graph.css'), 'utf8');
 const builderCss = fs.readFileSync(path.resolve(__dirname, '../css/gm-storyline-builder.css'), 'utf8');
 const dungeonShell = fs.readFileSync(path.resolve(__dirname, '../js/v2/editor/DungeonEditorShell.js'), 'utf8');
+const chatClient = fs.readFileSync(path.resolve(__dirname, '../js/v2/editor/EditorGmChatClient.js'), 'utf8');
 
 let failed = 0;
 function assert(condition, message) {
@@ -22,6 +23,11 @@ function assert(condition, message) {
 }
 
 console.log('\n=== Storyline object previews ===');
+assert(
+  chatClient.includes('const completed = await options.onApprove(proposal)')
+    && chatClient.includes('item.remove()'),
+  'approved editor proposals disappear after successful execution and do not look pending',
+);
 assert(
   graph.includes('actor.portrait_url')
     && graph.includes('Generate portrait')
@@ -65,7 +71,7 @@ assert(
 );
 assert(
   dungeonShell.includes('function placementTint(index, count)')
-    && dungeonShell.includes('placementTint(index, this.model.placements.length)')
+    && dungeonShell.includes('tint: (index, count) => placementTint(index, count)')
     && dungeonShell.includes('placementTint(index, placements.length)'),
   'dungeon map and placement legend share a collision-free tint function',
 );
