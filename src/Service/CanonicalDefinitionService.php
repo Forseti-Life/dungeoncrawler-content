@@ -392,6 +392,25 @@ class CanonicalDefinitionService {
   }
 
   /**
+   * Resolves the one authoritative portrait link target for an actor.
+   *
+   * @return array{string,string,string,string}
+   */
+  public function actorPortraitTarget(string $actor_id): array {
+    $record = $this->actorRecords($actor_id)[0] ?? NULL;
+    if ($record === NULL) {
+      throw new \OutOfBoundsException('definition_missing:actor:' . $actor_id);
+    }
+    if (($record['source_table'] ?? NULL) === ActorDefinitionMirror::SOURCE_TABLE) {
+      $row = $this->actorLibrary()->libraryRow($actor_id);
+      if ($row !== NULL) {
+        return ['dc_campaign_characters', (string) $row['id'], 'portrait', 'original'];
+      }
+    }
+    return ['dc_canonical_actors', $actor_id, 'portrait', 'original'];
+  }
+
+  /**
    * Returns non-blocking image warnings for a complete definition payload.
    *
    * @return array<int, array<string, mixed>>

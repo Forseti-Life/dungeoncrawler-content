@@ -215,8 +215,7 @@ final class ObjectImageService {
       return self::deterministicTarget($type, $object_id, $payload);
     }
     if ($type === 'actor') {
-      $payload = $this->definitions->definitionPayload('actor', $object_id);
-      return self::deterministicTarget($type, $object_id, $payload);
+      return $this->definitions->actorPortraitTarget($object_id);
     }
     if ($type === 'institution') {
       $row = $this->institutions?->loadRow($object_id);

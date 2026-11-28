@@ -26,6 +26,8 @@ class SpriteGenerationService {
    */
   protected GeneratedImageRepository $generatedImageRepository;
 
+  protected CanonicalDefinitionService $definitions;
+
   /**
    * Logger channel.
    */
@@ -37,10 +39,12 @@ class SpriteGenerationService {
   public function __construct(
     ImageGenerationIntegrationService $integration_service,
     GeneratedImageRepository $generated_image_repository,
-    LoggerChannelFactoryInterface $logger_factory
+    LoggerChannelFactoryInterface $logger_factory,
+    CanonicalDefinitionService $definitions,
   ) {
     $this->integrationService = $integration_service;
     $this->generatedImageRepository = $generated_image_repository;
+    $this->definitions = $definitions;
     $this->logger = $logger_factory->get('dungeoncrawler_content');
   }
 
@@ -130,20 +134,13 @@ class SpriteGenerationService {
     if ($actor_id === '') {
       return NULL;
     }
+    [$table_name, $object_id, $slot, $variant] = $this->definitions->actorPortraitTarget($actor_id);
     $images = $this->generatedImageRepository->loadImagesForObject(
-      'dc_canonical_actors',
-      $actor_id,
-      $campaign_id,
-      'portrait',
-      'original'
+      $table_name, $object_id, $campaign_id, $slot, $variant,
     );
     if (empty($images) && $campaign_id !== NULL) {
       $images = $this->generatedImageRepository->loadImagesForObject(
-        'dc_canonical_actors',
-        $actor_id,
-        NULL,
-        'portrait',
-        'original'
+        $table_name, $object_id, NULL, $slot, $variant,
       );
     }
     return empty($images) ? NULL : $this->generatedImageRepository->resolveClientUrl($images[0]);

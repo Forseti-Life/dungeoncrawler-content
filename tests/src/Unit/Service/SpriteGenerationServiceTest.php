@@ -5,6 +5,7 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
+use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\ImageGenerationIntegrationService;
 use Drupal\dungeoncrawler_content\Service\SpriteGenerationService;
 use Drupal\Tests\UnitTestCase;
@@ -38,6 +39,7 @@ class SpriteGenerationServiceTest extends UnitTestCase {
       $integration,
       $repository,
       $this->buildLoggerFactory(),
+      $this->createMock(CanonicalDefinitionService::class),
     );
 
     $result = $service->callGenerateAndPersist('door_wood_tavern', [], 123, 7, []);
@@ -71,6 +73,7 @@ class SpriteGenerationServiceTest extends UnitTestCase {
       $integration,
       $repository,
       $this->buildLoggerFactory(),
+      $this->createMock(CanonicalDefinitionService::class),
     );
 
     $result = $service->callGenerateAndPersist('door_wood_tavern', [], 123, 7, []);
@@ -85,13 +88,18 @@ class SpriteGenerationServiceTest extends UnitTestCase {
     $repository = $this->createMock(GeneratedImageRepository::class);
     $repository->expects($this->once())
       ->method('loadImagesForObject')
-      ->with('dc_canonical_actors', 'bloat-leech', NULL, 'portrait', 'original')
+      ->with('dc_campaign_characters', '8152', NULL, 'portrait', 'original')
       ->willReturn([['file_uri' => 'public://leech.webp']]);
     $repository->method('resolveClientUrl')->willReturn('/sites/default/files/leech.webp');
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('actorPortraitTarget')->willReturn([
+      'dc_campaign_characters', '8152', 'portrait', 'original',
+    ]);
     $service = new TestSpriteGenerationService(
       $this->createMock(ImageGenerationIntegrationService::class),
       $repository,
       $this->buildLoggerFactory(),
+      $definitions,
     );
 
     $this->assertSame(

@@ -1037,6 +1037,7 @@ services:
       - '@dungeoncrawler_content.image_generation_integration'
       - '@dungeoncrawler_content.generated_image_repository'
       - '@logger.factory'
+      - '@dungeoncrawler_content.canonical_definitions'
 
   dungeoncrawler_content.campaign_content:
     class: Drupal\dungeoncrawler_content\Service\CampaignContentService
