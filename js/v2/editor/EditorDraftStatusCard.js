@@ -40,7 +40,7 @@ function contentCard(entry) {
     [entry.name, 'strong'],
     [[entry.family, entry.category && entry.category !== entry.family ? entry.category : ''].filter(Boolean).join(' · '), 'span'],
     [description.length > 220 ? `${description.slice(0, 217)}…` : description, 'span'],
-    [entry.valid === FALSE
+    [entry.valid === false
       ? `Validation: ${entry.error_count || 0} error(s), ${entry.warning_count || 0} warning(s)`
       : (entry.warning_count ? `Validation: ${entry.warning_count} warning(s)` : 'Validation: valid'), 'span'],
     [`Placed ${entry.count} time${entry.count === 1 ? '' : 's'} in this room`, 'span'],
@@ -195,7 +195,7 @@ export function renderEditorDraftStatus(card, status, options = {}) {
     part('contents'),
     (status.contents || []).map((entry) => [
       link(`/dungeoncrawler/canonical-library/${encodeURIComponent(entry.family)}/${encodeURIComponent(entry.definition_id)}`, entry.name),
-      ` (${entry.family}${entry.count > 1 ? ` ×${entry.count}` : ''}${entry.valid === FALSE ? ' · invalid' : ''})`,
+      ` (${entry.family}${entry.count > 1 ? ` ×${entry.count}` : ''}${entry.valid === false ? ' · invalid' : ''})`,
       contentCard(entry),
     ]),
     'Nothing is placed in this room yet.',

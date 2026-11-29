@@ -46,6 +46,9 @@ for (const [chain, files] of Object.entries(editorChains)) {
     const src = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
     try {
       acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'module' });
+      if (/\b(?:TRUE|FALSE|NULL)\b/.test(src)) {
+        fail(`${rel} contains PHP boolean/null tokens in browser JavaScript`);
+      }
       pass(`${rel} parses as an ES module`);
     }
     catch (error) {
