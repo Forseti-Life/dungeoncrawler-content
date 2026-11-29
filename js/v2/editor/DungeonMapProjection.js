@@ -1,4 +1,4 @@
-import './placementTransform.js?v=20261129-large-room-render-1';
+import './placementTransform.js?v=20261129-progressive-room-load-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {

@@ -32,11 +32,11 @@
 
 /* global PIXI */
 
-import { GameEventBus } from '../GameEventBus.js?v=20261129-large-room-render-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-large-room-render-1';
-import { SpriteService } from '../../SpriteService.js?v=20261129-large-room-render-1';
-import './placementTransform.js?v=20261129-large-room-render-1';
-import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-large-room-render-1';
+import { GameEventBus } from '../GameEventBus.js?v=20261129-progressive-room-load-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-progressive-room-load-1';
+import { SpriteService } from '../../SpriteService.js?v=20261129-progressive-room-load-1';
+import './placementTransform.js?v=20261129-progressive-room-load-1';
+import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-progressive-room-load-1';
 import {
   appendEditorGmMessage,
   bindEditorGmPrompts,
@@ -50,8 +50,8 @@ import {
   restoreEditorGmConversation,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261129-large-room-render-1';
-import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-large-room-render-1';
+} from './EditorGmChatClient.js?v=20261129-progressive-room-load-1';
+import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-progressive-room-load-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -2044,33 +2044,41 @@ export class RoomEditorShell {
       this.selection = previousSelection;
     }
     this.hexCanvas?.clearMovementBandOverlay();
-    this.bus.emit('room:changed', {
-      roomId: draft?.room_id || draft?.room?.room_id || null,
-      room: draft?.room || null,
-      transition: { id: uuidv4() },
-    });
-    this.hexCanvas?.resizeToContainer();
-    this._refreshPlaceImage();
-    this._fitRoomToView();
-    if (this.selection?.type === 'hex') {
-      this.hexCanvas?.renderMovementBandOverlay({
-        step: [{ q: this.selection.q, r: this.selection.r }],
-      });
-    }
     this._syncRoomMetadataForm();
     this._renderInspector();
-    this._loadRoomHistory(draft?.room_id || draft?.room?.room_id || '');
-    if (!draft?.draft_id && draft?.authoring_status) {
+    if (draft?.authoring_status) {
       renderEditorDraftStatus(this._dom.gmStatus, draft.authoring_status);
     }
+    if (statusMessage) {
+      this._setStatus(statusMessage, 'success');
+    }
+    window.requestAnimationFrame(() => {
+      if (this.draft !== draft) {
+        return;
+      }
+      this.bus.emit('room:changed', {
+        roomId: draft?.room_id || draft?.room?.room_id || null,
+        room: draft?.room || null,
+        transition: { id: uuidv4() },
+      });
+      this.hexCanvas?.resizeToContainer();
+      this._fitRoomToView();
+      if (this.selection?.type === 'hex') {
+        this.hexCanvas?.renderMovementBandOverlay({
+          step: [{ q: this.selection.q, r: this.selection.r }],
+        });
+      }
+    });
     window.setTimeout(() => {
+      if (this.draft !== draft) {
+        return;
+      }
+      this._refreshPlaceImage();
+      this._loadRoomHistory(draft?.room_id || draft?.room?.room_id || '');
       this._refreshDistrictContext().catch((error) => {
         this._showError(error, 'District composition could not be loaded');
       });
     }, 0);
-    if (statusMessage) {
-      this._setStatus(statusMessage, 'success');
-    }
     this._refreshGmContext();
   }
 

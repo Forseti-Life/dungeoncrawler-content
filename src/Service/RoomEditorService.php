@@ -310,7 +310,7 @@ class RoomEditorService {
     if ($version_id === NULL) {
       $owned = $this->activeOwnedDraft($room_id, (int) $this->currentUser->id());
       if ($owned !== NULL) {
-        return $this->decodeDraft($owned);
+        return $this->getDraft((string) $owned['draft_id']);
       }
     }
     $row = $this->database->select('dungeoncrawler_content_rooms', 'r')
@@ -346,7 +346,7 @@ class RoomEditorService {
       'status' => 'published',
       'published_version_id' => $published_version_id,
       'room' => $room,
-    ], $validation);
+    ], $validation, FALSE);
     return [
       'schema_version' => 'room-editor-view-v1',
       'draft_id' => NULL,
@@ -386,6 +386,8 @@ class RoomEditorService {
     $draft['district_drafts'] = ($draft['room']['room_type'] ?? NULL) === 'street'
       ? ($this->dungeons?->districtDraftsForRoom((string) $draft['room_id']) ?? [])
       : [];
+    $draft['validation'] = ['profile' => 'editing'] + $this->validateAggregate($draft['room'], 'editing');
+    $draft['authoring_status'] = $this->summarizeDraftState($draft, $draft['validation'], FALSE);
     return $draft;
   }
 
