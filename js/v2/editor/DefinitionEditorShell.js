@@ -14,7 +14,7 @@ import {
   renderEditorGmToolset,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261129-room-history-publish-1';
+} from './EditorGmChatClient.js?v=20261129-large-room-render-1';
 
 function makeEl(tag, className = null, text = null) {
   const el = document.createElement(tag);

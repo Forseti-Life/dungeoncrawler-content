@@ -32,11 +32,11 @@
 
 /* global PIXI */
 
-import { GameEventBus } from '../GameEventBus.js?v=20261129-room-history-publish-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-room-history-publish-1';
-import { SpriteService } from '../../SpriteService.js?v=20261129-room-history-publish-1';
-import './placementTransform.js?v=20261129-room-history-publish-1';
-import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-room-history-publish-1';
+import { GameEventBus } from '../GameEventBus.js?v=20261129-large-room-render-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-large-room-render-1';
+import { SpriteService } from '../../SpriteService.js?v=20261129-large-room-render-1';
+import './placementTransform.js?v=20261129-large-room-render-1';
+import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-large-room-render-1';
 import {
   appendEditorGmMessage,
   bindEditorGmPrompts,
@@ -50,8 +50,8 @@ import {
   restoreEditorGmConversation,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261129-room-history-publish-1';
-import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-room-history-publish-1';
+} from './EditorGmChatClient.js?v=20261129-large-room-render-1';
+import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-large-room-render-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -581,6 +581,7 @@ export class RoomEditorShell {
       minZoom: 0.01,
       showGrid: true,
       showHexIndicators: true,
+      batchRoomHexesAt: 800,
     });
     this.hexCanvas.init();
     this.bus.on('room:changed', () => this._renderPlacements());

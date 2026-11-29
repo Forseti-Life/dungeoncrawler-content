@@ -358,9 +358,9 @@ export class HexCanvas {
 
     const mapSerial = ++this._sourceMapSerial;
     this.backgroundContainer?.removeChildren().forEach((child) => child.destroy({ children: true }));
-    this.hexContainer.removeChildren();
-    this.gridContainer.removeChildren();
-    this.propsContainer?.removeChildren();
+    this.hexContainer.removeChildren().forEach((child) => child.destroy({ children: true }));
+    this.gridContainer.removeChildren().forEach((child) => child.destroy({ children: true }));
+    this.propsContainer?.removeChildren().forEach((child) => child.destroy({ children: true }));
     this._hideHexHoverInfo();
 
     const { hexSize, gridWidth, gridHeight } = this.config;
@@ -376,6 +376,17 @@ export class HexCanvas {
     const illustrated = Boolean(sourceMap?.display_mode === 'illustrative_background' && roomHexes.length);
 
     if (roomHexes.length) {
+      if (Number(this.config.batchRoomHexesAt || 0) > 0
+        && roomHexes.length >= Number(this.config.batchRoomHexesAt)) {
+        this._renderRoomHexBatches(roomHexes, hexSize);
+        if (aligned) {
+          this._renderSourceMap(sourceMap, roomHexes, mapSerial);
+        }
+        else if (illustrated) {
+          this._renderOriginalBackground(sourceMap, roomHexes, mapSerial);
+        }
+        return;
+      }
       roomHexes.forEach((roomHex) => {
         const style = _resolveHexStyleForCanvas(_resolveRoomHexStyle(roomHex), this.config);
         const terrain = String(roomHex.terrain_type || '').toLowerCase();
@@ -400,6 +411,7 @@ export class HexCanvas {
       } else if (illustrated) {
         this._renderOriginalBackground(sourceMap, roomHexes, mapSerial);
       }
+
       return;
     }
 
@@ -408,6 +420,52 @@ export class HexCanvas {
         this._createHex(q, r, hexSize, _resolveHexStyleForCanvas(DEFAULT_HEX_STYLE, this.config), null);
       }
     }
+  }
+
+  _renderRoomHexBatches(roomHexes, hexSize) {
+    const groups = new Map();
+    roomHexes.forEach((roomHex) => {
+      const style = _resolveHexStyleForCanvas(_resolveRoomHexStyle(roomHex), this.config);
+      const terrain = String(roomHex.terrain_type || '').toLowerCase();
+      if (this.currentRoom?.source_map?.display_mode === 'illustrative_background'
+        && roomHex.is_visible !== false
+        && roomHex.is_discovered !== false) {
+        style.fillAlpha = Math.min(style.fillAlpha, 0.22);
+      }
+      else if (Boolean(this.currentRoom?.source_map?.alignment) && (terrain === 'floor' || terrain.endsWith('_floor'))
+        && style.fillColor === DEFAULT_HEX_STYLE.fillColor
+        && style.fillAlpha === DEFAULT_HEX_STYLE.fillAlpha) {
+        style.fillAlpha = 0.15;
+      }
+      const key = [
+        style.fillColor,
+        style.fillAlpha,
+        style.lineWidth,
+        style.lineColor,
+        style.lineAlpha,
+      ].join(':');
+      const group = groups.get(key) || { style, hexes: [] };
+      group.hexes.push(roomHex);
+      groups.set(key, group);
+    });
+    groups.forEach(({ style, hexes }) => {
+      const layer = new PIXI.Graphics();
+      layer.beginFill(style.fillColor, style.fillAlpha);
+      layer.lineStyle(style.lineWidth, style.lineColor, style.lineAlpha);
+      hexes.forEach((roomHex) => {
+        const pos = this.axialToPixel(Number(roomHex.q), Number(roomHex.r), hexSize);
+        for (let index = 0; index < 6; index++) {
+          const angle = (Math.PI / 3) * index;
+          const x = pos.x + (hexSize * Math.cos(angle));
+          const y = pos.y + (hexSize * Math.sin(angle));
+          index === 0 ? layer.moveTo(x, y) : layer.lineTo(x, y);
+        }
+        layer.closePath();
+      });
+      layer.endFill();
+      layer.eventMode = 'static';
+      this.hexContainer.addChild(layer);
+    });
   }
 
   async _renderOriginalBackground(map, roomHexes, serial) {
