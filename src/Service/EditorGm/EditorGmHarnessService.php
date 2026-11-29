@@ -1102,7 +1102,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
   ): ?array {
     if ($surface->id() !== RoomEditorGmSurface::ID
       || !$this->isDirectEditorMutationDirective($author_message)
-      || !preg_match('/\\b(?:flood|waterlog|waterlogged|shallow-water|cistern)\\b/iu', $author_message)) {
+      || !preg_match('/\\b(?:flood|waterlog|waterlogged|shallow-water|cistern|path|route|door|entrance|navigation)\\b/iu', $author_message)) {
       return NULL;
     }
     $room_context = RoomEditorGmToolContext::of($context);
@@ -2856,7 +2856,10 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       && !$dry_run
       && $definition->mutating
       && $command_plan !== NULL
-      && $this->isDirectEditorMutationDirective($utterance)
+      && (
+        $this->isDirectEditorMutationDirective($utterance)
+        || !empty($scope['delegated_authorization'])
+      )
     ) {
       $commands = array_map(
         static fn(array $step): array => [

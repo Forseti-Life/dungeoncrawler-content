@@ -2562,12 +2562,12 @@ function dungeoncrawler_content_schema() {
     'unique keys' => [
       'version_id' => ['version_id'],
       'room_version' => ['room_id', 'version'],
-      'room_payload_hash' => ['room_id', 'payload_hash'],
     ],
     'indexes' => [
       'room_published' => ['room_id', 'published_at'],
       'catalog_version' => ['catalog_version'],
       'source' => ['source'],
+      'room_payload_hash' => ['room_id', 'payload_hash'],
     ],
   ];
   $schema['dungeoncrawler_content_room_editor_drafts'] = [
@@ -6842,6 +6842,22 @@ function dungeoncrawler_content_update_10241(): string {
     'Enforced one active room draft per owner and room; preserved %d duplicate row(s) as abandoned.',
     $duplicates,
   );
+}
+
+/**
+ * Allow an exact historical payload to be republished as a new room version.
+ */
+function dungeoncrawler_content_update_10242(): string {
+  $schema = \Drupal::database()->schema();
+  $table = 'dungeoncrawler_content_room_versions';
+  $schema->dropUniqueKey($table, 'room_payload_hash');
+  $schema->addIndex(
+    $table,
+    'room_payload_hash',
+    ['room_id', 'payload_hash'],
+    dungeoncrawler_content_schema()[$table],
+  );
+  return 'Room payload hashes are indexed for lookup, not unique across immutable room versions.';
 }
 
 /**

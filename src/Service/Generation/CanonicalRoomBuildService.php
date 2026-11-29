@@ -333,6 +333,7 @@ class CanonicalRoomBuildService {
     if ($regions === []) {
       throw new \DomainException('canonical_room_terrain_regions_empty:' . $room_id);
     }
+
     $result = $this->editPublishedRoom($room_id, $publication_note, function (array $draft, callable $command) use ($room_id, $regions): void {
       $current = [];
       foreach ($draft['room']['hexes'] as $hex) {
@@ -355,7 +356,7 @@ class CanonicalRoomBuildService {
           $changes += $current[$key] === $terrain_type ? 0 : 1;
         }
       }
-      if ($changes === 0) {
+      if ($changes === 0 && (int) ($draft['revision'] ?? 0) === 0) {
         throw new \DomainException('canonical_room_terrain_unchanged:' . $room_id);
       }
       foreach ($regions as $region) {
@@ -370,6 +371,10 @@ class CanonicalRoomBuildService {
         $regions,
       )),
     ];
+  }
+
+  public function editableRoomDraft(string $room_id): array {
+    return $this->roomEditor->createDraft($room_id);
   }
 
   /**
@@ -411,10 +416,7 @@ class CanonicalRoomBuildService {
     }
     $draft = $this->roomEditor->createDraft($room_id);
     $draft_id = (string) $draft['draft_id'];
-    if ((int) $draft['revision'] !== 0) {
-      throw new \DomainException('canonical_room_draft_in_progress:' . $room_id . ' (draft ' . $draft_id . ')');
-    }
-    $revision = 0;
+    $revision = (int) $draft['revision'];
     $command = function (string $type, array $payload) use ($draft_id, &$revision): void {
       $result = $this->roomEditor->applyCommand($draft_id, [
         'command_id' => $this->uuid->generate(),

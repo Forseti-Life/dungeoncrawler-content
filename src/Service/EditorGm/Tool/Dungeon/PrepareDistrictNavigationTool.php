@@ -56,20 +56,21 @@ final class PrepareDistrictNavigationTool implements EditorGmToolInterface {
       throw new \InvalidArgumentException('district_navigation_terrain_invalid');
     }
 
-    $from = DistrictGround::doorHex($context, $street);
+    $street_draft = $this->rooms->editableRoomDraft((string) $street['room_id']);
+    $street_room = $street_draft['room'];
+    $from = DistrictGround::doorHex($context, $street, '', $street_room);
     $to = DistrictGround::doorHex($context, $first_room);
     $path_level = HexShapes::strip($from, $to, $width);
-    $path_split = DistrictGround::split($context, $street, $path_level);
+    $path_split = DistrictGround::split($context, $street, $path_level, $street_room);
     if ($path_split['paint'] === []) {
       throw new \DomainException('district_navigation_path_unavailable');
     }
 
-    $room = $context->roomVersion((string) $street['version_id']);
     $ground_level = array_map(
       static fn(array $hex): array => RoomPlacementTransformer::toLevel($hex, $street),
-      (array) $room['hexes'],
+      (array) $street_room['hexes'],
     );
-    $ground_split = DistrictGround::split($context, $street, $ground_level);
+    $ground_split = DistrictGround::split($context, $street, $ground_level, $street_room);
     $path = [];
     foreach ($path_split['paint'] as $hex) {
       $path[HexShapes::key($hex)] = $hex;
@@ -85,14 +86,30 @@ final class PrepareDistrictNavigationTool implements EditorGmToolInterface {
     }
 
     $note = isset($arguments['reason']) ? trim((string) $arguments['reason']) : '';
-    $built = $this->rooms->paintRoomTerrainMap(
-      (string) $street['room_id'],
-      [
-        ['hexes' => $blocked, 'terrain_type' => $blocked_terrain],
-        ['hexes' => array_values($path), 'terrain_type' => $path_terrain],
-      ],
-      $note !== '' ? $note : 'District entry path carved and remaining ground blocked.',
-    );
+    try {
+      $built = $this->rooms->paintRoomTerrainMap(
+        (string) $street['room_id'],
+        [
+          ['hexes' => $blocked, 'terrain_type' => $blocked_terrain],
+          ['hexes' => array_values($path), 'terrain_type' => $path_terrain],
+        ],
+        $note !== '' ? $note : 'District entry path carved and remaining ground blocked.',
+      );
+    }
+    catch (\DomainException $exception) {
+      if (!str_starts_with($exception->getMessage(), 'canonical_room_terrain_unchanged:')) {
+        throw $exception;
+      }
+      return [
+        'already_configured' => TRUE,
+        'room_id' => (string) $street['room_id'],
+        'version_id' => (string) ($street_draft['base_version_id'] ?? ''),
+        'path_hexes' => count($path),
+        'blocked_hexes' => count($blocked),
+        'assistant_response' => 'The district navigation path is already configured with the requested terrain; no new room version is needed.',
+        'next_step' => 'Validate the dungeon and continue.',
+      ];
+    }
     $result = DistrictGround::result($context, $street, $built, [
       'external_entry' => $from,
       'first_room_entry' => $to,

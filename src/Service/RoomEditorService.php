@@ -1255,21 +1255,6 @@ class RoomEditorService {
         ...$replay,
       ];
     }
-    $already_published = $this->database->select('dungeoncrawler_content_room_versions', 'v')
-      ->fields('v', ['version_id', 'version'])
-      ->condition('room_id', $room_id)
-      ->condition('payload_hash', $hash)
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
-    if (is_array($already_published)) {
-      throw new \DomainException(sprintf(
-        'publication_payload_already_published:%s:%s',
-        (string) $already_published['version'],
-        (string) $already_published['version_id'],
-      ), 409);
-    }
-
     if ($draft['status'] !== 'active') {
       throw new \DomainException('draft_not_active');
     }

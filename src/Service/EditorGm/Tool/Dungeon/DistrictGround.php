@@ -23,11 +23,16 @@ final class DistrictGround {
    *
    * @return array{paint: list<array{q: int, r: int}>, under_rooms: int, off_ground: int}
    */
-  public static function split(DungeonEditorGmToolContext $context, array $street, array $level_hexes): array {
+  public static function split(
+    DungeonEditorGmToolContext $context,
+    array $street,
+    array $level_hexes,
+    ?array $room = NULL,
+  ): array {
     if (!$street['resolved']) {
       throw new \DomainException(sprintf('placement_unresolved:%s', $street['placement_id']));
     }
-    $room = $context->roomVersion((string) $street['version_id']);
+    $room ??= $context->roomVersion((string) $street['version_id']);
     $ground = [];
     foreach ($room['hexes'] as $hex) {
       $ground[RoomPlacementTransformer::hexKey($hex)] = TRUE;
@@ -67,8 +72,13 @@ final class DistrictGround {
    *
    * @return array{q: int, r: int}
    */
-  public static function doorHex(DungeonEditorGmToolContext $context, array $placement, string $port_id = ''): array {
-    $room = $context->roomVersion((string) $placement['version_id']);
+  public static function doorHex(
+    DungeonEditorGmToolContext $context,
+    array $placement,
+    string $port_id = '',
+    ?array $room = NULL,
+  ): array {
+    $room ??= $context->roomVersion((string) $placement['version_id']);
     $ports = array_values(array_filter((array) ($room['entry_ports'] ?? []), static fn(array $p): bool => $port_id === '' || $p['port_id'] === $port_id));
     if ($ports === []) {
       throw new \DomainException(sprintf('placement_has_no_entry_port:%s%s', $placement['placement_id'], $port_id !== '' ? ':' . $port_id : ''));
