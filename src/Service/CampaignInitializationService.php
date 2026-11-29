@@ -1819,6 +1819,8 @@ class CampaignInitializationService {
       'destination_id' => (string) ($canonical_match['to_room_id'] ?? $connected_room_id),
       'from_hex' => is_array($canonical_match['from_hex'] ?? NULL) ? $canonical_match['from_hex'] : NULL,
       'to_hex' => is_array($canonical_match['to_hex'] ?? NULL) ? $canonical_match['to_hex'] : NULL,
+      'from_h3_index_res14' => (string) ($canonical_match['from_h3_index_res14'] ?? ''),
+      'to_h3_index_res14' => (string) ($canonical_match['to_h3_index_res14'] ?? ''),
     ]];
   }
 
@@ -1934,6 +1936,8 @@ class CampaignInitializationService {
         'is_discovered_default' => !empty($canonical_match['is_discovered_default']) || !empty($canonical_match['is_discovered']) ? 1 : 0,
         'from_hex' => is_array($canonical_match['from_hex'] ?? NULL) ? $canonical_match['from_hex'] : NULL,
         'to_hex' => is_array($canonical_match['to_hex'] ?? NULL) ? $canonical_match['to_hex'] : NULL,
+        'from_h3_index_res14' => (string) ($canonical_match['from_h3_index_res14'] ?? ''),
+        'to_h3_index_res14' => (string) ($canonical_match['to_h3_index_res14'] ?? ''),
       ];
       if (!is_array($connector_payload['from_hex']) || !is_array($connector_payload['to_hex'])) {
         throw new \RuntimeException(sprintf(

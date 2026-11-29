@@ -6861,6 +6861,62 @@ function dungeoncrawler_content_update_10242(): string {
 }
 
 /**
+ * Preserve the two-room starter frontier with one canonical direct connector.
+ */
+function dungeoncrawler_content_update_10243(): string {
+  /** @var \Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService $connectors */
+  $connectors = \Drupal::service('dungeoncrawler_content.connector_definition_service');
+  $dungeon_id = 'tpl_dungeon_absalom_city';
+  $street_id = 'absalom-city-district-streets';
+  $tavern_id = 'tavern_entrance';
+  $city_id = 'tpl_room_absalom_streets';
+  $rows = $connectors->loadCanonicalConnectorsForDungeon($dungeon_id);
+  $contact = static function (string $room_id) use ($rows, $street_id): ?array {
+    foreach ($rows as $row) {
+      if ((string) ($row['from_room_id'] ?? '') === $street_id
+        && (string) ($row['to_room_id'] ?? '') === $room_id) {
+        return [
+          'q' => (int) ($row['to_hex']['q'] ?? $row['to_hex_q'] ?? 0),
+          'r' => (int) ($row['to_hex']['r'] ?? $row['to_hex_r'] ?? 0),
+          'h3' => (string) ($row['to_h3_index_res14'] ?? ''),
+        ];
+      }
+      if ((string) ($row['to_room_id'] ?? '') === $street_id
+        && (string) ($row['from_room_id'] ?? '') === $room_id) {
+        return [
+          'q' => (int) ($row['from_hex']['q'] ?? $row['from_hex_q'] ?? 0),
+          'r' => (int) ($row['from_hex']['r'] ?? $row['from_hex_r'] ?? 0),
+          'h3' => (string) ($row['from_h3_index_res14'] ?? ''),
+        ];
+      }
+    }
+    return NULL;
+  };
+  $tavern_hex = $contact($tavern_id);
+  $city_hex = $contact($city_id);
+  if ($tavern_hex === NULL || $city_hex === NULL) {
+    throw new \RuntimeException('Starter connector migration cannot derive tavern/city district contacts.');
+  }
+  $connection_id = $connectors->saveCanonicalConnector([
+    'connection_id' => 'tpl_dungeon_absalom_city::starter-tavern-to-streets::door',
+    'dungeon_id' => $dungeon_id,
+    'from_room_id' => $tavern_id,
+    'to_room_id' => $city_id,
+    'from_hex' => $tavern_hex,
+    'to_hex' => $city_hex,
+    'from_h3_index_res14' => $tavern_hex['h3'],
+    'to_h3_index_res14' => $city_hex['h3'],
+    'kind' => 'door',
+    'direction' => 'bidirectional',
+    'default_state' => 'open',
+    'description' => 'Canonical starter frontier link from The Gilded Tankard to Absalom Streets.',
+    'travel_cost' => 0,
+    'is_discovered_default' => TRUE,
+  ]);
+  return sprintf('Installed direct starter frontier connector %s.', $connection_id);
+}
+
+/**
  * Install the definition lifecycle authority without altering content.
  */
 function dungeoncrawler_content_update_10229(): string {
