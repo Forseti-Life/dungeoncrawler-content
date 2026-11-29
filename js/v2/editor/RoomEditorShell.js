@@ -32,11 +32,11 @@
 
 /* global PIXI */
 
-import { GameEventBus } from '../GameEventBus.js?v=20261129-progressive-room-load-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-progressive-room-load-1';
-import { SpriteService } from '../../SpriteService.js?v=20261129-progressive-room-load-1';
-import './placementTransform.js?v=20261129-progressive-room-load-1';
-import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-progressive-room-load-1';
+import { GameEventBus } from '../GameEventBus.js?v=20261129-room-history-parser-fix-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-room-history-parser-fix-1';
+import { SpriteService } from '../../SpriteService.js?v=20261129-room-history-parser-fix-1';
+import './placementTransform.js?v=20261129-room-history-parser-fix-1';
+import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-room-history-parser-fix-1';
 import {
   appendEditorGmMessage,
   bindEditorGmPrompts,
@@ -50,8 +50,8 @@ import {
   restoreEditorGmConversation,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261129-progressive-room-load-1';
-import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-progressive-room-load-1';
+} from './EditorGmChatClient.js?v=20261129-room-history-parser-fix-1';
+import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-room-history-parser-fix-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -1770,37 +1770,38 @@ export class RoomEditorShell {
         this._dom.roomSelect.value = roomId;
       }
 
-      async loadHistorySelection() {
-        const selected = String(this._dom.historySelect?.value || '');
-        const separator = selected.indexOf(':');
-        if (separator < 1) {
-          const roomId = String(this.draft?.room_id || this.draft?.room?.room_id || '');
-          if (roomId) {
-            await this.loadRoom(roomId);
-          }
-          return;
-        }
-        const kind = selected.slice(0, separator);
-        const id = selected.slice(separator + 1);
-        await this._runExclusive(async () => {
-          if (kind === 'draft') {
-            const result = await this._getJson(this._urlFor('draft', id));
-            this._setDraft(result.data, `Loaded draft revision ${result.data.revision}.`);
-            return;
-          }
-          const roomId = String(this.draft?.room_id || this.draft?.room?.room_id || '');
-          const url = new URL(
-            String(this.urls.open || '').replace('{room_id}', encodeURIComponent(roomId)),
-            window.location.origin,
-          );
-          url.searchParams.set('version_id', id);
-          const result = await this._getJson(url.toString());
-          this._setDraft(result.data, `Opened published room version read-only.`);
-        });
-      }
       return result.data;
     });
     this._setLoadState(loaded ? 'Room ready.' : 'Room load failed.', loaded ? 'ready' : 'error');
+  }
+
+  async loadHistorySelection() {
+    const selected = String(this._dom.historySelect?.value || '');
+    const separator = selected.indexOf(':');
+    if (separator < 1) {
+      const roomId = String(this.draft?.room_id || this.draft?.room?.room_id || '');
+      if (roomId) {
+        await this.loadRoom(roomId);
+      }
+      return;
+    }
+    const kind = selected.slice(0, separator);
+    const id = selected.slice(separator + 1);
+    await this._runExclusive(async () => {
+      if (kind === 'draft') {
+        const result = await this._getJson(this._urlFor('draft', id));
+        this._setDraft(result.data, `Loaded draft revision ${result.data.revision}.`);
+        return;
+      }
+      const roomId = String(this.draft?.room_id || this.draft?.room?.room_id || '');
+      const url = new URL(
+        String(this.urls.open || '').replace('{room_id}', encodeURIComponent(roomId)),
+        window.location.origin,
+      );
+      url.searchParams.set('version_id', id);
+      const result = await this._getJson(url.toString());
+      this._setDraft(result.data, `Opened published room version read-only.`);
+    });
   }
 
   _setLoadState(text, state = 'loading') {

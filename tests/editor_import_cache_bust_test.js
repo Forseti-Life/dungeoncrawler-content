@@ -8,6 +8,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const acorn = require('acorn');
 
 const repoRoot = path.resolve(__dirname, '..');
 const editorChains = {
@@ -43,6 +44,14 @@ for (const [chain, files] of Object.entries(editorChains)) {
   const stamps = new Set();
   for (const rel of files) {
     const src = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+    try {
+      acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'module' });
+      pass(`${rel} parses as an ES module`);
+    }
+    catch (error) {
+      fail(`${rel} is invalid ES module syntax: ${error.message}`);
+      continue;
+    }
     let match;
     let imports = 0;
     relativeImportRe.lastIndex = 0;

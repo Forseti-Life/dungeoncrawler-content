@@ -14,7 +14,7 @@ import {
   renderEditorGmToolset,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261129-progressive-room-load-1';
+} from './EditorGmChatClient.js?v=20261129-room-history-parser-fix-1';
 
 function makeEl(tag, className = null, text = null) {
   const el = document.createElement(tag);
