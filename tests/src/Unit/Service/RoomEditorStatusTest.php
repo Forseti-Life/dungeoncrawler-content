@@ -126,6 +126,30 @@ class RoomEditorStatusTest extends TestCase {
     $this->assertContains('definition_snapshot_unavailable', array_column($validation['findings'], 'code'));
   }
 
+  public function testPublishedLegacyRoomRemainsAuthoredWhileSnapshotValidityIsUnknown(): void {
+    $placement = $this->object();
+    $placement['anchor_hex'] = ['q' => 0, 'r' => 0];
+    $draft = $this->draft([
+      'name' => 'Legacy Cistern',
+      'placements' => [$placement],
+    ], 'published');
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('definitionExists')->willReturn(TRUE);
+    $service = new RoomEditorService(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $definitions,
+    );
+    $validation = $service->validatePublishedPayload($draft['room']);
+
+    $status = $service->summarizeDraftState($draft, $validation, FALSE);
+
+    $this->assertSame(100, $status['completion_percent']);
+    $this->assertFalse($status['canonical_valid']);
+    $this->assertContains('definition_snapshot_unavailable', array_column($validation['findings'], 'code'));
+  }
+
   public function testCurrentBackfillCannotMasqueradeAsMissingHistoricalSnapshot(): void {
     $payload = ['item_id' => 'iron-brazier', 'name' => 'Iron Brazier'];
     $placement = $this->object();

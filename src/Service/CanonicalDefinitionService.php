@@ -1264,6 +1264,7 @@ class CanonicalDefinitionService {
       'visual' => [
         'sprite_id' => (string) ($visual['sprite_id'] ?? self::defaultSpriteId($family, $id)),
         'color' => (string) ($visual['color'] ?? ''),
+        'sprite_explicit' => trim((string) ($visual['sprite_id'] ?? '')) !== '',
       ],
       'placement_constraints' => [
         'occupancy' => in_array($family, ['item', 'trap', 'hazard'], TRUE) ? 'overlay' : 'solid',

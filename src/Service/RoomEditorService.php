@@ -329,6 +329,15 @@ class RoomEditorService {
       'draft_id' => NULL,
       'revision' => 0,
     ] + $this->validatePublishedPayload($room, 'editing');
+    $authoring_status = $this->summarizeDraftState([
+      'draft_id' => '',
+      'room_id' => $room_id,
+      'base_version_id' => $row['published_version_id'] ?? NULL,
+      'revision' => 0,
+      'status' => 'published',
+      'published_version_id' => $row['published_version_id'] ?? NULL,
+      'room' => $room,
+    ], $validation);
     return [
       'schema_version' => 'room-editor-view-v1',
       'draft_id' => NULL,
@@ -341,6 +350,7 @@ class RoomEditorService {
       'payload_hash' => hash('sha256', $this->encodeRoom($room)),
       'published_version_id' => $row['published_version_id'] ?? NULL,
       'validation' => $validation,
+      'authoring_status' => $authoring_status,
       'district_drafts' => ($room['room_type'] ?? NULL) === 'street'
         ? ($this->dungeons?->districtDraftsForRoom($room_id) ?? [])
         : [],
@@ -688,6 +698,15 @@ class RoomEditorService {
   public function summarizeDraftState(array $draft, array $validation, bool $include_relations = TRUE): array {
     $review = $this->warningReview?->summary('room', $draft, $validation) ?? [];
     $room = $draft['room'];
+    $authoring_validation_errors = array_values(array_filter(
+      (array) ($validation['findings'] ?? []),
+      static fn(array $finding): bool => $finding['severity'] === 'error'
+        && !(
+          ($draft['status'] ?? NULL) === 'published'
+          && ($finding['code'] ?? NULL) === 'definition_snapshot_unavailable'
+        ),
+    ));
+    $authoring_valid = $authoring_validation_errors === [];
     // Room drafts may predate the aggregate contract. A field validation
     // reports as missing or malformed holds nothing to count.
     $list = static fn(string $key): array => is_array($room[$key] ?? NULL) ? $room[$key] : [];
@@ -707,13 +726,18 @@ class RoomEditorService {
       'entry' => $counts['entry_ports'] > 0,
       'default_entry' => $default_entries === 1,
       'contents' => $counts['placements'] > 0,
-      'valid' => $validation['is_valid'],
+      'valid' => $authoring_valid,
     ];
     // Whatever is placed must exist in the library. Missing furnishing is a
     // recommendation phase, not an automatic room-content write.
     $contents_resolve = array_filter(
       $validation['findings'],
-      static fn(array $finding): bool => $finding['severity'] === 'error' && $finding['route'] === 'definition_editor',
+      static fn(array $finding): bool => $finding['severity'] === 'error'
+        && $finding['route'] === 'definition_editor'
+        && !(
+          ($draft['status'] ?? NULL) === 'published'
+          && ($finding['code'] ?? NULL) === 'definition_snapshot_unavailable'
+        ),
     ) === [];
     $item = static fn(string $id, string $label, bool $complete, string $detail = '', string $group = 'minimum_content'): array
       => compact('id', 'label', 'complete', 'group', 'detail');

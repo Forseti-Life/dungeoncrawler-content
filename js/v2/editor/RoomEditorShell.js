@@ -32,11 +32,11 @@
 
 /* global PIXI */
 
-import { GameEventBus } from '../GameEventBus.js?v=20261128-active-room-status-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261128-active-room-status-1';
-import { SpriteService } from '../../SpriteService.js?v=20261128-active-room-status-1';
-import './placementTransform.js?v=20261128-active-room-status-1';
-import { projectDungeonMap } from './DungeonMapProjection.js?v=20261128-active-room-status-1';
+import { GameEventBus } from '../GameEventBus.js?v=20261129-readonly-room-status-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-readonly-room-status-1';
+import { SpriteService } from '../../SpriteService.js?v=20261129-readonly-room-status-1';
+import './placementTransform.js?v=20261129-readonly-room-status-1';
+import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-readonly-room-status-1';
 import {
   appendEditorGmMessage,
   bindEditorGmPrompts,
@@ -50,8 +50,8 @@ import {
   restoreEditorGmConversation,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261128-active-room-status-1';
-import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261128-active-room-status-1';
+} from './EditorGmChatClient.js?v=20261129-readonly-room-status-1';
+import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-readonly-room-status-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -936,7 +936,7 @@ export class RoomEditorShell {
     const canvas = container?.querySelector('canvas') || null;
     const containerRect = container?.getBoundingClientRect?.();
     const canvasRect = canvas?.getBoundingClientRect?.();
-    console.info('[RoomEditor] canvas diagnostics', {
+    console.debug('[RoomEditor] canvas diagnostics', {
       phase,
       hasPixi: Boolean(window.PIXI),
       hasHexCanvas: Boolean(this.hexCanvas),
@@ -2021,6 +2021,9 @@ export class RoomEditorShell {
     }
     this._syncRoomMetadataForm();
     this._renderInspector();
+    if (!draft?.draft_id && draft?.authoring_status) {
+      renderEditorDraftStatus(this._dom.gmStatus, draft.authoring_status);
+    }
     window.setTimeout(() => {
       this._refreshDistrictContext().catch((error) => {
         this._showError(error, 'District composition could not be loaded');
@@ -2359,6 +2362,9 @@ export class RoomEditorShell {
     this._catalogSpritesTried ??= new Set();
     this.catalog.items.forEach((definition) => {
       const spriteId = String(definition.visual?.sprite_id || '').trim();
+      if (definition.visual?.sprite_explicit === false) {
+        return;
+      }
       // Each sprite is looked up once. Asking again for one the server does
       // not have re-rendered the list in an endless loop.
       if (spriteId && !this._sprites.isCached(spriteId) && !this._catalogSpritesTried.has(spriteId)) {
@@ -3463,7 +3469,10 @@ export class RoomEditorShell {
     }
     body.textContent = '';
     const context = this._gm.context;
-    renderEditorDraftStatus(this._dom.gmStatus, context?.current_state ?? null);
+    renderEditorDraftStatus(
+      this._dom.gmStatus,
+      context?.current_state ?? this.draft?.authoring_status ?? null,
+    );
     if (!context) {
       body.append(makeEl('p', 'room-editor__hint', 'No grounded context loaded.'));
       return;
@@ -3891,7 +3900,7 @@ export class RoomEditorShell {
       try {
         const definition = await this._fetchCatalogEntry(family, definitionId);
         const spriteId = String(definition?.visual?.sprite_id || '').trim();
-        if (!spriteId) {
+        if (!spriteId || definition?.visual?.sprite_explicit === false) {
           this._spriteTextureCache.set(key, 'missing');
           return;
         }
