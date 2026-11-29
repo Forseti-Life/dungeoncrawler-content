@@ -187,7 +187,16 @@ final class RoomEditorGmSurface implements EditorGmSurfaceInterface {
   }
 
   public function createContext(?string $draft_id, string $profile, array $scope = []): EditorGmToolContext {
-    return new RoomEditorGmToolContext($draft_id, $profile, $this->roomEditor, $this->definitions);
+    $room_id = $draft_id === NULL && isset($scope['room_id'])
+      ? trim((string) $scope['room_id'])
+      : '';
+    return new RoomEditorGmToolContext(
+      $draft_id,
+      $profile,
+      $this->roomEditor,
+      $this->definitions,
+      $room_id !== '' ? $room_id : NULL,
+    );
   }
 
 }

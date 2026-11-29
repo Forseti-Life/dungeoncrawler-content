@@ -322,6 +322,9 @@ class EditorGmController extends ControllerBase {
     if ($request->query->has('definition_id')) {
       $scope['definition_id'] = (string) $request->query->get('definition_id');
     }
+    if ($request->query->has('room_id')) {
+      $scope['room_id'] = (string) $request->query->get('room_id');
+    }
     return $scope;
   }
 

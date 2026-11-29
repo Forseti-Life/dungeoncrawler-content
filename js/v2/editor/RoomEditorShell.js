@@ -32,11 +32,11 @@
 
 /* global PIXI */
 
-import { GameEventBus } from '../GameEventBus.js?v=20261129-dungeon-room-revalidate-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-dungeon-room-revalidate-1';
-import { SpriteService } from '../../SpriteService.js?v=20261129-dungeon-room-revalidate-1';
-import './placementTransform.js?v=20261129-dungeon-room-revalidate-1';
-import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-dungeon-room-revalidate-1';
+import { GameEventBus } from '../GameEventBus.js?v=20261129-readonly-gm-context-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-readonly-gm-context-1';
+import { SpriteService } from '../../SpriteService.js?v=20261129-readonly-gm-context-1';
+import './placementTransform.js?v=20261129-readonly-gm-context-1';
+import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-readonly-gm-context-1';
 import {
   appendEditorGmMessage,
   bindEditorGmPrompts,
@@ -50,8 +50,8 @@ import {
   restoreEditorGmConversation,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261129-dungeon-room-revalidate-1';
-import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-dungeon-room-revalidate-1';
+} from './EditorGmChatClient.js?v=20261129-readonly-gm-context-1';
+import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-readonly-gm-context-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -3436,8 +3436,13 @@ export class RoomEditorShell {
     const groundedRevision = this.draft?.revision;
     const endpoint = this.draft?.draft_id ? this._urlFor('gm', this.draft.draft_id) : this.urls.gmBootstrap;
     const url = `${endpoint}?profile=${encodeURIComponent(profile)}`;
+    const roomId = String(this.draft?.room_id || this.draft?.room?.room_id || '');
+    const contextUrl = new URL(url, window.location.origin);
+    if (!this.draft?.draft_id && roomId) {
+      contextUrl.searchParams.set('room_id', roomId);
+    }
     try {
-      const result = await this._getJson(url);
+      const result = await this._getJson(contextUrl.toString());
       if (groundedDraftId !== (this.draft?.draft_id || null) || groundedRevision !== this.draft?.revision) {
         return;
       }
@@ -3661,6 +3666,9 @@ export class RoomEditorShell {
       toolId: 'room_editor',
       draftId: this.draft?.draft_id,
       validationProfile: profile,
+      scope: !this.draft?.draft_id && this.draft?.room?.room_id
+        ? { room_id: this.draft.room.room_id }
+        : null,
       intent,
       dryRun,
     });

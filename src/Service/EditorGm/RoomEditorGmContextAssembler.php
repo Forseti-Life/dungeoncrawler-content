@@ -31,7 +31,7 @@ final class RoomEditorGmContextAssembler implements EditorGmContextAssemblerInte
    */
   public function assemble(EditorGmToolContext $context): array {
     $context = RoomEditorGmToolContext::of($context);
-    if ($context->draftId === NULL) {
+    if ($context->draftId === NULL && !$context->isReadOnlyRoom()) {
       return [
         'tool_id' => RoomEditorGmSurface::ID,
         'draft' => NULL,
@@ -46,7 +46,7 @@ final class RoomEditorGmContextAssembler implements EditorGmContextAssemblerInte
         'tools' => $this->registry->manifest(),
       ];
     }
-    $draft = $context->draft();
+    $draft = $context->isReadOnlyRoom() ? $context->readOnlyView() : $context->draft();
     $room = $context->room();
     $validation = $context->validation();
     $published = $context->publishedRoom();

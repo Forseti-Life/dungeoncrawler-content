@@ -3681,6 +3681,11 @@ PROMPT, $surface_label, $next_step_rule);
     elseif (($tool_context['draft_id'] ?? NULL) !== $draft_id) {
       throw new \InvalidArgumentException('editor_gm_draft_id_mismatch');
     }
+    if ($surface->id() === RoomEditorGmSurface::ID
+      && is_array($tool_context['scope'] ?? NULL)
+      && isset($tool_context['scope']['room_id'])) {
+      $scope['room_id'] = (string) $tool_context['scope']['room_id'];
+    }
     $profile = (string) ($tool_context['validation_profile'] ?? 'editing');
     if (!in_array($profile, $surface->validationProfiles(), TRUE)) {
       throw new \InvalidArgumentException('validation_profile_invalid');

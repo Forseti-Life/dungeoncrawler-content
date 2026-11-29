@@ -32,7 +32,7 @@ final class RoomValidationTroubleshootingGuide {
       },
       'object' => [
         'type' => 'room',
-        'id' => $context->draft()['room_id'] ?? NULL,
+        'id' => $context->roomId(),
       ],
       'scope_rule' => 'Resolve only this room finding. Do not change dungeon placement or storyline data.',
       'code_change_required' => FALSE,

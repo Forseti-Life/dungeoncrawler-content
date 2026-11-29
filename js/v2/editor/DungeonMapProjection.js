@@ -1,4 +1,4 @@
-import './placementTransform.js?v=20261129-dungeon-room-revalidate-1';
+import './placementTransform.js?v=20261129-readonly-gm-context-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
