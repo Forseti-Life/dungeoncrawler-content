@@ -145,7 +145,7 @@ class RoomEditorStatusTest extends TestCase {
 
     $status = $service->summarizeDraftState($draft, $validation, FALSE);
 
-    $this->assertSame(100, $status['completion_percent']);
+    $this->assertSame(80, $status['completion_percent']);
     $this->assertFalse($status['canonical_valid']);
     $this->assertContains('definition_snapshot_unavailable', array_column($validation['findings'], 'code'));
   }
