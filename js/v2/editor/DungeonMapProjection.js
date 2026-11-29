@@ -1,4 +1,4 @@
-import './placementTransform.js?v=20261129-lazy-dungeon-pin-1';
+import './placementTransform.js?v=20261129-room-history-publish-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {

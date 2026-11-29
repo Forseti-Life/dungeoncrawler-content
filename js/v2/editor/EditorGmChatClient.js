@@ -342,6 +342,7 @@ export function renderEditorGmProposal(transcript, result, options) {
     `Proposed: ${proposal.tool_name} (${proposal.authority})`,
     proposal.arguments || {},
   );
+  item.classList.add('editor-gm-agent__message--proposal');
   const actions = document.createElement('div');
   actions.className = options.actionsClass || 'editor-gm-agent__plan-actions';
   const approve = document.createElement('button');

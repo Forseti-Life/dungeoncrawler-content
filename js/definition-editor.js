@@ -3,7 +3,7 @@
  * Drupal behavior bootstrap for canonical-library GM panels.
  */
 
-import { DefinitionEditorShell } from './v2/editor/DefinitionEditorShell.js?v=20261128-active-room-status-1';
+import { DefinitionEditorShell } from './v2/editor/DefinitionEditorShell.js?v=20261129-room-history-publish-1';
 
 (function (Drupal, drupalSettings, once) {
   'use strict';

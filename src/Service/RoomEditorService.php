@@ -302,14 +302,16 @@ class RoomEditorService {
   /**
    * Opens an existing draft or a published room without creating a draft.
    */
-  public function openRoom(string $room_id): array {
+  public function openRoom(string $room_id, ?string $version_id = NULL): array {
     $room_id = trim($room_id);
     if (!preg_match('/^[a-z0-9][a-z0-9_-]{0,99}$/', $room_id)) {
       throw new \InvalidArgumentException('room_id_invalid');
     }
-    $owned = $this->activeOwnedDraft($room_id, (int) $this->currentUser->id());
-    if ($owned !== NULL) {
-      return $this->decodeDraft($owned);
+    if ($version_id === NULL) {
+      $owned = $this->activeOwnedDraft($room_id, (int) $this->currentUser->id());
+      if ($owned !== NULL) {
+        return $this->decodeDraft($owned);
+      }
     }
     $row = $this->database->select('dungeoncrawler_content_rooms', 'r')
       ->fields('r')
@@ -319,7 +321,14 @@ class RoomEditorService {
     if (!is_array($row)) {
       throw new \OutOfBoundsException('room_not_found');
     }
-    $room = $this->loadPublishedPayload((string) ($row['published_version_id'] ?? ''));
+    $published_version_id = $version_id ?? (string) ($row['published_version_id'] ?? '');
+    $room = $this->loadPublishedPayload($published_version_id);
+    if ($version_id !== NULL && $room === NULL) {
+      throw new \OutOfBoundsException('room_version_not_found');
+    }
+    if ($room !== NULL && (string) ($room['room_id'] ?? '') !== $room_id) {
+      throw new \RuntimeException('room_version_identity_mismatch');
+    }
     if ($room === NULL) {
       $room = $this->normalizeLegacyRoom($row);
     }
@@ -332,23 +341,23 @@ class RoomEditorService {
     $authoring_status = $this->summarizeDraftState([
       'draft_id' => '',
       'room_id' => $room_id,
-      'base_version_id' => $row['published_version_id'] ?? NULL,
+      'base_version_id' => $published_version_id,
       'revision' => 0,
       'status' => 'published',
-      'published_version_id' => $row['published_version_id'] ?? NULL,
+      'published_version_id' => $published_version_id,
       'room' => $room,
     ], $validation);
     return [
       'schema_version' => 'room-editor-view-v1',
       'draft_id' => NULL,
       'room_id' => $room_id,
-      'base_version_id' => $row['published_version_id'] ?? NULL,
+      'base_version_id' => $published_version_id,
       'revision' => 0,
       'status' => 'published',
       'read_only' => TRUE,
       'room' => $room,
       'payload_hash' => hash('sha256', $this->encodeRoom($room)),
-      'published_version_id' => $row['published_version_id'] ?? NULL,
+      'published_version_id' => $published_version_id,
       'validation' => $validation,
       'authoring_status' => $authoring_status,
       'district_drafts' => ($room['room_type'] ?? NULL) === 'street'
@@ -787,7 +796,15 @@ class RoomEditorService {
       $item('ports_entry', 'At least one entrance', $is['entry'], (string) $counts['entry_ports']),
       $item('ports_default_entry', 'Exactly one default entrance', $is['default_entry'], (string) $default_entries),
       // An empty room is a finished room: a road, a clearing, a corridor.
-      $item('contents_placed', 'At least one placed object', $is['contents'], (string) $counts['placements'], 'optional'),
+      $item(
+        'contents_placed',
+        'Optional placed-object review',
+        TRUE,
+        $counts['placements'] > 0
+          ? (string) $counts['placements']
+          : 'No objects required',
+        'optional',
+      ),
       $item('canonical_validation', 'Validation passes', $is['valid'], sprintf('%d errors, %d warnings', $validation['counts']['error'], $validation['counts']['warning']), 'validation'),
     ];
     $result = EditorDraftStatusProjection::project('room-draft-status-v1', $draft, $validation, $checklist, [
@@ -1235,6 +1252,20 @@ class RoomEditorService {
         'payload_hash' => $hash,
         ...$replay,
       ];
+    }
+    $already_published = $this->database->select('dungeoncrawler_content_room_versions', 'v')
+      ->fields('v', ['version_id', 'version'])
+      ->condition('room_id', $room_id)
+      ->condition('payload_hash', $hash)
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    if (is_array($already_published)) {
+      throw new \DomainException(sprintf(
+        'publication_payload_already_published:%s:%s',
+        (string) $already_published['version'],
+        (string) $already_published['version_id'],
+      ), 409);
     }
 
     if ($draft['status'] !== 'active') {
@@ -2561,6 +2592,54 @@ class RoomEditorService {
    */
   public function publishedVersionPayload(string $version_id): ?array {
     return $this->loadPublishedPayload($version_id);
+  }
+
+  public function history(string $room_id): array {
+    $room_id = trim($room_id);
+    if (!preg_match('/^[a-z0-9][a-z0-9_-]{0,99}$/', $room_id)) {
+      throw new \InvalidArgumentException('room_id_invalid');
+    }
+    $drafts = array_values(array_map(
+      static fn(array $draft): array => [
+        'kind' => 'draft',
+        'id' => (string) $draft['draft_id'],
+        'label' => sprintf('Draft revision %d · %s', (int) $draft['revision'], (string) $draft['status']),
+        'updated_at' => (int) $draft['updated_at'],
+      ],
+      array_filter(
+        $this->listAccessibleDrafts(),
+        static fn(array $draft): bool => (string) ($draft['room_id'] ?? '') === $room_id,
+      ),
+    ));
+    $versions = $this->database->select('dungeoncrawler_content_room_versions', 'v')
+      ->fields('v', ['version_id', 'version', 'published_at', 'publication_note'])
+      ->condition('room_id', $room_id)
+      ->orderBy('published_at', 'DESC')
+      ->range(0, 100)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    $current = $this->database->select('dungeoncrawler_content_rooms', 'r')
+      ->fields('r', ['published_version_id'])
+      ->condition('room_id', $room_id)
+      ->execute()
+      ->fetchField();
+    return [
+      'room_id' => $room_id,
+      'items' => array_merge($drafts, array_map(
+        static fn(array $version): array => [
+          'kind' => 'published_version',
+          'id' => (string) $version['version_id'],
+          'label' => sprintf(
+            'Version %s%s',
+            (string) $version['version'],
+            (string) $version['version_id'] === (string) $current ? ' · current' : '',
+          ),
+          'published_at' => (int) $version['published_at'],
+          'note' => (string) ($version['publication_note'] ?? ''),
+        ],
+        $versions,
+      )),
+    ];
   }
 
   /**

@@ -32,11 +32,11 @@
 
 /* global PIXI */
 
-import { GameEventBus } from '../GameEventBus.js?v=20261129-lazy-dungeon-pin-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-lazy-dungeon-pin-1';
-import { SpriteService } from '../../SpriteService.js?v=20261129-lazy-dungeon-pin-1';
-import './placementTransform.js?v=20261129-lazy-dungeon-pin-1';
-import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-lazy-dungeon-pin-1';
+import { GameEventBus } from '../GameEventBus.js?v=20261129-room-history-publish-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-room-history-publish-1';
+import { SpriteService } from '../../SpriteService.js?v=20261129-room-history-publish-1';
+import './placementTransform.js?v=20261129-room-history-publish-1';
+import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-room-history-publish-1';
 import {
   appendEditorGmMessage,
   bindEditorGmPrompts,
@@ -50,8 +50,8 @@ import {
   restoreEditorGmConversation,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261129-lazy-dungeon-pin-1';
-import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-lazy-dungeon-pin-1';
+} from './EditorGmChatClient.js?v=20261129-room-history-publish-1';
+import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-room-history-publish-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -343,12 +343,14 @@ export class RoomEditorShell {
       metadataForm: q('[data-room-editor-metadata-form]'),
       metadataElevation: q('[data-room-editor-meta-elevation]'),
       roomSelect: q('[data-room-editor-room-select]'),
+      historySelect: q('[data-room-editor-history-select]'),
       undoBtn: q('[data-room-editor-action="undo"]'),
       selectionBar: q('[data-room-editor-selection-bar]'),
       selectionName: q('[data-room-editor-selection-name]'),
       redoBtn: q('[data-room-editor-action="redo"]'),
       newRoomBtn: q('[data-room-editor-action="new-room"]'),
       loadRoomBtn: q('[data-room-editor-action="load-room"]'),
+      loadHistoryBtn: q('[data-room-editor-action="load-history"]'),
       saveBtn: q('[data-room-editor-action="save"]'),
       publishBtn: q('[data-room-editor-action="publish"]'),
       validateBtn: q('[data-room-editor-action="validate"]'),
@@ -511,6 +513,7 @@ export class RoomEditorShell {
         this._setStatus('Choose a room from the list first.', 'error');
       }
     });
+    this._dom.loadHistoryBtn?.addEventListener('click', () => this.loadHistorySelection());
     this._dom.undoBtn?.addEventListener('click', () => this.undo());
     this._dom.redoBtn?.addEventListener('click', () => this.redo());
     this._dom.saveBtn?.addEventListener('click', () => this.save());
@@ -1765,6 +1768,35 @@ export class RoomEditorShell {
       if (this._dom.roomSelect) {
         this._dom.roomSelect.value = roomId;
       }
+
+      async loadHistorySelection() {
+        const selected = String(this._dom.historySelect?.value || '');
+        const separator = selected.indexOf(':');
+        if (separator < 1) {
+          const roomId = String(this.draft?.room_id || this.draft?.room?.room_id || '');
+          if (roomId) {
+            await this.loadRoom(roomId);
+          }
+          return;
+        }
+        const kind = selected.slice(0, separator);
+        const id = selected.slice(separator + 1);
+        await this._runExclusive(async () => {
+          if (kind === 'draft') {
+            const result = await this._getJson(this._urlFor('draft', id));
+            this._setDraft(result.data, `Loaded draft revision ${result.data.revision}.`);
+            return;
+          }
+          const roomId = String(this.draft?.room_id || this.draft?.room?.room_id || '');
+          const url = new URL(
+            String(this.urls.open || '').replace('{room_id}', encodeURIComponent(roomId)),
+            window.location.origin,
+          );
+          url.searchParams.set('version_id', id);
+          const result = await this._getJson(url.toString());
+          this._setDraft(result.data, `Opened published room version read-only.`);
+        });
+      }
       return result.data;
     });
     this._setLoadState(loaded ? 'Room ready.' : 'Room load failed.', loaded ? 'ready' : 'error');
@@ -1973,6 +2005,11 @@ export class RoomEditorShell {
     const previousDraftId = this.draft?.draft_id || null;
     const previousSelection = this.selection;
     this.draft = draft;
+    if (draft?.status !== 'active') {
+      this._dom.gmTranscript
+        ?.querySelectorAll('.editor-gm-agent__message--proposal')
+        .forEach((proposal) => proposal.remove());
+    }
     this._clearDistrictContext();
     this._setLoadState(draft ? 'Room ready.' : 'Choose a room to begin.', draft ? 'ready' : 'idle');
     if (previousDraftId !== (draft?.draft_id || null)) {
@@ -2021,6 +2058,7 @@ export class RoomEditorShell {
     }
     this._syncRoomMetadataForm();
     this._renderInspector();
+    this._loadRoomHistory(draft?.room_id || draft?.room?.room_id || '');
     if (!draft?.draft_id && draft?.authoring_status) {
       renderEditorDraftStatus(this._dom.gmStatus, draft.authoring_status);
     }
@@ -2033,6 +2071,25 @@ export class RoomEditorShell {
       this._setStatus(statusMessage, 'success');
     }
     this._refreshGmContext();
+  }
+
+  async _loadRoomHistory(roomId) {
+    if (!this._dom.historySelect || !roomId || !this.urls.history) {
+      return;
+    }
+    try {
+      const url = String(this.urls.history).replace('{room_id}', encodeURIComponent(roomId));
+      const result = await this._getJson(url);
+      const select = this._dom.historySelect;
+      select.replaceChildren(new Option('Current room', ''));
+      (result?.data?.items || []).forEach((item) => {
+        const option = new Option(String(item.label), `${String(item.kind)}:${String(item.id)}`);
+        select.appendChild(option);
+      });
+    }
+    catch (error) {
+      this._setStatus(`Room history unavailable: ${error.message}`, 'error');
+    }
   }
 
   _syncRoomMetadataForm() {
@@ -3754,11 +3811,15 @@ export class RoomEditorShell {
     const proposalDraftId = this.draft?.draft_id || null;
     renderEditorGmProposal(this._dom.gmTranscript, result, {
       onApprove: (proposal) => {
+        if (this.draft?.status !== 'active') {
+          this._appendGmMessage('info', 'This room is no longer an active draft. The previous publish proposal has been cleared.');
+          return null;
+        }
         if (proposalDraftId !== (this.draft?.draft_id || null)) {
           this._appendGmMessage('error', 'This proposal belongs to another draft. Ask the GM again.');
           return;
         }
-        this._invokeGmTool(proposal.tool_name, proposal.arguments || {}, false);
+        return this._invokeGmTool(proposal.tool_name, proposal.arguments || {}, false);
       },
     });
   }
@@ -3966,6 +4027,7 @@ export class RoomEditorShell {
   _setBusy(busy) {
     const controls = [
       this._dom.newRoomBtn, this._dom.loadRoomBtn, this._dom.saveBtn, this._dom.publishBtn,
+      this._dom.historySelect, this._dom.loadHistoryBtn,
       this._dom.validateBtn, this._dom.roomSelect, this._dom.generateBtn, this._dom.defGenBtn,
     ];
     controls.forEach((el) => {

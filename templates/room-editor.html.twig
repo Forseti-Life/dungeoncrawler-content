@@ -74,6 +74,13 @@
               </select>
             </div>
             <button type="button" class="room-editor__button" data-room-editor-action="load-room">{{ 'Load'|t }}</button>
+            <div class="room-editor__field room-editor__field--inline">
+              <label for="room-editor-history-select">{{ 'Draft / version'|t }}</label>
+              <select id="room-editor-history-select" data-room-editor-history-select>
+                <option value="">{{ 'Current room'|t }}</option>
+              </select>
+            </div>
+            <button type="button" class="room-editor__button" data-room-editor-action="load-history">{{ 'Open'|t }}</button>
             <button type="button" class="room-editor__button" data-room-editor-action="new-room">{{ 'New Room'|t }}</button>
 
             <span class="room-editor__spacer"></span>
