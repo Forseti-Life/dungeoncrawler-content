@@ -13,6 +13,7 @@ const dungeonSurface = read('src/Service/EditorGm/DungeonEditorGmSurface.php');
 const storylineSurface = read('src/Service/EditorGm/StorylineBuilderGmSurface.php');
 const harness = read('src/Service/EditorGm/EditorGmHarnessService.php');
 const roomChildTool = read('src/Service/EditorGm/Tool/Dungeon/RevalidateChildRoomsTool.php');
+const roomShell = read('js/v2/editor/RoomEditorShell.js');
 
 assert(dungeonSurface.includes('RevalidateChildRoomsTool'), 'Dungeon GM registers child room validation');
 assert(storylineSurface.includes('RevalidateChildDungeonsTool'), 'Storyline GM registers child dungeon validation');
@@ -23,6 +24,7 @@ assert(storyline.includes('Validating…'), 'Storyline revalidation has visible 
 assert(!roomChildTool.includes('RoomEditorService'), 'Dungeon tool delegates validation instead of reaching the Room authority');
 assert(harness.includes('executeChildValidation'), 'Harness executes lower-tier validation through the child surface');
 assert(harness.includes('validationForRoom') && harness.includes('validationForDungeon'), 'Harness calls each owning child agent surface');
+assert(roomShell.includes("this._getJson(openUrl)") && roomShell.includes('_ensureMutableDraft'), 'opening a published room is read-only until the first edit');
 assert(harness.includes('assistant_response') && harness.includes('Invalid rooms:'), 'room validation returns an author-facing confirmation summary');
 assert(harness.includes('Invalid dungeons:'), 'dungeon validation returns an author-facing confirmation summary');
 assert(statusCard.includes('completion_percent') && statusCard.includes('Valid ·'), 'linked child rows distinguish validity from authoring completion');

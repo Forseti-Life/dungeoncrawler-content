@@ -18,6 +18,20 @@
         "version": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$"}
       }
     },
+    "definition_snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "family", "definition_id", "definition_version", "payload", "placeable", "payload_hash"],
+      "properties": {
+        "schema_version": {"const": "placeable-object-snapshot-v1"},
+        "family": {"enum": ["actor", "item", "obstacle", "trap", "hazard"]},
+        "definition_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"},
+        "definition_version": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$"},
+        "payload": {"type": "object"},
+        "placeable": {"type": "object"},
+        "payload_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
     "room_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"},
     "anchor_hex": {"$ref": "#/$defs/coordinate"},
     "footprint": {

@@ -534,7 +534,7 @@ class DungeonEditorService {
    */
   public function roomLibrary(): array {
     $rows = $this->database->query(
-      'SELECT r.room_id, r.name, r.published_version_id, v.version, v.room_payload
+      'SELECT r.room_id, r.name, r.published_version_id, v.version, v.room_payload, v.payload_hash
        FROM {dungeoncrawler_content_rooms} r
        INNER JOIN {dungeoncrawler_content_room_versions} v ON v.version_id = r.published_version_id
        WHERE r.publication_status = :status
@@ -544,6 +544,9 @@ class DungeonEditorService {
 
     $library = [];
     foreach ($rows as $row) {
+      if (!hash_equals((string) $row->payload_hash, hash('sha256', (string) $row->room_payload))) {
+        throw new \RuntimeException('published_room_payload_integrity_invalid:' . $row->published_version_id);
+      }
       $room = json_decode((string) $row->room_payload, TRUE, 512, JSON_THROW_ON_ERROR);
       $library[] = [
         'room_id' => $row->room_id,
@@ -2608,13 +2611,17 @@ class DungeonEditorService {
       return NULL;
     }
     if (!array_key_exists($version_id, $this->roomVersionCache)) {
-      $payload = $this->database->select('dungeoncrawler_content_room_versions', 'v')
-        ->fields('v', ['room_payload'])
+      $row = $this->database->select('dungeoncrawler_content_room_versions', 'v')
+        ->fields('v', ['room_payload', 'payload_hash'])
         ->condition('version_id', $version_id)
         ->execute()
-        ->fetchField();
-      $this->roomVersionCache[$version_id] = $payload
-        ? json_decode((string) $payload, TRUE, 512, JSON_THROW_ON_ERROR)
+        ->fetchAssoc();
+      if (is_array($row)
+        && !hash_equals((string) $row['payload_hash'], hash('sha256', (string) $row['room_payload']))) {
+        throw new \RuntimeException('published_room_payload_integrity_invalid:' . $version_id);
+      }
+      $this->roomVersionCache[$version_id] = is_array($row)
+        ? json_decode((string) $row['room_payload'], TRUE, 512, JSON_THROW_ON_ERROR)
         : NULL;
     }
     return $this->roomVersionCache[$version_id];
@@ -2625,7 +2632,7 @@ class DungeonEditorService {
     if ($room === NULL) {
       return NULL;
     }
-    $validation = $this->roomEditor()->validateAggregate($room, 'publication');
+    $validation = $this->roomEditor()->validatePublishedPayload($room, 'publication');
     $validation['profile'] = 'publication';
     return $this->roomEditor()->summarizeDraftState([
       'draft_id' => $version_id,

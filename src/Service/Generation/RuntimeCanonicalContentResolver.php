@@ -280,6 +280,7 @@ class RuntimeCanonicalContentResolver {
       ]);
     }
     $room = $this->decodeRoomPayload((string) $row['room_payload'], '/placement/room_payload');
+    $this->assertRoomPayloadIntegrity($row, '/placement/room_payload');
     if (trim((string) ($room['room_id'] ?? '')) !== $source_room_id) {
       throw new RuntimeGenerationException('campaign_source_room_instantiation_invalid', [
         $this->finding('campaign_source_room_instantiation_invalid', '/placement/room_payload/room_id', sprintf('Pinned room payload does not match source room_id=%s.', $source_room_id)),
@@ -309,12 +310,8 @@ class RuntimeCanonicalContentResolver {
       if (!is_array($row)) {
         continue;
       }
-      try {
-        $room = $this->decodeRoomPayload((string) ($row['room_payload'] ?? ''), '/rows/' . $index . '/room_payload');
-      }
-      catch (RuntimeGenerationException) {
-        continue;
-      }
+      $room = $this->decodeRoomPayload((string) ($row['room_payload'] ?? ''), '/rows/' . $index . '/room_payload');
+      $this->assertRoomPayloadIntegrity($row, '/rows/' . $index . '/room_payload');
       $candidates[] = ['row' => $row, 'room_payload' => $room];
     }
     return $candidates;
@@ -401,6 +398,17 @@ class RuntimeCanonicalContentResolver {
       ]);
     }
     return $decoded;
+  }
+
+  private function assertRoomPayloadIntegrity(array $row, string $pointer): void {
+    if (!hash_equals(
+      (string) ($row['payload_hash'] ?? ''),
+      hash('sha256', (string) ($row['room_payload'] ?? '')),
+    )) {
+      throw new RuntimeGenerationException('published_room_payload_integrity_invalid', [
+        $this->finding('published_room_payload_integrity_invalid', $pointer, 'Published room payload failed its stored hash check.'),
+      ]);
+    }
   }
 
   private function finding(string $code, string $pointer, string $message): array {

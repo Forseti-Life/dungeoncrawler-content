@@ -2585,10 +2585,12 @@ function dungeoncrawler_content_schema() {
       'created_at' => ['type' => 'int', 'not null' => TRUE],
       'updated_at' => ['type' => 'int', 'not null' => TRUE],
       'published_version_id' => ['type' => 'varchar', 'length' => 36, 'not null' => FALSE],
+      'active_owner_key' => ['type' => 'varchar', 'length' => 140, 'not null' => FALSE],
     ],
     'primary key' => ['id'],
     'unique keys' => [
       'draft_id' => ['draft_id'],
+      'active_owner_key' => ['active_owner_key'],
     ],
     'indexes' => [
       'room_status' => ['room_id', 'status'],
@@ -6759,6 +6761,87 @@ function dungeoncrawler_content_definition_lifecycle_schema(): array {
     ],
     'primary key' => ['family', 'definition_id'],
   ];
+}
+
+/**
+ * Retain the update number without introducing a second definition authority.
+ */
+function dungeoncrawler_content_update_10239(): string {
+  return 'Definition editor drafts remain owned by their native source; no generic draft table installed.';
+}
+
+/**
+ * Retain the update number without creating a sidecar snapshot authority.
+ */
+function dungeoncrawler_content_update_10238(): string {
+  return 'Published room snapshots remain embedded in room version payloads; no sidecar table installed.';
+}
+
+/**
+ * Remove provisional storage authorities superseded by embedded snapshots.
+ */
+function dungeoncrawler_content_update_10240(): string {
+  $schema = \Drupal::database()->schema();
+  foreach ([
+    'dungeoncrawler_content_room_definition_snapshots',
+    'dungeoncrawler_content_definition_editor_drafts',
+  ] as $table) {
+    if ($schema->tableExists($table)) {
+      $schema->dropTable($table);
+    }
+  }
+  return 'Removed provisional room snapshot sidecars and generic definition drafts.';
+}
+
+/**
+ * Enforce one active room draft per owner and canonical room.
+ */
+function dungeoncrawler_content_update_10241(): string {
+  $database = \Drupal::database();
+  $schema = $database->schema();
+  $table = 'dungeoncrawler_content_room_editor_drafts';
+  if (!$schema->fieldExists($table, 'active_owner_key')) {
+    $schema->addField($table, 'active_owner_key', [
+      'type' => 'varchar',
+      'length' => 140,
+      'not null' => FALSE,
+    ]);
+  }
+
+  $rows = $database->select($table, 'd')
+    ->fields('d', ['draft_id', 'room_id', 'created_by'])
+    ->condition('status', 'active')
+    ->isNotNull('room_id')
+    ->orderBy('created_by')
+    ->orderBy('room_id')
+    ->orderBy('updated_at', 'DESC')
+    ->execute()
+    ->fetchAll(\PDO::FETCH_ASSOC);
+  $owners = [];
+  $duplicates = 0;
+  foreach ($rows as $row) {
+    $key = (string) $row['room_id'] . ':' . (string) $row['created_by'];
+    if (isset($owners[$key])) {
+      $database->update($table)
+        ->fields(['status' => 'abandoned', 'active_owner_key' => NULL, 'updated_at' => time()])
+        ->condition('draft_id', (string) $row['draft_id'])
+        ->condition('status', 'active')
+        ->execute();
+      $duplicates++;
+      continue;
+    }
+    $owners[$key] = TRUE;
+    $database->update($table)
+      ->fields(['active_owner_key' => $key])
+      ->condition('draft_id', (string) $row['draft_id'])
+      ->condition('status', 'active')
+      ->execute();
+  }
+  $schema->addUniqueKey($table, 'active_owner_key', ['active_owner_key']);
+  return sprintf(
+    'Enforced one active room draft per owner and room; preserved %d duplicate row(s) as abandoned.',
+    $duplicates,
+  );
 }
 
 /**

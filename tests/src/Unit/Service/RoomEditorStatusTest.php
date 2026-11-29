@@ -95,10 +95,178 @@ class RoomEditorStatusTest extends TestCase {
     $this->assertSame($validation['findings'], RoomEditorService::errorFindings($validation));
   }
 
+  public function testPublishedSnapshotAllowsRemovedHistoricalVersionWithoutLiveLookup(): void {
+    $placement = $this->object();
+    $placement['definition_snapshot'] = $this->snapshot();
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->expects($this->never())->method('definitionExists');
+    $service = new RoomEditorService(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $definitions,
+    );
+
+    $validation = $service->validateAggregate(
+      $this->draft(['placements' => [$placement]])['room'],
+      'publication',
+    );
+
+    $this->assertNotContains('definition_not_found', array_column($validation['findings'], 'code'));
+    $this->assertNotContains('definition_snapshot_invalid', array_column($validation['findings'], 'code'));
+  }
+
+  public function testPublishedPayloadMarksUnavailableLegacySnapshot(): void {
+    $validation = $this->service()->validatePublishedPayload(
+      $this->draft(['placements' => [$this->object()]])['room'],
+      'publication',
+    );
+
+    $this->assertFalse($validation['is_valid']);
+    $this->assertContains('definition_snapshot_unavailable', array_column($validation['findings'], 'code'));
+  }
+
+  public function testCurrentBackfillCannotMasqueradeAsMissingHistoricalSnapshot(): void {
+    $payload = ['item_id' => 'iron-brazier', 'name' => 'Iron Brazier'];
+    $placement = $this->object();
+    $placement['definition_snapshot'] = [
+      'schema_version' => 'placeable-object-snapshot-v1',
+      'family' => 'item',
+      'definition_id' => 'iron-brazier',
+      'definition_version' => '1.0.1',
+      'payload' => $payload,
+      'placeable' => ['definition_version' => '1.0.1'],
+      'payload_hash' => hash('sha256', json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)),
+      'legacy_backfilled_from_current' => TRUE,
+    ];
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->expects($this->never())->method('definitionExists');
+    $service = new RoomEditorService(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $definitions,
+    );
+
+    $validation = $service->validateAggregate(
+      $this->draft(['placements' => [$placement]])['room'],
+      'publication',
+    );
+
+    $this->assertContains('definition_snapshot_invalid', array_column($validation['findings'], 'code'));
+  }
+
+  public function testEmbeddedSnapshotMustMatchItsReferenceAndPlaceableProjection(): void {
+    $snapshot = $this->snapshot();
+    $snapshot['placeable']['definition_version'] = '1.0.9';
+
+    $this->assertFalse(CanonicalDefinitionService::placementSnapshotMatches(
+      $snapshot,
+      'item',
+      'iron-brazier',
+      '1.0.0',
+    ));
+  }
+
+  public function testPublicationPreparationReturnsEmbeddedSnapshotWithoutMutatingDraft(): void {
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('currentVersion')->willReturn('1.0.0');
+    $definitions->method('normalizeSemanticVersion')->willReturnArgument(0);
+    $definitions->method('placementSnapshot')->willReturn($this->snapshot());
+    $definitions->method('definitionExists')->willReturn(TRUE);
+    $service = new RoomEditorService(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $definitions,
+    );
+    $draft = $this->draft(['placements' => [$this->object()]]);
+    $method = new \ReflectionMethod($service, 'snapshotPlacementDefinitions');
+
+    $prepared = $method->invoke($service, $draft['room']);
+
+    $this->assertArrayNotHasKey('definition_snapshot', $draft['room']['placements'][0]);
+    $this->assertArrayHasKey('definition_snapshot', $prepared['placements'][0]);
+  }
+
+  public function testPublicationRefreshPreservesPlacementInstanceState(): void {
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->expects($this->atLeastOnce())->method('currentVersion')->willReturn('1.0.1');
+    $definitions->expects($this->atLeastOnce())->method('normalizeSemanticVersion')->willReturnCallback(
+      static fn(string $version): string => $version,
+    );
+    $service = new RoomEditorService(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $definitions,
+    );
+    $room = $this->draft(['placements' => [$this->object()]])['room'];
+    $room['placements'][0]['definition_snapshot'] = ['stale' => TRUE];
+    $method = new \ReflectionMethod($service, 'refreshPlacementDefinitionRefs');
+
+    $result = $method->invoke($service, $room);
+
+    $this->assertSame('1.0.1', $result['room']['placements'][0]['definition_ref']['version'], json_encode($result));
+    $this->assertSame($room['placements'][0]['instance_id'], $result['room']['placements'][0]['instance_id']);
+    $this->assertSame($room['placements'][0]['anchor_hex'], $result['room']['placements'][0]['anchor_hex']);
+    $this->assertSame($room['placements'][0]['facing'], $result['room']['placements'][0]['facing']);
+    $this->assertSame($room['placements'][0]['overrides'], $result['room']['placements'][0]['overrides']);
+    $this->assertArrayNotHasKey('definition_snapshot', $result['room']['placements'][0]);
+    $this->assertSame('1.0.0', $result['changes'][0]['from_version']);
+    $this->assertSame('1.0.1', $result['changes'][0]['to_version']);
+  }
+
+  public function testPublicationSnapshotsCurrentDefinitionWithoutRemovingPlacementState(): void {
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('placementSnapshot')->willReturn([
+      'schema_version' => 'placeable-object-snapshot-v1',
+      'family' => 'item',
+      'definition_id' => 'iron-brazier',
+      'definition_version' => '1.0.1',
+      'payload' => ['item_id' => 'iron-brazier', 'name' => 'Iron Brazier'],
+      'placeable' => ['definition_version' => '1.0.1'],
+      'payload_hash' => str_repeat('a', 64),
+    ]);
+    $service = new RoomEditorService(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $definitions,
+    );
+    $room = $this->draft(['placements' => [$this->object()]])['room'];
+    $method = new \ReflectionMethod($service, 'snapshotPlacementDefinitions');
+
+    $published = $method->invoke($service, $room);
+
+    $this->assertSame('1.0.1', $published['placements'][0]['definition_ref']['version']);
+    $this->assertSame('placeable-object-snapshot-v1', $published['placements'][0]['definition_snapshot']['schema_version']);
+    $this->assertSame($room['placements'][0]['instance_id'], $published['placements'][0]['instance_id']);
+    $this->assertSame($room['placements'][0]['anchor_hex'], $published['placements'][0]['anchor_hex']);
+  }
+
   public function testAnUndeclaredFindingCodeThrows(): void {
     $this->expectException(\LogicException::class);
     $this->expectExceptionMessage('room_finding_route_undeclared:rule_nobody_declared');
     RoomEditorService::finding('rule_nobody_declared', '/name', 'Unrouted.');
+  }
+
+  private function snapshot(): array {
+    $payload = ['item_id' => 'iron-brazier', 'name' => 'Iron Brazier'];
+    return [
+      'schema_version' => 'placeable-object-snapshot-v1',
+      'family' => 'item',
+      'definition_id' => 'iron-brazier',
+      'definition_version' => '1.0.0',
+      'payload' => $payload,
+      'placeable' => [
+        'schema_version' => 'placeable-object-v1',
+        'family' => 'item',
+        'definition_id' => 'iron-brazier',
+        'definition_version' => '1.0.0',
+      ],
+      'payload_hash' => hash('sha256', json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)),
+    ];
   }
 
   public function testOnlyStreetRoomsCanExceedTheRegularHexBudget(): void {

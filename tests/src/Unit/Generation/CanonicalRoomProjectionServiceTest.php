@@ -2,7 +2,6 @@
 
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Generation;
 
-use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeGenerationException;
 use PHPUnit\Framework\TestCase;
@@ -51,13 +50,11 @@ final class CanonicalRoomProjectionServiceTest extends TestCase {
   }
 
   public function testCreatureActorPlacementsFillTheCreaturesBucket(): void {
-    $definitions = $this->createMock(CanonicalDefinitionService::class);
-    $definitions->method('isCreature')->willReturnMap([['sump-beast', TRUE], ['cistern-warden', FALSE]]);
-    $projection = new CanonicalRoomProjectionService(NULL, NULL, $definitions);
+    $projection = new CanonicalRoomProjectionService();
 
     $contents = $projection->buildRuntimeRoom($this->resolvedRoom([
-      $this->actorPlacement('instance-beast', 'sump-beast'),
-      $this->actorPlacement('instance-warden', 'cistern-warden'),
+      $this->actorPlacement('instance-beast', 'sump-beast', 'creature'),
+      $this->actorPlacement('instance-warden', 'cistern-warden', 'npc'),
     ]))['_contents_data'];
 
     $this->assertSame(['sump-beast'], array_column($contents['creatures'], 'content_id'));
@@ -66,13 +63,9 @@ final class CanonicalRoomProjectionServiceTest extends TestCase {
   }
 
   public function testActorPlacementWithoutADefinitionIsNotProjected(): void {
-    $definitions = $this->createMock(CanonicalDefinitionService::class);
-    $definitions->method('isCreature')->willThrowException(new \OutOfBoundsException('definition_missing:actor:ghost'));
-    $projection = new CanonicalRoomProjectionService(NULL, NULL, $definitions);
-
     $this->expectException(RuntimeGenerationException::class);
-    $this->expectExceptionMessage('campaign_source_room_instantiation_invalid');
-    $projection->buildRuntimeRoom($this->resolvedRoom([$this->actorPlacement('instance-ghost', 'ghost')]));
+    $this->expectExceptionMessage('published_room_definition_snapshot_unavailable');
+    (new CanonicalRoomProjectionService())->buildRuntimeRoom($this->resolvedRoom([$this->actorPlacement('instance-ghost', 'ghost')]));
   }
 
   public function testRetiredCreatureFamilyPlacementIsNotProjected(): void {
@@ -84,14 +77,39 @@ final class CanonicalRoomProjectionServiceTest extends TestCase {
     (new CanonicalRoomProjectionService())->buildRuntimeRoom($this->resolvedRoom([$placement]));
   }
 
-  private function actorPlacement(string $instance_id, string $definition_id): array {
-    return [
+  private function actorPlacement(string $instance_id, string $definition_id, ?string $class = NULL): array {
+    $placement = [
       'instance_id' => $instance_id,
       'definition_ref' => ['family' => 'actor', 'definition_id' => $definition_id, 'version' => '1.0.0'],
       'anchor_hex' => ['q' => 0, 'r' => 0],
       'facing' => 0,
       'elevation_ft' => 0,
     ];
+    if ($class === NULL) {
+      return $placement;
+    }
+    $payload = [
+      'actor_id' => $definition_id,
+      'version' => '1.0.0',
+      'actor_type' => $class === 'creature' ? 'creature' : 'npc',
+      'display_name' => $definition_id,
+      'state_data' => ['class' => $class],
+    ];
+    $placement['definition_snapshot'] = [
+      'schema_version' => 'placeable-object-snapshot-v1',
+      'family' => 'actor',
+      'definition_id' => $definition_id,
+      'definition_version' => '1.0.0',
+      'payload' => $payload,
+      'placeable' => [
+        'schema_version' => 'placeable-object-v1',
+        'family' => 'actor',
+        'definition_id' => $definition_id,
+        'definition_version' => '1.0.0',
+      ],
+      'payload_hash' => hash('sha256', json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)),
+    ];
+    return $placement;
   }
 
   private function resolvedRoom(array $placements): array {

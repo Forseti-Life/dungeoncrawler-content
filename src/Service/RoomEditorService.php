@@ -102,6 +102,8 @@ class RoomEditorService {
     'placement_elevation_invalid' => 'draft_command',
     'placement_footprint_invalid' => 'draft_command',
     'placement_collision' => 'draft_command',
+    'definition_snapshot_invalid' => 'definition_editor',
+    'definition_snapshot_unavailable' => 'definition_editor',
     'definition_not_found' => 'definition_editor',
     'environmental_effects_invalid' => 'draft_command',
     'metadata_tags_invalid' => 'draft_command',
@@ -268,23 +270,81 @@ class RoomEditorService {
     $draft_id = $this->uuid->generate();
     $encoded = $this->encodeRoom($room);
     $now = time();
-    $this->database->insert('dungeoncrawler_content_room_editor_drafts')
-      ->fields([
-        'draft_id' => $draft_id,
-        'room_id' => $room_id,
-        'base_version_id' => $base_version_id,
-        'revision' => 0,
-        'status' => 'active',
-        'room_payload' => $encoded,
-        'payload_hash' => hash('sha256', $encoded),
-        'created_by' => $uid,
-        'updated_by' => $uid,
-        'created_at' => $now,
-        'updated_at' => $now,
-      ])
-      ->execute();
+    try {
+      $this->database->insert('dungeoncrawler_content_room_editor_drafts')
+        ->fields([
+          'draft_id' => $draft_id,
+          'room_id' => $room_id,
+          'base_version_id' => $base_version_id,
+          'revision' => 0,
+          'status' => 'active',
+          'room_payload' => $encoded,
+          'payload_hash' => hash('sha256', $encoded),
+          'created_by' => $uid,
+          'updated_by' => $uid,
+          'created_at' => $now,
+          'updated_at' => $now,
+          'active_owner_key' => $room_id === NULL ? NULL : $room_id . ':' . $uid,
+        ])
+        ->execute();
+    }
+    catch (\Drupal\Core\Database\IntegrityConstraintViolationException $exception) {
+      $existing = $room_id === NULL ? NULL : $this->activeOwnedDraft($room_id, $uid);
+      if ($existing === NULL) {
+        throw $exception;
+      }
+      return $this->decodeDraft($existing);
+    }
 
     return $this->getDraft($draft_id);
+  }
+
+  /**
+   * Opens an existing draft or a published room without creating a draft.
+   */
+  public function openRoom(string $room_id): array {
+    $room_id = trim($room_id);
+    if (!preg_match('/^[a-z0-9][a-z0-9_-]{0,99}$/', $room_id)) {
+      throw new \InvalidArgumentException('room_id_invalid');
+    }
+    $owned = $this->activeOwnedDraft($room_id, (int) $this->currentUser->id());
+    if ($owned !== NULL) {
+      return $this->decodeDraft($owned);
+    }
+    $row = $this->database->select('dungeoncrawler_content_rooms', 'r')
+      ->fields('r')
+      ->condition('room_id', $room_id)
+      ->execute()
+      ->fetchAssoc();
+    if (!is_array($row)) {
+      throw new \OutOfBoundsException('room_not_found');
+    }
+    $room = $this->loadPublishedPayload((string) ($row['published_version_id'] ?? ''));
+    if ($room === NULL) {
+      $room = $this->normalizeLegacyRoom($row);
+    }
+    $validation = [
+      'schema_version' => 'room-editor-validation-result-v1',
+      'profile' => 'editing',
+      'draft_id' => NULL,
+      'revision' => 0,
+    ] + $this->validatePublishedPayload($room, 'editing');
+    return [
+      'schema_version' => 'room-editor-view-v1',
+      'draft_id' => NULL,
+      'room_id' => $room_id,
+      'base_version_id' => $row['published_version_id'] ?? NULL,
+      'revision' => 0,
+      'status' => 'published',
+      'read_only' => TRUE,
+      'room' => $room,
+      'payload_hash' => hash('sha256', $this->encodeRoom($room)),
+      'published_version_id' => $row['published_version_id'] ?? NULL,
+      'validation' => $validation,
+      'district_drafts' => ($room['room_type'] ?? NULL) === 'street'
+        ? ($this->dungeons?->districtDraftsForRoom($room_id) ?? [])
+        : [],
+    ];
   }
 
   /**
@@ -363,7 +423,7 @@ class RoomEditorService {
         ]],
       ];
     }
-    $validation = ['profile' => $profile] + $this->validateAggregate($room, $profile);
+    $validation = ['profile' => $profile] + $this->validatePublishedPayload($room, $profile);
     $status = $this->summarizeDraftState([
       'draft_id' => 'published-' . $room_id,
       'room_id' => $room_id,
@@ -386,6 +446,64 @@ class RoomEditorService {
   }
 
   /**
+   * Refreshes stale placement references once through the native command authority.
+   */
+  public function preparePublication(string $draft_id, int $expected_revision): array {
+    $draft = $this->getDraft($draft_id);
+    if ((int) $draft['revision'] !== $expected_revision) {
+      throw new \RuntimeException('revision_conflict');
+    }
+    $refresh = $this->refreshPlacementDefinitionRefs($draft['room']);
+    $draft['room'] = $this->snapshotPlacementDefinitions($refresh['room']);
+    $validation = [
+      'profile' => 'publication',
+      'draft_id' => $draft_id,
+      'revision' => (int) $draft['revision'],
+    ] + $this->validateAggregate($draft['room'], 'publication');
+    return [
+      'draft' => $draft,
+      'changes' => $refresh['changes'],
+      'changed' => $refresh['changes'] !== [],
+      'validation' => $validation,
+    ];
+  }
+
+  /**
+   * @return array{room: array, changes: array<int, array<string, string>>}
+   */
+  private function refreshPlacementDefinitionRefs(array $room, array $instance_ids = []): array {
+    $changes = [];
+    $selected = $instance_ids === [] ? NULL : array_fill_keys($instance_ids, TRUE);
+    if (!isset($room['placements']) || !is_array($room['placements'])) {
+      $room['placements'] = [];
+    }
+    foreach ($room['placements'] as &$placement) {
+      if ($selected !== NULL && !isset($selected[(string) ($placement['instance_id'] ?? '')])) {
+        continue;
+      }
+      $ref = is_array($placement['definition_ref'] ?? NULL) ? $placement['definition_ref'] : [];
+      $family = (string) ($ref['family'] ?? '');
+      $definition_id = (string) ($ref['definition_id'] ?? '');
+      $current = $this->definitions->currentVersion($family, $definition_id);
+      if ($current === NULL || $this->definitions->normalizeSemanticVersion($current)
+        === $this->definitions->normalizeSemanticVersion((string) ($ref['version'] ?? ''))) {
+        continue;
+      }
+      $changes[] = [
+        'instance_id' => (string) ($placement['instance_id'] ?? ''),
+        'family' => $family,
+        'definition_id' => $definition_id,
+        'from_version' => (string) ($ref['version'] ?? ''),
+        'to_version' => $current,
+      ];
+      $placement['definition_ref']['version'] = $current;
+      unset($placement['definition_snapshot']);
+    }
+    unset($placement);
+    return ['room' => $room, 'changes' => $changes];
+  }
+
+  /**
    * Preserve an abandoned draft and its command log for audit.
    */
   public function abandonDraft(string $draft_id, int $expected_revision): array {
@@ -396,6 +514,7 @@ class RoomEditorService {
     $changed = $this->database->update('dungeoncrawler_content_room_editor_drafts')
       ->fields([
         'status' => 'abandoned',
+        'active_owner_key' => NULL,
         'revision' => $expected_revision + 1,
         'updated_by' => (int) $this->currentUser->id(),
         'updated_at' => time(),
@@ -646,6 +765,7 @@ class RoomEditorService {
       $result['next_steps'] = [];
       return $result;
     }
+
     $result['storylines'] = $this->storylines === NULL || $room_id === '' ? [] : array_map(
       static fn(array $story): array => array_intersect_key($story, array_flip(['draft_id', 'title', 'status'])),
       $this->storylines->readStoryBriefs('room', $room_id)['storylines'],
@@ -688,6 +808,13 @@ class RoomEditorService {
     $result['furnishing_recommendations'] = $this->furnishingRecommendations($room);
     $result['next_steps'] = self::recommendNextAuthoringAction($result);
     return $result;
+  }
+
+  /**
+   * Validates an immutable published payload without inventing legacy history.
+   */
+  public function validatePublishedPayload(array $room, string $profile = 'publication'): array {
+    return $this->withHistoricalSnapshotFindings($this->validateAggregate($room, $profile), $room);
   }
 
   /**
@@ -1009,6 +1136,11 @@ class RoomEditorService {
     if ($expected_base !== $draft['base_version_id']) {
       throw new \RuntimeException('base_version_conflict');
     }
+    $preparation = $this->preparePublication($draft_id, (int) $request['expected_revision']);
+    $draft = $preparation['draft'];
+    if (empty($preparation['validation']['is_valid'])) {
+      throw new \DomainException('publication_validation_failed');
+    }
     $room = $draft['room'];
     // Gaps are working notes of the draft; a published room carries none.
     unset($room['metadata']['placement_gaps']);
@@ -1028,6 +1160,11 @@ class RoomEditorService {
       'dungeoncrawler_content_room_editor_drafts',
       $draft_id,
       (int) $draft['revision'],
+      [
+        'room_payload' => $encoded,
+        'payload_hash' => $hash,
+        'active_owner_key' => NULL,
+      ],
     );
     if ($replay !== NULL) {
       return [
@@ -1036,10 +1173,15 @@ class RoomEditorService {
         ...$replay,
       ];
     }
+
     if ($draft['status'] !== 'active') {
       throw new \DomainException('draft_not_active');
     }
-    $validation = $this->validateDraft($draft_id, 'publication');
+    $validation = [
+      'profile' => 'publication',
+      'draft_id' => $draft_id,
+      'revision' => (int) $draft['revision'],
+    ] + $this->validateAggregate($room, 'publication');
     if (!$validation['is_valid']) {
       throw new \DomainException('publication_validation_failed');
     }
@@ -1121,14 +1263,22 @@ class RoomEditorService {
           'created' => time(),
         ])
         ->execute();
-      $this->database->update('dungeoncrawler_content_room_editor_drafts')
+      $affected = $this->database->update('dungeoncrawler_content_room_editor_drafts')
         ->fields([
           'status' => 'published',
           'published_version_id' => $version_id,
+          'active_owner_key' => NULL,
+          'room_payload' => $encoded,
+          'payload_hash' => $hash,
           'updated_at' => time(),
         ])
         ->condition('draft_id', $draft_id)
+        ->condition('revision', (int) $draft['revision'])
+        ->condition('status', 'active')
         ->execute();
+      if ($affected !== 1) {
+        throw new \RuntimeException('revision_conflict');
+      }
     }
     catch (\Throwable $exception) {
       $transaction->rollBack();
@@ -1142,11 +1292,85 @@ class RoomEditorService {
       'payload_hash' => $hash,
       'published_at' => gmdate(DATE_RFC3339),
       'published_by' => (int) $this->currentUser->id(),
+      'publication_preparation' => [
+        'changed' => $preparation['changed'],
+        'changes' => $preparation['changes'],
+        'revision' => (int) $preparation['draft']['revision'],
+        'valid' => (bool) $preparation['validation']['is_valid'],
+        'error_count' => (int) $preparation['validation']['counts']['error'],
+        'warning_count' => (int) $preparation['validation']['counts']['warning'],
+      ],
       'base_version_id' => $rebased_from_version_id === NULL
         ? $draft['base_version_id']
         : $current_base,
       'rebased_from_version_id' => $rebased_from_version_id,
     ];
+  }
+
+  /**
+   * Freezes current canonical definitions into one publication payload.
+   */
+  private function snapshotPlacementDefinitions(array $room): array {
+    if (!isset($room['placements']) || !is_array($room['placements'])) {
+      $room['placements'] = [];
+    }
+    foreach ($room['placements'] as &$placement) {
+      $family = (string) ($placement['definition_ref']['family'] ?? '');
+      $definition_id = (string) ($placement['definition_ref']['definition_id'] ?? '');
+      $snapshot = $this->definitions->placementSnapshot($family, $definition_id);
+      $placement['definition_ref']['version'] = (string) $snapshot['definition_version'];
+      $placement['definition_snapshot'] = $snapshot;
+    }
+    unset($placement);
+    return $room;
+  }
+
+  private function withHistoricalSnapshotFindings(array $validation, array $room): array {
+    $findings = [];
+    foreach ((array) ($room['placements'] ?? []) as $index => $placement) {
+      if (!is_array($placement)) {
+        continue;
+      }
+      $reference = is_array($placement['definition_ref'] ?? NULL) ? $placement['definition_ref'] : [];
+      $snapshot = is_array($placement['definition_snapshot'] ?? NULL) ? $placement['definition_snapshot'] : [];
+      if (CanonicalDefinitionService::placementSnapshotMatches(
+        $snapshot,
+        (string) ($reference['family'] ?? ''),
+        (string) ($reference['definition_id'] ?? ''),
+        (string) ($reference['version'] ?? ''),
+      )) {
+        continue;
+      }
+      $findings[] = $this->finding(
+        'definition_snapshot_unavailable',
+        "/placements/{$index}/definition_snapshot",
+        'Historical definition payload is unavailable; this legacy placement cannot be reconstructed exactly.',
+      );
+    }
+    if ($findings === []) {
+      return $validation;
+    }
+
+    $validation['findings'] = array_merge((array) ($validation['findings'] ?? []), $findings);
+    $validation['counts'] = array_merge(
+      (array) ($validation['counts'] ?? ['error' => 0, 'warning' => 0, 'info' => 0]),
+      ['error' => (int) ($validation['counts']['error'] ?? 0) + count($findings)],
+    );
+    $validation['is_valid'] = FALSE;
+    return $validation;
+  }
+
+  private function activeOwnedDraft(string $room_id, int $uid): ?array {
+    $row = $this->database->select('dungeoncrawler_content_room_editor_drafts', 'd')
+      ->fields('d')
+      ->condition('room_id', $room_id)
+      ->condition('created_by', $uid)
+      ->condition('status', 'active')
+      ->orderBy('updated_at', 'DESC')
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    return is_array($row) ? $row : NULL;
   }
 
   /**
@@ -1509,6 +1733,12 @@ class RoomEditorService {
           }
           $room['placements'][$index]['overrides'] = $payload['overrides'];
         }
+        break;
+
+      case 'repin_definition_refs':
+        $selected = array_values(array_filter((array) ($payload['instance_ids'] ?? []), 'is_string'));
+        $refresh = $this->refreshPlacementDefinitionRefs($room, $selected);
+        $room = $refresh['room'];
         break;
 
       case 'duplicate_object':
@@ -1897,12 +2127,32 @@ class RoomEditorService {
         }
         $solid_occupancy[$key] = TRUE;
       }
-      if ($profile === 'publication' && !$this->definitions->definitionExists(
+      $definition_id = (string) ($placement['definition_ref']['definition_id'] ?? '');
+      $definition_version = (string) ($placement['definition_ref']['version'] ?? '');
+      $snapshot = is_array($placement['definition_snapshot'] ?? NULL)
+        ? $placement['definition_snapshot']
+        : NULL;
+      $snapshot_matches = $snapshot !== NULL && CanonicalDefinitionService::placementSnapshotMatches(
+        $snapshot,
         $family,
-        (string) ($placement['definition_ref']['definition_id'] ?? ''),
-        (string) ($placement['definition_ref']['version'] ?? '')
-      )) {
-        $errors[] = $this->finding('definition_not_found', "/placements/{$index}/definition_ref", 'Pinned placement definition is not available from canonical authority.');
+        $definition_id,
+        $definition_version,
+      );
+      if ($snapshot !== NULL && !$snapshot_matches) {
+        $errors[] = $this->finding(
+          'definition_snapshot_invalid',
+          "/placements/{$index}/definition_snapshot",
+          'Embedded placement definition snapshot does not match its immutable reference.',
+        );
+      }
+      elseif ($profile === 'publication'
+        && !$snapshot_matches
+        && !$this->definitions->definitionExists($family, $definition_id, $definition_version)) {
+        $errors[] = $this->finding(
+          'definition_not_found',
+          "/placements/{$index}/definition_ref",
+          'Pinned placement definition is not available from canonical authority.',
+        );
       }
     }
     if (!is_array($room['environmental_effects'] ?? NULL) || count($room['environmental_effects'] ?? []) > 20) {
@@ -2252,12 +2502,19 @@ class RoomEditorService {
     if (!$version_id) {
       return NULL;
     }
-    $payload = $this->database->select('dungeoncrawler_content_room_versions', 'v')
-      ->fields('v', ['room_payload'])
+    $row = $this->database->select('dungeoncrawler_content_room_versions', 'v')
+      ->fields('v', ['room_payload', 'payload_hash'])
       ->condition('version_id', $version_id)
       ->execute()
-      ->fetchField();
-    return $payload ? json_decode($payload, TRUE, 512, JSON_THROW_ON_ERROR) : NULL;
+      ->fetchAssoc();
+    if (!is_array($row)) {
+      return NULL;
+    }
+    $payload = (string) $row['room_payload'];
+    if (!hash_equals((string) $row['payload_hash'], hash('sha256', $payload))) {
+      throw new \RuntimeException('published_room_payload_integrity_invalid:' . $version_id);
+    }
+    return json_decode($payload, TRUE, 512, JSON_THROW_ON_ERROR);
   }
 
   private function decodeDraft(array $row): array {

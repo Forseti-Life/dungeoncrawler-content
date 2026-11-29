@@ -23,7 +23,6 @@ class CanonicalRoomProjectionService {
   public function __construct(
     private readonly ?Connection $database = NULL,
     private readonly ?TimeInterface $time = NULL,
-    private readonly ?CanonicalDefinitionService $definitions = NULL,
   ) {}
 
   /**
@@ -598,13 +597,17 @@ class CanonicalRoomProjectionService {
       }
       $family = (string) ($entity['definition_ref']['family'] ?? '');
       $definition_id = (string) ($entity['definition_ref']['definition_id'] ?? '');
+      if (!in_array($family, CanonicalDefinitionService::FAMILIES, TRUE)) {
+        throw new RuntimeGenerationException('campaign_source_room_instantiation_invalid', [$this->finding('campaign_source_room_instantiation_invalid', '/placements', sprintf('Unsupported contents family "%s".', $family))]);
+      }
+      $snapshot = $this->requirePlacementSnapshot($entity, $source_kind);
       $bucket = match ($family) {
-        'actor' => $this->actorPlacementIsCreature($definition_id) ? 'creatures' : 'npcs',
+        'actor' => $this->actorPlacementIsCreature($definition_id, $snapshot) ? 'creatures' : 'npcs',
         'item' => 'items',
         'obstacle' => 'obstacles',
         'trap' => 'traps',
         'hazard' => 'hazards',
-        default => throw new RuntimeGenerationException('campaign_source_room_instantiation_invalid', [$this->finding('campaign_source_room_instantiation_invalid', '/placements', sprintf('Unsupported contents family "%s".', $family))]),
+        default => throw new \LogicException('validated_contents_family_unhandled:' . $family),
       };
       $entry = [
         'instance_id' => (string) ($entity['instance_id'] ?? ''),
@@ -616,8 +619,13 @@ class CanonicalRoomProjectionService {
         'state_defaults' => is_array($entity['state_defaults'] ?? NULL) ? $entity['state_defaults'] : [],
         'overrides' => is_array($entity['overrides'] ?? NULL) ? $entity['overrides'] : [],
       ];
+      $entry['definition_snapshot'] = $snapshot !== [] ? $snapshot : NULL;
       if ($family === 'item' && $definition_id !== '') {
-        $entry = $this->hydrateProjectedItemPlacement($entry, $definition_id);
+        $entry = $this->hydrateProjectedItemPlacement(
+          $entry,
+          $definition_id,
+          is_array($snapshot['payload'] ?? NULL) ? $snapshot['payload'] : NULL,
+        );
       }
       elseif ($family === 'actor' && $definition_id !== '') {
         $entry = $this->hydrateProjectedActorPlacement($entry, $definition_id);
@@ -630,68 +638,64 @@ class CanonicalRoomProjectionService {
   /**
    * Whether a placed actor definition is a creature.
    *
-   * Decides between the `creatures` and `npcs` contents buckets, so a missing
-   * definition authority or a missing definition is an error, never `npcs`.
+   * Decides between the `creatures` and `npcs` contents buckets from the
+   * embedded publication snapshot.
    */
-  private function actorPlacementIsCreature(string $definition_id): bool {
-    if ($this->definitions === NULL) {
-      throw new \LogicException('CanonicalDefinitionService is required to project actor placements.');
-    }
-    try {
-      return $this->definitions->isCreature($definition_id);
-    }
-    catch (\OutOfBoundsException $e) {
-      throw new RuntimeGenerationException('campaign_source_room_instantiation_invalid', [$this->finding('campaign_source_room_instantiation_invalid', '/placements', sprintf('Actor definition "%s" does not exist.', $definition_id))], 422, $e);
-    }
+  private function actorPlacementIsCreature(string $definition_id, array $snapshot = []): bool {
+    return ($snapshot['payload']['state_data']['class'] ?? NULL) === CanonicalDefinitionService::CREATURE_CLASS;
   }
 
   /**
    * Hydrate projected item placements from canonical registry metadata.
    */
-  private function hydrateProjectedItemPlacement(array $entry, string $definition_id): array {
-    if ($this->database === NULL) {
+  private function hydrateProjectedItemPlacement(array $entry, string $definition_id, ?array $snapshot_payload = NULL): array {
+    if ($snapshot_payload !== NULL) {
+      $schema_data = $snapshot_payload;
+      $entry['name'] = trim((string) ($schema_data['name'] ?? $definition_id));
+      $item_type = trim((string) ($schema_data['item_type'] ?? $schema_data['type'] ?? ''));
+      if ($item_type !== '') {
+        $entry['type'] = $item_type;
+      }
+      if (trim((string) ($schema_data['description'] ?? '')) !== '') {
+        $entry['description'] = trim((string) $schema_data['description']);
+      }
+      if (is_array($schema_data['tags'] ?? NULL) && $schema_data['tags'] !== []) {
+        $entry['tags'] = array_values(array_filter(array_map('strval', $schema_data['tags'])));
+      }
+      if (($schema_data['quest_association'] ?? NULL) !== NULL) {
+        $entry['quest_association'] = trim((string) $schema_data['quest_association']);
+      }
       return $entry;
-    }
-    $row = $this->database->select('dungeoncrawler_content_registry', 'r')
-      ->fields('r', ['name', 'tags', 'schema_data'])
-      ->condition('content_type', 'item')
-      ->condition('content_id', $definition_id)
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
-    if (!is_array($row)) {
-      return $entry;
-    }
-    $schema_data = json_decode((string) ($row['schema_data'] ?? '{}'), TRUE);
-    if (!is_array($schema_data)) {
-      $schema_data = [];
-    }
-    $tags = json_decode((string) ($row['tags'] ?? '[]'), TRUE);
-    if (!is_array($tags)) {
-      $tags = is_array($schema_data['tags'] ?? NULL) ? $schema_data['tags'] : [];
-    }
-    $quest_association = trim((string) ($schema_data['quest_association'] ?? ''));
-    if ($quest_association !== '' && !in_array($quest_association, $tags, TRUE)) {
-      $tags[] = $quest_association;
-    }
-    $item_type = trim((string) ($schema_data['item_type'] ?? $schema_data['type'] ?? ''));
-    if ($item_type === 'collectible_item' && !in_array('collectible', $tags, TRUE)) {
-      $tags[] = 'collectible';
-    }
-    $entry['name'] = trim((string) ($row['name'] ?? $schema_data['name'] ?? $definition_id));
-    if ($item_type !== '') {
-      $entry['type'] = $item_type;
-    }
-    if (trim((string) ($schema_data['description'] ?? '')) !== '') {
-      $entry['description'] = trim((string) $schema_data['description']);
-    }
-    if ($quest_association !== '') {
-      $entry['quest_association'] = $quest_association;
-    }
-    if ($tags !== []) {
-      $entry['tags'] = array_values(array_unique(array_filter(array_map('strval', $tags))));
     }
     return $entry;
+  }
+
+  /**
+   * @return array<string,mixed>
+   */
+  private function requirePlacementSnapshot(array $entity, string $source_kind): array {
+    $reference = is_array($entity['definition_ref'] ?? NULL) ? $entity['definition_ref'] : [];
+    $snapshot = is_array($entity['definition_snapshot'] ?? NULL) ? $entity['definition_snapshot'] : [];
+    $valid = CanonicalDefinitionService::placementSnapshotMatches(
+      $snapshot,
+      (string) ($reference['family'] ?? ''),
+      (string) ($reference['definition_id'] ?? ''),
+      (string) ($reference['version'] ?? ''),
+    );
+    if (!$valid) {
+      throw new RuntimeGenerationException('published_room_definition_snapshot_unavailable', [
+        $this->finding(
+          'published_room_definition_snapshot_unavailable',
+          '/placements/' . (string) ($entity['instance_id'] ?? ''),
+          sprintf(
+            'Published %s room placement %s has no exact embedded definition snapshot; historical truth is unavailable.',
+            $source_kind !== '' ? $source_kind : 'unknown',
+            (string) ($entity['instance_id'] ?? 'unknown'),
+          ),
+        ),
+      ]);
+    }
+    return $snapshot;
   }
 
   /**

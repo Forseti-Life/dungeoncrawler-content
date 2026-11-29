@@ -32,6 +32,7 @@ trait CanonicalPublicationReplayTrait {
     string $draft_table,
     string $draft_id,
     int $expected_revision,
+    array $completion_fields = [],
   ): ?array {
     $published = $this->identicalPublishedVersion(
       $version_table,
@@ -70,7 +71,7 @@ trait CanonicalPublicationReplayTrait {
       return NULL;
     }
     $affected = $this->database->update($draft_table)
-      ->fields([
+      ->fields($completion_fields + [
         'status' => 'published',
         'published_version_id' => (string) $published['version_id'],
         'updated_at' => $this->publicationReplayTime(),

@@ -566,6 +566,7 @@ class RoomEditorContractTest extends UnitTestCase {
       ['goal' => 'move_objects', 'parameters' => ['moves' => [['instance_id' => '22222222-2222-4222-8222-222222222222', 'anchor_hex' => ['q' => 2, 'r' => 0]]]], 'expected' => 'move_object'],
       ['goal' => 'rotate_objects', 'parameters' => ['rotations' => [['instance_id' => '22222222-2222-4222-8222-222222222222', 'facing' => 3]]], 'expected' => 'rotate_object'],
       ['goal' => 'update_object_overrides', 'parameters' => ['updates' => [['instance_id' => '22222222-2222-4222-8222-222222222222', 'overrides' => ['display_name' => 'Eldric']]]], 'expected' => 'update_object_overrides'],
+      ['goal' => 'repin_definition_refs', 'parameters' => [], 'expected' => 'repin_definition_refs'],
       ['goal' => 'duplicate_objects', 'parameters' => ['duplicates' => [['instance_id' => '22222222-2222-4222-8222-222222222222', 'anchor_hex' => ['q' => 2, 'r' => 0]]]], 'expected' => 'duplicate_object'],
       ['goal' => 'clear_placements', 'parameters' => ['instance_ids' => ['22222222-2222-4222-8222-222222222222']], 'expected' => 'remove_object'],
       ['goal' => 'bulk_place_objects', 'parameters' => ['family' => 'obstacle', 'definition_id' => 'overgrown_hedge', 'hexes' => [['q' => 2, 'r' => 0]]], 'expected' => 'place_objects_bulk'],
@@ -589,6 +590,7 @@ class RoomEditorContractTest extends UnitTestCase {
       $this->assertSame($case['expected'], $result['command_plan']['steps'][0]['command_type']);
       $planned_types[] = $result['command_plan']['steps'][0]['command_type'];
     }
+
     $street_hexes = [];
     for ($q = -20; $q <= 20; $q++) {
       for ($r = -2; $r <= 2; $r++) {
@@ -622,6 +624,19 @@ class RoomEditorContractTest extends UnitTestCase {
       $planned_types,
       'PlanRoomCommandsTool must be able to plan every single supported Room Editor command type.'
     );
+  }
+
+  public function testCanonicalRoomBuildUsesSharedPublicationPreparationAuthority(): void {
+    $source = (string) file_get_contents(dirname(__DIR__, 4) . '/src/Service/Generation/CanonicalRoomBuildService.php');
+    $publish = substr(
+      $source,
+      strpos($source, 'private function publishEdited('),
+      (strpos($source, 'private function shrinkDraft(') ?: strlen($source))
+        - strpos($source, 'private function publishEdited('),
+    );
+    $this->assertStringNotContainsString("command('remove_object'", $publish);
+    $this->assertStringNotContainsString("command('place_object'", $publish);
+    $this->assertStringContainsString("roomEditor->publish(", $publish);
   }
 
   private function roomEditorService(): RoomEditorService {

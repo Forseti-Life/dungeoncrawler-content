@@ -3771,7 +3771,7 @@ class ModuleConversionReleaseService {
         continue;
       }
 
-      $room_validation = $this->roomEditor->validateAggregate($room, 'publication');
+      $room_validation = $this->roomEditor->validatePublishedPayload($room, 'publication');
       if (!$room_validation['is_valid']) {
         $unrealized[] = $resource_id;
       }

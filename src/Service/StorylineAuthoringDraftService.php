@@ -2416,7 +2416,7 @@ class StorylineAuthoringDraftService {
         'error_count' => 1,
       ];
     }
-    $validation = $room_editor->validateAggregate($room, 'publication');
+    $validation = $room_editor->validatePublishedPayload($room, 'publication');
     $validation['profile'] = 'publication';
     return $room_editor->summarizeDraftState([
       'draft_id' => 'published-' . $room_id,

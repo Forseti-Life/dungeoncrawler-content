@@ -68,6 +68,7 @@ final class RoomEditorGmSurface implements EditorGmSurfaceInterface {
     'move_object',
     'rotate_object',
     'update_object_overrides',
+    'repin_definition_refs',
     'duplicate_object',
     'remove_object',
     'place_objects_bulk',

@@ -84,6 +84,7 @@ class RoomEditorController extends ControllerBase {
               'csrfToken' => $this->csrfToken->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY),
               'urls' => [
                 'create' => Url::fromRoute('dungeoncrawler_content.room_editor_draft_create')->toString(),
+                'open' => str_replace('placeholder-room', '{room_id}', Url::fromRoute('dungeoncrawler_content.room_editor_open', ['room_id' => 'placeholder-room'])->toString()),
                 'draft' => str_replace($placeholder, '{draft_id}', Url::fromRoute('dungeoncrawler_content.room_editor_draft_get', ['draft_id' => $placeholder])->toString()),
                 'command' => str_replace($placeholder, '{draft_id}', Url::fromRoute('dungeoncrawler_content.room_editor_command', ['draft_id' => $placeholder])->toString()),
                 'dungeonDescribe' => str_replace($placeholder, '{draft_id}', Url::fromRoute('dungeoncrawler_content.dungeon_editor_draft_describe', ['draft_id' => $placeholder])->toString()),
@@ -146,6 +147,15 @@ class RoomEditorController extends ControllerBase {
         ? (string) $body['room_id']
         : NULL;
       return new JsonResponse(['data' => $this->roomEditor->createDraft($room_id)], 201);
+    }
+    catch (\Throwable $exception) {
+      return $this->errorResponse($exception);
+    }
+  }
+
+  public function openRoom(string $room_id): JsonResponse {
+    try {
+      return new JsonResponse(['data' => $this->roomEditor->openRoom($room_id)]);
     }
     catch (\Throwable $exception) {
       return $this->errorResponse($exception);

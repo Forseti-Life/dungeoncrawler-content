@@ -753,15 +753,22 @@ class AgentHarnessManagementService {
     }
     if ($surface_label === 'Room Editor' && $tool_name === 'publish_room_version') {
       $publication = is_array($tool_result['publication'] ?? NULL) ? $tool_result['publication'] : [];
+      $preparation = is_array($tool_result['publication_preparation'] ?? NULL)
+        ? $tool_result['publication_preparation']
+        : [];
       $version = trim((string) ($publication['version'] ?? $tool_result['published_version'] ?? ''));
       $room_id = trim((string) ($publication['room_id'] ?? ''));
+      $refreshed = count((array) ($preparation['changes'] ?? []));
       return [
         'answer' => sprintf(
-          "%s published\nThe validated room was published%s with three authoritative version checks intact%s.",
+          "%s published\nThe validated room was published%s with three authoritative version checks intact%s.%s",
           $version !== '' ? 'Room version ' . $version : 'Room',
           $room_id !== '' ? " as {$room_id}" : '',
           !empty($publication['rebased_from_version_id'])
             ? '; the stale base was safely fast-forwarded because all upstream changes were already present'
+            : '',
+          $refreshed > 0
+            ? sprintf(' %d canonical object pin%s refreshed to current before publication.', $refreshed, $refreshed === 1 ? ' was' : 's were')
             : '',
         ),
         'next_steps' => [],

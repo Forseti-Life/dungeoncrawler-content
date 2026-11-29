@@ -265,10 +265,14 @@ export class RoomEditorShell {
       this._setLoadState('Loading room draft…', 'loading');
       this._runExclusive(async () => {
         const result = await this._getJson(this._urlFor('draft', initialDraftId));
-        if (result.data.status !== 'active') {
-          throw new Error('draft_not_active');
+        if (result.data.status === 'active') {
+          this._setDraft(result.data, 'Resumed room draft.');
+          return;
         }
-        this._setDraft(result.data, 'Resumed room draft.');
+        const roomId = result.data.room_id || initialRoomId;
+        const openUrl = String(this.urls.open || '').replace('{room_id}', encodeURIComponent(roomId));
+        const opened = await this._getJson(openUrl);
+        this._setDraft(opened.data, `Opened published room "${roomId}" read-only. Edit a field to start a draft.`);
       });
     } else if (initialRoomId) {
       this.loadRoom(initialRoomId);
@@ -475,6 +479,28 @@ export class RoomEditorShell {
     this._dom.metadataForm?.addEventListener('submit', (event) => {
       event.preventDefault();
       this._saveRoomMetadata();
+    });
+    this._dom.metadataForm?.addEventListener('change', async (event) => {
+      if (this.draft?.draft_id || !this.draft?.read_only) {
+        return;
+      }
+      const control = event.target;
+      const controlName = String(control?.dataset?.roomEditorMeta || '');
+      const saved = control?.type === 'checkbox' ? control.checked : control?.value;
+      const created = await this._runExclusive(() => this._ensureMutableDraft());
+      if (!created || !controlName) {
+        return;
+      }
+      const refreshed = this._dom.metadataForm?.querySelector(`[data-room-editor-meta="${controlName}"]`);
+      if (!refreshed) {
+        return;
+      }
+      if (refreshed.type === 'checkbox') {
+        refreshed.checked = saved;
+      }
+      else {
+        refreshed.value = saved;
+      }
     });
     this._dom.newRoomBtn?.addEventListener('click', () => this.createNewRoom());
     this._dom.loadRoomBtn?.addEventListener('click', () => {
@@ -1731,8 +1757,11 @@ export class RoomEditorShell {
   async loadRoom(roomId) {
     this._setLoadState(`Loading room ${roomId}…`, 'loading');
     const loaded = await this._runExclusive(async () => {
-      const result = await this._postJson(this.urls.create, { room_id: roomId });
-      this._setDraft(result.data, `Loaded draft for "${roomId}".`);
+      const openUrl = String(this.urls.open || '').replace('{room_id}', encodeURIComponent(roomId));
+      const result = await this._getJson(openUrl);
+      this._setDraft(result.data, result.data.read_only
+        ? `Opened published room "${roomId}" read-only. Edit a field to start a draft.`
+        : `Loaded draft for "${roomId}".`);
       if (this._dom.roomSelect) {
         this._dom.roomSelect.value = roomId;
       }
@@ -1753,6 +1782,10 @@ export class RoomEditorShell {
       this._setStatus('Nothing to save yet.', 'error');
       return;
     }
+    if (!this.draft.draft_id) {
+      this._setStatus('This published room has no draft to save. Edit a field to start one.', 'info');
+      return;
+    }
     await this._runExclusive(async () => {
       const url = this._urlFor('draft', this.draft.draft_id);
       const result = await this._getJson(url);
@@ -1768,6 +1801,14 @@ export class RoomEditorShell {
   async validate(profile = 'editing') {
     if (!this.draft) {
       this._setStatus('Load or create a room before validating.', 'error');
+      return;
+    }
+    if (!this.draft.draft_id && this.draft.validation) {
+      this._renderValidation(this.draft.validation);
+      this._setStatus(
+        this.draft.validation.is_valid ? 'Published room is valid.' : `Validation found ${this.draft.validation.counts.error} error(s).`,
+        this.draft.validation.is_valid ? 'success' : 'error',
+      );
       return;
     }
     await this._runExclusive(async () => {
@@ -1786,6 +1827,10 @@ export class RoomEditorShell {
       this._setStatus('Load or create a room before publishing.', 'error');
       return;
     }
+    if (!this.draft.draft_id) {
+      this._setStatus('Edit the published room first to create a draft, then publish that draft.', 'info');
+      return;
+    }
     const version = String(this._dom.publishVersion?.value || '').trim();
     if (!/^\d+\.\d+\.\d+$/.test(version)) {
       this._setStatus('Enter a semantic version (e.g. 1.0.0) before publishing.', 'error');
@@ -1800,7 +1845,11 @@ export class RoomEditorShell {
         publication_note: note,
         expected_base_version_id: this.draft.base_version_id,
       });
-      this._setStatus(`Published ${result.data.room_id} as version ${result.data.version}.`, 'success');
+      const refreshed = Number(result.data.publication_preparation?.changes?.length || 0);
+      this._setStatus(
+        `Published ${result.data.room_id} as version ${result.data.version}.${refreshed ? ` Refreshed ${refreshed} canonical object pin${refreshed === 1 ? '' : 's'} to current versions.` : ''}`,
+        'success',
+      );
       this.draft.status = 'published';
       this.draft.published_version_id = result.data.version_id;
       this._renderInspector();
@@ -1818,6 +1867,7 @@ export class RoomEditorShell {
     }
     const commandId = uuidv4();
     return this._runExclusive(async () => {
+      await this._ensureMutableDraft();
       const url = this._urlFor('command', this.draft.draft_id);
       const body = {
         command_id: commandId,
@@ -1843,6 +1893,19 @@ export class RoomEditorShell {
       this._updateHistoryButtons();
       return result.data;
     });
+  }
+
+  async _ensureMutableDraft() {
+    if (this.draft?.draft_id) {
+      return this.draft;
+    }
+    const roomId = String(this.draft?.room_id || this.draft?.room?.room_id || '');
+    if (!roomId) {
+      throw new Error('room_id_required');
+    }
+    const result = await this._postJson(this.urls.create, { room_id: roomId });
+    this._setDraft(result.data, 'Started an editable draft from the published room.');
+    return result.data;
   }
 
   async undo() {
@@ -2056,8 +2119,50 @@ export class RoomEditorShell {
     const status = this._dom.placeStatus;
     const button = this._dom.placeImageBtn;
     if (!this.draft?.draft_id || !this.urls.placeImage) {
-      if (image) image.hidden = true;
-      if (placeholder) placeholder.hidden = false;
+      const roomId = String(this.draft?.room_id || this.draft?.room?.room_id || '');
+      const objectTemplate = String(this.urls.objectImage || '');
+      if (!roomId || !objectTemplate) {
+        if (image) image.hidden = true;
+        if (placeholder) placeholder.hidden = false;
+        return;
+      }
+      const endpoint = objectTemplate
+        .replace('{kind}', 'room')
+        .replace('{object_id}', encodeURIComponent(roomId));
+      try {
+        const response = generate
+          ? await fetch(endpoint, {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-CSRF-Token': this.csrfToken,
+              },
+              body: '{}',
+            }).then(async (res) => {
+              const data = await res.json();
+              if (!res.ok) throw new Error(data?.error?.message || `image_${res.status}`);
+              return data;
+            })
+          : await this._getJson(endpoint);
+        const url = String(response?.data?.preview_url || '');
+        this._renderPlaceImageVersions(response?.data?.versions || [], url);
+        if (image && url) {
+          image.src = url;
+          this._dom.placeImageTrigger.hidden = false;
+          image.hidden = false;
+          placeholder.hidden = true;
+          status.textContent = 'Current published room image.';
+        }
+        else {
+          if (image) image.hidden = true;
+          placeholder.hidden = false;
+          status.textContent = 'No room image generated yet.';
+        }
+      }
+      catch (error) {
+        status.textContent = `Room image failed: ${error.message}`;
+      }
       return;
     }
     button.disabled = generate;

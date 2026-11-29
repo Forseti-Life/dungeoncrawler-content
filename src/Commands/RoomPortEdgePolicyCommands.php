@@ -160,6 +160,9 @@ class RoomPortEdgePolicyCommands extends DrushCommands {
   private function buildPlans(?string $room_filter): array {
     $plans = [];
     foreach ($this->currentPublishedRooms($room_filter) as $row) {
+      if (!hash_equals((string) $row->payload_hash, hash('sha256', (string) $row->room_payload))) {
+        throw new \RuntimeException('published_room_payload_integrity_invalid:' . $row->version_id);
+      }
       $room = json_decode((string) $row->room_payload, TRUE, 512, JSON_THROW_ON_ERROR);
       if (!is_array($room)) {
         throw new \RuntimeException(sprintf('room_policy_payload_invalid:%s:%s', (string) $row->room_id, (string) $row->version_id));
@@ -181,7 +184,7 @@ class RoomPortEdgePolicyCommands extends DrushCommands {
     $query = $this->database->select('dungeoncrawler_content_rooms', 'r');
     $query->innerJoin('dungeoncrawler_content_room_versions', 'v', 'v.version_id = r.published_version_id');
     $query->fields('r', ['room_id']);
-    $query->fields('v', ['version_id', 'version', 'room_payload']);
+    $query->fields('v', ['version_id', 'version', 'room_payload', 'payload_hash']);
     $query->condition('r.publication_status', 'published');
     $query->isNotNull('r.published_version_id');
     if ($room_filter !== NULL) {

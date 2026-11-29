@@ -277,12 +277,19 @@ final class ConnectorProjectionService {
   }
 
   private function roomVersion(string $version_id): ?array {
-    $payload = $this->database->select('dungeoncrawler_content_room_versions', 'v')
-      ->fields('v', ['room_payload'])
+    $row = $this->database->select('dungeoncrawler_content_room_versions', 'v')
+      ->fields('v', ['room_payload', 'payload_hash'])
       ->condition('version_id', $version_id)
       ->execute()
-      ->fetchField();
-    return $payload ? json_decode((string) $payload, TRUE, 512, JSON_THROW_ON_ERROR) : NULL;
+      ->fetchAssoc();
+    if (!is_array($row)) {
+      return NULL;
+    }
+    $payload = (string) $row['room_payload'];
+    if (!hash_equals((string) $row['payload_hash'], hash('sha256', $payload))) {
+      throw new \RuntimeException('published_room_payload_integrity_invalid:' . $version_id);
+    }
+    return json_decode($payload, TRUE, 512, JSON_THROW_ON_ERROR);
   }
 
   private function roomPorts(array $room): array {

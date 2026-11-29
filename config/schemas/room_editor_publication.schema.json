@@ -24,7 +24,20 @@
         "version": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$"},
         "payload_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
         "published_at": {"type": "string", "format": "date-time"},
-        "published_by": {"type": "integer", "minimum": 0}
+        "published_by": {"type": "integer", "minimum": 0},
+        "publication_preparation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["changed", "changes", "revision", "valid", "error_count", "warning_count"],
+          "properties": {
+            "changed": {"type": "boolean"},
+            "changes": {"type": "array", "items": {"type": "object"}},
+            "revision": {"type": "integer", "minimum": 0},
+            "valid": {"type": "boolean"},
+            "error_count": {"type": "integer", "minimum": 0},
+            "warning_count": {"type": "integer", "minimum": 0}
+          }
+        }
       }
     }
   },

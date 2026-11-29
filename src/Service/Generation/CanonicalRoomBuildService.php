@@ -444,30 +444,6 @@ class CanonicalRoomBuildService {
    *   The new version string and version ID.
    */
   private function publishEdited(string $draft_id, string $room_id, string $from_version, string $base_version_id, int &$revision, string $publication_note, callable $command, callable $current): array {
-    // Pins that fell behind the library are brought to the current version
-    // of the same definition, so the new version publishes cleanly.
-    foreach ($current()['placements'] as $placement) {
-      $ref = $placement['definition_ref'];
-      $latest = $this->definitions->currentVersion($ref['family'], $ref['definition_id']);
-      if ($latest === NULL || $latest === $ref['version'] || $this->definitions->definitionExists($ref['family'], $ref['definition_id'], $ref['version'])) {
-        continue;
-      }
-      $command('remove_object', ['instance_id' => $placement['instance_id']]);
-      $command('place_object', [
-        'instance_id' => $placement['instance_id'],
-        'definition_ref' => ['family' => $ref['family'], 'definition_id' => $ref['definition_id'], 'version' => $latest],
-        'anchor_hex' => $placement['anchor_hex'],
-        'facing' => $placement['facing'],
-        'elevation_ft' => $placement['elevation_ft'],
-        'overrides' => $placement['overrides'],
-      ]);
-    }
-
-    $validation = $this->roomEditor->validateDraft($draft_id, 'publication');
-    if (!$validation['is_valid']) {
-      $errors = RoomEditorService::errorFindings($validation);
-      throw new \DomainException(sprintf('canonical_room_build_invalid:%s: %s (%d error(s); room draft %s kept for review)', $room_id, (string) ($errors[0]['message'] ?? 'unknown'), count($errors), $draft_id));
-    }
     $parts = array_map('intval', explode('.', $from_version));
     $version = $parts[0] . '.' . ($parts[1] + 1) . '.0';
     $published = $this->roomEditor->publish($draft_id, [

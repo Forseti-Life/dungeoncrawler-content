@@ -411,6 +411,65 @@ class CanonicalDefinitionService {
   }
 
   /**
+   * Resolves the exact current canonical payload frozen into a publication.
+   *
+   * @return array<string, mixed>
+   */
+  public function placementSnapshot(string $family, string $definition_id): array {
+    $entry = $this->loadCanonicalEntry($family, $definition_id);
+    $version = $this->normalizeSemanticVersion((string) $entry['version']);
+    $payload = $family === self::ACTOR_FAMILY
+      ? $this->actorPayload([
+        'actor_id' => $entry['definition_id'],
+        'version' => $entry['version'],
+        'actor_type' => $entry['category'],
+        'display_name' => $entry['name'],
+        'state_data' => $entry['schema_data'],
+        'source_module' => $entry['source_module'],
+        'metadata' => $entry['metadata'],
+      ])
+      : $entry['schema_data'];
+    $canonical = [
+      'schema_version' => 'placeable-object-snapshot-v1',
+      'family' => $family,
+      'definition_id' => $definition_id,
+      'definition_version' => $version,
+      'payload' => $payload,
+      'placeable' => $this->normalizeDefinition(
+        $family,
+        (string) $entry['definition_id'],
+        $version,
+        (string) $entry['name'],
+        (string) $entry['category'],
+        $entry['schema_data'],
+        (string) $entry['source_table'],
+      ),
+    ];
+    $canonical['payload_hash'] = hash('sha256', $this->encode($canonical['payload']));
+    return $canonical;
+  }
+
+  public static function placementSnapshotMatches(array $snapshot, string $family, string $definition_id, string $version): bool {
+    $payload = is_array($snapshot['payload'] ?? NULL) ? $snapshot['payload'] : NULL;
+    if ($payload === NULL
+      || !is_array($snapshot['placeable'] ?? NULL)
+      || ($snapshot['schema_version'] ?? NULL) !== 'placeable-object-snapshot-v1'
+      || ($snapshot['family'] ?? NULL) !== $family
+      || ($snapshot['definition_id'] ?? NULL) !== $definition_id
+      || ($snapshot['definition_version'] ?? NULL) !== $version
+      || ($snapshot['placeable']['schema_version'] ?? NULL) !== 'placeable-object-v1'
+      || ($snapshot['placeable']['family'] ?? NULL) !== $family
+      || ($snapshot['placeable']['definition_id'] ?? NULL) !== $definition_id
+      || ($snapshot['placeable']['definition_version'] ?? NULL) !== $version) {
+      return FALSE;
+    }
+    return hash_equals(
+      (string) ($snapshot['payload_hash'] ?? ''),
+      hash('sha256', json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)),
+    );
+  }
+
+  /**
    * Returns non-blocking image warnings for a complete definition payload.
    *
    * @return array<int, array<string, mixed>>

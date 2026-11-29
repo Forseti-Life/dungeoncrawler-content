@@ -635,17 +635,18 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         apply_character_plan: TRUE,
       );
     }
+    if (in_array($definition->name, ['revalidate_child_rooms', 'revalidate_child_dungeons'], TRUE)
+      && !$definition->mutating) {
+      return $this->executeChildValidation(
+        $surface,
+        $definition,
+        $intent['arguments'],
+        $context,
+        $snapshot,
+        $this->describeToolCall($definition->name, $intent['arguments']),
+      );
+    }
     if (!$definition->mutating) {
-      if (in_array($definition->name, ['revalidate_child_rooms', 'revalidate_child_dungeons'], TRUE)) {
-        return $this->executeChildValidation(
-          $surface,
-          $definition,
-          $intent['arguments'],
-          $context,
-          $snapshot,
-          $this->describeToolCall($definition->name, $intent['arguments']),
-        );
-      }
       return $this->executeTool(
         $surface,
         $draft_id,
