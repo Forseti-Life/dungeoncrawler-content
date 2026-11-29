@@ -28,10 +28,10 @@
  * Publication is available only through the server readiness and publish routes.
  */
 
-import { GameEventBus } from '../GameEventBus.js?v=20261129-readonly-room-status-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-readonly-room-status-1';
-import './placementTransform.js?v=20261129-readonly-room-status-1';
-import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-readonly-room-status-1';
+import { GameEventBus } from '../GameEventBus.js?v=20261129-dungeon-room-revalidate-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-dungeon-room-revalidate-1';
+import './placementTransform.js?v=20261129-dungeon-room-revalidate-1';
+import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-dungeon-room-revalidate-1';
 import {
   appendEditorGmMessage,
   bindEditorGmPrompts,
@@ -45,8 +45,8 @@ import {
   restoreEditorGmConversation,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261129-readonly-room-status-1';
-import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-readonly-room-status-1';
+} from './EditorGmChatClient.js?v=20261129-dungeon-room-revalidate-1';
+import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-dungeon-room-revalidate-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -2233,7 +2233,16 @@ export class DungeonEditorShell {
         if (!envelope) {
           throw new Error('validation_request_failed');
         }
-        return envelope?.tool_result || null;
+        const result = envelope?.tool_result || null;
+        const refreshed = result?.rooms?.find((row) => row.room_id === id) || null;
+        const rooms = this._gm.context?.current_state?.rooms;
+        if (refreshed && Array.isArray(rooms)) {
+          this._gm.context.current_state.rooms = rooms.map((room) => (
+            room.room_id === id ? { ...room, ...refreshed } : room
+          ));
+          this._renderGmContext();
+        }
+        return result;
       },
     });
     if (!context) {

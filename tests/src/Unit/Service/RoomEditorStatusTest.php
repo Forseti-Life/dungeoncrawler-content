@@ -134,7 +134,7 @@ class RoomEditorStatusTest extends TestCase {
       'placements' => [$placement],
     ], 'published');
     $definitions = $this->createMock(CanonicalDefinitionService::class);
-    $definitions->method('definitionExists')->willReturn(TRUE);
+    $definitions->method('definitionExists')->willReturn(FALSE);
     $service = new RoomEditorService(
       $this->createMock(Connection::class),
       $this->createMock(AccountProxyInterface::class),

@@ -981,12 +981,6 @@ class DungeonEditorService {
     $with_contents = 0;
     $with_encounter = 0;
     $room_statuses = [];
-    $active_room_statuses = [];
-    $room_editor = $this->roomEditor();
-    $accessible_room_drafts = [];
-    foreach ($room_editor->listAccessibleDrafts() as $room_draft) {
-      $accessible_room_drafts[(string) $room_draft['room_id']] ??= $room_draft;
-    }
     foreach ($placements as $placement) {
       $room = $this->roomVersion((string) $placement['version_id']);
       if ($room === NULL) {
@@ -1002,25 +996,6 @@ class DungeonEditorService {
       $status = $this->roomPublicationStatus((string) $placement['version_id']);
       if ($status !== NULL) {
         $room_statuses[(string) $placement['placement_id']] = $status;
-      }
-      $room_id = (string) $placement['room_id'];
-      if (!array_key_exists($room_id, $active_room_statuses)) {
-        if (isset($accessible_room_drafts[$room_id])) {
-          $active_draft = $room_editor->getDraft((string) $accessible_room_drafts[$room_id]['draft_id']);
-          $active_validation = $room_editor->validateDraft((string) $active_draft['draft_id'], 'editing');
-          $active_room_statuses[$room_id] = $room_editor->summarizeDraftState(
-            $active_draft,
-            $active_validation,
-            FALSE,
-          ) + [
-            'source' => 'active_draft',
-            'valid' => $active_validation['is_valid'],
-            'draft_id' => (string) $active_draft['draft_id'],
-          ];
-        }
-        else {
-          $active_room_statuses[$room_id] = $status;
-        }
       }
     }
     $entrances = count(array_filter($placements, static fn(array $placement): bool => $placement['is_level_entrance']));
@@ -1109,7 +1084,7 @@ class DungeonEditorService {
     foreach ($placements as $placement) {
       $room_id = (string) $placement['room_id'];
       $pinned_room_status = $room_statuses[(string) $placement['placement_id']] ?? NULL;
-      $room_status = $active_room_statuses[$room_id] ?? $pinned_room_status;
+      $room_status = $pinned_room_status;
       $rooms[$room_id] ??= [
         'room_id' => $room_id,
         'name' => (string) ($this->roomVersion((string) $placement['version_id'])['name'] ?? $room_id),
@@ -1119,6 +1094,8 @@ class DungeonEditorService {
         'draft_id' => (string) ($room_status['draft_id'] ?? ''),
         'pinned_completion_percent' => (int) ($pinned_room_status['completion_percent'] ?? 0),
         'pinned_valid' => ($pinned_room_status['canonical_valid'] ?? FALSE) === TRUE,
+        'error_count' => (int) ($room_status['error_count'] ?? 0),
+        'warning_count' => (int) ($room_status['warning_count'] ?? 0),
       ];
     }
     $result['rooms'] = array_values($rooms);

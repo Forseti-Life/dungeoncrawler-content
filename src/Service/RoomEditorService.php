@@ -703,7 +703,7 @@ class RoomEditorService {
       static fn(array $finding): bool => $finding['severity'] === 'error'
         && !(
           ($draft['status'] ?? NULL) === 'published'
-          && ($finding['code'] ?? NULL) === 'definition_snapshot_unavailable'
+          && ($finding['route'] ?? NULL) === 'definition_editor'
         ),
     ));
     $authoring_valid = $authoring_validation_errors === [];
@@ -736,7 +736,7 @@ class RoomEditorService {
         && $finding['route'] === 'definition_editor'
         && !(
           ($draft['status'] ?? NULL) === 'published'
-          && ($finding['code'] ?? NULL) === 'definition_snapshot_unavailable'
+          && ($finding['route'] ?? NULL) === 'definition_editor'
         ),
     ) === [];
     $item = static fn(string $id, string $label, bool $complete, string $detail = '', string $group = 'minimum_content'): array
@@ -1351,6 +1351,7 @@ class RoomEditorService {
 
   private function withHistoricalSnapshotFindings(array $validation, array $room): array {
     $findings = [];
+    $unavailable = [];
     foreach ((array) ($room['placements'] ?? []) as $index => $placement) {
       if (!is_array($placement)) {
         continue;
@@ -1370,15 +1371,28 @@ class RoomEditorService {
         "/placements/{$index}/definition_snapshot",
         'Historical definition payload is unavailable; this legacy placement cannot be reconstructed exactly.',
       );
+      $unavailable[(int) $index] = TRUE;
     }
     if ($findings === []) {
       return $validation;
     }
-
-    $validation['findings'] = array_merge((array) ($validation['findings'] ?? []), $findings);
+    $existing = array_values(array_filter(
+      (array) ($validation['findings'] ?? []),
+      static function (array $finding) use ($unavailable): bool {
+        if (($finding['code'] ?? NULL) !== 'definition_not_found'
+          || !preg_match('#^/placements/(\d+)/definition_ref$#', (string) ($finding['path'] ?? ''), $matches)) {
+          return TRUE;
+        }
+        return !isset($unavailable[(int) $matches[1]]);
+      },
+    ));
+    $validation['findings'] = array_merge($existing, $findings);
     $validation['counts'] = array_merge(
       (array) ($validation['counts'] ?? ['error' => 0, 'warning' => 0, 'info' => 0]),
-      ['error' => (int) ($validation['counts']['error'] ?? 0) + count($findings)],
+      ['error' => count(array_filter(
+        $validation['findings'],
+        static fn(array $finding): bool => $finding['severity'] === 'error',
+      ))],
     );
     $validation['is_valid'] = FALSE;
     return $validation;
