@@ -2871,13 +2871,56 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       if ($commands === [] || !is_int($command_plan['base_revision'] ?? NULL)) {
         throw new LogicException('editor_execution_command_plan_invalid:' . $definition->name);
       }
+      $expected_revision = (int) $command_plan['base_revision'];
+      $latest_context = DungeonEditorGmToolContext::of(
+        $this->createContext($surface, $draft_id, $profile, $scope),
+      );
+      if (array_filter($commands, static fn(array $command): bool =>
+        (string) ($command['type'] ?? '') !== 'retarget_room_placement'
+      ) === []) {
+        $latest_dungeon = $latest_context->dungeon();
+        $pins = [];
+        foreach ((array) ($latest_dungeon['room_placements'] ?? []) as $placement) {
+          $pins[(string) ($placement['placement_id'] ?? '')] = (string) ($placement['version_id'] ?? '');
+        }
+        $commands = array_values(array_filter(
+          $commands,
+          static fn(array $command): bool =>
+            ($pins[(string) ($command['payload']['placement_id'] ?? '')] ?? '')
+              !== (string) ($command['payload']['version_id'] ?? ''),
+        ));
+        $expected_revision = (int) ($latest_context->draft()['revision'] ?? $expected_revision);
+      }
+      if ($commands === []) {
+        $result['applied_command_plan'] = [
+          'idempotent' => TRUE,
+          'applied_count' => 0,
+          'final_revision' => $expected_revision,
+          'receipts' => [],
+        ];
+        $result['final_revision'] = $expected_revision;
+        $result['assistant_response'] = sprintf(
+          '%s completed; the generated dungeon pin was already applied.',
+          $definition->name,
+        );
+        return $this->envelope(
+          $surface,
+          'editor_command_execution',
+          $snapshot,
+          $result,
+          $context->validation(),
+          [],
+          [],
+          $tool_calls,
+        );
+      }
       $applied = $this->executeTool(
         $surface,
         $draft_id,
         $profile,
         'apply_dungeon_commands',
         [
-          'expected_revision' => $command_plan['base_revision'],
+          'expected_revision' => $expected_revision,
           'commands' => $commands,
         ],
         FALSE,

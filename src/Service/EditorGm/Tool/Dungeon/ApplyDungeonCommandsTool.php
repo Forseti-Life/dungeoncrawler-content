@@ -43,6 +43,18 @@ final class ApplyDungeonCommandsTool implements EditorGmToolInterface {
 
     $receipts = [];
     $draft = NULL;
+    $retarget_only = array_filter(
+      $commands,
+      static fn(array $command): bool => (string) ($command['type'] ?? '') !== 'retarget_room_placement',
+    ) === [];
+    if ($retarget_only) {
+      $current_draft = $context->draft();
+      $current_pins = [];
+      foreach ((array) ($current_draft['dungeon']['room_placements'] ?? []) as $placement) {
+        $current_pins[(string) ($placement['placement_id'] ?? '')] = (string) ($placement['version_id'] ?? '');
+      }
+      $revision = (int) ($current_draft['revision'] ?? $revision);
+    }
     foreach ($commands as $index => $command) {
       if (!is_array($command)) {
         throw new \InvalidArgumentException(sprintf('command_step_invalid:%d', $index + 1));
@@ -54,6 +66,19 @@ final class ApplyDungeonCommandsTool implements EditorGmToolInterface {
       $payload = $command['payload'] ?? NULL;
       if (!is_array($payload)) {
         throw new \InvalidArgumentException(sprintf('command_step_payload_invalid:%d', $index + 1));
+      }
+      if ($retarget_only
+        && ($current_pins[(string) ($payload['placement_id'] ?? '')] ?? '')
+          === (string) ($payload['version_id'] ?? '')) {
+        $receipts[] = [
+          'step' => $index + 1,
+          'command_id' => NULL,
+          'command_type' => $type,
+          'result_revision' => $revision,
+          'placement_id' => (string) ($payload['placement_id'] ?? ''),
+          'idempotent' => TRUE,
+        ];
+        continue;
       }
 
       $command_id = $this->uuid->generate();
@@ -79,6 +104,7 @@ final class ApplyDungeonCommandsTool implements EditorGmToolInterface {
 
     $context->invalidate();
 
+    $draft ??= $context->draft();
     return [
       'applied_count' => count($receipts),
       'final_revision' => $revision,
