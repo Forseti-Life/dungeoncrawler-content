@@ -2599,46 +2599,46 @@ class RoomEditorService {
     if (!preg_match('/^[a-z0-9][a-z0-9_-]{0,99}$/', $room_id)) {
       throw new \InvalidArgumentException('room_id_invalid');
     }
-    $drafts = array_values(array_map(
+    $draft_query = $this->database->select('dungeoncrawler_content_room_editor_drafts', 'd')
+      ->fields('d', ['draft_id', 'revision', 'status', 'updated_at'])
+      ->condition('room_id', $room_id)
+      ->orderBy('updated_at', 'DESC')
+      ->range(0, 5);
+    if (!$this->currentUser->hasPermission('administer dungeoncrawler content')
+      && !$this->currentUser->hasPermission('publish canonical dungeoncrawler rooms')) {
+      $draft_query->condition('created_by', (int) $this->currentUser->id());
+    }
+    $drafts = array_map(
       static fn(array $draft): array => [
         'kind' => 'draft',
         'id' => (string) $draft['draft_id'],
         'label' => sprintf('Draft revision %d · %s', (int) $draft['revision'], (string) $draft['status']),
         'updated_at' => (int) $draft['updated_at'],
       ],
-      array_filter(
-        $this->listAccessibleDrafts(),
-        static fn(array $draft): bool => (string) ($draft['room_id'] ?? '') === $room_id,
-      ),
-    ));
-    $versions = $this->database->select('dungeoncrawler_content_room_versions', 'v')
-      ->fields('v', ['version_id', 'version', 'published_at', 'publication_note'])
-      ->condition('room_id', $room_id)
-      ->orderBy('published_at', 'DESC')
-      ->range(0, 100)
-      ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC);
+      $draft_query->execute()->fetchAll(\PDO::FETCH_ASSOC),
+    );
     $current = $this->database->select('dungeoncrawler_content_rooms', 'r')
       ->fields('r', ['published_version_id'])
       ->condition('room_id', $room_id)
       ->execute()
       ->fetchField();
+    $version = $current
+      ? $this->database->select('dungeoncrawler_content_room_versions', 'v')
+        ->fields('v', ['version_id', 'version', 'published_at', 'publication_note'])
+        ->condition('version_id', (string) $current)
+        ->condition('room_id', $room_id)
+        ->execute()
+        ->fetchAssoc()
+      : FALSE;
     return [
       'room_id' => $room_id,
-      'items' => array_merge($drafts, array_map(
-        static fn(array $version): array => [
+      'items' => array_merge($drafts, is_array($version) ? [[
           'kind' => 'published_version',
           'id' => (string) $version['version_id'],
-          'label' => sprintf(
-            'Version %s%s',
-            (string) $version['version'],
-            (string) $version['version_id'] === (string) $current ? ' · current' : '',
-          ),
+          'label' => sprintf('Version %s · current', (string) $version['version']),
           'published_at' => (int) $version['published_at'],
           'note' => (string) ($version['publication_note'] ?? ''),
-        ],
-        $versions,
-      )),
+        ]] : []),
     ];
   }
 
