@@ -10,6 +10,7 @@ use Drupal\dungeoncrawler_content\Geometry\RoomPlacementContainment;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorDraftStatusProjection;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorWarningReview;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
  * Canonical dungeon authoring authority.
@@ -1654,6 +1655,7 @@ class DungeonEditorService {
           ->fields($projected_row + ['created' => $now, 'updated' => $now])
           ->execute();
       }
+      $this->rebuildSparseH3Mappings($dungeon_id, $dungeon, $now);
 
       $this->database->update('dungeoncrawler_content_dungeons')
         ->fields([
@@ -1710,6 +1712,132 @@ class DungeonEditorService {
       'projected_connector_count' => count($projected_rows),
       'model' => $this->describe($draft_id),
     ];
+  }
+
+  /**
+     * Rebuild canonical sparse H3 coverage from one published dungeon aggregate.
+     *
+     * Connector and H3 projections are updated together in the dungeon
+     * publication transaction, so newly placed rooms cannot exist in the graph
+     * without canonical room-anchor/cell authority.
+     *
+     * @return array{anchor_writes:int,cell_writes:int}
+     */
+    public function rebuildSparseH3Mappings(string $dungeon_id, array $dungeon, ?int $timestamp = NULL): array {
+      $dungeon_id = trim($dungeon_id);
+      if ($dungeon_id === '' || (string) ($dungeon['dungeon_id'] ?? '') !== $dungeon_id) {
+        throw new \RuntimeException('canonical_sparse_h3_dungeon_scope_invalid');
+      }
+      $timestamp ??= time();
+      $this->database->delete('dungeoncrawler_content_h3_room_cells')
+        ->condition('dungeon_id', $dungeon_id)
+        ->execute();
+      $this->database->delete('dungeoncrawler_content_h3_room_anchors')
+        ->condition('dungeon_id', $dungeon_id)
+        ->execute();
+
+      $anchor_writes = 0;
+      $cell_writes = 0;
+      foreach ((array) ($dungeon['room_placements'] ?? []) as $placement) {
+        if (!is_array($placement)) {
+          throw new \RuntimeException('canonical_sparse_h3_placement_invalid');
+        }
+        $room_id = trim((string) ($placement['room_id'] ?? ''));
+        $room = $this->roomVersion((string) ($placement['version_id'] ?? ''));
+        if ($room_id === '' || !is_array($room)) {
+          throw new \RuntimeException('canonical_sparse_h3_room_version_missing:' . $room_id);
+        }
+        $cells = [];
+        foreach ((array) ($room['hexes'] ?? []) as $hex) {
+          if (!is_array($hex) || !is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL)) {
+            throw new \RuntimeException('canonical_sparse_h3_room_hex_invalid:' . $room_id);
+          }
+          $level = RoomPlacementTransformer::toLevel([
+            'q' => (int) $hex['q'],
+            'r' => (int) $hex['r'],
+          ], $placement);
+          $lat_lng = H3SpatialHelper::projectAxialHexToLatLng($dungeon_id, (int) $level['q'], (int) $level['r']);
+          $cells[] = [
+            'q' => (int) $level['q'],
+            'r' => (int) $level['r'],
+            'lat' => (float) $lat_lng['latitude'],
+            'lng' => (float) $lat_lng['longitude'],
+            'h3' => H3SpatialHelper::latLngToH3Index(
+              (float) $lat_lng['latitude'],
+              (float) $lat_lng['longitude'],
+              14,
+            ),
+          ];
+        }
+        if ($cells === []) {
+          throw new \RuntimeException('canonical_sparse_h3_room_hexes_empty:' . $room_id);
+        }
+        $entry = NULL;
+        foreach ((array) ($room['entry_ports'] ?? []) as $port) {
+          if (is_array($port) && (!empty($port['is_default']) || $entry === NULL)) {
+            $entry = RoomPlacementTransformer::toLevel([
+              'q' => (int) ($port['hex']['q'] ?? 0),
+              'r' => (int) ($port['hex']['r'] ?? 0),
+            ], $placement);
+          }
+          if (!empty($port['is_default'])) {
+            break;
+          }
+        }
+        $anchor_cell = $cells[0];
+        if ($entry !== NULL) {
+          foreach ($cells as $cell) {
+            if ($cell['q'] === (int) $entry['q'] && $cell['r'] === (int) $entry['r']) {
+              $anchor_cell = $cell;
+              break;
+            }
+          }
+        }
+        $metadata = json_encode([
+          'status' => 'h3_index_assigned',
+          'source' => 'canonical_dungeon_publication',
+          'source_room_version_id' => (string) ($placement['version_id'] ?? ''),
+          'placement_id' => (string) ($placement['placement_id'] ?? ''),
+          'normalization' => 'published_dungeon_level_space',
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $this->database->insert('dungeoncrawler_content_h3_room_anchors')
+          ->fields([
+            'dungeon_id' => $dungeon_id,
+            'room_id' => $room_id,
+            'h3_resolution' => 14,
+            'h3_index' => strtolower($anchor_cell['h3']),
+            'center_latitude' => $anchor_cell['lat'],
+            'center_longitude' => $anchor_cell['lng'],
+            'reference_q' => $anchor_cell['q'],
+            'reference_r' => $anchor_cell['r'],
+            'hex_size_meters' => H3SpatialHelper::H3_HEX_SIZE_METERS,
+            'metadata' => $metadata,
+            'created' => $timestamp,
+            'updated' => $timestamp,
+          ])
+          ->execute();
+        $anchor_writes++;
+        foreach ($cells as $cell) {
+          $this->database->insert('dungeoncrawler_content_h3_room_cells')
+            ->fields([
+              'dungeon_id' => $dungeon_id,
+              'room_id' => $room_id,
+              'cell_role' => 'room_hex',
+              'h3_resolution' => 14,
+              'h3_index' => strtolower($cell['h3']),
+              'source_q' => $cell['q'],
+              'source_r' => $cell['r'],
+              'center_latitude' => $cell['lat'],
+              'center_longitude' => $cell['lng'],
+              'metadata' => $metadata,
+              'created' => $timestamp,
+              'updated' => $timestamp,
+            ])
+            ->execute();
+          $cell_writes++;
+        }
+      }
+      return ['anchor_writes' => $anchor_writes, 'cell_writes' => $cell_writes];
   }
 
   /**

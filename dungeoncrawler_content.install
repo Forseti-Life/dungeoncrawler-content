@@ -6917,6 +6917,39 @@ function dungeoncrawler_content_update_10243(): string {
 }
 
 /**
+ * Rebuild canonical sparse H3 mappings for every current published dungeon.
+ */
+function dungeoncrawler_content_update_10244(): string {
+  /** @var \Drupal\dungeoncrawler_content\Service\DungeonEditorService $dungeons */
+  $dungeons = \Drupal::service('dungeoncrawler_content.dungeon_editor');
+  $database = \Drupal::database();
+  $query = $database->select('dungeoncrawler_content_dungeons', 'd');
+  $query->innerJoin('dungeoncrawler_content_dungeon_versions', 'v', 'v.version_id = d.published_version_id');
+  $rows = $query->fields('d', ['dungeon_id'])
+    ->fields('v', ['dungeon_payload'])
+    ->condition('d.publication_status', 'published')
+    ->isNotNull('d.published_version_id')
+    ->execute()
+    ->fetchAllAssoc('dungeon_id', \PDO::FETCH_ASSOC);
+  $anchors = 0;
+  $cells = 0;
+  $transaction = $database->startTransaction();
+  try {
+    foreach ($rows as $row) {
+      $dungeon = json_decode((string) $row['dungeon_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+      $result = $dungeons->rebuildSparseH3Mappings((string) $row['dungeon_id'], $dungeon);
+      $anchors += (int) $result['anchor_writes'];
+      $cells += (int) $result['cell_writes'];
+    }
+  }
+  catch (\Throwable $exception) {
+    $transaction->rollBack();
+    throw $exception;
+  }
+  return sprintf('Rebuilt canonical sparse H3 coverage: %d anchors and %d cells.', $anchors, $cells);
+}
+
+/**
  * Install the definition lifecycle authority without altering content.
  */
 function dungeoncrawler_content_update_10229(): string {

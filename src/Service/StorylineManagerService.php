@@ -7678,11 +7678,29 @@ class StorylineManagerService {
       $entity_id = trim((string) ($contact['entity_id'] ?? ''));
       if ($entity_id !== '') {
         $contact_ids[$entity_id] = TRUE;
+        if (str_starts_with($entity_id, 'npc_')) {
+          $contact_ids[substr($entity_id, 4)] = TRUE;
+        }
+      }
+      $contact_id = trim((string) ($contact['contact_id'] ?? ''));
+      if ($contact_id !== '') {
+        $contact_ids[$contact_id] = TRUE;
+      }
+      $runtime_entity_id = trim((string) ($contact['runtime_entity_id'] ?? ''));
+      if ($runtime_entity_id !== '') {
+        $contact_ids[$runtime_entity_id] = TRUE;
       }
       foreach (array_values(array_filter(is_array($contact['introduces_to'] ?? NULL) ? $contact['introduces_to'] : [], 'is_array')) as $introduction) {
         $intro_entity_id = trim((string) ($introduction['entity_id'] ?? ''));
         if ($intro_entity_id !== '') {
           $contact_ids[$intro_entity_id] = TRUE;
+          if (str_starts_with($intro_entity_id, 'npc_')) {
+            $contact_ids[substr($intro_entity_id, 4)] = TRUE;
+          }
+        }
+        $intro_runtime_entity_id = trim((string) ($introduction['runtime_entity_id'] ?? ''));
+        if ($intro_runtime_entity_id !== '') {
+          $contact_ids[$intro_runtime_entity_id] = TRUE;
         }
       }
     }

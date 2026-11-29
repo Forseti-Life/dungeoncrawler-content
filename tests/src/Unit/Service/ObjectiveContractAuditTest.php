@@ -122,6 +122,24 @@ class ObjectiveContractAuditTest extends UnitTestCase {
       $errors = $objective_type_service->validateObjectivePhases((array) ($template['objectives_schema'] ?? []), "generated.quest_templates[{$index}].objectives_schema");
       $this->assertSame([], $errors, implode('; ', $errors));
     }
+
+  }
+
+  public function testTavernRuntimeActorAliasIsAnchoredToStorylineContact(): void {
+    $service = (new \ReflectionClass(StorylineManagerService::class))->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod(StorylineManagerService::class, 'collectObjectiveReferenceAnchors');
+    $method->setAccessible(TRUE);
+
+    $anchors = $method->invoke($service, [
+      'contacts' => [[
+        'contact_id' => 'npc_tavern_keeper',
+        'entity_id' => 'npc_tavern_keeper',
+        'runtime_entity_id' => 'npc_tavern_keeper',
+      ]],
+    ]);
+
+    $this->assertArrayHasKey('tavern_keeper', $anchors['target_ids']);
+    $this->assertArrayHasKey('tavern_keeper', $anchors['actor_ids']);
   }
 
   /**
