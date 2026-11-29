@@ -14,7 +14,7 @@ import {
   renderEditorGmToolset,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261129-placed-content-js-fix-1';
+} from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
 
 function makeEl(tag, className = null, text = null) {
   const el = document.createElement(tag);

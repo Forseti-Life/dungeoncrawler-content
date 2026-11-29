@@ -32,11 +32,11 @@
 
 /* global PIXI */
 
-import { GameEventBus } from '../GameEventBus.js?v=20261129-placed-content-js-fix-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-placed-content-js-fix-1';
-import { SpriteService } from '../../SpriteService.js?v=20261129-placed-content-js-fix-1';
-import './placementTransform.js?v=20261129-placed-content-js-fix-1';
-import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-placed-content-js-fix-1';
+import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-terrain-texture-wire-1';
+import { SpriteService } from '../../SpriteService.js?v=20261129-terrain-texture-wire-1';
+import './placementTransform.js?v=20261129-terrain-texture-wire-1';
+import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-terrain-texture-wire-1';
 import {
   appendEditorGmMessage,
   bindEditorGmPrompts,
@@ -50,8 +50,8 @@ import {
   restoreEditorGmConversation,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261129-placed-content-js-fix-1';
-import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-placed-content-js-fix-1';
+} from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
+import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-terrain-texture-wire-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -196,6 +196,7 @@ export class RoomEditorShell {
     // never trigger generation as a side effect of opening the editor.
     this._sprites = new SpriteService();
     this._spriteTextureCache = new Map(); // "family:definition_id" -> PIXI.Texture | 'missing' | 'pending'
+    this._terrainTextureUrls = new Map(); // "family:definition_id" -> PIXI.Texture | 'missing' | 'pending'
     this._catalogSpriteResolveInFlight = false;
 
     this._busy = false;
@@ -442,6 +443,36 @@ export class RoomEditorShell {
     Drupal.dungeoncrawlerObjectImagePanel?.refresh(panel);
   }
 
+  async _loadTerrainTextures() {
+    const terrainTypes = Array.from(new Set(
+      (this.draft?.room?.hexes || [])
+        .map((hex) => String(hex?.terrain_type || ''))
+        .filter(Boolean),
+    ));
+    const template = String(this.urls.objectImage || '');
+    if (!terrainTypes.length || !template) {
+      return;
+    }
+    const urls = new Map();
+    await Promise.all(terrainTypes.map(async (terrainType) => {
+      const endpoint = template
+        .replace('{kind}', 'terrain')
+        .replace('{object_id}', encodeURIComponent(terrainType));
+      try {
+        const result = await this._getJson(endpoint);
+        const url = String(result?.data?.preview_url || '');
+        if (url) {
+          urls.set(terrainType, url);
+        }
+      }
+      catch {
+        urls.delete(terrainType);
+      }
+    }));
+    this._terrainTextureUrls = urls;
+    await this.hexCanvas?.setTerrainTextures(this._terrainTextureUrls);
+  }
+
   _bindViewportControls() {
     this.container.querySelectorAll('[data-room-editor-viewport]').forEach((button) => {
       button.addEventListener('click', () => this._runViewportAction(button.dataset.roomEditorViewport));
@@ -524,6 +555,14 @@ export class RoomEditorShell {
   }
 
   _bindToolbarEvents() {
+    this._dom.terrainImagePanel?.addEventListener('dungeoncrawler:object-image-change', async (event) => {
+      const terrainType = String(this._dom.terrainValue?.value || '');
+      const url = String(event.detail?.preview_url || '');
+      if (terrainType && url) {
+        this._terrainTextureUrls.set(terrainType, url);
+        await this.hexCanvas?.setTerrainTextures(this._terrainTextureUrls);
+      }
+    });
     this._dom.toolbar?.querySelectorAll('[data-room-editor-tool]').forEach((btn) => {
       btn.addEventListener('click', () => this._setTool(btn.getAttribute('data-room-editor-tool')));
     });
@@ -2075,6 +2114,7 @@ export class RoomEditorShell {
         return;
       }
       this._refreshPlaceImage();
+      this._loadTerrainTextures();
       this._loadRoomHistory(draft?.room_id || draft?.room?.room_id || '');
       this._refreshDistrictContext().catch((error) => {
         this._showError(error, 'District composition could not be loaded');

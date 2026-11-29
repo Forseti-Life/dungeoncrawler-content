@@ -14,6 +14,8 @@ const storylineSurface = read('src/Service/EditorGm/StorylineBuilderGmSurface.ph
 const harness = read('src/Service/EditorGm/EditorGmHarnessService.php');
 const roomChildTool = read('src/Service/EditorGm/Tool/Dungeon/RevalidateChildRoomsTool.php');
 const roomShell = read('js/v2/editor/RoomEditorShell.js');
+const canvas = read('js/v2/canvas/HexCanvas.js');
+const objectPanel = read('js/object-image-panel.js');
 
 assert(dungeonSurface.includes('RevalidateChildRoomsTool'), 'Dungeon GM registers child room validation');
 assert(storylineSurface.includes('RevalidateChildDungeonsTool'), 'Storyline GM registers child dungeon validation');
@@ -22,6 +24,7 @@ assert(statusCard.includes('Revalidate') && statusCard.includes('onRevalidate'),
 assert(statusCard.includes('(status.dungeons || [])') && statusCard.includes('(status.storylines || [])'), 'compact first-paint status projections may omit relation arrays');
 assert(statusCard.includes("row.source === 'pinned_version'") && statusCard.includes('pinned version'), 'dungeon shortcuts label the frozen version used by the placement');
 assert(roomShell.includes('definition_snapshot?.placeable?.visual'), 'placed objects resolve imagery from their immutable placement snapshots');
+assert(roomShell.includes('_loadTerrainTextures') && canvas.includes('setTerrainTextures') && objectPanel.includes('dungeoncrawler:object-image-change'), 'generated terrain tiles are loaded into the canvas after lookup or generation');
 assert(storyline.includes('revalidate_child_dungeons'), 'Storyline linked dungeon rows expose child revalidation');
 assert(storyline.includes('Validating…'), 'Storyline revalidation has visible waiting feedback');
 assert(!roomChildTool.includes('RoomEditorService'), 'Dungeon tool delegates validation instead of reaching the Room authority');

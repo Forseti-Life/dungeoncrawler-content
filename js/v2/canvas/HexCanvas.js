@@ -77,6 +77,7 @@ export class HexCanvas {
     this.hexContainer = null;
     this.gridContainer = null;
     this.propsContainer = null;
+    this._terrainTextures = new Map();
     this.objectContainer = null;
     this.fxContainer = null;
     this.uiContainer = null;
@@ -388,7 +389,7 @@ export class HexCanvas {
         return;
       }
       roomHexes.forEach((roomHex) => {
-        const style = _resolveHexStyleForCanvas(_resolveRoomHexStyle(roomHex), this.config);
+        const style = this._resolveTerrainHexStyle(roomHex);
         const terrain = String(roomHex.terrain_type || '').toLowerCase();
         if (illustrated && roomHex.is_visible !== false && roomHex.is_discovered !== false) {
           style.fillAlpha = Math.min(style.fillAlpha, 0.22);
@@ -425,7 +426,7 @@ export class HexCanvas {
   _renderRoomHexBatches(roomHexes, hexSize) {
     const groups = new Map();
     roomHexes.forEach((roomHex) => {
-      const style = _resolveHexStyleForCanvas(_resolveRoomHexStyle(roomHex), this.config);
+      const style = this._resolveTerrainHexStyle(roomHex);
       const terrain = String(roomHex.terrain_type || '').toLowerCase();
       if (this.currentRoom?.source_map?.display_mode === 'illustrative_background'
         && roomHex.is_visible !== false
@@ -443,6 +444,7 @@ export class HexCanvas {
         style.lineWidth,
         style.lineColor,
         style.lineAlpha,
+        style.texture?.uid || style.texture?.cacheId || '',
       ].join(':');
       const group = groups.get(key) || { style, hexes: [] };
       group.hexes.push(roomHex);
@@ -450,7 +452,7 @@ export class HexCanvas {
     });
     groups.forEach(({ style, hexes }) => {
       const layer = new PIXI.Graphics();
-      layer.beginFill(style.fillColor, style.fillAlpha);
+      this._beginHexFill(layer, style, hexSize);
       layer.lineStyle(style.lineWidth, style.lineColor, style.lineAlpha);
       hexes.forEach((roomHex) => {
         const pos = this.axialToPixel(Number(roomHex.q), Number(roomHex.r), hexSize);
@@ -1168,7 +1170,7 @@ export class HexCanvas {
     const pos = this.axialToPixel(q, r, size);
     const resolvedStyle = style || DEFAULT_HEX_STYLE;
 
-    hex.beginFill(resolvedStyle.fillColor, resolvedStyle.fillAlpha);
+    this._beginHexFill(hex, resolvedStyle, size);
     hex.lineStyle(resolvedStyle.lineWidth, resolvedStyle.lineColor, resolvedStyle.lineAlpha);
     this._drawHexShape(hex, size);
     hex.endFill();
@@ -1225,6 +1227,46 @@ export class HexCanvas {
       hex.hexCoordText = label;
     }
     return hex;
+  }
+
+  async setTerrainTextures(textures) {
+    const next = new Map();
+    const entries = Array.from((textures instanceof Map ? textures : new Map(Object.entries(textures))).entries());
+    await Promise.all(entries.map(async ([terrain, url]) => {
+      if (!url) {
+        return;
+      }
+      try {
+        const texture = await PIXI.Assets.load(String(url));
+        if (texture?.baseTexture) {
+          texture.baseTexture.wrapMode = PIXI.WRAP_MODES.REPEAT;
+        }
+        next.set(String(terrain), texture);
+      }
+      catch {
+        next.delete(String(terrain));
+      }
+    }));
+    this._terrainTextures = next;
+    this.generateHexGrid();
+  }
+
+  _resolveTerrainHexStyle(roomHex) {
+    const style = _resolveHexStyleForCanvas(_resolveRoomHexStyle(roomHex), this.config);
+    const texture = this._terrainTextures.get(String(roomHex?.terrain_type || ''));
+    return texture ? { ...style, texture } : style;
+  }
+
+  _beginHexFill(graphics, style, size) {
+    if (style.texture) {
+      graphics.beginTextureFill({
+        texture: style.texture,
+        alpha: style.fillAlpha,
+        matrix: new PIXI.Matrix().scale((size * 2) / style.texture.width, (size * 2) / style.texture.height),
+      });
+      return;
+    }
+    graphics.beginFill(style.fillColor, style.fillAlpha);
   }
 
   _renderHexAttributeIndicators(pos, size, roomHex = null) {

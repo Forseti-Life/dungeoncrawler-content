@@ -98,6 +98,10 @@
       image.hidden = true;
       placeholder.hidden = false;
     }
+    panel.dispatchEvent(new CustomEvent('dungeoncrawler:object-image-change', {
+      bubbles: true,
+      detail: data,
+    }));
   }
 
   Drupal.behaviors.dungeoncrawlerObjectImagePanel = {

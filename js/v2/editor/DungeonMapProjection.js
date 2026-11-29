@@ -1,4 +1,4 @@
-import './placementTransform.js?v=20261129-placed-content-js-fix-1';
+import './placementTransform.js?v=20261129-terrain-texture-wire-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
