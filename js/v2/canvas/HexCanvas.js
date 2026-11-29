@@ -610,7 +610,13 @@ export class HexCanvas {
         const terrainStyle = _resolveRoomHexStyle(hex);
         const style = overlapping
           ? MAP_OVERLAP_HEX_STYLE
-          : { ...terrainStyle, fillColor: _blendColor(terrainStyle.fillColor, tint, 0.45), lineColor: tint };
+          : placement?.baseLayer
+            ? terrainStyle
+            : {
+                ...terrainStyle,
+                fillColor: _blendColor(terrainStyle.fillColor, tint, 0.18),
+                lineColor: tint,
+              };
         const mapHex = {
           ...hex,
           hex_id: `${placement.placementId || placement.placement_id || index}:${q}:${r}`,
@@ -1499,6 +1505,28 @@ const DEFAULT_HEX_STYLE = {
   showCoordinates: false,
 };
 
+const TERRAIN_HEX_STYLES = {
+  stone_floor: { fillColor: 0x64748b, lineColor: 0xcbd5e1 },
+  rough_stone: { fillColor: 0x475569, lineColor: 0x94a3b8 },
+  smooth_stone: { fillColor: 0x94a3b8, lineColor: 0xe2e8f0 },
+  dirt: { fillColor: 0x8b5a2b, lineColor: 0xd6a56d },
+  mud: { fillColor: 0x4b3228, lineColor: 0x80604b },
+  sand: { fillColor: 0xd6b35d, lineColor: 0xf5d88a },
+  water_shallow: { fillColor: 0x1d4ed8, lineColor: 0x93c5fd },
+  water_deep: { fillColor: 0x1e3a8a, lineColor: 0x60a5fa },
+  ice: { fillColor: 0xa5f3fc, lineColor: 0xe0faff },
+  lava: { fillColor: 0x9a3412, lineColor: 0xf97316 },
+  fungal_growth: { fillColor: 0x2f855a, lineColor: 0x86efac },
+  bone: { fillColor: 0xd6d3d1, lineColor: 0xfafaf9 },
+  crystal: { fillColor: 0x7e22ce, lineColor: 0xc084fc },
+  metal_grate: { fillColor: 0x3f3f46, lineColor: 0xa1a1aa },
+  wooden_floor: { fillColor: 0x7c4a2d, lineColor: 0xd39a6b },
+  carpet: { fillColor: 0x7f1d4b, lineColor: 0xf472b6 },
+  rubble: { fillColor: 0x57534e, lineColor: 0xa8a29e },
+  void: { fillColor: 0x0b1020, lineColor: 0x334155 },
+  wall: { fillColor: 0x1f2937, lineColor: 0x94a3b8 },
+};
+
 const MAP_PORT_HIGHLIGHT = { source: 0xfacc15, legal: 0x22c55e, illegal: 0xef4444 };
 
 const MAP_OVERLAP_HEX_STYLE = {
@@ -1543,14 +1571,17 @@ function _resolveRoomHexStyle(roomHex = {}) {
     .map((object) => String(object?.category || object?.type || object?.object_type || '').toLowerCase())
     .filter(Boolean);
   const terrain = String(roomHex?.terrain_type || '').toLowerCase();
+  const terrainKey = terrain === 'water' ? 'water_shallow' : terrain;
   const lighting = String(roomHex?.lighting || '').toLowerCase();
   const blocked = objects.some((object) => object?.blocks_movement === true || object?.passable === false);
-  const isWall = blocked || objectCategories.some((category) => ['wall', 'barrier', 'barricade', 'collapsed'].some((token) => category.includes(token)));
+  const isWall = terrain === 'wall' || blocked || objectCategories.some((category) => ['wall', 'barrier', 'barricade', 'collapsed'].some((token) => category.includes(token)));
   const isDoor = objectCategories.some((category) => category.includes('door'));
-  const isWater = terrain.includes('water');
   const isHazard = terrain.includes('lava') || terrain.includes('hazard') || objectCategories.some((category) => ['trap', 'hazard'].some((token) => category.includes(token)));
 
-  let style = DEFAULT_HEX_STYLE;
+  let style = {
+    ...DEFAULT_HEX_STYLE,
+    ...(TERRAIN_HEX_STYLES[terrainKey] || {}),
+  };
 
   if (isWall) {
     style = {
@@ -1579,18 +1610,10 @@ function _resolveRoomHexStyle(roomHex = {}) {
       lineWidth: 1.5,
       showCoordinates: false,
     };
-  } else if (isWater) {
-    style = {
-      fillColor: 0x1d4ed8,
-      fillAlpha: 0.72,
-      lineColor: 0x93c5fd,
-      lineAlpha: 0.9,
-      lineWidth: 1,
-      showCoordinates: false,
-    };
   } else if (lighting === 'dark') {
     style = {
-      fillColor: 0x1e293b,
+      ...style,
+      fillColor: _blendColor(style.fillColor, 0x0f172a, 0.55),
       fillAlpha: 0.9,
       lineColor: 0x475569,
       lineAlpha: 1,
@@ -1599,7 +1622,8 @@ function _resolveRoomHexStyle(roomHex = {}) {
     };
   } else if (lighting === 'dim') {
     style = {
-      fillColor: 0x24324a,
+      ...style,
+      fillColor: _blendColor(style.fillColor, 0x1e293b, 0.3),
       fillAlpha: 0.92,
       lineColor: 0x64748b,
       lineAlpha: 1,
@@ -1608,6 +1632,7 @@ function _resolveRoomHexStyle(roomHex = {}) {
     };
   } else if (objects.length > 0) {
     style = {
+      ...style,
       fillColor: 0x334155,
       fillAlpha: 0.92,
       lineColor: 0x64748b,

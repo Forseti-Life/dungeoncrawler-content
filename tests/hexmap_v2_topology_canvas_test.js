@@ -69,9 +69,13 @@ const source = fs.readFileSync(sourcePath, 'utf8');
 const defaultStyleStart = source.indexOf('const DEFAULT_HEX_STYLE =');
 const defaultStyleEnd = source.indexOf('};', defaultStyleStart);
 const defaultStyleSource = source.slice(defaultStyleStart, defaultStyleEnd + 2);
+const terrainStyleStart = source.indexOf('const TERRAIN_HEX_STYLES =');
+const terrainStyleEnd = source.indexOf('};', terrainStyleStart);
+const terrainStyleSource = source.slice(terrainStyleStart, terrainStyleEnd + 2);
 
 const factory = new Function(`
 ${defaultStyleSource}
+${terrainStyleSource}
 ${extractNamedFunctionSource(source, '_getRoomHexes')}
 ${extractNamedFunctionSource(source, '_resolveRoomHexStyle')}
 return {
@@ -104,6 +108,10 @@ console.log('\n=== Hexmap V2 topology canvas helpers ===');
     objects: [{ object_id: 'wall_segment', category: 'wall', blocks_movement: true }],
   });
   assert(wallStyle.lineWidth === 2 && wallStyle.fillColor === 0x1f2937, 'styles wall hexes as blocked topology');
+  assert(_resolveRoomHexStyle({ terrain_type: 'wall' }).fillColor === 0x1f2937, 'terrain wall uses its canonical blocked color');
+  assert(_resolveRoomHexStyle({ terrain_type: 'dirt' }).fillColor === 0x8b5a2b, 'dirt uses its canonical brown color');
+  assert(_resolveRoomHexStyle({ terrain_type: 'stone_floor' }).fillColor === 0x64748b, 'stone floor stays distinct from dirt and water');
+  assert(_resolveRoomHexStyle({ terrain_type: 'water_shallow' }).fillColor === 0x1d4ed8, 'shallow water uses its canonical blue color');
 
   const doorStyle = _resolveRoomHexStyle({
     objects: [{ object_id: 'oak_door', category: 'door' }],

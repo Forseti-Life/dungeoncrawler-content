@@ -308,9 +308,19 @@
             {% include '@dungeoncrawler_content/editor-map-legend.html.twig' with {
               groups: [
                 { title: 'Hexes'|t, items: [
-                  { symbol: 'hex', fill: '#2d3748', line: '#4a5568', label: 'Floor (part of the room)'|t },
-                  { symbol: 'hex', fill: '#1d4ed8', line: '#93c5fd', label: 'Water'|t },
-                  { symbol: 'hex', fill: '#7f1d1d', line: '#f97316', label: 'Lava'|t },
+                  { symbol: 'hex', fill: '#64748b', line: '#cbd5e1', label: 'Stone floor'|t },
+                  { symbol: 'hex', fill: '#8b5a2b', line: '#d6a56d', label: 'Dirt'|t },
+                  { symbol: 'hex', fill: '#1f2937', line: '#94a3b8', label: 'Wall'|t },
+                  { symbol: 'hex', fill: '#1d4ed8', line: '#93c5fd', label: 'Shallow water'|t },
+                  { symbol: 'hex', fill: '#1e3a8a', line: '#60a5fa', label: 'Deep water'|t },
+                  { symbol: 'hex', fill: '#9a3412', line: '#f97316', label: 'Lava'|t },
+                  { symbol: 'hex', fill: '#4b3228', line: '#80604b', label: 'Mud'|t },
+                  { symbol: 'hex', fill: '#d6b35d', line: '#f5d88a', label: 'Sand'|t },
+                  { symbol: 'hex', fill: '#2f855a', line: '#86efac', label: 'Fungal growth'|t },
+                  { symbol: 'hex', fill: '#7e22ce', line: '#c084fc', label: 'Crystal'|t },
+                  { symbol: 'hex', fill: '#7c4a2d', line: '#d39a6b', label: 'Wooden floor'|t },
+                  { symbol: 'hex', fill: '#7f1d4b', line: '#f472b6', label: 'Carpet'|t },
+                  { symbol: 'hex', fill: '#57534e', line: '#a8a29e', label: 'Rubble'|t },
                   { symbol: 'hex', fill: '#38bdf8', line: '#e0f2fe', label: 'Selected hex, or where a drag will land'|t },
                   { symbol: 'hex', fill: '#ef4444', line: '#fee2e2', label: 'A drag cannot land here'|t },
                   { symbol: 'text', text: '+10ft', label: 'Elevation of the hex'|t }

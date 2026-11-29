@@ -1,4 +1,4 @@
-import './placementTransform.js?v=20261129-compact-status-render-1';
+import './placementTransform.js?v=20261129-terrain-palette-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
