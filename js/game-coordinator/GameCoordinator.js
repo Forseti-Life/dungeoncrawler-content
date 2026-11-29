@@ -36,6 +36,7 @@ export class GameCoordinator {
     });
     this.campaignId = campaignId;
     this.hexmap = hexmap;
+    this._launchStateContext = null;
 
     /** @type {GameCoordinatorApi} */
     this.api = new GameCoordinatorApi(campaignId);
@@ -265,7 +266,7 @@ export class GameCoordinator {
     if (shouldFetchInitialState) {
       // Load initial state from server only when bootstrap state is absent.
       try {
-        const runtimeContext = this.hexmap?.resolveLaunchCharacterRuntimeContext?.() || {};
+        const runtimeContext = this._resolveStateRequestContext();
         const state = await this.api.getState({
           actor: runtimeContext.instanceId || null,
           characterId: Number(runtimeContext.characterId || 0) || null,
@@ -731,7 +732,7 @@ export class GameCoordinator {
 
     this._silentResyncInFlight = (async () => {
       try {
-        const runtimeContext = this.hexmap?.resolveLaunchCharacterRuntimeContext?.() || {};
+        const runtimeContext = this._resolveStateRequestContext();
         const state = await this.api.getState({
           actor: runtimeContext.instanceId || null,
           characterId: Number(runtimeContext.characterId || 0) || null,
@@ -739,6 +740,7 @@ export class GameCoordinator {
         if (!state?.success || !state?.game_state) {
           return false;
         }
+
         // If the previous local snapshot had a stale/higher version or cursor
         // that caused a regression error against the server's true state,
         // reset the store baseline before committing the fresh `/state` read.
@@ -774,6 +776,34 @@ export class GameCoordinator {
     })();
 
     return this._silentResyncInFlight;
+  }
+
+  _resolveStateRequestContext() {
+    if (this._launchStateContext !== null) {
+      return this._launchStateContext;
+    }
+    const runtime = this.hexmap?.resolveLaunchCharacterRuntimeContext?.() || {};
+    const characterId = Number(
+      this.hexmap?.launchContext?.character_id
+      || runtime.characterId
+      || 0
+    ) || null;
+    const instanceId = String(
+      runtime.instanceId
+      || this.hexmap?.launchCharacter?.instanceId
+      || this.hexmap?.launchCharacter?.instance_id
+      || ''
+    ).trim() || (
+      characterId && Number.isFinite(Number(this.campaignId))
+        ? `pc-${Number(this.campaignId)}-${characterId}`
+        : null
+    );
+    this._launchStateContext = {
+      campaignId: Number(this.campaignId || runtime.campaignId || 0) || null,
+      characterId,
+      instanceId,
+    };
+    return this._launchStateContext;
   }
 
   _syncEncounterCacheFromAuthoritativeResult(response = {}) {

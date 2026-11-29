@@ -27,6 +27,12 @@ const path = require('path');
     source.includes('_getBootstrapState() {'),
     'GameCoordinator should expose a helper that reads bootstrapped page state',
   );
+  assert(
+    source.includes('_resolveStateRequestContext()')
+      && source.includes('this._launchStateContext')
+      && source.includes('this.hexmap?.launchContext?.character_id'),
+    'GameCoordinator should pin authoritative state reads to the launch character instead of the selected entity',
+  );
 
   assert(
     source.includes('presentation?.status')

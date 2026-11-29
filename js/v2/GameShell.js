@@ -51,7 +51,7 @@ import { GameShellTargetPickController } from './shell/GameShellTargetPickContro
 import { GameShellQuestCoordinator } from './shell/GameShellQuestCoordinator.js?v=20261115-quest-goals-4';
 import { GameShellRoomGenerationCoordinator } from './shell/GameShellRoomGenerationCoordinator.js';
 import { SpriteService } from '../SpriteService.js?v=20260828-v5-map-actor-portraits-1';
-import { GameCoordinator } from '../game-coordinator/GameCoordinator.js?v=20261109-visible-runtime-sync-1';
+import { GameCoordinator } from '../game-coordinator/GameCoordinator.js?v=20261129-pinned-state-identity-1';
 import {
   EntityManager,
   PositionComponent,
