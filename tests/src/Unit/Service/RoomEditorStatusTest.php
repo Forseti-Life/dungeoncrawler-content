@@ -530,8 +530,8 @@ class RoomEditorStatusTest extends TestCase {
 
     // The mocked library holds no names, so each is listed by its id.
     $this->assertSame([
-      ['family' => 'actor', 'definition_id' => 'blight-wolf', 'name' => 'blight-wolf', 'category' => '', 'description' => '', 'count' => 1],
-      ['family' => 'item', 'definition_id' => 'iron-brazier', 'name' => 'iron-brazier', 'category' => '', 'description' => '', 'count' => 2],
+      ['family' => 'actor', 'definition_id' => 'blight-wolf', 'name' => 'blight-wolf', 'category' => '', 'description' => '', 'count' => 1, 'error_count' => 1, 'warning_count' => 0, 'valid' => FALSE],
+      ['family' => 'item', 'definition_id' => 'iron-brazier', 'name' => 'iron-brazier', 'category' => '', 'description' => '', 'count' => 2, 'error_count' => 2, 'warning_count' => 0, 'valid' => FALSE],
     ], $status['contents']);
   }
 

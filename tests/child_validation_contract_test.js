@@ -21,6 +21,7 @@ assert(dungeonShell.includes('revalidate_child_rooms'), 'Dungeon sidebar revalid
 assert(statusCard.includes('Revalidate') && statusCard.includes('onRevalidate'), 'linked room rows expose a revalidation button');
 assert(statusCard.includes('(status.dungeons || [])') && statusCard.includes('(status.storylines || [])'), 'compact first-paint status projections may omit relation arrays');
 assert(statusCard.includes("row.source === 'pinned_version'") && statusCard.includes('pinned version'), 'dungeon shortcuts label the frozen version used by the placement');
+assert(roomShell.includes('definition_snapshot?.placeable?.visual'), 'placed objects resolve imagery from their immutable placement snapshots');
 assert(storyline.includes('revalidate_child_dungeons'), 'Storyline linked dungeon rows expose child revalidation');
 assert(storyline.includes('Validating…'), 'Storyline revalidation has visible waiting feedback');
 assert(!roomChildTool.includes('RoomEditorService'), 'Dungeon tool delegates validation instead of reaching the Room authority');

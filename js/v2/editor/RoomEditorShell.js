@@ -32,11 +32,11 @@
 
 /* global PIXI */
 
-import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-palette-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-terrain-palette-1';
-import { SpriteService } from '../../SpriteService.js?v=20261129-terrain-palette-1';
-import './placementTransform.js?v=20261129-terrain-palette-1';
-import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-terrain-palette-1';
+import { GameEventBus } from '../GameEventBus.js?v=20261129-placed-content-visuals-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-placed-content-visuals-1';
+import { SpriteService } from '../../SpriteService.js?v=20261129-placed-content-visuals-1';
+import './placementTransform.js?v=20261129-placed-content-visuals-1';
+import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-placed-content-visuals-1';
 import {
   appendEditorGmMessage,
   bindEditorGmPrompts,
@@ -50,8 +50,8 @@ import {
   restoreEditorGmConversation,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261129-terrain-palette-1';
-import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-terrain-palette-1';
+} from './EditorGmChatClient.js?v=20261129-placed-content-visuals-1';
+import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-placed-content-visuals-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -3977,9 +3977,15 @@ export class RoomEditorShell {
     this._spriteTextureCache.set(key, 'pending');
     (async () => {
       try {
-        const definition = await this._fetchCatalogEntry(family, definitionId);
-        const spriteId = String(definition?.visual?.sprite_id || '').trim();
-        if (!spriteId || definition?.visual?.sprite_explicit === false) {
+        const placed = (this.draft?.room?.placements || []).find((placement) =>
+          placement?.definition_ref?.family === family
+          && placement?.definition_ref?.definition_id === definitionId,
+        );
+        const snapshotVisual = placed?.definition_snapshot?.placeable?.visual;
+        const definition = snapshotVisual ? null : await this._fetchCatalogEntry(family, definitionId);
+        const visual = snapshotVisual || definition?.visual || null;
+        const spriteId = String(visual?.sprite_id || '').trim();
+        if (!spriteId) {
           this._spriteTextureCache.set(key, 'missing');
           return;
         }

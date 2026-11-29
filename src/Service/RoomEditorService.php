@@ -845,6 +845,7 @@ class RoomEditorService {
     if (!$include_relations) {
       $result['name'] = $text('name');
       $result['next_steps'] = [];
+      $result['contents'] = $this->compactRoomContents($room, $validation);
       return $result;
     }
 
@@ -886,10 +887,76 @@ class RoomEditorService {
       $contents[$key]['count']++;
     }
     usort($contents, static fn(array $a, array $b): int => [$a['family'], $a['name']] <=> [$b['family'], $b['name']]);
+    $finding_status = $this->roomContentsValidationStatus($room, $validation);
+    foreach ($contents as &$content) {
+      $status = $finding_status[$content['family'] . ':' . $content['definition_id']] ?? [
+        'error_count' => 0,
+        'warning_count' => 0,
+      ];
+      $content += [
+        'error_count' => $status['error_count'],
+        'warning_count' => $status['warning_count'],
+        'valid' => $status['error_count'] === 0,
+      ];
+    }
+    unset($content);
     $result['contents'] = $contents;
     $result['furnishing_recommendations'] = $this->furnishingRecommendations($room);
     $result['next_steps'] = self::recommendNextAuthoringAction($result);
     return $result;
+  }
+
+  private function compactRoomContents(array $room, array $validation): array {
+    $finding_status = $this->roomContentsValidationStatus($room, $validation);
+    $contents = [];
+    foreach ((array) ($room['placements'] ?? []) as $placement) {
+      if (!is_array($placement)) {
+        continue;
+      }
+      $reference = is_array($placement['definition_ref'] ?? NULL) ? $placement['definition_ref'] : [];
+      $family = (string) ($reference['family'] ?? '');
+      $definition_id = (string) ($reference['definition_id'] ?? '');
+      if ($family === '' || $definition_id === '') {
+        continue;
+      }
+      $key = $family . ':' . $definition_id;
+      $snapshot = is_array($placement['definition_snapshot'] ?? NULL) ? $placement['definition_snapshot'] : [];
+      $placeable = is_array($snapshot['placeable'] ?? NULL) ? $snapshot['placeable'] : [];
+      $payload = is_array($snapshot['payload'] ?? NULL) ? $snapshot['payload'] : [];
+      $status = $finding_status[$key] ?? ['error_count' => 0, 'warning_count' => 0];
+      $contents[$key] ??= [
+        'family' => $family,
+        'definition_id' => $definition_id,
+        'name' => (string) ($placeable['label'] ?? $payload['name'] ?? $payload['display_name'] ?? $definition_id),
+        'category' => (string) ($placeable['category'] ?? $payload['item_type'] ?? $payload['actor_type'] ?? $family),
+        'description' => (string) ($placeable['description'] ?? $payload['description'] ?? ''),
+        'count' => 0,
+        'error_count' => $status['error_count'],
+        'warning_count' => $status['warning_count'],
+        'valid' => $status['error_count'] === 0,
+      ];
+      $contents[$key]['count']++;
+    }
+    return array_values($contents);
+  }
+
+  private function roomContentsValidationStatus(array $room, array $validation): array {
+    $status = [];
+    foreach ((array) ($room['placements'] ?? []) as $index => $placement) {
+      if (!is_array($placement)) {
+        continue;
+      }
+      $reference = is_array($placement['definition_ref'] ?? NULL) ? $placement['definition_ref'] : [];
+      $key = (string) ($reference['family'] ?? '') . ':' . (string) ($reference['definition_id'] ?? '');
+      $status[$key] ??= ['error_count' => 0, 'warning_count' => 0];
+      foreach ((array) ($validation['findings'] ?? []) as $finding) {
+        if (!preg_match('#^/placements/' . $index . '(?:/|$)#', (string) ($finding['path'] ?? ''))) {
+          continue;
+        }
+        $status[$key][($finding['severity'] ?? '') === 'warning' ? 'warning_count' : 'error_count']++;
+      }
+    }
+    return $status;
   }
 
   /**
