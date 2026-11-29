@@ -26,6 +26,10 @@ if (!$form_object instanceof CampaignCreateForm) {
 
 $form_state = new FormState();
 $form = $form_object->buildForm([], $form_state);
+if (($form['storyline_template_id']['#type'] ?? '') !== 'hidden'
+  || ($form['storyline_template_id']['#value'] ?? '') !== 'introduction-to-game-mechanics') {
+  throw new \RuntimeException('Campaign creation must use the Introduction to Game Mechanics storyline without prompting.');
+}
 $selector = (array) ($form['module_release'] ?? []);
 $actual_options = (array) ($selector['#options'] ?? []);
 $actual_ids = array_values(array_keys($actual_options));

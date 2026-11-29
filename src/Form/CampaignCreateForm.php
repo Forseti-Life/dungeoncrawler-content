@@ -21,6 +21,8 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  */
 class CampaignCreateForm extends FormBase {
 
+  private const DEFAULT_STORYLINE_TEMPLATE_ID = 'introduction-to-game-mechanics';
+
   protected Connection $database;
   protected UuidInterface $uuid;
   protected TimeInterface $time;
@@ -104,19 +106,9 @@ class CampaignCreateForm extends FormBase {
       '#default_value' => 'classic_dungeon',
     ];
 
-    $storyline_options = ['' => $this->t('No storyline yet')];
-    foreach ($this->storylineManager->listTemplates() as $template) {
-      $template_id = trim((string) ($template['template_id'] ?? ''));
-      if ($template_id !== '') {
-        $storyline_options[$template_id] = (string) ($template['name'] ?? $template_id);
-      }
-    }
     $form['storyline_template_id'] = [
-      '#type' => 'select',
-      '#title' => $this->t('Starting Storyline'),
-      '#options' => $storyline_options,
-      '#default_value' => '',
-      '#description' => $this->t('Optional. After campaign creation, Campaign Settings will review its gateway and content conflicts before attachment.'),
+      '#type' => 'hidden',
+      '#value' => self::DEFAULT_STORYLINE_TEMPLATE_ID,
     ];
 
     $form['actions'] = ['#type' => 'actions'];
@@ -145,9 +137,12 @@ class CampaignCreateForm extends FormBase {
     if (!in_array($theme, ['classic_dungeon', 'undead_crypt'], TRUE)) {
       $form_state->setErrorByName('theme', $this->t('Select a valid start location.'));
     }
-    $storyline_template_id = trim((string) $form_state->getValue('storyline_template_id'));
-    if ($storyline_template_id !== '' && $this->storylineManager->getTemplate($storyline_template_id) === NULL) {
-      $form_state->setErrorByName('storyline_template_id', $this->t('Select a valid canonical storyline.'));
+    $storyline_template_id = self::DEFAULT_STORYLINE_TEMPLATE_ID;
+    if ($this->storylineManager->getTemplate($storyline_template_id) === NULL) {
+      $form_state->setErrorByName('', $this->t('The default introductory storyline is unavailable.'));
+    }
+    else {
+      $form_state->setValue('storyline_template_id', $storyline_template_id);
     }
 
     $payload = $this->buildCampaignPayload();
@@ -198,22 +193,15 @@ class CampaignCreateForm extends FormBase {
       '@start_location' => $this->resolveStarterLaunchLocationLabel($theme),
     ]));
 
-    $storyline_template_id = trim((string) $form_state->getValue('storyline_template_id'));
-    if ($storyline_template_id !== '') {
-      $form_state->setRedirect('dungeoncrawler_content.campaign_tavernentrance', [
-        'campaign_id' => $campaign_id,
-      ], [
-        'query' => [
-          'open_settings' => 'storylines',
-          'storyline_template_id' => $storyline_template_id,
-        ],
-      ]);
-    }
-    else {
-      $form_state->setRedirect('dungeoncrawler_content.campaign_tavernentrance', [
-        'campaign_id' => $campaign_id,
-      ]);
-    }
+    $storyline_template_id = self::DEFAULT_STORYLINE_TEMPLATE_ID;
+    $form_state->setRedirect('dungeoncrawler_content.campaign_tavernentrance', [
+      'campaign_id' => $campaign_id,
+    ], [
+      'query' => [
+        'open_settings' => 'storylines',
+        'storyline_template_id' => $storyline_template_id,
+      ],
+    ]);
   }
 
   /**
