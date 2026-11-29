@@ -56,6 +56,7 @@ final class PublishRoomVersionTool implements EditorGmToolInterface {
 
     return [
       'publication' => $result,
+      'draft' => $context->roomEditor->getDraft($context->draftId),
       'idempotent_replay' => (bool) ($result['idempotent_replay'] ?? FALSE),
       'changed' => empty($result['idempotent_replay']),
       'requested_version' => EditorGmToolContext::requireString($arguments, 'version'),

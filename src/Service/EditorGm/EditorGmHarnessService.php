@@ -183,6 +183,15 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     $draft_id = $this->resolveDraftId($surface, $draft_id);
     [$profile, $intent, $dry_run, $scope] = $this->parseRequest($surface, $draft_id, $request, $route_scope);
 
+    if ($surface->id() === RoomEditorGmSurface::ID
+      && $draft_id === NULL
+      && ($intent['type'] ?? NULL) === 'tool_call'
+      && !$dry_run
+      && (string) ($intent['tool_name'] ?? '') !== 'create_room_draft'
+      && $surface->registry()->get((string) $intent['tool_name'])->definition()->mutating) {
+      $draft_id = $this->createReadOnlyRoomDraft($surface, $profile, $scope);
+    }
+
     if ($intent['type'] === 'natural_language') {
       return $this->handleUtterance(
         $surface,
@@ -507,6 +516,17 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     }
     $intent = $this->roomCanonicalDefinitionRequest($surface, $author_message, $context)
       ?? $this->intentParser->parse($utterance, $snapshot, $surface->registry(), $surface->label());
+
+    if ($surface->id() === RoomEditorGmSurface::ID
+      && $draft_id === NULL
+      && ($intent['type'] ?? NULL) === 'tool_call'
+      && !$dry_run
+      && (string) ($intent['tool_name'] ?? '') !== 'create_room_draft'
+      && $surface->registry()->get((string) $intent['tool_name'])->definition()->mutating) {
+      $draft_id = $this->createReadOnlyRoomDraft($surface, $profile, $scope);
+      $context = $this->createContext($surface, $draft_id, $profile, $scope);
+      $snapshot = $surface->assembler()->assemble($context);
+    }
 
     if (($intent['existing_definition'] ?? FALSE) === TRUE) {
       $load = $this->executeTool(
@@ -965,10 +985,27 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     if ($message === '') {
       return FALSE;
     }
+
     return preg_match(
       '/(?:^|\\b)(?:publish (?:it|this)|publish (?:the |this )?(?:room|dungeon|draft|version)|review and (?:publish|create)|finalize (?:the )?(?:room|dungeon)|publish now)(?:\\b|$)/u',
       $message,
     ) === 1;
+  }
+
+  private function createReadOnlyRoomDraft(
+    EditorGmSurfaceInterface $surface,
+    string $profile,
+    array $scope,
+  ): string {
+    $room_context = RoomEditorGmToolContext::of(
+      $this->createContext($surface, NULL, $profile, $scope),
+    );
+    $room_id = $room_context->roomId();
+    if ($room_id === '') {
+      throw new \DomainException('room_id_required_for_lazy_draft');
+    }
+    $draft = $room_context->roomEditor->createDraft($room_id);
+    return (string) $draft['draft_id'];
   }
 
   private function isExplicitApplyDirective(string $author_message): bool {
