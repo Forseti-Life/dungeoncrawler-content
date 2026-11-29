@@ -896,10 +896,20 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       if (!$child instanceof RoomEditorGmSurface) {
         throw new \LogicException('editor_gm_room_surface_unavailable');
       }
-      $rows = array_map(
-        fn(string $room_id): array => $child->validationForRoom($room_id, $profile),
-        (array) ($selection['room_ids'] ?? []),
-      );
+      $room_refs = (array) ($selection['room_refs'] ?? []);
+      $rows = $room_refs !== []
+        ? array_map(
+          fn(array $ref): array => $child->validationForRoomVersion(
+            (string) ($ref['room_id'] ?? ''),
+            (string) ($ref['version_id'] ?? ''),
+            $profile,
+          ),
+          $room_refs,
+        )
+        : array_map(
+          fn(string $room_id): array => $child->validationForRoom($room_id, $profile),
+          (array) ($selection['room_ids'] ?? []),
+        );
       $result = [
         'profile' => $profile,
         'room_count' => count($rows),

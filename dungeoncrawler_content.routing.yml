@@ -503,6 +503,15 @@ dungeoncrawler_content.dungeon_editor_draft_create:
   requirements:
     _user_is_logged_in: 'TRUE'
 
+dungeoncrawler_content.dungeon_editor_open:
+  path: '/api/dungeon-editor/open/{dungeon_id}'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\DungeonEditorController::openDungeon'
+  methods: [GET]
+  requirements:
+    _user_is_logged_in: 'TRUE'
+    dungeon_id: '[a-z0-9][a-z0-9_-]{0,99}'
+
 dungeoncrawler_content.dungeon_editor_draft_get:
   path: '/api/dungeon-editor/drafts/{draft_id}'
   defaults:

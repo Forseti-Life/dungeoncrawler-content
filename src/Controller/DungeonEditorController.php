@@ -81,6 +81,7 @@ class DungeonEditorController extends ControllerBase {
               'csrfToken' => $this->csrfToken->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY),
               'urls' => [
                 'create' => Url::fromRoute('dungeoncrawler_content.dungeon_editor_draft_create')->toString(),
+                'open' => str_replace('placeholder-dungeon', '{dungeon_id}', Url::fromRoute('dungeoncrawler_content.dungeon_editor_open', ['dungeon_id' => 'placeholder-dungeon'])->toString()),
                 'draft' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_draft_get'),
                 'describe' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_draft_describe'),
                 'rooms' => Url::fromRoute('dungeoncrawler_content.dungeon_editor_rooms')->toString(),
@@ -115,6 +116,7 @@ class DungeonEditorController extends ControllerBase {
     if ($csrf = $this->validateCsrf($request)) {
       return $csrf;
     }
+
     try {
       $body = $this->decodeBody($request);
       $dungeon_id = array_key_exists('dungeon_id', $body) && $body['dungeon_id'] !== NULL
@@ -127,11 +129,21 @@ class DungeonEditorController extends ControllerBase {
     }
   }
 
+  public function openDungeon(string $dungeon_id): JsonResponse {
+    try {
+      return new JsonResponse(['data' => $this->dungeonEditor->openDungeon($dungeon_id)]);
+    }
+    catch (\Throwable $exception) {
+      return $this->errorResponse($exception);
+    }
+  }
+
   /**
    * Returns one draft with its validation result.
    */
   public function getDraft(string $draft_id): JsonResponse {
     try {
+      $this->dungeonEditor->syncPublishedRoomPins($draft_id);
       return new JsonResponse(['data' => $this->dungeonEditor->getDraft($draft_id)]);
     }
     catch (\Throwable $exception) {
@@ -144,6 +156,7 @@ class DungeonEditorController extends ControllerBase {
    */
   public function describe(string $draft_id): JsonResponse {
     try {
+      $this->dungeonEditor->syncPublishedRoomPins($draft_id);
       return new JsonResponse(['data' => $this->dungeonEditor->describe($draft_id)]);
     }
     catch (\Throwable $exception) {

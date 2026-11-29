@@ -1,4 +1,4 @@
-import './placementTransform.js?v=20261129-readonly-gm-context-1';
+import './placementTransform.js?v=20261129-lazy-dungeon-pin-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {

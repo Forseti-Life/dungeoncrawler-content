@@ -64,6 +64,9 @@ function linkedEntity(entry, href, kind, onRevalidate) {
     const current = row.valid
       ? `Valid · ${Number(row.completion_percent || 0)}%`
       : `${Number(row.error_count || 0)} error(s) · ${Number(row.completion_percent || 0)}%`;
+    if (row.source === 'pinned_version') {
+      return `${current} · pinned version`;
+    }
     const pinned = Number(row.pinned_completion_percent);
     return Number.isFinite(pinned) && pinned !== Number(row.completion_percent || 0)
       ? `${current} · pinned ${pinned}%`

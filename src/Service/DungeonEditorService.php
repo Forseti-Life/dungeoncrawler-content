@@ -590,7 +590,7 @@ class DungeonEditorService {
         ->execute()
         ->fetchAssoc();
       if ($existing) {
-        return $this->getDraft($existing['draft_id']);
+        return $this->syncPublishedRoomPins((string) $existing['draft_id']);
       }
     }
 
@@ -665,7 +665,118 @@ class DungeonEditorService {
       ])
       ->execute();
 
-    return $this->getDraft($draft_id);
+    return $this->syncPublishedRoomPins($draft_id);
+  }
+
+  /**
+   * Opens the current owner's active draft or a published dungeon read-only.
+   */
+  public function openDungeon(string $dungeon_id): array {
+    $dungeon_id = trim($dungeon_id);
+    if (!preg_match(self::ID_PATTERN, $dungeon_id)) {
+      throw new \InvalidArgumentException('dungeon_id_invalid');
+    }
+    $existing = $this->database->select('dungeoncrawler_content_dungeon_editor_drafts', 'd')
+      ->fields('d', ['draft_id'])
+      ->condition('dungeon_id', $dungeon_id)
+      ->condition('created_by', (int) $this->currentUser->id())
+      ->condition('status', 'active')
+      ->orderBy('updated_at', 'DESC')
+      ->range(0, 1)
+      ->execute()
+      ->fetchField();
+    if (is_string($existing) && $existing !== '') {
+      return $this->syncPublishedRoomPins($existing);
+    }
+
+    $canonical = $this->database->select('dungeoncrawler_content_dungeons', 'd')
+      ->fields('d', ['published_version_id'])
+      ->condition('dungeon_id', $dungeon_id)
+      ->execute()
+      ->fetchAssoc();
+    $version_id = is_array($canonical) ? (string) ($canonical['published_version_id'] ?? '') : '';
+    if ($version_id === '') {
+      throw new \OutOfBoundsException('dungeon_not_found');
+    }
+    $version = $this->database->select('dungeoncrawler_content_dungeon_versions', 'v')
+      ->fields('v', ['dungeon_payload', 'payload_hash'])
+      ->condition('version_id', $version_id)
+      ->condition('dungeon_id', $dungeon_id)
+      ->execute()
+      ->fetchAssoc();
+    if (!is_array($version)
+      || !hash_equals((string) $version['payload_hash'], hash('sha256', (string) $version['dungeon_payload']))) {
+      throw new \RuntimeException('published_dungeon_payload_integrity_invalid:' . $version_id);
+    }
+    $dungeon = json_decode((string) $version['dungeon_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $draft = [
+      'schema_version' => 'dungeon-editor-draft-v1',
+      'draft_id' => NULL,
+      'dungeon_id' => $dungeon_id,
+      'base_version_id' => $version_id,
+      'revision' => 0,
+      'status' => 'published',
+      'read_only' => TRUE,
+      'dungeon' => $dungeon,
+      'payload_hash' => hash('sha256', (string) $version['dungeon_payload']),
+      'published_version_id' => $version_id,
+      'created_by' => (int) $this->currentUser->id(),
+      'updated_by' => (int) $this->currentUser->id(),
+      'created_at' => NULL,
+      'updated_at' => NULL,
+    ];
+    $draft['validation'] = $this->validateAggregate($draft);
+    $draft['authoring_status'] = $this->summarizeDraftState($draft, $draft['validation'], FALSE);
+    $draft['model'] = $this->describeDraft($draft);
+    return $draft;
+  }
+
+  /**
+   * Retargets every placement in an active draft to its room's latest publication.
+   */
+  public function syncPublishedRoomPins(string $draft_id): array {
+    $draft = $this->getDraft($draft_id);
+    if (($draft['status'] ?? NULL) !== 'active') {
+      return $draft;
+    }
+    $room_ids = array_values(array_unique(array_map(
+      static fn(array $placement): string => (string) ($placement['room_id'] ?? ''),
+      (array) ($draft['dungeon']['room_placements'] ?? []),
+    )));
+    $room_ids = array_values(array_filter($room_ids));
+    $latest = [];
+    if ($room_ids !== []) {
+      $rows = $this->database->select('dungeoncrawler_content_rooms', 'r')
+        ->fields('r', ['room_id', 'published_version_id'])
+        ->condition('room_id', $room_ids, 'IN')
+        ->condition('publication_status', 'published')
+        ->execute()
+        ->fetchAll(\PDO::FETCH_ASSOC);
+      foreach ($rows as $row) {
+        if (!empty($row['published_version_id'])) {
+          $latest[(string) $row['room_id']] = (string) $row['published_version_id'];
+        }
+      }
+    }
+
+    foreach ((array) ($draft['dungeon']['room_placements'] ?? []) as $placement) {
+      $version_id = $latest[(string) ($placement['room_id'] ?? '')] ?? '';
+      if ($version_id === '' || $version_id === (string) ($placement['version_id'] ?? '')) {
+        continue;
+      }
+      $result = $this->applyCommand($draft_id, [
+        'command_id' => $this->uuid->generate(),
+        'expected_revision' => (int) $draft['revision'],
+        'type' => 'retarget_room_placement',
+        'payload' => [
+          'placement_id' => (string) ($placement['placement_id'] ?? ''),
+          'version_id' => $version_id,
+        ],
+        'issued_at' => gmdate(DATE_RFC3339),
+      ]);
+      $draft = $result['draft'];
+    }
+    return $draft;
   }
 
   /**
@@ -688,7 +799,10 @@ class DungeonEditorService {
    */
   public function describe(string $draft_id): array {
     $row = $this->loadDraftRow($draft_id);
-    $draft = $this->decodeDraft($row);
+    return $this->describeDraft($this->decodeDraft($row));
+  }
+
+  private function describeDraft(array $draft): array {
     $dungeon = $draft['dungeon'];
     $validation = $this->validateAggregate($draft);
 

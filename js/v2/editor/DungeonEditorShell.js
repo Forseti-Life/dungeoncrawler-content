@@ -28,10 +28,10 @@
  * Publication is available only through the server readiness and publish routes.
  */
 
-import { GameEventBus } from '../GameEventBus.js?v=20261129-readonly-gm-context-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-readonly-gm-context-1';
-import './placementTransform.js?v=20261129-readonly-gm-context-1';
-import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-readonly-gm-context-1';
+import { GameEventBus } from '../GameEventBus.js?v=20261129-lazy-dungeon-pin-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-lazy-dungeon-pin-1';
+import './placementTransform.js?v=20261129-lazy-dungeon-pin-1';
+import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-lazy-dungeon-pin-1';
 import {
   appendEditorGmMessage,
   bindEditorGmPrompts,
@@ -45,8 +45,8 @@ import {
   restoreEditorGmConversation,
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
-} from './EditorGmChatClient.js?v=20261129-readonly-gm-context-1';
-import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-readonly-gm-context-1';
+} from './EditorGmChatClient.js?v=20261129-lazy-dungeon-pin-1';
+import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-lazy-dungeon-pin-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -261,6 +261,14 @@ export class DungeonEditorShell {
    */
   async refresh() {
     if (!this.draft?.draft_id) {
+      const dungeonId = String(this.draft?.dungeon_id || this.model?.dungeon_id || '');
+      if (dungeonId && this.urls.open) {
+        const response = await this._getJson(
+          String(this.urls.open).replace('{dungeon_id}', encodeURIComponent(dungeonId)),
+        );
+        this.draft = response.data;
+        this._setModel(response.data?.model || null);
+      }
       return;
     }
     const url = this._draftUrl('describe');
@@ -281,6 +289,9 @@ export class DungeonEditorShell {
    */
   async applyCommand(type, payload) {
     if (!this.model || this._busy) {
+      return null;
+    }
+    if (!this.draft?.draft_id && !await this._ensureMutableDraft()) {
       return null;
     }
     const command = {
@@ -1170,11 +1181,18 @@ export class DungeonEditorShell {
     try {
       const response = draftId
         ? await this._getJson(this.urls.draft.replace('{draft_id}', encodeURIComponent(draftId)))
-        : await this._postJson(this.urls.create, dungeonId ? { dungeon_id: dungeonId } : {});
+        : dungeonId
+          ? await this._getJson(String(this.urls.open || '').replace('{dungeon_id}', encodeURIComponent(dungeonId)))
+          : await this._postJson(this.urls.create, {});
       this.draft = response.data;
       this._history = [];
       this._redoStack = [];
-      await this.refresh();
+      if (this.draft?.draft_id) {
+        await this.refresh();
+      }
+      else {
+        this._setModel(this.draft?.model || null);
+      }
       await this._refreshPlaceImage();
       this._setStatus(
         `${this.model.name} - revision ${this.model.revision}, ${this.model.placements.length} placement(s).`,
@@ -1188,6 +1206,22 @@ export class DungeonEditorShell {
     } finally {
       this._setBusy(false);
     }
+  }
+
+  async _ensureMutableDraft() {
+    if (this.draft?.draft_id) {
+      return this.draft;
+    }
+    const dungeonId = String(this.draft?.dungeon_id || this.model?.dungeon_id || '');
+    if (!dungeonId) {
+      this._setStatus('Dungeon identity is required before editing.', 'error');
+      return null;
+    }
+    const response = await this._postJson(this.urls.create, { dungeon_id: dungeonId });
+    this.draft = response.data;
+    await this.refresh();
+    this._setStatus('Started an editable draft from the published dungeon.', 'info');
+    return this.draft;
   }
 
   _setLoadState(text, state = 'loading') {
@@ -2221,7 +2255,7 @@ export class DungeonEditorShell {
     }
     clearElement(body);
     const context = this._gm?.context;
-    renderEditorDraftStatus(this._dom.gmStatus, context?.current_state ?? null, {
+    renderEditorDraftStatus(this._dom.gmStatus, context?.current_state ?? this.draft?.authoring_status ?? null, {
       onRevalidate: async (kind, id) => {
         if (kind !== 'room') {
           return null;

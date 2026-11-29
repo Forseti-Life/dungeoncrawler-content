@@ -40,9 +40,23 @@ final class RevalidateChildRoomsTool implements EditorGmToolInterface {
       }
       $ids = [$requested];
     }
+    $room_refs = [];
+    foreach ($placements as $placement) {
+      $room_id = trim((string) ($placement['room_id'] ?? ''));
+      $version_id = trim((string) ($placement['version_id'] ?? ''));
+      if (in_array($room_id, $ids, TRUE)
+        && !isset($room_refs[$room_id])
+        && $version_id !== '') {
+        $room_refs[$room_id] = [
+          'room_id' => $room_id,
+          'version_id' => $version_id,
+        ];
+      }
+    }
     return [
       'profile' => $profile,
       'room_ids' => array_values(array_filter($ids)),
+      'room_refs' => array_values($room_refs),
     ];
   }
 

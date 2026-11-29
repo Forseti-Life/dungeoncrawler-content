@@ -166,6 +166,10 @@ final class RoomEditorGmSurface implements EditorGmSurfaceInterface {
     return $this->roomEditor->validationStatus($room_id, $profile);
   }
 
+  public function validationForRoomVersion(string $room_id, string $version_id, string $profile): array {
+    return $this->roomEditor->validationStatusForPublishedVersion($room_id, $version_id, $profile);
+  }
+
   public function registry(): EditorGmToolRegistry {
     return $this->registry;
   }

@@ -456,6 +456,54 @@ class RoomEditorService {
   }
 
   /**
+   * Revalidates one immutable room version without resolving newer publications.
+   */
+  public function validationStatusForPublishedVersion(
+    string $room_id,
+    string $version_id,
+    string $profile = 'publication',
+  ): array {
+    if (!preg_match('/^[a-z0-9][a-z0-9_-]{0,99}$/', $room_id)) {
+      throw new \InvalidArgumentException('room_id_invalid');
+    }
+    if (!$this->isUuid($version_id)) {
+      throw new \InvalidArgumentException('room_version_id_invalid');
+    }
+    if (!in_array($profile, ['editing', 'preview', 'publication'], TRUE)) {
+      throw new \InvalidArgumentException('validation_profile_invalid');
+    }
+    $room = $this->loadPublishedPayload($version_id);
+    if ($room === NULL) {
+      throw new \OutOfBoundsException('room_version_not_found');
+    }
+    if ((string) ($room['room_id'] ?? '') !== $room_id) {
+      throw new \RuntimeException('room_version_identity_mismatch');
+    }
+    $validation = ['profile' => $profile] + $this->validatePublishedPayload($room, $profile);
+    $status = $this->summarizeDraftState([
+      'draft_id' => $version_id,
+      'room_id' => $room_id,
+      'revision' => 0,
+      'status' => 'published',
+      'published_version_id' => $version_id,
+      'room' => $room,
+    ], $validation, FALSE);
+    return [
+      'room_id' => $room_id,
+      'version_id' => $version_id,
+      'name' => (string) ($room['name'] ?? $room_id),
+      'completion_percent' => (int) $status['completion_percent'],
+      'valid' => $validation['is_valid'],
+      'source' => 'pinned_version',
+      'draft_id' => '',
+      'canonical_valid' => $validation['is_valid'],
+      'error_count' => (int) $validation['counts']['error'],
+      'warning_count' => (int) $validation['counts']['warning'],
+      'findings' => $validation['findings'],
+    ];
+  }
+
+  /**
    * Refreshes stale placement references once through the native command authority.
    */
   public function preparePublication(string $draft_id, int $expected_revision): array {
