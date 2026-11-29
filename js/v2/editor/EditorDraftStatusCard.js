@@ -181,7 +181,7 @@ export function renderEditorDraftStatus(card, status, options = {}) {
           'room',
           options.onRevalidate,
         ))
-      : status.dungeons.map((dungeon) => link(
+      : (status.dungeons || []).map((dungeon) => link(
           `/dungeoncrawler/dungeon-editor/${encodeURIComponent(dungeon.dungeon_id)}`,
           dungeon.name,
         )),
@@ -199,7 +199,7 @@ export function renderEditorDraftStatus(card, status, options = {}) {
   );
   listItems(
     part('storylines'),
-    status.storylines.map((row) => [
+    (status.storylines || []).map((row) => [
       link(`/game-master/storyline-builder/scenes?draft_id=${encodeURIComponent(row.draft_id)}`, row.title || 'Untitled storyline'),
       ` (${row.status})`,
     ]),

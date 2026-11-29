@@ -19,6 +19,7 @@ assert(dungeonSurface.includes('RevalidateChildRoomsTool'), 'Dungeon GM register
 assert(storylineSurface.includes('RevalidateChildDungeonsTool'), 'Storyline GM registers child dungeon validation');
 assert(dungeonShell.includes('revalidate_child_rooms'), 'Dungeon sidebar revalidates rooms through the GM tool');
 assert(statusCard.includes('Revalidate') && statusCard.includes('onRevalidate'), 'linked room rows expose a revalidation button');
+assert(statusCard.includes('(status.dungeons || [])') && statusCard.includes('(status.storylines || [])'), 'compact first-paint status projections may omit relation arrays');
 assert(statusCard.includes("row.source === 'pinned_version'") && statusCard.includes('pinned version'), 'dungeon shortcuts label the frozen version used by the placement');
 assert(storyline.includes('revalidate_child_dungeons'), 'Storyline linked dungeon rows expose child revalidation');
 assert(storyline.includes('Validating…'), 'Storyline revalidation has visible waiting feedback');
