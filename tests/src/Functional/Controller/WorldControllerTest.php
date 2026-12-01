@@ -34,7 +34,8 @@ class WorldControllerTest extends BrowserTestBase {
     $this->assertSession()->elementsCount('css', '.world-lore-card', 6);
 
     // Verify the vision is distinguished from existing capabilities.
-    $this->assertSession()->pageTextContains('open-source project');
+    $this->assertSession()->pageTextContains('open-source virtual tabletop');
+    $this->assertSession()->pageTextContains('alternative to Foundry Virtual Tabletop');
     $this->assertSession()->pageTextContains('future we are working toward');
     $this->assertSession()->pageTextContains('Worlds Hosted by Anyone');
     $this->assertSession()->pageTextContains('A Network of Peers');
