@@ -1550,6 +1550,32 @@ class RoomChatServiceNpcResolutionTest extends UnitTestCase {
   }
 
   /**
+   * @covers ::classifyRoomTurnIntent
+   * @covers ::extractNavigationDestination
+   */
+  public function testTravelAdviceQuestionContinuesNpcConversationWithoutMoving(): void {
+    $npc = [
+      'entity_ref' => 'gribbles_rindsworth',
+      'profile' => ['display_name' => 'Gribbles Rindsworth'],
+    ];
+    foreach (['Where should I go to find the ledger?', 'Where can I go to find the ledger'] as $message) {
+      $this->assertSame('direct_npc_dialogue', $this->roomChatService->publicClassifyRoomTurnIntentWithActiveConversation($message, [$npc], NULL, $npc));
+      $this->assertNotSame('navigation_travel', $this->roomChatService->publicClassifyRoomTurnIntent($message));
+      $this->assertNull($this->roomChatService->publicExtractNavigationDestination($message));
+    }
+  }
+
+  /**
+   * @covers ::classifyRoomTurnIntent
+   * @covers ::extractNavigationDestination
+   */
+  public function testTravelCommandAfterAdviceQuestionUsesCommandDestination(): void {
+    $message = 'Where should I go to find the ledger? I go to the tavern.';
+    $this->assertSame('navigation_travel', $this->roomChatService->publicClassifyRoomTurnIntent($message));
+    $this->assertSame('Tavern', $this->roomChatService->publicExtractNavigationDestination($message));
+  }
+
+  /**
    * @covers ::buildDeterministicGmResponse
    */
   public function testBuildDeterministicGmResponseCreatesNavigationAction(): void {

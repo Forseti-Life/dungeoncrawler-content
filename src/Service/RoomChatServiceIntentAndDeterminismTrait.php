@@ -537,7 +537,7 @@ trait RoomChatServiceIntentAndDeterminismTrait {
     if ($this->looksLikeRoomRosterQuery($normalized_message)
       || $this->looksLikeRoomDescriptionQuery($normalized_message)
       || $this->looksLikeNavigationQuery($normalized_message)
-      || $this->looksLikeNavigationTurn($normalized_message)
+      || $this->looksLikeNavigationTurn($player_message)
       || $this->looksLikeCombatEngagementTurn($normalized_message)) {
       return FALSE;
     }
@@ -743,6 +743,7 @@ trait RoomChatServiceIntentAndDeterminismTrait {
    */
 
   protected function extractNavigationDestination(string $player_message, array $room_meta = [], string $room_id = '', array $dungeon_data = []): ?string {
+    $player_message = $this->removeNavigationAdviceQuestions($player_message);
     $patterns = [
       '/(?:lets|let\'s|let\s+us)\s+had\s+to\s+(?:the\s+)?([a-z0-9][a-z0-9\'\-\s]+)/i',
       '/(?:navigate|go|head|travel|move|walk|journey)(?:ing)?\s+from\s+(?:the\s+)?[a-z0-9][a-z0-9\'\-\s]+\s+to\s+(?:the\s+)?([a-z0-9][a-z0-9\'\-\s]+)/i',
@@ -818,6 +819,16 @@ trait RoomChatServiceIntentAndDeterminismTrait {
     }
 
     return NULL;
+  }
+
+  /**
+   * Exclude requests for travel advice from executable navigation text.
+   */
+  protected function removeNavigationAdviceQuestions(string $player_message): string {
+    $sentences = preg_split('/(?<=[.!?])\s+/u', trim($player_message)) ?: [];
+    return implode(' ', array_filter($sentences, static fn(string $sentence): bool =>
+      !preg_match('/\bwhere\s+(?:should|could|can|would|do|will|must)\s+(?:i|we)\s+(?:go|head|travel|move|walk)\b/iu', $sentence)
+    ));
   }
 
   /**

@@ -1340,7 +1340,7 @@ PROMPT;
       return $this->finalizeRoomIntentDecision('navigation_query', 'navigation_query', $routing_context);
     }
 
-    if ($this->looksLikeNavigationTurn($normalized) && $directly_addressed_npc === NULL) {
+    if ($this->looksLikeNavigationTurn($player_message) && $directly_addressed_npc === NULL) {
       return $this->finalizeRoomIntentDecision('navigation_travel', 'navigation_travel', $routing_context);
     }
 
@@ -1781,7 +1781,8 @@ PROMPT;
    * Determine whether the player is leaving the current location.
    */
 
-  protected function looksLikeNavigationTurn(string $normalized_message): bool {
+  protected function looksLikeNavigationTurn(string $player_message): bool {
+    $normalized_message = $this->normalizeNpcNameForMatch($this->removeNavigationAdviceQuestions($player_message));
     return DeterministicNarrativeHelper::looksLikeNavigationTurn(
       $normalized_message,
       fn(string $message): ?string => $this->extractNavigationDestination($message),
