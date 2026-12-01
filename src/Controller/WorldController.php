@@ -55,7 +55,7 @@ class WorldController extends ControllerBase {
         '#markup' => '<div class="card bg-dark text-light border-warning">
           <div class="card-body">
             <h2 class="card-title">The Living Multiverse</h2>
-            <p class="lead">Montinuity is an open-source virtual tabletop and an alternative to Foundry Virtual Tabletop, with a vision of a multiverse built and sustained by the people who inhabit it. Anyone, anywhere, could host a world, a campaign, a character, or any other object, and share it with others running the system.</p>
+            <p class="lead">Montinuity is an <a href="https://github.com/Forseti-Life/dungeoncrawler-content">open-source</a> virtual tabletop and an alternative to Foundry Virtual Tabletop, with a vision of a multiverse built and sustained by the people who inhabit it. Anyone, anywhere, could host a world, a campaign, a character, or any other object, and share it with others running the system.</p>
             <p>Software comes and goes. Players come and go. Ideas are forever.</p>
             <p>This page describes the future we are working toward, not a promise that every capability is available today.</p>
           </div>

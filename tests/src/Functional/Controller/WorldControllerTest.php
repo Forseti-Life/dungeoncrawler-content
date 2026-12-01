@@ -35,6 +35,7 @@ class WorldControllerTest extends BrowserTestBase {
 
     // Verify the vision is distinguished from existing capabilities.
     $this->assertSession()->pageTextContains('open-source virtual tabletop');
+    $this->assertSession()->linkByHrefExists('https://github.com/Forseti-Life/dungeoncrawler-content');
     $this->assertSession()->pageTextContains('alternative to Foundry Virtual Tabletop');
     $this->assertSession()->pageTextContains('future we are working toward');
     $this->assertSession()->pageTextContains('Worlds Hosted by Anyone');
