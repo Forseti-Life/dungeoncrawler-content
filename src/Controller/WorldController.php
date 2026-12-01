@@ -55,7 +55,9 @@ class WorldController extends ControllerBase {
         '#markup' => '<div class="card bg-dark text-light border-warning">
           <div class="card-body">
             <h2 class="card-title">The Living Multiverse</h2>
-            <p class="lead">Montinuity treats every campaign as a real universe shard, every save as a continuity anchor, and every character as an evolving agent that can survive, diverge, and travel into new settings without stopping the larger story.</p>
+            <p class="lead">Montinuity is an open-source project with a vision: a multiverse built and sustained by the people who inhabit it. Anyone, anywhere, could host a world, a campaign, a character, or any other object, and share it with others running the system.</p>
+            <p>Software comes and goes. Players come and go. Ideas are forever.</p>
+            <p>This page describes the future we are working toward, not a promise that every capability is available today.</p>
           </div>
         </div>',
       ],
@@ -66,37 +68,36 @@ class WorldController extends ControllerBase {
       '#attributes' => ['class' => ['world-lore', 'row', 'g-4']],
     ];
 
-    // World sections
     $sections = [
       [
         'slug' => 'shard-campaigns',
-        'title' => 'Shard Campaigns',
-        'content' => 'Each campaign is its own universe shard with local history, factions, rooms, and rules pressure. Starting a new campaign does not erase the old one; it creates another real branch in the Montinuity cosmology.',
+        'title' => 'Worlds Hosted by Anyone',
+        'content' => 'Imagine a world or campaign hosted by its creator, wherever they are. Each community can nurture its own setting, history, and adventures without depending on a single central host.',
       ],
       [
         'slug' => 'continuity-anchors',
-        'title' => 'Continuity Anchors',
-        'content' => 'Save, restore, and replay are canon here. A stored state is a protected continuity anchor that can be resumed, forked, or studied later, letting one timeline continue while another version of events grows somewhere else.',
+        'title' => 'A Network of Peers',
+        'content' => 'The vision is a network of independent hosts sharing data objects with one another: actors, settings, storylines, and whatever else their communities create. Each host can contribute to a larger multiverse while remaining its own place.',
       ],
       [
         'slug' => 'forked-agents',
-        'title' => 'Forked Agents',
-        'content' => 'Characters are persistent agents, not disposable pawns. They can learn, change loyalties, accumulate reputation, and exist in more than one meaningful form when timelines diverge or restored instances continue on separate paths.',
+        'title' => 'Actors Without Borders',
+        'content' => 'Anyone could build an actor representing whatever they imagine: a character, a creature, or something entirely new. Those actors could be free to roam among participating worlds, encounter new stories, and grow beyond their place of origin.',
       ],
       [
         'slug' => 'cross-world-transit',
-        'title' => 'Cross-World Transit',
-        'content' => 'Because characters are modeled as portable continuity patterns, they can move between fantasy, cyberpunk, mythic, or stranger shards without breaking the fiction. Importing a character into a new setting is a world event, not a hack.',
+        'title' => 'Ideas That Travel',
+        'content' => 'A setting, storyline, or object need not end with one campaign or one server. By sharing and building on creations across hosts, communities could carry ideas into new worlds and give them new life.',
       ],
       [
         'slug' => 'setting-drift',
-        'title' => 'Setting Drift',
-        'content' => 'One shard may look like classic dungeon fantasy, another like posthuman fork-cyberpunk, and another like planar myth. The system is intentionally built to let worlds differ in tone while still sharing one larger multiverse framework.',
+        'title' => 'Open Source, Open Possibilities',
+        'content' => 'Open source invites anyone to run, study, and improve the system. Different communities can imagine different kinds of worlds, from fantasy to science fiction to places no one has dreamed up yet.',
       ],
       [
         'slug' => 'living-histories',
-        'title' => 'Living Histories',
-        'content' => 'Every shard keeps its own history of choices, losses, alliances, and discoveries. Characters can retire, return, be restored, or reappear in new universes, giving the overall setting a true multigenerational and multi-setting memory.',
+        'title' => 'A Living Multiverse',
+        'content' => 'The hope is a mesh of self-sustaining universes in the virtual digital realm, connected by the people and ideas they share. If the network grows large enough to take on a life of its own, who knows what it could become?',
       ],
     ];
 
@@ -159,8 +160,8 @@ class WorldController extends ControllerBase {
       'content' => [
         '#markup' => '<div class="card bg-warning text-dark">
           <div class="card-body">
-            <h3 class="card-title">Ready to release an agent into a new shard?</h3>
-            <p class="card-text">Create or choose a character, launch a campaign universe, and let that agent build a history you can continue, branch, restore, or carry into a different setting later.</p>
+            <h3 class="card-title">Start exploring</h3>
+            <p class="card-text">Explore the campaigns and game flow available today, and imagine the worlds we can build together.</p>
             <div class="d-grid gap-3 d-sm-flex justify-content-center">
               <a href="' . Url::fromRoute('dungeoncrawler_content.campaigns')->toString() . '" class="btn btn-dark btn-lg">View Campaigns</a>
               <a href="' . Url::fromRoute('dungeoncrawler_content.world_game_flow')->toString() . '" class="btn btn-outline-dark btn-lg">View Game Flow</a>
