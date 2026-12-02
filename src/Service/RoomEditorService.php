@@ -1754,26 +1754,63 @@ class RoomEditorService {
         break;
 
       case 'remove_hex':
-        $q = (int) ($payload['hex']['q'] ?? PHP_INT_MAX);
-        $r = (int) ($payload['hex']['r'] ?? PHP_INT_MAX);
-        $index = $this->findHexIndex($room, $q, $r);
-        if ($index === NULL) {
+      case 'remove_hexes':
+        $hexes = $type === 'remove_hex' ? [$payload['hex'] ?? []] : ($payload['hexes'] ?? NULL);
+        if (!is_array($hexes) || !array_is_list($hexes) || $hexes === [] || count($hexes) > 5000) {
+          throw new \InvalidArgumentException('hexes_list_invalid');
+        }
+        $targets = [];
+        foreach ($hexes as $hex) {
+          if ($type === 'remove_hexes'
+            && (!is_array($hex) || !is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL))) {
+            throw new \InvalidArgumentException('hex_coordinate_invalid');
+          }
+          $q = (int) ($hex['q'] ?? PHP_INT_MAX);
+          $r = (int) ($hex['r'] ?? PHP_INT_MAX);
+          $key = $q . ':' . $r;
+          if (isset($targets[$key])) {
+            throw new \DomainException('hex_duplicate');
+          }
+          $targets[$key] = TRUE;
+        }
+        $found = [];
+        foreach ($room['hexes'] as $hex) {
+          if (!is_array($hex)) {
+            continue;
+          }
+          $key = (int) ($hex['q'] ?? PHP_INT_MAX) . ':' . (int) ($hex['r'] ?? PHP_INT_MAX);
+          if (isset($targets[$key])) {
+            $found[$key] = TRUE;
+          }
+        }
+        if (count($found) !== count($targets)) {
           throw new \DomainException('hex_not_found');
         }
         foreach ($room['placements'] as $placement) {
-          if (($placement['anchor_hex']['q'] ?? NULL) === $q && ($placement['anchor_hex']['r'] ?? NULL) === $r) {
+          $anchor = $placement['anchor_hex'] ?? [];
+          if (isset($targets[($anchor['q'] ?? '') . ':' . ($anchor['r'] ?? '')])) {
             throw new \DomainException('hex_has_placements');
           }
         }
         foreach (['entry_ports', 'exit_ports'] as $bucket) {
           foreach ($room[$bucket] as $port) {
-            if ((int) ($port['hex']['q'] ?? PHP_INT_MAX) === $q
-              && (int) ($port['hex']['r'] ?? PHP_INT_MAX) === $r) {
+            $hex = $port['hex'] ?? [];
+            if (isset($targets[($hex['q'] ?? '') . ':' . ($hex['r'] ?? '')])) {
               throw new \DomainException('hex_has_ports');
             }
           }
         }
-        array_splice($room['hexes'], $index, 1);
+        $remaining = [];
+        $pending = $targets;
+        foreach ($room['hexes'] as $hex) {
+          $key = is_array($hex) ? (int) ($hex['q'] ?? PHP_INT_MAX) . ':' . (int) ($hex['r'] ?? PHP_INT_MAX) : '';
+          if (isset($pending[$key])) {
+            unset($pending[$key]);
+            continue;
+          }
+          $remaining[] = $hex;
+        }
+        $room['hexes'] = $remaining;
         break;
 
       case 'set_hexes_terrain':

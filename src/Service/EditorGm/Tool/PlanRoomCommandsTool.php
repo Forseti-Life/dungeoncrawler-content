@@ -251,7 +251,7 @@ final class PlanRoomCommandsTool implements EditorGmToolInterface {
       }
     }
 
-    $steps = [];
+    $selected = [];
     foreach ($hexes as $hex) {
       $key = $this->key($hex);
       if (!isset($existing[$key])) {
@@ -263,12 +263,18 @@ final class PlanRoomCommandsTool implements EditorGmToolInterface {
       if (isset($occupied_by_port[$key])) {
         throw new \DomainException(sprintf('hex_has_ports:%d,%d', $hex['q'], $hex['r']));
       }
-      $steps[] = $this->step(
-        count($steps) + 1,
-        'remove_hex',
-        ['hex' => ['q' => $hex['q'], 'r' => $hex['r']]],
-        sprintf('Remove hex (%d, %d) from the room footprint.', $hex['q'], $hex['r']),
-      );
+      if (isset($selected[$key])) {
+        throw new \DomainException(sprintf('hex_duplicate:%d,%d', $hex['q'], $hex['r']));
+      }
+      $selected[$key] = $hex;
+    }
+    if (count($selected) === 1) {
+      $hex = reset($selected);
+      return [$this->step(1, 'remove_hex', ['hex' => $hex], sprintf('Remove hex (%d, %d) from the room footprint.', $hex['q'], $hex['r']))];
+    }
+    $steps = [];
+    foreach (array_chunk(array_values($selected), self::BULK_LIMIT) as $chunk) {
+      $steps[] = $this->step(count($steps) + 1, 'remove_hexes', ['hexes' => $chunk], sprintf('Remove %d hexes from the room footprint.', count($chunk)));
     }
     return $steps;
   }

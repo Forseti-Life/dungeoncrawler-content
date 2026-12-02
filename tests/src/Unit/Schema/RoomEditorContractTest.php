@@ -462,6 +462,61 @@ class RoomEditorContractTest extends UnitTestCase {
     $assert_no_new_errors->invoke($service, $legacy, $changed);
   }
 
+  public function testBulkHexRemovalMatchesSingleCommandsAndRejectsUnsafeTargets(): void {
+    $service = $this->roomEditorService();
+    $mutate = new \ReflectionMethod(RoomEditorService::class, 'mutate');
+    $room = $this->legacyRoomWithTwoBadPortEdges();
+    foreach ([2, 3, 4] as $q) {
+      $room['hexes'][] = ['q' => $q, 'r' => 0, 'terrain_type' => 'stone_floor', 'elevation_ft' => 0, 'lighting' => 'bright_light'];
+    }
+    $room['placements'][] = ['anchor_hex' => ['q' => 4, 'r' => 0]];
+    $hexes = [['q' => 2, 'r' => 0], ['q' => 3, 'r' => 0]];
+    $batch = $mutate->invoke($service, $room, 'remove_hexes', ['hexes' => $hexes], 'draft');
+    $single = $room;
+    foreach ($hexes as $hex) {
+      $single = $mutate->invoke($service, $single, 'remove_hex', ['hex' => $hex], 'draft');
+    }
+    $this->assertSame($single, $batch);
+    $legacy = $room;
+    $legacy['hexes'][] = $room['hexes'][2];
+    $legacy['hexes'][] = NULL;
+    $repaired = $mutate->invoke($service, $legacy, 'remove_hex', ['hex' => $hexes[0]], 'draft');
+    $this->assertCount(count($legacy['hexes']) - 1, $repaired['hexes']);
+    $this->assertContains($room['hexes'][2], $repaired['hexes']);
+    $this->assertContains(NULL, $repaired['hexes']);
+    foreach ([
+      [[['q' => 2, 'r' => 0], ['q' => 9, 'r' => 0]], 'hex_not_found'],
+      [[['q' => 2, 'r' => 0], ['q' => 2, 'r' => 0]], 'hex_duplicate'],
+      [[['q' => 2, 'r' => 0], ['q' => 0, 'r' => 0]], 'hex_has_ports'],
+      [[['q' => 2, 'r' => 0], ['q' => 4, 'r' => 0]], 'hex_has_placements'],
+      [[['q' => 2, 'r' => '0']], 'hex_coordinate_invalid'],
+      [[], 'hexes_list_invalid'],
+    ] as [$targets, $error]) {
+      try {
+        $mutate->invoke($service, $room, 'remove_hexes', ['hexes' => $targets], 'draft');
+        $this->fail("Expected $error.");
+      }
+      catch (\InvalidArgumentException|\DomainException $exception) {
+        $this->assertSame($error, $exception->getMessage());
+      }
+    }
+  }
+
+  public function testBulkShrinkPlanningChunksLargeSelections(): void {
+    $tool = new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\PlanRoomCommandsTool();
+    $method = new \ReflectionMethod($tool, 'planShrinkFootprint');
+    $hexes = [];
+    for ($q = 0; $q <= 5000; $q++) {
+      $hexes[] = ['q' => $q, 'r' => 0];
+    }
+    $steps = $method->invoke($tool, ['hexes' => $hexes], [
+      'hexes' => $hexes, 'placements' => [], 'entry_ports' => [], 'exit_ports' => [],
+    ]);
+    $this->assertSame(['remove_hexes', 'remove_hexes'], array_column($steps, 'command_type'));
+    $this->assertCount(5000, $steps[0]['payload']['hexes']);
+    $this->assertCount(1, $steps[1]['payload']['hexes']);
+  }
+
   /**
    * Simulation is pinned to the same introduced-error rule as applyCommand().
    */
@@ -516,6 +571,7 @@ class RoomEditorContractTest extends UnitTestCase {
           ['q' => 0, 'r' => 0, 'terrain_type' => 'stone_floor', 'elevation_ft' => 0, 'lighting' => 'bright_light'],
           ['q' => 1, 'r' => 0, 'terrain_type' => 'stone_floor', 'elevation_ft' => 0, 'lighting' => 'bright_light'],
           ['q' => 2, 'r' => 0, 'terrain_type' => 'stone_floor', 'elevation_ft' => 0, 'lighting' => 'bright_light'],
+          ['q' => 3, 'r' => 0, 'terrain_type' => 'stone_floor', 'elevation_ft' => 0, 'lighting' => 'bright_light'],
         ],
         'terrain' => ['type' => 'stone_floor'],
         'lighting' => ['level' => 'bright_light', 'light_sources' => []],
@@ -557,8 +613,9 @@ class RoomEditorContractTest extends UnitTestCase {
 
     $cases = [
       ['goal' => 'set_metadata', 'parameters' => ['name' => 'Renamed Room'], 'expected' => 'set_room_metadata'],
-      ['goal' => 'expand_footprint', 'parameters' => ['hexes' => [['q' => 3, 'r' => 0]]], 'expected' => 'add_hex'],
+      ['goal' => 'expand_footprint', 'parameters' => ['hexes' => [['q' => 4, 'r' => 0]]], 'expected' => 'add_hex'],
       ['goal' => 'shrink_footprint', 'parameters' => ['hexes' => [['q' => 2, 'r' => 0]]], 'expected' => 'remove_hex'],
+      ['goal' => 'shrink_footprint', 'parameters' => ['hexes' => [['q' => 2, 'r' => 0], ['q' => 3, 'r' => 0]]], 'expected' => 'remove_hexes'],
       ['goal' => 'retheme_terrain', 'parameters' => ['terrain_type' => 'rough_stone', 'hexes' => [['q' => 2, 'r' => 0]]], 'expected' => 'set_hex_terrain'],
       ['goal' => 'retheme_terrain', 'parameters' => ['terrain_type' => 'rough_stone'], 'expected' => 'set_hexes_terrain'],
       ['goal' => 'level_elevation', 'parameters' => ['elevation_ft' => 10, 'hexes' => [['q' => 2, 'r' => 0]]], 'expected' => 'set_hex_elevation'],
@@ -611,13 +668,13 @@ class RoomEditorContractTest extends UnitTestCase {
       ]],
     ]);
     $this->assertSame('set_street_footprint', $street_steps[0]['command_type']);
-    array_splice($planned_types, 3, 0, ['set_street_footprint']);
+    array_splice($planned_types, 4, 0, ['set_street_footprint']);
     $restore = $tool->execute([
       'goal' => 'restore_published_base',
       'parameters' => ['version_id' => '44444444-4444-4444-8444-444444444444'],
     ], $context);
     $this->assertSame('restore_published_base', $restore['command_plan']['steps'][0]['command_type']);
-    array_splice($planned_types, 4, 0, ['restore_published_base']);
+    array_splice($planned_types, 5, 0, ['restore_published_base']);
 
     $this->assertSame(
       \Drupal\dungeoncrawler_content\Service\EditorGm\RoomEditorGmSurface::SUPPORTED_COMMAND_TYPES,
