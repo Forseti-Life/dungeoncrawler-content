@@ -429,6 +429,7 @@ class StorylineQuestLifecycleService {
     string $storyline_id,
     ?string $storyline_chapter_id = NULL,
     ?string $storyline_scene_id = NULL,
+    bool $preserve_existing = FALSE,
   ): void {
     $normalized_quest_id = trim($quest_id);
     $normalized_storyline_id = trim($storyline_id);
@@ -436,15 +437,20 @@ class StorylineQuestLifecycleService {
       return;
     }
 
-    $this->database->update('dc_campaign_quests')
+    $query = $this->database->update('dc_campaign_quests')
       ->fields([
         'storyline_id' => $normalized_storyline_id,
         'storyline_chapter_id' => $storyline_chapter_id !== NULL && trim($storyline_chapter_id) !== '' ? trim($storyline_chapter_id) : NULL,
         'storyline_scene_id' => $storyline_scene_id !== NULL && trim($storyline_scene_id) !== '' ? trim($storyline_scene_id) : NULL,
       ])
       ->condition('campaign_id', $campaign_id)
-      ->condition('quest_id', $normalized_quest_id)
-      ->execute();
+      ->condition('quest_id', $normalized_quest_id);
+    if ($preserve_existing) {
+      $query->condition($query->orConditionGroup()
+        ->isNull('storyline_id')
+        ->condition('storyline_id', ''));
+    }
+    $query->execute();
   }
 
   /**

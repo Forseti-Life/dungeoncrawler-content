@@ -172,6 +172,7 @@ class EncounterActorContextBuilder {
       'action_contract' => $action_contract,
       'action_contract_hash' => $action_contract_hash,
       'actions_available_to_me_this_turn' => $actions_available_to_me_this_turn,
+      'reaction_window' => $actions_available_to_me_this_turn['reaction_window'] ?? NULL,
       'npc_psychology' => $psychology_context['combat_psychology_context'],
       'current_actor_tactical_intent' => $current_actor_tactical_intent,
       'resolved_actor_context' => $resolved_actor_context,

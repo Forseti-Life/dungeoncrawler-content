@@ -82,14 +82,18 @@ class StorylineActorSheetService {
       }
       $fixed = array_replace($fixed, $preferences[$id] ?? []);
       $this->validatePreferences($fixed, $reference);
-      if ($sheet !== NULL && $this->characters->validateData($sheet['payload'], 0)['ready']) {
+      if ($sheet !== NULL && !empty($preferences[$id])) {
+        throw new \InvalidArgumentException('storyline_actor_sheet_existing_preferences_forbidden:' . $id);
+      }
+      $sheet_ready = $sheet !== NULL && $this->characters->validateData($sheet['payload'], 0)['ready'];
+      if ($sheet_ready) {
         $plans[$id] = ['preferences' => $fixed, 'provenance' => []];
       }
       else {
         $pending[$id] = [
           'actor' => $roster[$id],
           'fixed_preferences' => $fixed,
-          'existing_sheet' => $sheet === NULL ? NULL : array_intersect_key($sheet['payload'], array_flip(['class', 'ancestry', 'background', 'level', 'alignment'])),
+          'existing_sheet' => $sheet === NULL ? NULL : $this->usableExistingPreferences($sheet['payload'], $reference),
         ];
       }
     }
@@ -122,11 +126,9 @@ class StorylineActorSheetService {
         $spec = $current_roster[$id];
         $sheet = $this->linkedSheet($spec);
         $reused = $sheet !== NULL;
+        $sheet_ready = $sheet !== NULL && $this->characters->validateData($sheet['payload'], 0)['ready'];
         $source_unchanged = ($spec['character_sheet_spec_hash'] ?? NULL) === $this->specHash($spec);
-        $adopting_ready_sheet = $sheet !== NULL
-          && empty($spec['character_id'])
-          && $this->characters->validateData($sheet['payload'], 0)['ready'];
-        if ($sheet !== NULL && ($spec['character_sheet_spec_hash'] ?? NULL) === $this->specHash($spec)
+        if ($sheet_ready && ($spec['character_sheet_spec_hash'] ?? NULL) === $this->specHash($spec)
           && ($spec['character_sheet_revision'] ?? NULL) === $sheet['revision']
           && empty($preferences[$id]) && $this->characters->validateData($sheet['payload'], 0)['ready']) {
           $completed[] = $this->sheetSummary($id, $sheet) + ['reused' => TRUE];
@@ -135,22 +137,19 @@ class StorylineActorSheetService {
         if ($sheet === NULL) {
           $sheet = $this->characters->createDraft();
         }
-        if (!$reused
-          || (!$adopting_ready_sheet && !$source_unchanged)
-          || !empty($preferences[$id])
-          || !$this->characters->validateData($sheet['payload'], 0)['ready']
-        ) {
+        if (!$reused || !$sheet_ready) {
           $authored_identity = $source_unchanged ? [] : [
             'name' => $spec['display_name'],
             'concept' => $spec['role'] . ': ' . ($spec['motivation'] ?? ''),
             'personality' => $spec['attitude'] ?? '',
-            'backstory' => ($spec['motivation'] ?? '') . "\n" . ($spec['knowledge'] ?? ''),
           ];
           $built = $this->characters->autofillDraft($sheet['character_id'], $plans[$id]['preferences'] + $authored_identity);
           if (empty($built['validation']['ready'])) {
             throw new \RuntimeException('storyline_actor_sheet_incomplete:' . $id . ':' . json_encode($built['validation'], JSON_THROW_ON_ERROR));
           }
-          $this->definitions->attachCharacterSheet($id, $sheet['character_id'], $spec['role'], $plans[$id]['provenance']);
+          if (!$reused) {
+            $this->definitions->attachCharacterSheet($id, $sheet['character_id'], $spec['role'], $plans[$id]['provenance']);
+          }
           $sheet = $this->characters->getDraft($sheet['character_id']);
         }
         $spec['character_id'] = $sheet['character_id'];
@@ -262,6 +261,19 @@ class StorylineActorSheetService {
     if (array_key_exists('alignment', $preferences) && !in_array($preferences['alignment'], $reference['alignments'], TRUE)) {
       throw new \InvalidArgumentException('storyline_actor_sheet_native_choice_invalid:alignment:' . json_encode($preferences['alignment']));
     }
+  }
+
+  private function usableExistingPreferences(array $payload, array $reference): array {
+    $preferences = array_intersect_key($payload, array_flip(['class', 'ancestry', 'background', 'level', 'alignment']));
+    foreach (['class' => 'classes', 'ancestry' => 'ancestries', 'background' => 'backgrounds'] as $field => $catalog) {
+      if (isset($preferences[$field]) && !in_array($preferences[$field], array_column($reference[$catalog], 'id'), TRUE)) {
+        unset($preferences[$field]);
+      }
+    }
+    if (isset($preferences['alignment']) && !in_array($preferences['alignment'], $reference['alignments'], TRUE)) {
+      unset($preferences['alignment']);
+    }
+    return $preferences;
   }
 
   private function planPreferences(array $draft, array $batch, array $reference): array {

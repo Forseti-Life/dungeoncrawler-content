@@ -23,6 +23,81 @@ use Symfony\Component\HttpFoundation\Request;
  */
 class CharacterApiControllerGmChatTest extends TestCase {
 
+  public function testCharacterSaveRollsBackWhenFollowerSynchronizationFails(): void {
+    $options = ['database' => ':memory:'];
+    $db = new \Drupal\sqlite\Driver\Database\sqlite\Connection(
+      \Drupal\sqlite\Driver\Database\sqlite\Connection::open($options),
+      $options,
+    );
+    $db->query('CREATE TABLE {dc_campaign_characters} (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT, campaign_id INTEGER, character_id INTEGER,
+      source_character_id INTEGER, instance_id TEXT, uid INTEGER, name TEXT, level INTEGER,
+      ancestry TEXT, class TEXT, hp_current INTEGER, hp_max INTEGER, armor_class INTEGER,
+      experience_points INTEGER, position_q INTEGER, position_r INTEGER, last_room_id TEXT,
+      character_data TEXT, default_locations TEXT, portrait TEXT, lifecycle_state TEXT,
+      status INTEGER, created INTEGER, changed INTEGER
+    )');
+    $db->insert('dc_campaign_characters')->fields(['id' => 1, 'uid' => 1, 'name' => 'Before'])->execute();
+    $manager = $this->createMock(CharacterManager::class);
+    $manager->method('loadCharacter')->willReturn((object) [
+      'id' => 1, 'uid' => 1, 'name' => 'Before', 'ancestry' => '', 'class' => '',
+    ]);
+    $manager->method('canonicalizeCharacterData')->willReturnCallback(static fn(array $data): array => $data);
+    $manager->method('extractHotColumnsFromData')->willReturn(['hp_current' => 0, 'hp_max' => 0, 'armor_class' => 10, 'experience_points' => 0]);
+    $manager->method('updateCharacter')->willReturnCallback(static function ($id, array $fields) use ($db): bool {
+      $db->update('dc_campaign_characters')->fields(['name' => $fields['name']])->condition('id', $id)->execute();
+      return TRUE;
+    });
+    $fail = TRUE;
+    $resolver = $this->createMock(\Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService::class);
+    $resolver->method('ensureCanonicalLibraryFollowerDataset')->willReturnCallback(static function () use (&$fail): array {
+      if ($fail) {
+        throw new \RuntimeException('follower_sync_failed');
+      }
+      return [];
+    });
+    $csrf = $this->createMock(CsrfTokenGenerator::class);
+    $csrf->method('validate')->willReturn(TRUE);
+    $account = $this->createMock(AccountInterface::class);
+    $account->method('isAuthenticated')->willReturn(TRUE);
+    $account->method('id')->willReturn('1');
+    $controller = new class($manager, $this->createMock(CharacterCreationGmService::class), $resolver, $csrf, $account) extends CharacterApiController {
+      public function __construct($manager, $gm, $resolver, $csrf, private AccountInterface $account) {
+        parent::__construct($manager, $gm, $resolver, $csrf);
+      }
+      public function currentUser() {
+        return $this->account;
+      }
+    };
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
+    $clock = $this->createMock(\Drupal\Component\Datetime\TimeInterface::class);
+    $clock->method('getRequestTime')->willReturn(123);
+    $uuid = $this->createMock(\Drupal\Component\Uuid\UuidInterface::class);
+    $uuid->method('generate')->willReturn('new-uuid');
+    $container = new ContainerBuilder();
+    $container->set('database', $db);
+    $container->set('logger.factory', $logger_factory);
+    $container->set('datetime.time', $clock);
+    $container->set('uuid', $uuid);
+    Drupal::setContainer($container);
+
+    $request = static function (array $body): Request {
+      $request = new Request([], [], [], [], [], [], json_encode($body, JSON_THROW_ON_ERROR));
+      $request->headers->set('X-CSRF-Token', 'valid');
+      return $request;
+    };
+    $this->assertSame(500, $controller->saveCharacter($request(['character_id' => 1, 'name' => 'Changed']))->getStatusCode());
+    $this->assertSame('Before', $db->query('SELECT name FROM {dc_campaign_characters} WHERE id = 1')->fetchField());
+    $this->assertSame(500, $controller->saveCharacter($request(['name' => 'New']))->getStatusCode());
+    $this->assertSame(1, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_characters}')->fetchField());
+    $fail = FALSE;
+    $this->assertSame(200, $controller->saveCharacter($request(['character_id' => 1, 'name' => 'Changed']))->getStatusCode());
+    $this->assertSame('Changed', $db->query('SELECT name FROM {dc_campaign_characters} WHERE id = 1')->fetchField());
+    $this->assertSame(200, $controller->saveCharacter($request(['name' => 'New']))->getStatusCode());
+    $this->assertSame(2, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_characters}')->fetchField());
+  }
+
   /**
    * Tests blank GM chat messages are rejected before service execution.
    */

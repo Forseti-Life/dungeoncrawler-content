@@ -12,6 +12,37 @@
   white-space: nowrap;
 }
 
+.dungeon-editor__map-view:fullscreen {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  box-sizing: border-box;
+  background: #0f172a;
+  overflow: hidden;
+}
+
+.dungeon-editor__map-view:fullscreen .room-editor__stage {
+  flex: 1;
+  min-height: 0;
+}
+
+.dungeon-editor__map-view:fullscreen .hexmap-canvas-wrapper {
+  height: 100%;
+  min-height: 0;
+}
+
+.dungeon-editor__map-view:fullscreen .editor-map-legend {
+  flex: 0 0 auto;
+  max-height: 30vh;
+  overflow-y: auto;
+}
+
+[data-dungeon-editor-canvas][data-panning="true"] canvas {
+  cursor: grabbing !important;
+}
+
 .dungeon-editor__room-list,
 .dungeon-editor__placement-list {
   list-style: none;

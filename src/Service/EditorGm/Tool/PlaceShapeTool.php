@@ -3,6 +3,7 @@
 namespace Drupal\dungeoncrawler_content\Service\EditorGm\Tool;
 
 use Drupal\dungeoncrawler_content\Geometry\HexShapes;
+use Drupal\dungeoncrawler_content\Geometry\DistrictInfillPlanner;
 use Drupal\dungeoncrawler_content\Geometry\PlacementRegion;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolContext;
@@ -75,7 +76,7 @@ final class PlaceShapeTool implements EditorGmToolInterface {
     return new EditorGmToolDefinition(
       $this->name,
       EditorGmToolDefinition::FAMILY_PLANNING,
-      $summary . ' Obstacles and items only. A blocked hex is skipped and listed as a placement gap. Returns a command plan; run it with apply_room_commands.',
+      $summary . ' Obstacles and items only. A blocked hex is skipped and listed as a placement gap. For city-building infill, always supply the grounded district_draft_id and review the safe preview before applying. Returns a command plan; run it with apply_room_commands.',
       FALSE,
       'planning only; execution requires apply_room_commands',
       array_merge([
@@ -87,6 +88,7 @@ final class PlaceShapeTool implements EditorGmToolInterface {
         EditorGmToolDefinition::argument('seed', 'integer', FALSE, 'Seed for scatter and random choices; the same seed gives the same result (default 1).'),
         EditorGmToolDefinition::argument('keep_clear', 'array', FALSE, '[{q, r}] hexes to leave empty, such as corridor hexes. Ports and the hex outside each are kept clear unless keep_ports_clear is false.'),
         EditorGmToolDefinition::argument('keep_ports_clear', 'boolean', FALSE, 'Default true.'),
+        EditorGmToolDefinition::argument('district_draft_id', 'string', FALSE, 'For district building infill, the active Dungeon Editor draft ID. Protects placed rooms, entrances, and existing walkable connections; up to 200 candidate objects per preview.'),
       ], $shape),
     );
   }
@@ -170,13 +172,58 @@ final class PlaceShapeTool implements EditorGmToolInterface {
         'facing' => $this->facing($arguments['facing'] ?? 0, $hex, $centre, $follow, $seed, $index),
       ];
     }
-    $steps = PlanRoomCommandsTool::bulkPlaceSteps($items, $this->name, array_intersect_key($arguments, ['keep_clear' => 1, 'keep_ports_clear' => 1]));
+    if (($room['room_type'] ?? '') === 'street' && !isset($arguments['district_draft_id'])) {
+      foreach ($items as $item) {
+        if (str_starts_with($item['definition_ref']['definition_id'], 'city_building_')) {
+          throw new \DomainException('district_infill_draft_required');
+        }
+      }
+    }
+    $options = array_intersect_key($arguments, ['keep_clear' => 1, 'keep_ports_clear' => 1]);
+    $preview = NULL;
+    if (isset($arguments['district_draft_id'])) {
+      $district_id = EditorGmToolContext::requireString($arguments, 'district_draft_id');
+      $district = $context->roomEditor->describeDistrictDraft($district_id);
+      $definitions = [];
+      foreach ($items as $item) {
+        $ref = $item['definition_ref'];
+        if ($ref['family'] !== 'obstacle') {
+          throw new \InvalidArgumentException('district_infill_requires_obstacles');
+        }
+        $key = $ref['family'] . ':' . $ref['definition_id'] . ':' . $ref['version'];
+        if (!isset($definitions[$key])) {
+          $definition = $context->definitions->catalogEntry($ref['family'], $ref['definition_id']);
+          if ($definition === NULL || $definition['definition_version'] !== $ref['version']) {
+            throw new \DomainException('district_infill_definition_unavailable:' . $key);
+          }
+          $definitions[$key] = $definition;
+        }
+      }
+      $preview = DistrictInfillPlanner::plan($room, $district, $items, $definitions, (array) ($arguments['keep_clear'] ?? []));
+      $items = $preview['items'];
+      $options = [
+        'keep_clear' => $preview['keep_clear'],
+        'keep_ports_clear' => TRUE,
+        'district_draft_id' => $district_id,
+        'district_revision' => (int) $district['revision'],
+      ];
+    }
+    $steps = $items === [] && $preview !== NULL
+      ? []
+      : PlanRoomCommandsTool::bulkPlaceSteps($items, $this->name, $options);
 
     $draft = $context->draft();
     return [
       'goal' => $this->name,
       'hex_count' => count($items),
       'seed' => $seed,
+      'infill_preview' => $preview === NULL ? NULL : [
+        'accepted_count' => count($items),
+        'rejected_count' => count($preview['rejected']),
+        'rejected' => array_slice($preview['rejected'], 0, 100),
+        'district_draft_id' => $district_id,
+        'district_revision' => (int) $district['revision'],
+      ],
       'command_plan' => [
         'schema_version' => 'editor-gm-command-plan-v1',
         'draft_id' => $context->draftId,

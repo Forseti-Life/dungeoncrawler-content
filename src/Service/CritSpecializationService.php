@@ -18,20 +18,6 @@ namespace Drupal\dungeoncrawler_content\Service;
 class CritSpecializationService {
 
   /**
-   * Condition manager service.
-   *
-   * @var \Drupal\dungeoncrawler_content\Service\ConditionManager
-   */
-  protected $conditionManager;
-
-  /**
-   * Constructor.
-   */
-  public function __construct(ConditionManager $condition_manager) {
-    $this->conditionManager = $condition_manager;
-  }
-
-  /**
    * Apply crit specialization effect based on weapon group.
    *
    * @param string $target_id
@@ -50,7 +36,13 @@ class CritSpecializationService {
    * @return array
    *   ['applied' => bool, 'condition' => string|null, 'value' => int]
    */
-  public function apply(string $target_id, string $weapon_group, string $damage_type, $source, $encounter_id): array {
+  public function resolve(
+    string $target_id,
+    string $weapon_group,
+    string $damage_type,
+    $source,
+    $encounter_id
+  ): array {
     // Resolve which family governs the specialization effect.
     // Prefer $damage_type when it is a known family; fall back to $weapon_group.
     $family = $this->resolveFamily($damage_type) ?? $this->resolveFamily($weapon_group);
@@ -61,42 +53,46 @@ class CritSpecializationService {
 
     switch ($family) {
       case 'bludgeoning':
-        $this->conditionManager->applyCondition(
-          $target_id,
-          'prone',
-          1,
-          ['type' => 'crit_specialization', 'remaining' => NULL],
-          $source,
-          $encounter_id
-        );
-        return ['applied' => TRUE, 'condition' => 'prone', 'value' => 1];
+        return [
+          'kind' => 'condition_apply',
+          'condition' => 'prone',
+          'value' => 0,
+          'duration' => [
+            'type' => 'crit_specialization',
+            'remaining' => NULL,
+          ],
+          'source' => $source,
+        ];
 
       case 'slashing':
         // Persistent bleed 1d6 — stored as a persistent_damage condition value.
         $bleed = random_int(1, 6);
-        $this->conditionManager->applyCondition(
-          $target_id,
-          'persistent_bleed',
-          $bleed,
-          ['type' => 'crit_specialization', 'remaining' => NULL],
-          $source,
-          $encounter_id
-        );
-        return ['applied' => TRUE, 'condition' => 'persistent_bleed', 'value' => $bleed];
+        return [
+          'kind' => 'persistent_damage',
+          'condition' => 'persistent_damage_bleed',
+          'damage_type' => 'bleed',
+          'amount' => $bleed,
+          'duration' => [
+            'type' => 'crit_specialization',
+            'remaining' => NULL,
+          ],
+          'source' => $source,
+        ];
 
       case 'piercing':
-        $this->conditionManager->applyCondition(
-          $target_id,
-          'frightened',
-          1,
-          ['type' => 'crit_specialization', 'remaining' => 1],
-          $source,
-          $encounter_id
-        );
-        return ['applied' => TRUE, 'condition' => 'frightened', 'value' => 1];
+        return [
+          'kind' => 'condition_apply',
+          'condition' => 'frightened',
+          'value' => 1,
+          'duration' => [
+            'type' => 'crit_specialization',
+            'remaining' => 1,
+          ],
+          'source' => $source,
+        ];
 
       default:
-        return ['applied' => FALSE, 'condition' => NULL, 'value' => 0];
+        return [];
     }
   }
 

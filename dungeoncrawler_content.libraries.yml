@@ -23,7 +23,7 @@ spellcatalogue:
     - core/drupal
 
 character-sheet:
-  version: 20261127-image-versions-1
+  version: 20261203-progression-steps-26
   css:
     theme:
       css/character-sheet.css: {}
@@ -114,7 +114,7 @@ editor-warning-review:
       css/editor-warning-review.css: {}
 
 gm-storyline-actor-graph:
-  version: 20261126-portraits-1
+  version: 20261203-placed-actors-2
   css:
     theme:
       css/gm-storyline-actor-graph.css: {}
@@ -132,9 +132,12 @@ gm-storyline-scene-review:
       css/gm-storyline-scene-review.css: {}
 
 gm-storyline-builder:
-  version: 20261128-child-validation-1
+  version: 20261203-storyline-site-progress-1
   js:
     js/gm-storyline-builder.js: { attributes: { type: module } }
+  css:
+    theme:
+      css/editor-page.css: {}
   dependencies:
     - dungeoncrawler_content/editor-gm-chat-style
     - dungeoncrawler_content/diagram-framework
@@ -254,7 +257,7 @@ hexmap:
 # All js/v2/** modules are imported inside hexmap-v2.js (ES module imports);
 # only the entry point is listed here.
 hexmap-v2:
-  version: 20261129-pinned-state-identity-1
+  version: 20261203-level-up-indicators-1
   js:
     # PixiJS CDN (version locked — same as hexmap library)
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
@@ -272,7 +275,7 @@ hexmap-v2:
     - core/once
 
 room-editor:
-  version: 20261129-terrain-texture-wire-1
+  version: 20261203-shared-loading-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/room-editor.js: { attributes: { type: module } }
@@ -315,11 +318,14 @@ editor-suite:
     - core/once
 
 module-manager:
-  version: 20261006-module-gaps-2
+  version: 20261130-module-import-clean-library-1
   js:
     js/module-manager.js: { attributes: { type: module } }
   css:
     theme:
+      css/character-setup-tabs.css: {}
+      css/editor-page.css: {}
+      css/gm-storyline-builder.css: {}
       css/room-editor.css: {}
       css/module-manager.css: {}
   dependencies:
@@ -342,7 +348,7 @@ module-explorer:
     - core/once
 
 dungeon-editor:
-  version: 20261129-terrain-texture-wire-1
+  version: 20261203-shared-loading-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/dungeon-editor.js: { attributes: { type: module } }

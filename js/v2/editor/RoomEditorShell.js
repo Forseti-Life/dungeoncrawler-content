@@ -33,7 +33,7 @@
 /* global PIXI */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-terrain-texture-wire-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261202-building-footprints-2';
 import { SpriteService } from '../../SpriteService.js?v=20261129-terrain-texture-wire-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
 import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-terrain-texture-wire-1';
@@ -51,7 +51,7 @@ import {
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
 } from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
-import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-terrain-texture-wire-1';
+import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261202-district-room-list-3';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -665,14 +665,33 @@ export class RoomEditorShell {
     this._districtLoadSerial += 1;
     this._districtContext = null;
     this.bus.emit('map:changed', { mapId: null, placements: null });
+    this._renderDraftStatus(this._gm?.context?.current_state ?? this.draft?.authoring_status ?? null);
+    this._renderInspector();
+  }
+
+  _hasDistrictContext(draft = this.draft) {
+    return draft?.room?.room_type === 'street'
+      && Array.isArray(draft.district_drafts)
+      && draft.district_drafts.length > 0
+      && Boolean(this.urls.dungeonDescribe);
+  }
+
+  _renderDraftStatus(status) {
+    const context = this._districtContext;
+    const districtRooms = Array.isArray(context?.model?.placements)
+      ? context.model.placements.filter(
+        (placement) => placement.placement_id !== context.streetPlacement.placement_id,
+      )
+      : [];
+    renderEditorDraftStatus(this._dom.gmStatus, status, { districtRooms });
   }
 
   async _refreshDistrictContext() {
-    const roomId = String(this.draft?.room?.room_id || '');
-    const drafts = Array.isArray(this.draft?.district_drafts) ? this.draft.district_drafts : [];
-    if (this.draft?.room?.room_type !== 'street' || drafts.length === 0 || !this.urls.dungeonDescribe) {
+    if (!this._hasDistrictContext()) {
       return;
     }
+    const roomId = String(this.draft?.room?.room_id || '');
+    const drafts = this.draft.district_drafts;
     const preferredDungeonId = String(this.settings.selectedDungeonId || '');
     const district = drafts.find((draft) => draft.dungeon_id === preferredDungeonId) || drafts[0];
     const serial = ++this._districtLoadSerial;
@@ -751,6 +770,9 @@ export class RoomEditorShell {
       links: projection.links,
       occupancy: projection.occupancy,
     });
+    this._renderDraftStatus(this._gm?.context?.current_state ?? this.draft?.authoring_status ?? null);
+    this._setLoadState('Room and district placements ready.', 'ready');
+    this._renderInspector();
     this._fitRoomToView();
   }
 
@@ -1093,6 +1115,30 @@ export class RoomEditorShell {
     return SOLID_FAMILIES.includes(String(family || ''));
   }
 
+  _placementPreview(placement, anchor, ignoredInstanceId = null) {
+    const footprint = Array.isArray(placement.footprint) && placement.footprint.length
+      ? placement.footprint : [{ q: 0, r: 0 }];
+    const hexes = footprint.map((offset) => transform.toLevel(offset, {
+      origin: anchor,
+      rotation_steps: Number(placement.facing || 0),
+    }));
+    const protectedHexes = new Set();
+    if (footprint.length > 1) {
+      [...(this.draft?.room?.entry_ports || []), ...(this.draft?.room?.exit_ports || [])].forEach((port) => {
+        protectedHexes.add(`${port.hex.q}:${port.hex.r}`);
+        const outside = transform.neighbor(port.hex, Number(port.edge));
+        protectedHexes.add(`${outside.q}:${outside.r}`);
+      });
+    }
+    const valid = hexes.every((hex) => {
+      const roomHex = this._findRoomHex(hex.q, hex.r);
+      return roomHex
+        && !(footprint.length > 1 && (['void', 'wall'].includes(roomHex.terrain_type) || protectedHexes.has(`${hex.q}:${hex.r}`)))
+        && !(this._isSolidFamily(placement.definition_ref?.family) && this._findSolidPlacementAt(hex.q, hex.r, ignoredInstanceId));
+    });
+    return { hexes, valid };
+  }
+
   _findSolidPlacementAt(q, r, ignoredInstanceId = null) {
     const placements = Array.isArray(this.draft?.room?.placements) ? this.draft.room.placements : [];
     return placements.find((placement) => {
@@ -1100,8 +1146,13 @@ export class RoomEditorShell {
         return false;
       }
       return this._isSolidFamily(placement.definition_ref?.family)
-        && Number(placement.anchor_hex?.q) === Number(q)
-        && Number(placement.anchor_hex?.r) === Number(r);
+        && (placement.footprint || []).some((offset) => {
+          const hex = transform.toLevel(offset, {
+            origin: placement.anchor_hex,
+            rotation_steps: Number(placement.facing || 0),
+          });
+          return hex.q === Number(q) && hex.r === Number(r);
+        });
     }) || null;
   }
 
@@ -1203,8 +1254,23 @@ export class RoomEditorShell {
       token.eventMode = 'static';
       token.cursor = 'pointer';
 
-      const texture = this._ensureSpriteTexture(family, definitionId);
-      if (texture) {
+      const footprint = Array.isArray(placement.footprint) ? placement.footprint : [];
+      const texture = footprint.length > 1 ? null : this._ensureSpriteTexture(family, definitionId);
+      if (footprint.length > 1) {
+        const body = new PIXI.Graphics();
+        body.beginFill(color, 0.8);
+        body.lineStyle(isSelected ? 2 : 1, isSelected ? 0xffffff : 0x0f172a, 0.9);
+        footprint.forEach((offset) => {
+          const hex = transform.toLevel(offset, {
+            origin: placement.anchor_hex,
+            rotation_steps: Number(placement.facing || 0),
+          });
+          const point = this.hexCanvas.axialToPixel(hex.q, hex.r, hexSize);
+          body.drawPolygon(this.hexCanvas.hexPolygonPoints(point.x - pos.x, point.y - pos.y, hexSize * 0.96));
+        });
+        body.endFill();
+        token.addChild(body);
+      } else if (texture) {
         // Real canonical-library art: sized to fill most of a hex, plus a
         // thin selection ring so it stays visually consistent with the
         // placeholder token style rather than looking unselectable.
@@ -1461,6 +1527,11 @@ export class RoomEditorShell {
     if (!global) {
       return;
     }
+    const grabbedHex = this.hexCanvas.globalToAxial(global.x, global.y);
+    const grabbedPoint = this.hexCanvas.globalToWorldPoint(global.x, global.y);
+    if (!grabbedHex || !grabbedPoint) {
+      return;
+    }
     this._dragState = {
       kind: 'placement',
       instanceId: String(placement.instance_id),
@@ -1470,6 +1541,10 @@ export class RoomEditorShell {
       originR: Number(placement.anchor_hex?.r),
       currentQ: Number(placement.anchor_hex?.q),
       currentR: Number(placement.anchor_hex?.r),
+      grabQ: grabbedHex.q - Number(placement.anchor_hex.q),
+      grabR: grabbedHex.r - Number(placement.anchor_hex.r),
+      grabX: grabbedPoint.x - token.x,
+      grabY: grabbedPoint.y - token.y,
       moved: false,
       startX: global.x,
       startY: global.y,
@@ -1559,8 +1634,8 @@ export class RoomEditorShell {
     }
     const worldPoint = this.hexCanvas.globalToWorldPoint(global.x, global.y);
     if (worldPoint) {
-      dragState.token.x = worldPoint.x;
-      dragState.token.y = worldPoint.y;
+      dragState.token.x = worldPoint.x - dragState.grabX;
+      dragState.token.y = worldPoint.y - dragState.grabY;
     }
     const axial = this.hexCanvas.globalToAxial(global.x, global.y);
     if (!axial) {
@@ -1568,12 +1643,12 @@ export class RoomEditorShell {
     }
     dragState.moved = true;
     this._hideObjectHover();
-    dragState.currentQ = axial.q;
-    dragState.currentR = axial.r;
-    const valid = Boolean(this._findRoomHex(axial.q, axial.r))
-      && !(this._isSolidFamily(dragState.family) && this._findSolidPlacementAt(axial.q, axial.r, dragState.instanceId));
+    dragState.currentQ = axial.q - dragState.grabQ;
+    dragState.currentR = axial.r - dragState.grabR;
+    const placement = this._findPlacement(dragState.instanceId);
+    const { hexes, valid } = this._placementPreview(placement, { q: dragState.currentQ, r: dragState.currentR }, dragState.instanceId);
     this.hexCanvas.renderMovementBandOverlay(
-      valid ? { step: [{ q: axial.q, r: axial.r }] } : { stride3: [{ q: axial.q, r: axial.r }] },
+      valid ? { step: hexes } : { stride3: hexes },
     );
   }
 
@@ -1603,8 +1678,8 @@ export class RoomEditorShell {
     }
     dragState.moved = true;
     this._hideObjectHover();
-    dragState.currentQ = axial.q;
-    dragState.currentR = axial.r;
+    dragState.currentQ = axial.q - dragState.grabQ;
+    dragState.currentR = axial.r - dragState.grabR;
     const valid = Boolean(this._findRoomHex(axial.q, axial.r));
     this.hexCanvas.renderMovementBandOverlay(
       valid ? { step: [{ q: axial.q, r: axial.r }] } : { stride3: [{ q: axial.q, r: axial.r }] },
@@ -1811,7 +1886,13 @@ export class RoomEditorShell {
 
       return result.data;
     });
-    this._setLoadState(loaded ? 'Room ready.' : 'Room load failed.', loaded ? 'ready' : 'error');
+    const districtPending = Boolean(loaded && this._hasDistrictContext(loaded));
+    this._setLoadState(
+      loaded
+        ? (districtPending ? 'Loading district room placements…' : 'Room ready.')
+        : 'Room load failed.',
+      loaded ? (districtPending ? 'loading' : 'ready') : 'error',
+    );
   }
 
   async loadHistorySelection() {
@@ -2052,7 +2133,13 @@ export class RoomEditorShell {
         .forEach((proposal) => proposal.remove());
     }
     this._clearDistrictContext();
-    this._setLoadState(draft ? 'Room ready.' : 'Choose a room to begin.', draft ? 'ready' : 'idle');
+    const districtPending = Boolean(draft && this._hasDistrictContext(draft));
+    this._setLoadState(
+      draft
+        ? (districtPending ? 'Loading district room placements…' : 'Room ready.')
+        : 'Choose a room to begin.',
+      draft ? (districtPending ? 'loading' : 'ready') : 'idle',
+    );
     if (previousDraftId !== (draft?.draft_id || null)) {
       this._history = [];
       this._redoStack = [];
@@ -2087,7 +2174,7 @@ export class RoomEditorShell {
     this._syncRoomMetadataForm();
     this._renderInspector();
     if (draft?.authoring_status) {
-      renderEditorDraftStatus(this._dom.gmStatus, draft.authoring_status);
+      this._renderDraftStatus(draft.authoring_status);
     }
     if (statusMessage) {
       this._setStatus(statusMessage, 'success');
@@ -2117,6 +2204,7 @@ export class RoomEditorShell {
       this._loadTerrainTextures();
       this._loadRoomHistory(draft?.room_id || draft?.room?.room_id || '');
       this._refreshDistrictContext().catch((error) => {
+        this._setLoadState('District room placements failed to load.', 'error');
         this._showError(error, 'District composition could not be loaded');
       });
     }, 0);
@@ -2603,10 +2691,13 @@ export class RoomEditorShell {
           this.hexCanvas.clearMovementBandOverlay();
           return;
         }
-        const valid = Boolean(this._findRoomHex(axial.q, axial.r))
-          && !(this._isSolidFamily(definition.family) && this._findSolidPlacementAt(axial.q, axial.r));
+        const { hexes, valid } = this._placementPreview({
+          definition_ref: { family: definition.family },
+          footprint: definition.footprint,
+          facing: 0,
+        }, axial);
         this.hexCanvas.renderMovementBandOverlay(
-          valid ? { step: [{ q: axial.q, r: axial.r }] } : { stride3: [{ q: axial.q, r: axial.r }] },
+          valid ? { step: hexes } : { stride3: hexes },
         );
       };
 
@@ -3581,10 +3672,7 @@ export class RoomEditorShell {
     }
     body.textContent = '';
     const context = this._gm.context;
-    renderEditorDraftStatus(
-      this._dom.gmStatus,
-      context?.current_state ?? this.draft?.authoring_status ?? null,
-    );
+    this._renderDraftStatus(context?.current_state ?? this.draft?.authoring_status ?? null);
     if (!context) {
       body.append(makeEl('p', 'room-editor__hint', 'No grounded context loaded.'));
       return;

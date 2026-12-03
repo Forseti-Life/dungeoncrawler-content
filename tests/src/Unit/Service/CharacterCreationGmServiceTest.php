@@ -61,6 +61,27 @@ class CharacterCreationGmServiceTest extends TestCase {
     );
   }
 
+  public function testExistingCreatureCanSaveItsNativeAncestryMarker(): void {
+    $record = (object) [
+      'id' => 77, 'uid' => 7, 'version' => 3, 'campaign_id' => 0, 'status' => 0,
+      'lifecycle_state' => 'canonical_template',
+      'character_data' => json_encode(['name' => 'Original Swarm', 'class' => 'creature', 'ancestry' => '']),
+    ];
+    $validation = $this->createMock(StateValidationService::class);
+    $validation->method('validateCharacterDraft')->willReturn([
+      'errors' => [], 'warnings' => [], 'ready' => TRUE,
+    ]);
+    $plan = $this->service(NULL, $record, NULL, NULL, $validation)->planUpdates(77, ['ancestry' => 'creature']);
+    $this->assertSame(['ancestry' => 'creature'], $plan['updates']);
+    $this->assertSame([], $plan['blocking_errors']);
+  }
+
+  public function testNonCreatureCannotUseTheCreatureAncestryMarker(): void {
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessage('Unknown ancestry: creature');
+    $this->service()->planUpdates(77, ['ancestry' => 'creature']);
+  }
+
   public function testPathfinderReferenceIncludesCoreCatalogs(): void {
     $reference = $this->service()->getPathfinderCharacterCreationReference();
     $this->assertSame('pathfinder-character-creation-reference.v1.json', $reference['file_name']);

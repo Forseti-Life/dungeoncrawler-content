@@ -89,10 +89,34 @@ class FeatLibraryService {
     }
 
     $normalized_class_id = $this->normalizeFeatId($class_id);
-    return array_values(array_filter($feats, function (array $feat) use ($normalized_class_id): bool {
-      $candidate = $this->normalizeFeatId((string) ($feat['class_id'] ?? $feat['class'] ?? ''));
-      return $candidate === $normalized_class_id;
+    $matching = array_values(array_filter($feats, function (array $feat) use ($normalized_class_id): bool {
+      $classes = is_array($feat['classes'] ?? NULL)
+        ? $feat['classes']
+        : [$feat['class_id'] ?? $feat['class'] ?? ''];
+      return in_array(
+        $normalized_class_id,
+        array_map(fn($candidate): string => $this->normalizeFeatId((string) $candidate), $classes),
+        TRUE
+      );
     }));
+    return array_map(function (array $feat) use ($normalized_class_id): array {
+      $feat['level'] = $this->classFeatLevel($feat, $normalized_class_id);
+      return $feat;
+    }, $matching);
+  }
+
+  /**
+   * Resolve the class-specific level for a shared feat.
+   */
+  public function classFeatLevel(array $feat, string $class_id): int {
+    $class_levels = is_array($feat['class_levels'] ?? NULL) ? $feat['class_levels'] : [];
+    $normalized_class_id = $this->normalizeFeatId($class_id);
+    foreach ($class_levels as $candidate => $level) {
+      if ($this->normalizeFeatId((string) $candidate) === $normalized_class_id) {
+        return (int) $level;
+      }
+    }
+    return (int) ($feat['level'] ?? 1);
   }
 
   /**

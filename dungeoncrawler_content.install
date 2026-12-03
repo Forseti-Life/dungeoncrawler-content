@@ -2938,6 +2938,15 @@ function dungeoncrawler_content_schema() {
       'contract_hash' => ['contract_hash'],
     ],
   ];
+  $schema['dc_canonical_quest_owners'] = [
+    'fields' => [
+      'template_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'lock_marker' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'initialized' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'storyline_template_id' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
+    ],
+    'primary key' => ['template_id'],
+  ];
   $schema['dungeoncrawler_content_quest_chains'] = [
     'fields' => [
       'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
@@ -2982,6 +2991,43 @@ function dungeoncrawler_content_schema() {
       'primary_quest_id' => ['primary_quest_id'],
       'contract_hash' => ['contract_hash'],
     ],
+  ];
+  $schema['dc_canonical_storyline_versions'] = [
+    'fields' => [
+      'publication_id' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
+      'template_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'template_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'created_at' => ['type' => 'int', 'not null' => TRUE],
+      'is_publication' => ['type' => 'int', 'size' => 'tiny', 'not null' => TRUE, 'default' => 0],
+    ],
+    'primary key' => ['publication_id'],
+    'indexes' => ['template_id' => ['template_id']],
+  ];
+  $schema['dc_storyline_actor_source_bindings'] = [
+    'description' => 'Actor realization source bindings, not publication attestations.',
+    'fields' => [
+      'campaign_character_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'actor_uuid' => ['type' => 'varchar', 'length' => 36, 'not null' => TRUE],
+      'campaign_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'instance_id' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE],
+      'actor_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'source_character_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'source_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
+    ],
+    'primary key' => ['campaign_character_id'],
+    'unique keys' => ['actor_uuid' => ['actor_uuid']],
+    'indexes' => ['campaign_id' => ['campaign_id']],
+  ];
+  $schema['dc_dungeon_connector_snapshots'] = [
+    'description' => 'Connector projections captured with published dungeon versions.',
+    'fields' => [
+      'version_id' => ['type' => 'varchar', 'length' => 36, 'not null' => TRUE],
+      'dungeon_id' => ['type' => 'varchar', 'length' => 100, 'not null' => TRUE],
+      'snapshot_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'snapshot_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
+    ],
+    'primary key' => ['version_id'],
+    'indexes' => ['dungeon_id' => ['dungeon_id']],
   ];
   $schema['dc_canonical_storylines'] = [
     'fields' => [
@@ -4462,12 +4508,119 @@ function dungeoncrawler_content_schema() {
 
   $schema += _dungeoncrawler_content_actor_authority_tables();
 
+  $schema['dc_actor_received_information'] = _dungeoncrawler_content_actor_received_information_schema();
   $schema['dungeoncrawler_content_definition_lifecycle'] = dungeoncrawler_content_definition_lifecycle_schema();
   return $schema;
 }
+
+/**
+ * Installs immutable canonical storyline template versions.
+ */
+function dungeoncrawler_content_update_10247(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_canonical_storyline_versions')) {
+    $definition = dungeoncrawler_content_schema()['dc_canonical_storyline_versions'];
+    $schema->createTable('dc_canonical_storyline_versions', $definition);
+  }
+  return 'Installed immutable storyline template version storage.';
+}
+
+/**
+ * Marks snapshots backed by an actual publication or verified receipt.
+ */
+function dungeoncrawler_content_update_10248(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_canonical_storyline_versions')) {
+    throw new \RuntimeException('Storyline publication storage must be installed before update 10248.');
+  }
+  if (!$schema->fieldExists('dc_canonical_storyline_versions', 'is_publication')) {
+    $definition = dungeoncrawler_content_schema()['dc_canonical_storyline_versions']['fields']['is_publication'];
+    $schema->addField('dc_canonical_storyline_versions', 'is_publication', $definition);
+  }
+  return 'Installed storyline publication provenance marker.';
+}
+
+/**
+ * Installs publication-time dungeon connector projection snapshots.
+ */
+function dungeoncrawler_content_update_10249(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_dungeon_connector_snapshots')) {
+    $schema->createTable('dc_dungeon_connector_snapshots', dungeoncrawler_content_schema()['dc_dungeon_connector_snapshots']);
+  }
+  return 'Installed dungeon connector snapshot storage.';
+}
+
+/**
+ * Installs serialization and ownership storage for canonical quests.
+ */
+function dungeoncrawler_content_update_10250(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_canonical_quest_owners')) {
+    $schema->createTable('dc_canonical_quest_owners', dungeoncrawler_content_schema()['dc_canonical_quest_owners']);
+  }
+  return 'Installed canonical quest ownership storage.';
+}
+
+/**
+ * Installs durable actor realization source bindings.
+ */
+function dungeoncrawler_content_update_10251(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_storyline_actor_source_bindings')) {
+    $schema->createTable('dc_storyline_actor_source_bindings', dungeoncrawler_content_schema()['dc_storyline_actor_source_bindings']);
+  }
+  return 'Installed storyline actor source binding storage.';
+}
+
+function _dungeoncrawler_content_actor_received_information_schema(): array {
+  return [
+    'fields' => [
+      'event_id' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
+      'campaign_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'campaign_character_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'storyline_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'template_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'template_version' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'template_contract_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
+      'contact_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'delivery_type' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
+      'visibility' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
+      'status' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
+      'world_time' => ['type' => 'text', 'not null' => FALSE],
+      'content' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'created_at' => ['type' => 'int', 'not null' => TRUE],
+    ],
+    'primary key' => ['event_id'],
+    'indexes' => [
+      'recipient' => ['campaign_id', 'campaign_character_id', 'created_at'],
+      'storyline' => ['campaign_id', 'storyline_id'],
+    ],
+  ];
+}
+
+function dungeoncrawler_content_update_10245(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_actor_received_information')) {
+    $schema->createTable('dc_actor_received_information', _dungeoncrawler_content_actor_received_information_schema());
+  }
+  return 'Installed actor received-information storage.';
+}
+
+function dungeoncrawler_content_update_10246(): string {
+  $count = \Drupal\dungeoncrawler_content\Service\CityBuildingCatalog::install(
+    \Drupal::service('dungeoncrawler_content.canonical_definitions')
+  );
+  return "Installed {$count} original city-building definitions.";
+}
+
 function dungeoncrawler_content_install() {
   // Expression defaults are not expressible in hook_schema().
   \Drupal::database()->query('ALTER TABLE {dc_campaign_characters} MODIFY uuid VARCHAR(36) NOT NULL DEFAULT (UUID())');
+
+  \Drupal\dungeoncrawler_content\Service\CityBuildingCatalog::install(
+    \Drupal::service('dungeoncrawler_content.canonical_definitions')
+  );
 
   \Drupal::messenger()->addMessage(t('Dungeon Crawler Content module has been installed.'));
   try {

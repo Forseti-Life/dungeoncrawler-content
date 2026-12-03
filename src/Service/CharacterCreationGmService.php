@@ -525,7 +525,9 @@ class CharacterCreationGmService {
 
     if (isset($sanitized['ancestry'])) {
       $sanitized['ancestry'] = strtolower(str_replace(' ', '-', $sanitized['ancestry']));
-      if (CharacterRulesUtility::resolveAncestryCanonicalName($sanitized['ancestry']) === '') {
+      $creature_ancestry = $sanitized['ancestry'] === 'creature'
+        && CharacterCreationValidationService::isCreatureCharacter($current_data);
+      if (!$creature_ancestry && CharacterRulesUtility::resolveAncestryCanonicalName($sanitized['ancestry']) === '') {
         throw new \InvalidArgumentException('Unknown ancestry: ' . $sanitized['ancestry'], 422);
       }
     }

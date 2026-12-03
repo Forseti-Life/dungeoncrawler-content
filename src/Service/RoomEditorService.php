@@ -6,10 +6,12 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\dungeoncrawler_content\Geometry\PlacementRules;
+use Drupal\dungeoncrawler_content\Geometry\DistrictInfillPlanner;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
 use Drupal\dungeoncrawler_content\Geometry\RoomPortEdgePolicy;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorDraftStatusProjection;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorWarningReview;
+use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
 
 /**
  * Canonical room authoring authority for drafts, commands, and publication.
@@ -112,6 +114,7 @@ class RoomEditorService {
     'instance_id_duplicate' => 'draft_command',
     'port_outside_room' => 'draft_command',
     'port_edge_not_boundary' => 'draft_command',
+    'port_blocked_by_infill' => 'draft_command',
     'port_id_duplicate' => 'draft_command',
     'port_invalid' => 'draft_command',
     'default_entry_required' => 'draft_command',
@@ -166,12 +169,24 @@ class RoomEditorService {
     if ($this->dungeons === NULL) {
       throw new \LogicException('room_dungeon_parent_authority_unavailable');
     }
+
     $parents = $this->parentDungeons($room_id);
     if (count($parents) !== 1) {
       throw new \DomainException('district_navigation_parent_ambiguous');
     }
     return $this->dungeons->createDraft((string) $parents[0]['dungeon_id']);
   }
+
+  /**
+   * Reads a district draft for a room-scoped infill preview.
+   */
+  public function describeDistrictDraft(string $draft_id): array {
+    if ($this->dungeons === NULL) {
+      throw new \LogicException('room_dungeon_parent_authority_unavailable');
+    }
+    return $this->dungeons->describe($draft_id);
+  }
+
   /**
    * Active drafts, optionally limited to those the given author created.
    *
@@ -183,7 +198,8 @@ class RoomEditorService {
     $query = $this->database->select('dungeoncrawler_content_room_editor_drafts', 'd')
       ->fields('d', ['draft_id', 'room_id', 'base_version_id', 'revision', 'status', 'room_payload', 'created_by', 'updated_by', 'updated_at'])
       ->condition('status', 'active')
-      ->orderBy('updated_at', 'DESC');
+      ->orderBy('updated_at', 'DESC')
+      ->orderBy('id', 'DESC');
     if ($created_by !== NULL) {
       $query->condition('created_by', $created_by);
     }
@@ -284,11 +300,14 @@ class RoomEditorService {
           'updated_by' => $uid,
           'created_at' => $now,
           'updated_at' => $now,
-          'active_owner_key' => $room_id === NULL ? NULL : $room_id . ':' . $uid,
+          'active_owner_key' => $room_id === NULL || $from_published_version ? NULL : $room_id . ':' . $uid,
         ])
         ->execute();
     }
     catch (\Drupal\Core\Database\IntegrityConstraintViolationException $exception) {
+      if ($from_published_version) {
+        throw $exception;
+      }
       $existing = $room_id === NULL ? NULL : $this->activeOwnedDraft($room_id, $uid);
       if ($existing === NULL) {
         throw $exception;
@@ -308,9 +327,9 @@ class RoomEditorService {
       throw new \InvalidArgumentException('room_id_invalid');
     }
     if ($version_id === NULL) {
-      $owned = $this->activeOwnedDraft($room_id, (int) $this->currentUser->id());
-      if ($owned !== NULL) {
-        return $this->getDraft((string) $owned['draft_id']);
+      $draft_id = $this->latestAccessibleDraftId($room_id);
+      if ($draft_id !== NULL) {
+        return $this->getDraft($draft_id);
       }
     }
     $row = $this->database->select('dungeoncrawler_content_rooms', 'r')
@@ -398,6 +417,18 @@ class RoomEditorService {
   }
 
   /**
+   * Selects the newest active draft the author is permitted to open.
+   */
+  public function latestAccessibleDraftId(string $room_id): ?string {
+    foreach ($this->listAccessibleDrafts() as $candidate) {
+      if (($candidate['room_id'] ?? NULL) === $room_id) {
+        return (string) $candidate['draft_id'];
+      }
+    }
+    return NULL;
+  }
+
+  /**
    * Revalidates one room using its newest accessible draft or publication.
    */
   public function validationStatus(string $room_id, string $profile = 'publication'): array {
@@ -407,12 +438,10 @@ class RoomEditorService {
     if (!in_array($profile, ['editing', 'preview', 'publication'], TRUE)) {
       throw new \InvalidArgumentException('validation_profile_invalid');
     }
-    foreach ($this->listAccessibleDrafts() as $candidate) {
-      if (($candidate['room_id'] ?? NULL) !== $room_id) {
-        continue;
-      }
-      $draft = $this->getDraft((string) $candidate['draft_id']);
-      $validation = $this->validateDraft((string) $candidate['draft_id'], $profile);
+    $draft_id = $this->latestAccessibleDraftId($room_id);
+    if ($draft_id !== NULL) {
+      $draft = $this->getDraft($draft_id);
+      $validation = $this->validateDraft($draft_id, $profile);
       $status = $this->summarizeDraftState($draft, $validation, FALSE);
       return [
         'room_id' => $room_id,
@@ -420,7 +449,7 @@ class RoomEditorService {
         'completion_percent' => (int) $status['completion_percent'],
         'valid' => $validation['is_valid'],
         'source' => 'active_draft',
-        'draft_id' => (string) $candidate['draft_id'],
+        'draft_id' => $draft_id,
         'canonical_valid' => $validation['is_valid'],
         'error_count' => (int) $validation['counts']['error'],
         'warning_count' => (int) $validation['counts']['warning'],
@@ -565,8 +594,12 @@ class RoomEditorService {
         'from_version' => (string) ($ref['version'] ?? ''),
         'to_version' => $current,
       ];
-      $placement['definition_ref']['version'] = $current;
-      unset($placement['definition_snapshot']);
+      $candidate = $placement;
+      $candidate['definition_ref']['version'] = $current;
+      $candidate['footprint'] = $this->definitionFootprint($candidate['definition_ref']);
+      unset($candidate['definition_snapshot']);
+      $this->assertPlacementFits($room, $candidate, (string) $candidate['instance_id']);
+      $placement = $candidate;
     }
     unset($placement);
     return ['room' => $room, 'changes' => $changes];
@@ -906,8 +939,11 @@ class RoomEditorService {
     return $result;
   }
 
-  private function compactRoomContents(array $room, array $validation): array {
-    $finding_status = $this->roomContentsValidationStatus($room, $validation);
+  /**
+   * Summarizes placed definitions, optionally including validation findings.
+   */
+  public function compactRoomContents(array $room, ?array $validation = NULL): array {
+    $finding_status = $validation === NULL ? [] : $this->roomContentsValidationStatus($room, $validation);
     $contents = [];
     foreach ((array) ($room['placements'] ?? []) as $placement) {
       if (!is_array($placement)) {
@@ -931,10 +967,11 @@ class RoomEditorService {
         'category' => (string) ($placeable['category'] ?? $payload['item_type'] ?? $payload['actor_type'] ?? $family),
         'description' => (string) ($placeable['description'] ?? $payload['description'] ?? ''),
         'count' => 0,
+      ] + ($validation === NULL ? [] : [
         'error_count' => $status['error_count'],
         'warning_count' => $status['warning_count'],
         'valid' => $status['error_count'] === 0,
-      ];
+      ]);
       $contents[$key]['count']++;
     }
     return array_values($contents);
@@ -1466,8 +1503,17 @@ class RoomEditorService {
       $family = (string) ($placement['definition_ref']['family'] ?? '');
       $definition_id = (string) ($placement['definition_ref']['definition_id'] ?? '');
       $snapshot = $this->definitions->placementSnapshot($family, $definition_id);
+      if ($family === 'obstacle' && ($snapshot['placeable']['footprint'] ?? NULL) !== ($placement['footprint'] ?? NULL)) {
+        throw new \DomainException('placement_footprint_stale');
+      }
       $placement['definition_ref']['version'] = (string) $snapshot['definition_version'];
       $placement['definition_snapshot'] = $snapshot;
+      if ($family === 'actor') {
+        $placement['actor_quest_defaults_snapshot'] = CanonicalRoomProjectionService::snapshotActorQuestDefaults($definition_id);
+      }
+      else {
+        unset($placement['actor_quest_defaults_snapshot']);
+      }
     }
     unset($placement);
     return $room;
@@ -1729,6 +1775,67 @@ class RoomEditorService {
       case 'set_street_footprint':
         $hexes = $payload['hexes'] ?? NULL;
         $entry = $payload['entry_hex'] ?? NULL;
+        if (isset($payload['reflow'])) {
+          $reflow = $payload['reflow'];
+          if ($room['room_type'] !== 'street' || !is_array($hexes) || !array_is_list($hexes)
+            || $hexes === [] || count($hexes) > self::MAX_STREET_HEXES || !is_array($reflow)
+            || !is_array($reflow['objects'] ?? NULL) || !array_is_list($reflow['objects'])
+            || !is_array($reflow['ports'] ?? NULL) || !array_is_list($reflow['ports'])) {
+            throw new \InvalidArgumentException('street_reflow_invalid');
+          }
+          $object_moves = [];
+          foreach ($reflow['objects'] as $move) {
+            $id = $move['instance_id'] ?? NULL;
+            $anchor = $move['anchor_hex'] ?? NULL;
+            if (!is_string($id) || isset($object_moves[$id]) || !is_array($anchor)
+              || !is_int($anchor['q'] ?? NULL) || !is_int($anchor['r'] ?? NULL)) {
+              throw new \InvalidArgumentException('street_reflow_object_invalid');
+            }
+            $object_moves[$id] = ['q' => $anchor['q'], 'r' => $anchor['r']];
+          }
+          foreach ($room['placements'] as &$placement) {
+            $id = $placement['instance_id'];
+            if (!isset($object_moves[$id])) {
+              throw new \DomainException('street_reflow_object_missing');
+            }
+            $placement['anchor_hex'] = $object_moves[$id];
+            unset($object_moves[$id]);
+          }
+          unset($placement);
+          if ($object_moves !== []) {
+            throw new \DomainException('street_reflow_object_unknown');
+          }
+          $port_moves = [];
+          foreach ($reflow['ports'] as $move) {
+            $bucket = $move['bucket'] ?? NULL;
+            $id = $move['port_id'] ?? NULL;
+            if (!in_array($bucket, ['entry_ports', 'exit_ports'], TRUE) || !is_string($id)
+              || isset($port_moves[$bucket][$id]) || !is_array($move['hex'] ?? NULL)
+              || !is_int($move['hex']['q'] ?? NULL) || !is_int($move['hex']['r'] ?? NULL)
+              || !is_int($move['edge'] ?? NULL) || $move['edge'] < 0 || $move['edge'] > 5) {
+              throw new \InvalidArgumentException('street_reflow_port_invalid');
+            }
+            $port_moves[$bucket][$id] = $move;
+          }
+          foreach (['entry_ports' => TRUE, 'exit_ports' => FALSE] as $bucket => $is_entry) {
+            foreach ($room[$bucket] as &$port) {
+              $move = $port_moves[$bucket][$port['port_id']] ?? NULL;
+              if ($move === NULL) {
+                throw new \DomainException('street_reflow_port_missing');
+              }
+              $port['hex'] = $move['hex'];
+              $port['edge'] = $move['edge'];
+              $port = $this->normalizePort($port, $is_entry);
+              unset($port_moves[$bucket][$port['port_id']]);
+            }
+            unset($port);
+            if (!empty($port_moves[$bucket])) {
+              throw new \DomainException('street_reflow_port_unknown');
+            }
+          }
+          $room['hexes'] = array_map(fn(mixed $hex): array => $this->normalizeHex($hex), $hexes);
+          break;
+        }
         if ($room['room_type'] !== 'street' || !is_array($hexes) || !array_is_list($hexes)
           || $hexes === [] || count($hexes) > self::MAX_STREET_HEXES
           || !is_array($entry) || !is_int($entry['q'] ?? NULL) || !is_int($entry['r'] ?? NULL)
@@ -1787,9 +1894,10 @@ class RoomEditorService {
           throw new \DomainException('hex_not_found');
         }
         foreach ($room['placements'] as $placement) {
-          $anchor = $placement['anchor_hex'] ?? [];
-          if (isset($targets[($anchor['q'] ?? '') . ':' . ($anchor['r'] ?? '')])) {
-            throw new \DomainException('hex_has_placements');
+          foreach (PlacementRules::placementHexes($placement) as $hex) {
+            if (isset($targets[$hex['q'] . ':' . $hex['r']])) {
+              throw new \DomainException('hex_has_placements');
+            }
           }
         }
         foreach (['entry_ports', 'exit_ports'] as $bucket) {
@@ -1874,7 +1982,6 @@ class RoomEditorService {
           throw new \DomainException('placement_outside_room');
         }
         $family = (string) $definition['family'];
-        $this->assertNoSolidPlacementCollision($room, $family, $q, $r);
         $instance_id = (string) ($payload['instance_id'] ?? $this->uuid->generate());
         if (!$this->isUuid($instance_id)) {
           throw new \InvalidArgumentException('instance_id_invalid');
@@ -1882,7 +1989,7 @@ class RoomEditorService {
         if ($this->findPlacementIndex($room, $instance_id) !== NULL) {
           throw new \DomainException('instance_id_already_exists');
         }
-        $room['placements'][] = [
+        $candidate = [
           'schema_version' => 'room-placement-v1',
           'instance_id' => $instance_id,
           'definition_ref' => [
@@ -1892,12 +1999,14 @@ class RoomEditorService {
           ],
           'room_id' => (string) $room['room_id'],
           'anchor_hex' => ['q' => $q, 'r' => $r],
-          'footprint' => [['q' => 0, 'r' => 0]],
+          'footprint' => $this->definitionFootprint($definition),
           'facing' => max(0, min(5, (int) ($payload['facing'] ?? 0))),
           'elevation_ft' => max(-50, min(200, (int) ($payload['elevation_ft'] ?? 0))),
           'state_defaults' => [],
           'overrides' => is_array($payload['overrides'] ?? NULL) ? $payload['overrides'] : [],
         ];
+        $this->assertPlacementFits($room, $candidate);
+        $room['placements'][] = $candidate;
         break;
 
       case 'move_object':
@@ -1914,17 +2023,16 @@ class RoomEditorService {
           if ($this->findHexIndex($room, $q, $r) === NULL) {
             throw new \DomainException('placement_outside_room');
           }
-          $this->assertNoSolidPlacementCollision(
-            $room,
-            (string) ($room['placements'][$index]['definition_ref']['family'] ?? ''),
-            $q,
-            $r,
-            (string) ($room['placements'][$index]['instance_id'] ?? '')
-          );
-          $room['placements'][$index]['anchor_hex'] = ['q' => $q, 'r' => $r];
+          $candidate = $room['placements'][$index];
+          $candidate['anchor_hex'] = ['q' => $q, 'r' => $r];
+          $this->assertPlacementFits($room, $candidate, (string) $candidate['instance_id']);
+          $room['placements'][$index] = $candidate;
         }
         elseif ($type === 'rotate_object') {
-          $room['placements'][$index]['facing'] = max(0, min(5, (int) ($payload['facing'] ?? 0)));
+          $candidate = $room['placements'][$index];
+          $candidate['facing'] = max(0, min(5, (int) ($payload['facing'] ?? 0)));
+          $this->assertPlacementFits($room, $candidate, (string) $candidate['instance_id']);
+          $room['placements'][$index] = $candidate;
         }
         else {
           if (!is_array($payload['overrides'] ?? NULL)) {
@@ -1962,12 +2070,7 @@ class RoomEditorService {
         if ($this->findHexIndex($room, $copy['anchor_hex']['q'], $copy['anchor_hex']['r']) === NULL) {
           throw new \DomainException('placement_outside_room');
         }
-        $this->assertNoSolidPlacementCollision(
-          $room,
-          (string) ($copy['definition_ref']['family'] ?? ''),
-          (int) $copy['anchor_hex']['q'],
-          (int) $copy['anchor_hex']['r']
-        );
+        $this->assertPlacementFits($room, $copy);
         $room['placements'][] = $copy;
         break;
 
@@ -2011,7 +2114,14 @@ class RoomEditorService {
           if (!in_array($room['placements'][$index]['definition_ref']['family'] ?? NULL, self::SHAPE_FAMILIES, TRUE)) {
             throw new \DomainException('bulk_family_invalid');
           }
-          $room['placements'][$index]['definition_ref'] = $definition;
+          if ($room['placements'][$index]['definition_ref'] !== $definition) {
+            $candidate = $room['placements'][$index];
+            $candidate['definition_ref'] = $definition;
+            $candidate['footprint'] = $this->definitionFootprint($definition);
+            unset($candidate['definition_snapshot']);
+            $this->assertPlacementFits($room, $candidate, $instance_id);
+            $room['placements'][$index] = $candidate;
+          }
         }
         break;
 
@@ -2293,6 +2403,7 @@ class RoomEditorService {
       }
     }
     $solid_occupancy = [];
+    $infill_occupancy = [];
     foreach ((array) ($room['placements'] ?? []) as $index => $placement) {
       $key = ($placement['anchor_hex']['q'] ?? '') . ':' . ($placement['anchor_hex']['r'] ?? '');
       if (!isset($coordinates[$key])) {
@@ -2316,15 +2427,35 @@ class RoomEditorService {
       }
       if (!is_array($placement['footprint'] ?? NULL)
         || count($placement['footprint'] ?? []) < 1
-        || count($placement['footprint'] ?? []) > 25) {
-        $errors[] = $this->finding('placement_footprint_invalid', "/placements/{$index}/footprint", 'Placement footprint must contain 1 through 25 coordinates.');
+        || count($placement['footprint'] ?? []) > 500) {
+        $errors[] = $this->finding('placement_footprint_invalid', "/placements/{$index}/footprint", 'Placement footprint must contain 1 through 500 coordinates.');
       }
       $family = (string) ($placement['definition_ref']['family'] ?? '');
-      if (in_array($family, ['actor', 'obstacle'], TRUE)) {
-        if (isset($solid_occupancy[$key])) {
-          $errors[] = $this->finding('placement_collision', "/placements/{$index}/anchor_hex", 'Solid placements cannot share a room hex.');
+      $footprint = $placement['footprint'] ?? NULL;
+      $anchor = $placement['anchor_hex'] ?? NULL;
+      if (is_array($footprint)
+        && is_array($anchor)
+        && is_int($anchor['q'] ?? NULL)
+        && is_int($anchor['r'] ?? NULL)
+        && is_int($placement['facing'] ?? NULL)
+        && $placement['facing'] >= 0
+        && $placement['facing'] <= 5
+        && array_reduce($footprint, static fn(bool $valid, $hex): bool => $valid && is_array($hex) && is_int($hex['q'] ?? NULL) && is_int($hex['r'] ?? NULL), TRUE)) {
+        foreach (PlacementRules::placementHexes($placement) as $hex) {
+          $hex_key = $hex['q'] . ':' . $hex['r'];
+          if (!isset($coordinates[$hex_key]) && $hex_key !== $key) {
+            $errors[] = $this->finding('placement_outside_room', "/placements/{$index}/footprint", 'Placement footprint extends outside the room.');
+          }
+          if (in_array($family, ['actor', 'obstacle'], TRUE)) {
+            if (isset($solid_occupancy[$hex_key])) {
+              $errors[] = $this->finding('placement_collision', "/placements/{$index}/footprint", 'Solid placements cannot share a room hex.');
+            }
+            $solid_occupancy[$hex_key] = TRUE;
+            if ($family === 'obstacle' && count($footprint) > 1) {
+              $infill_occupancy[$hex_key] = TRUE;
+            }
+          }
         }
-        $solid_occupancy[$key] = TRUE;
       }
       $definition_id = (string) ($placement['definition_ref']['definition_id'] ?? '');
       $definition_version = (string) ($placement['definition_ref']['version'] ?? '');
@@ -2394,6 +2525,10 @@ class RoomEditorService {
         try {
           $normalized_port = $this->normalizePort($port, $is_entry);
           $key = $normalized_port['hex']['q'] . ':' . $normalized_port['hex']['r'];
+          $outside = RoomPlacementTransformer::neighbor($normalized_port['hex'], $normalized_port['edge']);
+          if (isset($infill_occupancy[$key]) || isset($infill_occupancy[$outside['q'] . ':' . $outside['r']])) {
+            $errors[] = $this->finding('port_blocked_by_infill', "/{$bucket}/{$index}/hex", 'A building footprint blocks this port or its approach.');
+          }
           if (!isset($coordinates[$key])) {
             $errors[] = $this->finding('port_outside_room', "/{$bucket}/{$index}/hex", 'Port anchor is outside the room.');
           }
@@ -2402,7 +2537,6 @@ class RoomEditorService {
             // far side of its declared edge must therefore lie outside the
             // footprint; otherwise the edge points into the room and the
             // dungeon-level port transform would seal it against a wall.
-            $outside = RoomPlacementTransformer::neighbor($normalized_port['hex'], $normalized_port['edge']);
             // A street's doors may stand anywhere on it: a building placed
             // over the street overrides the hexes it covers.
             $street_door = $bucket === 'exit_ports' && ($room['room_type'] ?? NULL) === 'street';
@@ -2670,12 +2804,27 @@ class RoomEditorService {
     if ($room_id === '') {
       throw new \InvalidArgumentException('room_id_required');
     }
-    $version_id = $this->database->select('dungeoncrawler_content_rooms', 'r')
-      ->fields('r', ['published_version_id'])
+    $rows = $this->database->select('dungeoncrawler_content_rooms', 'r')
+      ->fields('r', ['room_id', 'published_version_id'])
       ->condition('room_id', $room_id)
+      ->range(0, 2)
       ->execute()
-      ->fetchField();
-    return $this->loadPublishedPayload($version_id ?: NULL);
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    if ($rows === []) {
+      return NULL;
+    }
+    if (count($rows) !== 1 || $rows[0]['room_id'] !== $room_id) {
+      throw new \RuntimeException('published_room_identity_invalid:' . $room_id);
+    }
+    $version_id = $rows[0]['published_version_id'];
+    if ($version_id === NULL || $version_id === '') {
+      return NULL;
+    }
+    $room = $this->loadPublishedPayload((string) $version_id);
+    if ($room === NULL || ($room['room_id'] ?? NULL) !== $room_id) {
+      throw new \RuntimeException('published_room_version_mismatch:' . $room_id);
+    }
+    return $room;
   }
 
   /**
@@ -2749,19 +2898,40 @@ class RoomEditorService {
     if (!$version_id) {
       return NULL;
     }
-    $row = $this->database->select('dungeoncrawler_content_room_versions', 'v')
-      ->fields('v', ['room_payload', 'payload_hash'])
+    $rows = $this->database->select('dungeoncrawler_content_room_versions', 'v')
+      ->fields('v', ['version_id', 'room_id', 'published_at', 'room_payload', 'payload_hash'])
       ->condition('version_id', $version_id)
+      ->range(0, 2)
       ->execute()
-      ->fetchAssoc();
-    if (!is_array($row)) {
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    if ($rows === []) {
       return NULL;
+    }
+    if (count($rows) !== 1) {
+      throw new \RuntimeException('published_room_version_identity_invalid:' . $version_id);
+    }
+    return self::decodePublishedRoomSource($version_id, $rows[0]);
+  }
+
+  /**
+   * Validates a published-room row; callers must establish its provenance.
+   */
+  public static function decodePublishedRoomSource(string $version_id, array $row): array {
+    if ($version_id === '' || ($row['version_id'] ?? NULL) !== $version_id
+      || (int) ($row['published_at'] ?? 0) <= 0
+      || !is_string($row['room_id'] ?? NULL) || $row['room_id'] === ''
+      || !is_string($row['room_payload'] ?? NULL) || !is_string($row['payload_hash'] ?? NULL)) {
+      throw new \RuntimeException('published_room_version_identity_invalid:' . $version_id);
     }
     $payload = (string) $row['room_payload'];
     if (!hash_equals((string) $row['payload_hash'], hash('sha256', $payload))) {
       throw new \RuntimeException('published_room_payload_integrity_invalid:' . $version_id);
     }
-    return json_decode($payload, TRUE, 512, JSON_THROW_ON_ERROR);
+    $room = json_decode($payload, TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($room) || ($room['room_id'] ?? NULL) !== $row['room_id']) {
+      throw new \RuntimeException('published_room_identity_mismatch:' . $version_id);
+    }
+    return $room;
   }
 
   private function decodeDraft(array $row): array {
@@ -2835,6 +3005,7 @@ class RoomEditorService {
       'is_visible',
       'movement_cost',
       'elevation',
+      'lighting',
       'objects',
       'metadata',
     ] as $field) {
@@ -3041,12 +3212,60 @@ class RoomEditorService {
    * recorded as a gap instead of stopping the command.
    */
   private function placeObjectsBulk(array &$room, array $payload): void {
+    $district = NULL;
+    if (isset($payload['district_draft_id'])) {
+      if (!is_string($payload['district_draft_id']) || !is_int($payload['district_revision'] ?? NULL)) {
+        throw new \InvalidArgumentException('district_infill_revision_invalid');
+      }
+      $locked = $this->database->select('dungeoncrawler_content_dungeon_editor_drafts', 'd')
+        ->fields('d', ['revision', 'status'])
+        ->condition('draft_id', $payload['district_draft_id'])
+        ->forUpdate()
+        ->execute()
+        ->fetchAssoc();
+      if (!$locked || $locked['status'] !== 'active' || (int) $locked['revision'] !== $payload['district_revision']) {
+        throw new \DomainException('district_infill_draft_changed');
+      }
+      $district = $this->describeDistrictDraft($payload['district_draft_id']);
+      if (($district['revision'] ?? NULL) !== $payload['district_revision']) {
+        throw new \DomainException('district_infill_draft_changed');
+      }
+    }
     [$operation, $operation_id] = $this->bulkOperation($payload);
     $items = $this->bulkItems($payload);
     $terrain = PlacementRules::terrainByHex($room);
     $clear = PlacementRules::keptClear($room, $payload);
     $occupied = PlacementRules::solidOccupancy($room);
     $definitions = [];
+    $footprints = [];
+    if ($district !== NULL) {
+      $infill_definitions = [];
+      $infill_items = [];
+      foreach ($items as $item) {
+        if (!is_array($item) || !is_int($item['anchor_hex']['q'] ?? NULL) || !is_int($item['anchor_hex']['r'] ?? NULL)) {
+          throw new \InvalidArgumentException('bulk_item_invalid');
+        }
+        $raw_ref = $item['definition_ref'] ?? NULL;
+        $cache_key = is_array($raw_ref) ? json_encode($raw_ref) : '';
+        $definitions[$cache_key] ??= $this->bulkDefinition($raw_ref);
+        $ref = $definitions[$cache_key];
+        if ($ref['family'] !== 'obstacle') {
+          throw new \InvalidArgumentException('district_infill_requires_obstacles');
+        }
+        $key = $ref['family'] . ':' . $ref['definition_id'] . ':' . $ref['version'];
+        $footprints[$cache_key] ??= $this->definitionFootprint($ref);
+        $infill_definitions[$key] ??= ['footprint' => $footprints[$cache_key]];
+        $infill_items[] = [
+          'definition_ref' => $ref,
+          'anchor_hex' => $item['anchor_hex'],
+          'facing' => max(0, min(5, (int) ($item['facing'] ?? 0))),
+        ];
+      }
+      $preview = DistrictInfillPlanner::plan($room, $district, $infill_items, $infill_definitions, (array) ($payload['keep_clear'] ?? []));
+      if ($preview['rejected'] !== []) {
+        throw new \DomainException('district_infill_plan_refused:' . $preview['rejected'][0]['refusal']['reason']);
+      }
+    }
     foreach ($items as $item) {
       if (!is_array($item) || !isset($item['anchor_hex']['q'], $item['anchor_hex']['r']) || !is_int($item['anchor_hex']['q']) || !is_int($item['anchor_hex']['r'])) {
         throw new \InvalidArgumentException('bulk_item_invalid');
@@ -3054,11 +3273,18 @@ class RoomEditorService {
       $ref = $item['definition_ref'] ?? NULL;
       $cache_key = is_array($ref) ? json_encode($ref) : '';
       $definitions[$cache_key] ??= $this->bulkDefinition($ref);
+      $footprints[$cache_key] ??= $this->definitionFootprint($definitions[$cache_key]);
       $family = $definitions[$cache_key]['family'];
       $q = $item['anchor_hex']['q'];
       $r = $item['anchor_hex']['r'];
       $facing = max(0, min(5, (int) ($item['facing'] ?? 0)));
-      $refusal = PlacementRules::refusal($terrain, $clear, $occupied, $family, $q . ':' . $r);
+      $candidate = [
+        'definition_ref' => $definitions[$cache_key],
+        'anchor_hex' => ['q' => $q, 'r' => $r],
+        'footprint' => $footprints[$cache_key],
+        'facing' => $facing,
+      ];
+      $refusal = PlacementRules::placementRefusal($terrain, $clear, $occupied, $candidate);
       if ($refusal === NULL) {
         $instance_id = (string) ($item['instance_id'] ?? $this->uuid->generate());
         if (!$this->isUuid($instance_id)) {
@@ -3073,14 +3299,16 @@ class RoomEditorService {
           'definition_ref' => $definitions[$cache_key],
           'room_id' => (string) $room['room_id'],
           'anchor_hex' => ['q' => $q, 'r' => $r],
-          'footprint' => [['q' => 0, 'r' => 0]],
+          'footprint' => $candidate['footprint'],
           'facing' => $facing,
           'elevation_ft' => max(-50, min(200, (int) ($item['elevation_ft'] ?? 0))),
           'state_defaults' => [],
           'overrides' => is_array($item['overrides'] ?? NULL) ? $item['overrides'] : [],
         ];
         if ($family === 'obstacle') {
-          $occupied[$q . ':' . $r] = $instance_id;
+          foreach (PlacementRules::placementHexes($candidate) as $hex) {
+            $occupied[$hex['q'] . ':' . $hex['r']] = $instance_id;
+          }
         }
       }
       $this->settleGap($room, $item, $operation, $operation_id, $refusal, [
@@ -3104,43 +3332,73 @@ class RoomEditorService {
       if ($this->findPlacementIndex($room, $id) === NULL) {
         throw new \DomainException('placement_not_found');
       }
+      if (in_array($id, $moving, TRUE)) {
+        throw new \InvalidArgumentException('bulk_item_invalid');
+      }
       $moving[] = $id;
     }
     $terrain = PlacementRules::terrainByHex($room);
     $clear = PlacementRules::keptClear($room, $payload);
-    // The moving set leaves its hexes first, so shifting a line by one hex
-    // does not collide with itself.
-    $occupied = PlacementRules::solidOccupancy($room, $moving);
+    $static_occupied = PlacementRules::solidOccupancy($room, $moving);
+    $candidates = [];
     foreach ($items as $item) {
       if (!isset($item['anchor_hex']['q'], $item['anchor_hex']['r']) || !is_int($item['anchor_hex']['q']) || !is_int($item['anchor_hex']['r'])) {
         throw new \InvalidArgumentException('bulk_item_invalid');
       }
+      if (isset($item['facing']) && (!is_int($item['facing']) || $item['facing'] < 0 || $item['facing'] > 5)) {
+        throw new \InvalidArgumentException('bulk_item_invalid');
+      }
       $index = $this->findPlacementIndex($room, (string) $item['instance_id']);
-      $family = (string) ($room['placements'][$index]['definition_ref']['family'] ?? '');
-      $q = $item['anchor_hex']['q'];
-      $r = $item['anchor_hex']['r'];
-      $refusal = PlacementRules::refusal($terrain, $clear, $occupied, $family, $q . ':' . $r);
-      if ($refusal === NULL) {
-        $room['placements'][$index]['anchor_hex'] = ['q' => $q, 'r' => $r];
-        if (isset($item['facing'])) {
-          if (!is_int($item['facing']) || $item['facing'] < 0 || $item['facing'] > 5) {
-            throw new \InvalidArgumentException('bulk_item_invalid');
+      $candidate = $room['placements'][$index];
+      $candidate['anchor_hex'] = $item['anchor_hex'];
+      if (isset($item['facing'])) {
+        $candidate['facing'] = $item['facing'];
+      }
+      $candidates[] = ['index' => $index, 'placement' => $candidate];
+    }
+
+    // Rejected moves stay at their original positions. Recheck accepted
+    // moves until a rejection cannot cause another original position to
+    // block a previously accepted destination.
+    $refusals = [];
+    do {
+      $changed = FALSE;
+      $occupied = $static_occupied;
+      foreach ($refusals as $i => $refusal) {
+        $original = $room['placements'][$candidates[$i]['index']];
+        if (in_array($original['definition_ref']['family'] ?? '', ['actor', 'obstacle'], TRUE)) {
+          foreach (PlacementRules::placementHexes($original) as $hex) {
+            $occupied[$hex['q'] . ':' . $hex['r']] = (string) $original['instance_id'];
           }
-          $room['placements'][$index]['facing'] = $item['facing'];
-        }
-        if (in_array($family, ['actor', 'obstacle'], TRUE)) {
-          $occupied[$q . ':' . $r] = (string) $item['instance_id'];
         }
       }
-      else {
-        // It stays put, so it still occupies its own hex.
-        $own = $room['placements'][$index]['anchor_hex'];
-        if (in_array($family, ['actor', 'obstacle'], TRUE)) {
-          $occupied[$own['q'] . ':' . $own['r']] = (string) $item['instance_id'];
+      foreach ($candidates as $i => $candidate) {
+        if (isset($refusals[$i])) {
+          continue;
         }
+        $placement = $candidate['placement'];
+        $refusal = PlacementRules::placementRefusal($terrain, $clear, $occupied, $placement);
+        if ($refusal !== NULL) {
+          $refusals[$i] = $refusal;
+          $changed = TRUE;
+          continue;
+        }
+        if (in_array($placement['definition_ref']['family'] ?? '', ['actor', 'obstacle'], TRUE)) {
+          foreach (PlacementRules::placementHexes($placement) as $hex) {
+            $occupied[$hex['q'] . ':' . $hex['r']] = (string) $placement['instance_id'];
+          }
+        }
+      }
+    } while ($changed);
+
+    foreach ($items as $i => $item) {
+      $index = $candidates[$i]['index'];
+      $refusal = $refusals[$i] ?? NULL;
+      if ($refusal === NULL) {
+        $room['placements'][$index] = $candidates[$i]['placement'];
       }
       $this->settleGap($room, $item, $operation, $operation_id, $refusal, [
-        'hex' => ['q' => $q, 'r' => $r],
+        'hex' => $item['anchor_hex'],
         'instance_id' => (string) $item['instance_id'],
         'definition_ref' => $room['placements'][$index]['definition_ref'],
         'facing' => (int) ($room['placements'][$index]['facing'] ?? 0),
@@ -3166,21 +3424,37 @@ class RoomEditorService {
     return NULL;
   }
 
-  private function assertNoSolidPlacementCollision(array $room, string $family, int $q, int $r, ?string $ignored_instance_id = NULL): void {
-    if (!in_array($family, ['actor', 'obstacle'], TRUE)) {
-      return;
-    }
-    foreach ((array) ($room['placements'] ?? []) as $placement) {
-      if ($ignored_instance_id !== NULL && ($placement['instance_id'] ?? NULL) === $ignored_instance_id) {
-        continue;
+  private function assertPlacementFits(array $room, array $placement, ?string $ignored_instance_id = NULL): void {
+    $coordinates = PlacementRules::terrainByHex($room);
+    $occupied = PlacementRules::solidOccupancy($room, $ignored_instance_id === NULL ? [] : [$ignored_instance_id]);
+    $family = (string) ($placement['definition_ref']['family'] ?? '');
+    $clear = count($placement['footprint']) > 1 ? PlacementRules::keptClear($room, []) : [];
+    foreach (PlacementRules::placementHexes($placement) as $hex) {
+      $key = $hex['q'] . ':' . $hex['r'];
+      if (!isset($coordinates[$key])) {
+        throw new \DomainException('placement_outside_room');
       }
-      $placed_family = $placement['definition_ref']['family'] ?? '';
-      if (($placement['anchor_hex']['q'] ?? NULL) === $q
-        && ($placement['anchor_hex']['r'] ?? NULL) === $r
-        && in_array($placed_family, ['actor', 'obstacle'], TRUE)) {
+      if (in_array($family, ['actor', 'obstacle'], TRUE) && isset($occupied[$key])) {
         throw new \DomainException('placement_collision');
       }
+      if (isset($clear[$key])) {
+        throw new \DomainException('hex_kept_clear');
+      }
+      if (count($placement['footprint']) > 1 && in_array($coordinates[$key], PlacementRules::BLOCKING_TERRAIN, TRUE)) {
+        throw new \DomainException('hex_blocked_by_terrain');
+      }
     }
+  }
+
+  private function definitionFootprint(array $definition): array {
+    if (($definition['family'] ?? '') !== 'obstacle') {
+      return [['q' => 0, 'r' => 0]];
+    }
+    $entry = $this->definitions->catalogEntry('obstacle', (string) $definition['definition_id']);
+    if ($entry === NULL || (string) $entry['definition_version'] !== (string) $definition['version']) {
+      throw new \DomainException('definition_not_found');
+    }
+    return $entry['footprint'];
   }
 
 
@@ -3250,6 +3524,9 @@ class RoomEditorService {
     foreach ($room['placements'] as $placement) {
       $family = $placement['definition_ref']['family'];
       $definition_id = (string) ($placement['definition_ref']['definition_id'] ?? '');
+      if ($family !== 'actor' && array_key_exists('actor_quest_defaults_snapshot', $placement)) {
+        throw new \UnexpectedValueException('room_actor_quest_defaults_family_invalid:' . $definition_id);
+      }
       $bucket = match ($family) {
         'actor' => $this->definitions->isCreature($definition_id) ? 'creatures' : 'npcs',
         'item' => 'items',
@@ -3263,15 +3540,19 @@ class RoomEditorService {
         'version' => $placement['definition_ref']['version'],
         'position' => $placement['anchor_hex'],
         'orientation' => $placement['facing'],
+        'footprint' => $placement['footprint'],
         'elevation_ft' => $placement['elevation_ft'],
         'state_defaults' => $placement['state_defaults'],
         'overrides' => $placement['overrides'],
       ];
+      if (isset($placement['definition_snapshot'])) {
+        $entry['definition_snapshot'] = $placement['definition_snapshot'];
+      }
       if ($family === 'item' && $definition_id !== '') {
         $entry = $this->hydrateProjectedItemPlacement($entry, $definition_id);
       }
       elseif ($family === 'actor' && $definition_id !== '') {
-        $entry = $this->hydrateProjectedActorPlacement($entry, $definition_id);
+        $entry = CanonicalRoomProjectionService::projectActorQuestDefaults($entry, $definition_id, $placement);
       }
       $contents[$bucket][] = $entry;
     }
@@ -3320,35 +3601,6 @@ class RoomEditorService {
     }
     if ($tags !== []) {
       $entry['tags'] = array_values(array_unique(array_filter(array_map('strval', $tags))));
-    }
-    return $entry;
-  }
-
-  /**
-   * Hydrate projected actor placements with canonical room quests.
-   */
-  private function hydrateProjectedActorPlacement(array $entry, string $definition_id): array {
-    if (!empty($entry['quests']) && is_array($entry['quests'])) {
-      return $entry;
-    }
-    $default_quests = match ($definition_id) {
-      'tavern_keeper' => [
-        ['quest_id' => 'gather_wine', 'title' => 'Collect Wine Bottles', 'description' => 'Eldric needs wine bottles for the evening service'],
-        ['quest_id' => 'gather_torch_components', 'title' => 'Gather Torch Materials', 'description' => 'Help brighten the tavern by collecting torch components'],
-        ['quest_id' => 'tavern_storyline_leads', 'title' => 'Ask About Storyline Leads', 'description' => 'Get Eldric\'s latest actionable leads and choose which thread to pursue.'],
-      ],
-      'scholar_npc' => [
-        ['quest_id' => 'collect_spellbooks', 'title' => 'Recover Lost Spellbook', 'description' => 'Marta seeks a missing spellbook in the tavern'],
-        ['quest_id' => 'stabilize_arcane_resonance', 'title' => 'Stabilize Arcane Resonance', 'description' => 'Help Marta collect resonance samples and stabilize the codex\'s ambient magical feedback.'],
-      ],
-      'gribbles_rindsworth' => [
-        ['quest_id' => 'follow_the_whispers', 'title' => 'Follow the Whispers', 'description' => 'Track suspicious tavern rumors to identify who is moving contraband arcana through town.'],
-        ['quest_id' => 'recover_blackmail_ledger', 'title' => 'Recover Blackmail Ledger', 'description' => 'Retrieve Gribbles\' stolen ledger before rival brokers weaponize its secrets.'],
-      ],
-      default => [],
-    };
-    if ($default_quests !== []) {
-      $entry['quests'] = $default_quests;
     }
     return $entry;
   }

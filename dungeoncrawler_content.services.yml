@@ -35,6 +35,8 @@ services:
       - '@database'
       - '@extension.list.module'
       - '@logger.factory'
+      - '@dungeoncrawler_content.storyline_manager'
+      - '@dungeoncrawler_content.canonical_quest_template'
 
   dungeoncrawler_content.module_conversion.leveldb_pack_reader:
     class: Drupal\dungeoncrawler_content\Service\ModuleConversion\NodeLevelDbPackReader
@@ -53,6 +55,11 @@ services:
     arguments:
       - '@dungeoncrawler_content.module_conversion.leveldb_pack_reader'
       - '@file_system'
+
+  dungeoncrawler_content.module_conversion.archive_normalizer:
+    class: Drupal\dungeoncrawler_content\Service\ModuleConversion\ModuleConversionArchiveNormalizationService
+    arguments:
+      - '@dungeoncrawler_content.module_conversion.archive_inspector'
 
   dungeoncrawler_content.module_conversion.explorer:
     class: Drupal\dungeoncrawler_content\Service\ModuleConversion\ModuleArchiveExplorerService
@@ -139,6 +146,7 @@ services:
     class: Drupal\dungeoncrawler_content\Service\EffectLifecycleService
     arguments:
       - '@dungeoncrawler_content.effect_instance'
+      - '@dungeoncrawler_content.condition_manager'
 
   dungeoncrawler_content.effect_projection:
     class: Drupal\dungeoncrawler_content\Service\EffectProjectionService
@@ -263,6 +271,8 @@ services:
       - '@dungeoncrawler_content.deity_catalog'
       - '@dungeoncrawler_content.character_progression_registry'
       - '@dungeoncrawler_content.feat_library'
+      - '@dungeoncrawler_content.character_creation_validation'
+      - '@dungeoncrawler_content.spell_catalog'
 
   dungeoncrawler_content.character_progression_registry:
     class: Drupal\dungeoncrawler_content\Service\CharacterProgressionRegistry
@@ -516,7 +526,6 @@ services:
       - '@datetime.time'
       - '@uuid'
       - '@current_user'
-      - '@dungeoncrawler_content.campaign_membership'
 
   dungeoncrawler_content.feat_effect_manager:
     class: Drupal\dungeoncrawler_content\Service\FeatEffectManager
@@ -639,6 +648,13 @@ services:
         - '@dungeoncrawler_content.gm_actor_harness'
         - '@dungeoncrawler_content.player_agent_harness'
         - '@dungeoncrawler_content.site_guide_harness'
+        - '@dungeoncrawler_content.foundry_gm_harness'
+
+  dungeoncrawler_content.foundry_gm_harness:
+    class: Drupal\dungeoncrawler_content\Service\AgentHarness\FoundryGmHarness
+    arguments:
+      - '@dungeoncrawler_content.agent_harness_management'
+      - '@ai_conversation.ai_api_service'
 
   dungeoncrawler_content.site_guide_providers:
     class: Drupal\dungeoncrawler_content\Service\SiteGuide\SiteGuideProviderRegistry
@@ -700,6 +716,42 @@ services:
       - '@?dungeoncrawler_content.dungeon_editor'
       - '@dungeoncrawler_content.module_conversion.release'
 
+  dungeoncrawler_content.dungeon_connector_snapshot_storage:
+    class: Drupal\dungeoncrawler_content\Service\DungeonConnectorSnapshotStorage
+    arguments: ['@database']
+
+  dungeoncrawler_content.storyline_dungeon_manifest:
+    class: Drupal\dungeoncrawler_content\Service\StorylineDungeonManifestService
+    arguments:
+      - '@dungeoncrawler_content.runtime_canonical_content_resolver'
+      - '@dungeoncrawler_content.dungeon_connector_snapshot_storage'
+
+  dungeoncrawler_content.storyline_shared_object_inspector:
+    class: Drupal\dungeoncrawler_content\Service\StorylineSharedObjectInspector
+    arguments: ['@dungeoncrawler_content.storyline_realization_service']
+
+  dungeoncrawler_content.storyline_object_manifest:
+    class: Drupal\dungeoncrawler_content\Service\StorylineObjectManifestService
+    arguments:
+      - '@dungeoncrawler_content.storyline_realization_service'
+      - '@dungeoncrawler_content.storyline_dungeon_manifest'
+      - '@dungeoncrawler_content.canonical_definitions'
+      - '@dungeoncrawler_content.canonical_quest_template'
+      - '@dungeoncrawler_content.institution_library'
+      - '@dungeoncrawler_content.quest_generator'
+      - '@dungeoncrawler_content.quest_validator'
+      - '@dungeoncrawler_content.institution_membership'
+      - '@dungeoncrawler_content.inventory_management'
+
+  dungeoncrawler_content.storyline_additive_overlay:
+    class: Drupal\dungeoncrawler_content\Service\StorylineAdditiveOverlayService
+
+  dungeoncrawler_content.storyline_definition_overlay:
+    class: Drupal\dungeoncrawler_content\Service\StorylineDefinitionOverlayService
+    arguments:
+      - '@dungeoncrawler_content.storyline_additive_overlay'
+      - '@dungeoncrawler_content.canonical_definitions'
+
   dungeoncrawler_content.canonical_room_projection:
     class: Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService
     arguments:
@@ -738,6 +790,8 @@ services:
       - '@database'
       - '@dungeoncrawler_content.canonical_generation'
       - '@dungeoncrawler_content.definition_schema_validator'
+      - '@dungeoncrawler_content.storyline_manager'
+      - '@dungeoncrawler_content.canonical_quest_template'
 
   dungeoncrawler_content.runtime_canonical_dungeon:
     class: Drupal\dungeoncrawler_content\Service\Generation\RuntimeCanonicalDungeonService
@@ -849,6 +903,14 @@ services:
       - '@dungeoncrawler_content.storyline_actor_sheets'
       - '@dungeoncrawler_content.canonical_quest_template'
       - '@dungeoncrawler_content.storyline_gm_work'
+      - '@dungeoncrawler_content.object_image'
+      - '@current_user'
+      - '@dungeoncrawler_content.editor_warning_review'
+      - '@database'
+      - '@dungeoncrawler_content.storyline_dungeon_manifest'
+      - '@dungeoncrawler_content.storyline_shared_object_inspector'
+      - '@dungeoncrawler_content.storyline_realization_service'
+      - '@dungeoncrawler_content.quest_validator'
 
   dungeoncrawler_content.editor_gm_surface.character_creation:
     class: Drupal\dungeoncrawler_content\Service\EditorGm\CharacterCreationGmSurface
@@ -993,6 +1055,9 @@ services:
     arguments:
       - '@dungeoncrawler_content.actor_process_flow_intent_helper'
 
+  dungeoncrawler_content.actor_process_flow.reaction_window:
+    class: Drupal\dungeoncrawler_content\Service\EncounterReactionActorProcessFlow
+
   dungeoncrawler_content.actor_process_flow.commoner_encounter:
     class: Drupal\dungeoncrawler_content\Service\CommonerEncounterActorProcessFlow
     arguments:
@@ -1009,10 +1074,23 @@ services:
     arguments:
       - '@dungeoncrawler_content.actor_process_flow_archetype_resolver'
       -
+        - '@dungeoncrawler_content.actor_process_flow.reaction_window'
         - '@dungeoncrawler_content.actor_process_flow.default_fighter_encounter'
         - '@dungeoncrawler_content.actor_process_flow.commoner_encounter'
         - '@dungeoncrawler_content.actor_process_flow.phase_policy_fallback'
       - '@?dungeoncrawler_content.process_flow_state_store_service'
+
+  dungeoncrawler_content.reaction_window:
+    class: Drupal\dungeoncrawler_content\Service\ReactionWindowService
+    arguments:
+      - '@?dungeoncrawler_content.process_flow_state_store_service'
+      - '@dungeoncrawler_content.reaction_handler'
+
+  dungeoncrawler_content.rage_runtime:
+    class: Drupal\dungeoncrawler_content\Service\RageRuntimeService
+
+  dungeoncrawler_content.champion_runtime:
+    class: Drupal\dungeoncrawler_content\Service\ChampionRuntimeService
 
   dungeoncrawler_content.player_agent_progress_tracker:
     class: Drupal\dungeoncrawler_content\Service\PlayerAgentProgressTracker
@@ -1083,12 +1161,15 @@ services:
       - '@dungeoncrawler_content.number_generation'
       - '@dungeoncrawler_content.condition_manager'
       - '@dungeoncrawler_content.attack_modifier_resolver'
+      - '@dungeoncrawler_content.champion_runtime'
+      - '@dungeoncrawler_content.effect_application'
 
   dungeoncrawler_content.attack_modifier_resolver:
     class: Drupal\dungeoncrawler_content\Service\AttackModifierResolverService
     arguments:
       - '@dungeoncrawler_content.movement_resolver'
       - '@dungeoncrawler_content.condition_manager'
+      - '@dungeoncrawler_content.combat_effect_modifier'
 
   dungeoncrawler_content.equipment_catalog:
     class: Drupal\dungeoncrawler_content\Service\EquipmentCatalogService
@@ -1136,6 +1217,10 @@ services:
       - '@?dungeoncrawler_content.relationships_actor_identity_resolver'
       - '@dungeoncrawler_content.attack_modifier_resolver'
       - '@dungeoncrawler_content.storyline_manager'
+      - '@dungeoncrawler_content.effect_application'
+      - '@dungeoncrawler_content.effect_roll_modifier'
+      - '@dungeoncrawler_content.effect_lifecycle'
+      - '@dungeoncrawler_content.combat_effect_modifier'
 
   dungeoncrawler_content.encounter_ai_provider.stub:
     class: Drupal\dungeoncrawler_content\Service\StubEncounterAiProvider
@@ -1211,6 +1296,117 @@ services:
   dungeoncrawler_content.action_resolver_registry:
     class: Drupal\dungeoncrawler_content\Service\ActionResolverRegistry
 
+  dungeoncrawler_content.effect_mutation_contract:
+    class: Drupal\dungeoncrawler_content\Service\EffectMutationContractService
+
+  dungeoncrawler_content.spell_definition_compiler:
+    class: Drupal\dungeoncrawler_content\Service\SpellDefinitionCompilerService
+    arguments:
+      - '@dungeoncrawler_content.effect_mutation_contract'
+
+  dungeoncrawler_content.effect_area_target_resolver:
+    class: Drupal\dungeoncrawler_content\Service\EffectAreaTargetResolverService
+    arguments:
+      - '@dungeoncrawler_content.area_resolver'
+      - '@dungeoncrawler_content.effect_mutation_contract'
+
+  dungeoncrawler_content.effect_roll_modifier:
+    class: Drupal\dungeoncrawler_content\Service\EffectRollModifierService
+    arguments:
+      - '@dungeoncrawler_content.number_generation'
+      - '@dungeoncrawler_content.combat_calculator'
+
+  dungeoncrawler_content.combat_effect_modifier:
+    class: Drupal\dungeoncrawler_content\Service\CombatEffectModifierService
+    arguments:
+      - '@dungeoncrawler_content.effect_lifecycle'
+      - '@dungeoncrawler_content.effect_roll_modifier'
+
+  dungeoncrawler_content.target_effect_projection:
+    class: Drupal\dungeoncrawler_content\Service\TargetEffectProjectionService
+    arguments:
+      - '@dungeoncrawler_content.effect_lifecycle'
+
+  dungeoncrawler_content.participant_effect_target_adapter:
+    class: Drupal\dungeoncrawler_content\Service\ParticipantEffectTargetAdapter
+    arguments:
+      - '@dungeoncrawler_content.combat_encounter_store'
+      - '@dungeoncrawler_content.unified_damage_engine'
+      - '@dungeoncrawler_content.unified_state_effect_engine'
+
+  dungeoncrawler_content.actor_effect_target_adapter:
+    class: Drupal\dungeoncrawler_content\Service\ActorEffectTargetAdapter
+    arguments:
+      - '@dungeoncrawler_content.participant_effect_target_adapter'
+
+  dungeoncrawler_content.item_effect_target_adapter:
+    class: Drupal\dungeoncrawler_content\Service\ItemEffectTargetAdapter
+    arguments:
+      - '@database'
+      - '@dungeoncrawler_content.effect_instance'
+
+  dungeoncrawler_content.object_effect_target_adapter:
+    class: Drupal\dungeoncrawler_content\Service\ScopedEffectTargetAdapter
+    arguments:
+      - 'object'
+      - ['damageable', 'conditionable', 'effect_host', 'durability', 'broken_state', 'stateful']
+      - '@dungeoncrawler_content.effect_instance'
+
+  dungeoncrawler_content.hazard_effect_target_adapter:
+    class: Drupal\dungeoncrawler_content\Service\ScopedEffectTargetAdapter
+    arguments:
+      - 'hazard'
+      - ['damageable', 'effect_host', 'durability', 'broken_state', 'stateful']
+      - '@dungeoncrawler_content.effect_instance'
+
+  dungeoncrawler_content.hex_effect_target_adapter:
+    class: Drupal\dungeoncrawler_content\Service\ScopedEffectTargetAdapter
+    arguments:
+      - 'hex'
+      - ['effect_host', 'terrain_overlay', 'visibility', 'cover', 'light']
+      - '@dungeoncrawler_content.effect_instance'
+
+  dungeoncrawler_content.room_effect_target_adapter:
+    class: Drupal\dungeoncrawler_content\Service\ScopedEffectTargetAdapter
+    arguments:
+      - 'room'
+      - ['effect_host', 'stateful', 'environment']
+      - '@dungeoncrawler_content.effect_instance'
+
+  dungeoncrawler_content.zone_effect_target_adapter:
+    class: Drupal\dungeoncrawler_content\Service\ScopedEffectTargetAdapter
+    arguments:
+      - 'zone'
+      - ['effect_host', 'stateful', 'area']
+      - '@dungeoncrawler_content.effect_instance'
+
+  dungeoncrawler_content.effect_target_adapter_registry:
+    class: Drupal\dungeoncrawler_content\Service\EffectTargetAdapterRegistryService
+    arguments:
+      - [
+          '@dungeoncrawler_content.participant_effect_target_adapter',
+          '@dungeoncrawler_content.actor_effect_target_adapter',
+          '@dungeoncrawler_content.item_effect_target_adapter',
+          '@dungeoncrawler_content.object_effect_target_adapter',
+          '@dungeoncrawler_content.hazard_effect_target_adapter',
+          '@dungeoncrawler_content.hex_effect_target_adapter',
+          '@dungeoncrawler_content.room_effect_target_adapter',
+          '@dungeoncrawler_content.zone_effect_target_adapter'
+        ]
+
+  dungeoncrawler_content.effect_application:
+    class: Drupal\dungeoncrawler_content\Service\EffectApplicationService
+    arguments:
+      - '@database'
+      - '@dungeoncrawler_content.effect_mutation_contract'
+      - '@dungeoncrawler_content.effect_target_adapter_registry'
+      - '@dungeoncrawler_content.combat_resolution_contract'
+
+  dungeoncrawler_content.aoe_target_selection:
+    class: Drupal\dungeoncrawler_content\Service\AoeTargetSelectionService
+    arguments:
+      - '@dungeoncrawler_content.effect_mutation_contract'
+
   dungeoncrawler_content.unified_damage_engine:
     class: Drupal\dungeoncrawler_content\Service\UnifiedDamageEngine
     arguments:
@@ -1224,10 +1420,11 @@ services:
     arguments:
       - '@dungeoncrawler_content.encounter_state'
       - '@dungeoncrawler_content.number_generation'
-      - '@dungeoncrawler_content.combat_calculator'
-      - '@dungeoncrawler_content.hp_manager'
       - '@dungeoncrawler_content.condition_manager'
       - '@dungeoncrawler_content.combat_resolution_contract'
+      - '@dungeoncrawler_content.effect_roll_modifier'
+      - '@dungeoncrawler_content.effect_application'
+      - '@dungeoncrawler_content.spell_definition_compiler'
 
   dungeoncrawler_content.unified_movement_engine:
     class: Drupal\dungeoncrawler_content\Service\UnifiedMovementEngine
@@ -1238,6 +1435,8 @@ services:
     class: Drupal\dungeoncrawler_content\Service\UnifiedStateEffectEngine
     arguments:
       - '@dungeoncrawler_content.combat_resolution_contract'
+      - '@dungeoncrawler_content.condition_manager'
+      - '@dungeoncrawler_content.effect_instance'
 
   dungeoncrawler_content.unified_reaction_engine:
     class: Drupal\dungeoncrawler_content\Service\UnifiedReactionEngine
@@ -1269,6 +1468,11 @@ services:
       - '@?dungeoncrawler_content.institution_membership'
       - '@dungeoncrawler_content.spell_effect_resolver'
       - '@dungeoncrawler_content.rules_data_validator'
+      - '@dungeoncrawler_content.reaction_window'
+      - '@dungeoncrawler_content.area_resolver'
+      - '@dungeoncrawler_content.aoe_target_selection'
+      - '@dungeoncrawler_content.effect_application'
+      - '@dungeoncrawler_content.effect_area_target_resolver'
 
   dungeoncrawler_content.encounter_intent_router:
     class: Drupal\dungeoncrawler_content\Service\EncounterIntentRouter
@@ -1595,6 +1799,7 @@ services:
       - '@dungeoncrawler_content.editor_warning_review'
       - '@dungeoncrawler_content.actor_definition_mirror'
       - '@state'
+      - '@dungeoncrawler_content.object_image_validation'
 
   dungeoncrawler_content.institution_library:
     class: Drupal\dungeoncrawler_content\Service\InstitutionLibraryService
@@ -2145,6 +2350,7 @@ services:
       - '@dungeoncrawler_content.navigation_runtime'
       - '@dungeoncrawler_content.campaign_authorization'
       - '@current_user'
+      - '@dungeoncrawler_content.canonical_quest_template'
 
   dungeoncrawler_content.quest_tracker:
     class: Drupal\dungeoncrawler_content\Service\QuestTrackerService
@@ -2175,6 +2381,7 @@ services:
     arguments:
       - '@database'
       - '@logger.factory'
+      - '@dungeoncrawler_content.canonical_quest_template'
       - '@dungeoncrawler_content.institution_membership'
       - '@dungeoncrawler_content.institution_library'
 
@@ -2315,6 +2522,8 @@ services:
       - '@dungeoncrawler_content.unified_damage_engine'
       - '@dungeoncrawler_content.action_targeting'
       - '@dungeoncrawler_content.combat_resolution_contract'
+      - '@dungeoncrawler_content.reaction_window'
+      - '@dungeoncrawler_content.rage_runtime'
 
   dungeoncrawler_content.encounter_master:
     alias: dungeoncrawler_content.encounter_phase_handler
@@ -2437,8 +2646,6 @@ services:
 
   dungeoncrawler_content.crit_specialization:
     class: Drupal\dungeoncrawler_content\Service\CritSpecializationService
-    arguments:
-      - '@dungeoncrawler_content.condition_manager'
 
   dungeoncrawler_content.affliction_manager:
     class: Drupal\dungeoncrawler_content\Service\AfflictionManager

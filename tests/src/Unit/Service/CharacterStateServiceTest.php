@@ -3,6 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Schema;
 use Drupal\Core\Database\StatementInterface;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\ActiveEffectStoreService;
@@ -81,6 +82,9 @@ class CharacterStateServiceTest extends UnitTestCase {
    */
   public function testGetStateIncludesProgressionSummary(): void {
     $database = $this->createMock(Connection::class);
+    $schema = $this->createMock(Schema::class);
+    $schema->method('tableExists')->willReturn(FALSE);
+    $database->method('schema')->willReturn($schema);
     $database->expects($this->exactly(2))
       ->method('select')
       ->willReturnOnConsecutiveCalls(
@@ -205,6 +209,9 @@ class CharacterStateServiceTest extends UnitTestCase {
    */
   public function testGetStateIgnoresLegacySurvivalMirrorFields(): void {
     $database = $this->createMock(Connection::class);
+    $schema = $this->createMock(Schema::class);
+    $schema->method('tableExists')->willReturn(FALSE);
+    $database->method('schema')->willReturn($schema);
     $database->expects($this->exactly(2))
       ->method('select')
       ->willReturnOnConsecutiveCalls(

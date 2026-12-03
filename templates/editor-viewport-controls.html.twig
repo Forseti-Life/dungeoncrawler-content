@@ -10,4 +10,7 @@
     <button type="button" class="room-editor__button editor-viewport-controls__down" data-{{ surface }}-viewport="pan-down" title="{{ 'Move map down'|t }}" aria-label="{{ 'Move map down'|t }}">↓</button>
   </div>
   <button type="button" class="room-editor__button" data-{{ surface }}-viewport="recenter" title="{{ 'Fit and recenter map'|t }}">{{ 'Fit'|t }}</button>
+  {% if fullscreen %}
+    <button type="button" class="room-editor__button" data-{{ surface }}-viewport="fullscreen" aria-pressed="false">{{ 'Fullscreen'|t }}</button>
+  {% endif %}
 </div>

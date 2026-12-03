@@ -1118,6 +1118,11 @@ trait EncounterNavigationTransitionCoordinatorTrait {
             'attacks_this_turn' => 0,
             'reaction_available' => TRUE,
             'delayed' => FALSE,
+            'restricted_action_pools' => $this->buildRestrictedActionPoolsForActor(
+              $first_entity_id,
+              $dungeon_data,
+              $campaign_id
+            ),
           ];
           $events = array_merge($events, $this->buildTurnStartEvents($first_entity_id, $game_state, $dungeon_data, $campaign_id, $room_id));
           $events = array_merge($events, $this->buildTurnStartSearchEvents($first_entity_id, $game_state, $dungeon_data, $campaign_id));

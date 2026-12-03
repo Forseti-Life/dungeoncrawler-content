@@ -44,7 +44,7 @@
         let csrfToken = '';
         // Every domain the graph can group by: authored ones, then the two
         // that follow from the actor's sheet.
-        const domainLabels = { ...settings.domains, ...settings.derivedDomains };
+        const domainLabels = { ...settings.domains, ...settings.derivedDomains, location: 'Location' };
         let groupDomain = 'kin';
         const groupSelect = el('select', { id: 'actor-graph-group', class: 'form-select' });
         root.querySelector('[data-actor-graph-group]').append(el('label', { for: 'actor-graph-group' }, 'Group by'), groupSelect);
@@ -56,13 +56,24 @@
           status.textContent = message;
           status.classList.toggle('is-error', isError);
         };
-        const actors = () => draft.payload.objects.actors.generation_specs;
+        const actors = () => [
+          ...draft.payload.objects.actors.generation_specs,
+          ...(settings.placedActors || []).filter((placed) =>
+            !draft.payload.objects.actors.generation_specs.some((actor) => actor.actor_id === placed.definition_id)),
+        ];
         const relationships = () => draft.payload.objects.actors.relationships || [];
         // Institutions are defined in the builder's Institutions stage.
         const institutions = () => draft.payload.objects.institutions || [];
         const institutionById = (id) => institutions().find((institution) => institution.institution_id === id);
+        const placedRoomsOf = (actor) => (settings.placedActors || [])
+          .find((placed) => placed.definition_id === actor.actor_id)?.placed_in_rooms || [];
         // The institutions an actor belongs to in one domain.
         const institutionsOf = (actor, domain) => {
+          if (domain === 'location') {
+            return placedRoomsOf(actor).length
+              ? placedRoomsOf(actor).map((room) => room.name)
+              : (actor.location_id ? [actor.location_id] : []);
+          }
           if (domain === 'ancestry') return actor.ancestry ? [actor.ancestry] : [];
           if (domain === 'profession') return actor.class ? [actor.class] : [];
           // LG is Lawful and Good; the graph groups by the first.
@@ -90,7 +101,7 @@
         // Where an actor is drawn. In an authored domain that is its
         // innermost institution: a household inside a clan, not the clan.
         const homeOf = (actor) => {
-          if (settings.derivedDomains[groupDomain]) {
+          if (settings.derivedDomains[groupDomain] || groupDomain === 'location') {
             const name = institutionsOf(actor, groupDomain)[0];
             return name ? { key: `name:${name}`, name } : null;
           }
@@ -103,7 +114,12 @@
         };
         const groupOf = (actor) => (homeOf(actor) || { name: UNAFFILIATED }).name;
         const nameOf = (actorId) => (actors().find((actor) => actor.actor_id === actorId) || {}).display_name || actorId;
-        const reviewUrl = (actorId) => settings.actorUrlTemplate.replace('{actor_id}', encodeURIComponent(actorId));
+        const reviewUrl = (actorId) => {
+          const actor = actors().find((candidate) => candidate.actor_id === actorId);
+          return actor?.placed_in_rooms
+            ? `/dungeoncrawler/canonical-library/actor/${encodeURIComponent(actor.definition_id)}`
+            : settings.actorUrlTemplate.replace('{actor_id}', encodeURIComponent(actorId));
+        };
 
         async function load() {
           setStatus('Loading draft…');
@@ -332,7 +348,7 @@
             panel.appendChild(el('p', { class: 'actor-graph__hint' }, 'Select an actor to see its details and manage its affiliations and relationships. Double-click an actor to open its review page.'));
             return;
           }
-          const editable = draft.can_edit === true;
+          const editable = draft.can_edit === true && !actor.placed_in_rooms;
           const portrait = el('div', { class: 'actor-graph__portrait' });
           if (actor.portrait_url) {
             portrait.appendChild(el('img', {
@@ -377,13 +393,59 @@
               setStatus(`Portrait generation failed: ${error.message}`, true);
             }
           });
-          portrait.appendChild(portraitButton);
+          if (!actor.placed_in_rooms) portrait.appendChild(portraitButton);
           panel.appendChild(portrait);
           panel.appendChild(el('h3', {}, actor.display_name));
           panel.appendChild(el('p', { class: 'actor-graph__meta' }, `${(actor.role || '').replace(/_/g, ' ')} · ${actor.attitude || 'no attitude set'}`));
           const open = el('a', { href: reviewUrl(actor.actor_id), target: '_blank', rel: 'noopener', class: 'btn btn-primary actor-graph__open' }, 'Open actor review page');
           panel.appendChild(open);
           if (actor.motivation) panel.appendChild(el('p', { class: 'actor-graph__motivation' }, actor.motivation));
+          if (actor.location_id) {
+            panel.appendChild(el('h4', {}, 'Location'));
+            panel.appendChild(el('a', {
+              href: `/dungeoncrawler/room-editor/${encodeURIComponent(actor.location_id)}`,
+              target: '_blank', rel: 'noopener',
+            }, actor.location_id));
+          }
+          if (placedRoomsOf(actor).length) {
+            panel.appendChild(el('h4', {}, 'Placed in rooms'));
+            const rooms = el('ul', {});
+            placedRoomsOf(actor).forEach((room) => {
+              const row = el('li', {});
+              row.appendChild(el('a', {
+                href: `/dungeoncrawler/room-editor/${encodeURIComponent(room.room_id)}`,
+                target: '_blank', rel: 'noopener',
+              }, room.name));
+              rooms.appendChild(row);
+            });
+            panel.appendChild(rooms);
+          }
+          if (actor.placed_in_rooms) {
+            open.textContent = 'Open canonical actor';
+            panel.appendChild(el('p', { class: 'actor-graph__hint' }, 'Placed in a linked room, not authored in this storyline’s cast. Edit its definition or placement in the owning editor.'));
+            panel.appendChild(el('h4', {}, 'Relationships'));
+            panel.appendChild(el('p', { class: 'actor-graph__hint' }, 'No storyline relationships authored. Include this creature in the cast to manage its affiliations and relationships; room placement alone does not establish an attitude toward another actor.'));
+            if (draft.can_edit === true) {
+              const include = el('button', { type: 'button', class: 'btn btn-secondary btn-sm' }, 'Include creature in storyline cast');
+              include.addEventListener('click', async () => {
+                include.disabled = true;
+                include.textContent = 'Waiting on server to save cast inclusion...';
+                const cast = draft.payload.objects.actors.generation_specs;
+                const spec = structuredClone(actor.cast_spec);
+                cast.push(spec);
+                try {
+                  await save(`${actor.display_name} included in the cast. Its location is preserved; relationships can now be authored.`);
+                } catch (error) {
+                  const index = cast.indexOf(spec);
+                  if (index !== -1) cast.splice(index, 1);
+                  render();
+                  setStatus(error.message, true);
+                }
+              });
+              panel.appendChild(include);
+            }
+            return;
+          }
 
           // Affiliations, by the institution engine's domains.
           panel.appendChild(el('h4', {}, 'Affiliations'));
@@ -486,7 +548,7 @@
           const target = el('select', { class: 'form-select', required: 'required', 'aria-label': 'Other actor' });
           target.appendChild(el('option', { value: '' }, 'Choose the other actor…'));
           const taken = new Set(relationships().filter((relationship) => relationship.source_actor_id === actor.actor_id).map((relationship) => relationship.target_actor_id));
-          actors().filter((candidate) => candidate.actor_id !== actor.actor_id && !taken.has(candidate.actor_id))
+          actors().filter((candidate) => !candidate.placed_in_rooms && candidate.actor_id !== actor.actor_id && !taken.has(candidate.actor_id))
             .sort((a, b) => a.display_name.localeCompare(b.display_name))
             .forEach((candidate) => target.appendChild(el('option', { value: candidate.actor_id }, `${candidate.display_name} (${groupOf(candidate)})`)));
           const attitude = el('select', { class: 'form-select', required: 'required', 'aria-label': 'Attitude toward the other actor' });

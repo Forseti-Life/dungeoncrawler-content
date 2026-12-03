@@ -1,0 +1,104 @@
+{
+    "records": [
+        {
+            "content_type": "feat",
+            "content_id": "reach-spell-oracle",
+            "name": "Reach Spell",
+            "level": 1,
+            "schema_data": {
+                "id": "reach-spell-oracle",
+                "name": "Reach Spell",
+                "level": 1,
+                "traits": [
+                    "Concentrate",
+                    "Metamagic",
+                    "Oracle"
+                ],
+                "prerequisites": "none",
+                "benefit": "Metamagic, 1 action. If your next action is to Cast a Spell that has a range, that spell's range grows by 30 feet. A touch spell gains a range of 30 feet instead.",
+                "class": "oracle",
+                "feat_id": "reach-spell-oracle",
+                "content_id": "reach-spell-oracle",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[oracle]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "oracle",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "widen-spell-oracle",
+            "name": "Widen Spell",
+            "level": 1,
+            "schema_data": {
+                "id": "widen-spell-oracle",
+                "name": "Widen Spell",
+                "level": 1,
+                "traits": [
+                    "Manipulate",
+                    "Metamagic",
+                    "Oracle"
+                ],
+                "prerequisites": "none",
+                "benefit": "Metamagic, 1 action. If your next action is to Cast a Spell with no duration and a burst, cone, or line area, the area grows: a burst of at least 10 feet gains 5 feet of radius, a cone or line of 15 feet or less gains 5 feet of length, and a longer cone or line gains 10 feet.",
+                "class": "oracle",
+                "feat_id": "widen-spell-oracle",
+                "content_id": "widen-spell-oracle",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[oracle]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "oracle",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "glean-lore",
+            "name": "Glean Lore",
+            "level": 1,
+            "schema_data": {
+                "id": "glean-lore",
+                "name": "Glean Lore",
+                "level": 1,
+                "traits": [
+                    "Divination",
+                    "Divine",
+                    "Oracle",
+                    "Secret"
+                ],
+                "prerequisites": "none",
+                "benefit": "1 action. Attempt a secret Religion check against a DC the GM sets, as for Recall Knowledge. Critical success: you learn accurate lore or a useful clue. Success: you learn two pieces of information, one true and one false, without knowing which is which. Failure: you learn something false or misleading. Critical failure: you learn two false or misleading things.",
+                "class": "oracle",
+                "feat_id": "glean-lore",
+                "content_id": "glean-lore",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[oracle]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "oracle",
+                "pf2e"
+            ]
+        }
+    ]
+}

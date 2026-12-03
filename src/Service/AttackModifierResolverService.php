@@ -12,13 +12,16 @@ class AttackModifierResolverService {
 
   protected ?MovementResolverService $movementResolver;
   protected ?ConditionManager $conditionManager;
+  protected ?CombatEffectModifierService $combatEffectModifier;
 
   public function __construct(
     ?MovementResolverService $movement_resolver = NULL,
-    ?ConditionManager $condition_manager = NULL
+    ?ConditionManager $condition_manager = NULL,
+    ?CombatEffectModifierService $combat_effect_modifier = NULL
   ) {
     $this->movementResolver = $movement_resolver;
     $this->conditionManager = $condition_manager;
+    $this->combatEffectModifier = $combat_effect_modifier;
   }
 
   /**
@@ -89,6 +92,22 @@ class AttackModifierResolverService {
     if (!empty($attacker_aquatic['is_underwater']) && $damage_type === 'slashing') {
       $attack_bonus_adjustment += (int) ($attacker_aquatic['slashing_penalty'] ?? -2);
     }
+    if ($this->combatEffectModifier !== NULL) {
+      $entity_ref = (string) (
+        $attacker['entity_id'] ?? $attacker['id'] ?? ''
+      );
+      $active = $this->combatEffectModifier->resolve(
+        $entity_ref,
+        'attack',
+        [
+          'against_entity_ref' => (string) (
+            $target['entity_id'] ?? $target['id'] ?? ''
+          ),
+          'weapon_type' => $weapon_type,
+        ]
+      );
+      $attack_bonus_adjustment += (int) $active['value'];
+    }
 
     $target_ac_adjustment = (int) ($cover['ac_bonus'] ?? 0);
     if (!empty($target_aquatic['flat_footed'])) {
@@ -96,6 +115,49 @@ class AttackModifierResolverService {
     }
     if ($flanking) {
       $target_ac_adjustment -= 2;
+    }
+    $attacker_ref = json_decode((string) ($attacker['entity_ref'] ?? '{}'), TRUE);
+    $attacker_ref = is_array($attacker_ref) ? $attacker_ref : [];
+    $target_ref = (string) ($target['entity_id'] ?? $target['id'] ?? '');
+    $natural_difficult = $this->movementResolver
+      && $this->movementResolver->isDifficultTerrain($target_hex, $dungeon_data);
+    $natures_edge = !empty(
+      $attacker_ref['features']['featEffects']['feat_overrides']['nature-s-edge']
+    );
+    $is_prey = in_array(
+      $target_ref,
+      array_map('strval', (array) (
+        $attacker_ref['ranger_state']['prey'] ?? []
+      )),
+      TRUE
+    );
+    if ($natural_difficult && $natures_edge) {
+      $target_ac_adjustment -= 2;
+    }
+    if (!$flanking && $is_prey && !empty(
+      $attacker_ref['features']['featEffects']['feat_overrides']['side-by-side']
+    )) {
+      foreach ($allies as $ally) {
+        $ally_ref = json_decode((string) ($ally['entity_ref'] ?? '{}'), TRUE);
+        if (strtolower((string) (
+          is_array($ally_ref) ? ($ally_ref['role'] ?? '') : ''
+        )) === 'animal_companion'
+          && $this->movementResolver
+          && $this->movementResolver->isWithinReach(
+            ['q' => (int) ($ally['position_q'] ?? 0), 'r' => (int) ($ally['position_r'] ?? 0)],
+            $target_hex,
+            5
+          )
+          && $this->movementResolver->isWithinReach(
+            $attacker_hex,
+            $target_hex,
+            5
+          )) {
+          $target_ac_adjustment -= 2;
+          $flanking = TRUE;
+          break;
+        }
+      }
     }
 
     $is_ranged = !$is_melee_attack;

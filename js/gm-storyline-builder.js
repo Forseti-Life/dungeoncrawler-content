@@ -8,7 +8,7 @@ import {
   shouldSubmitEditorGmKey,
 } from './v2/editor/EditorGmChatClient.js?v=20261118-format-5';
 import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117-review-2';
-import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=20261124-warning-review-1';
+import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=20261202-district-room-list-3';
 
 (function (Drupal, once, drupalSettings) {
   'use strict';
@@ -95,6 +95,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
         storylineStatusMissing.appendChild(item);
       });
     }
+    elements.refreshSiteProgress?.();
   }
 
   function parseCommaList(raw) {
@@ -211,10 +212,11 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
         const draftsSettings = settings.drafts || {};
         const publishSettings = settings.publish || {};
         const objectEditorTemplates = settings.objectEditors || {};
+        const dungeonStatusUrlTemplate = settings.dungeonStatusUrlTemplate || '';
         const actorPortraitUrlTemplate = settings.actorPortraitUrlTemplate || '';
         const objectImageUrlTemplate = settings.objectImageUrlTemplate || '';
         const objectLabels = settings.objectLabels || {};
-        const objectEditorLinks = document.querySelector('[data-storyline-object-editor-links]');
+        const storylineStepTabs = document.querySelector('[data-gm-storyline-step-tabs]');
 
         const assistantPanel = wizard.querySelector('[data-gm-assistant-panel]');
         const assistantStatus = wizard.querySelector('[data-gm-assistant-status]');
@@ -250,6 +252,9 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
         const draftCountEl = wizard.querySelector('[data-gm-draft-count]');
         const draftRevisionPicker = wizard.querySelector('[data-gm-draft-revision]');
         const draftStatusEl = wizard.querySelector('[data-gm-draft-status]');
+        const editorPage = wizard.closest('[data-storyline-editor]');
+        const loadStateEl = editorPage?.querySelector('[data-storyline-editor-load-state]');
+        const loadLabelEl = editorPage?.querySelector('[data-storyline-editor-load-label]');
         const storylineStatusPercent = document.querySelector('[data-storyline-status-percent]');
         const storylineStatusProgress = document.querySelector('[data-storyline-status-progress]');
         const storylineStatusValidity = document.querySelector('[data-storyline-status-validity]');
@@ -265,6 +270,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
           counts: storylineStatusCounts,
           tabs: stepTabs,
           missing: storylineStatusMissing,
+          refreshSiteProgress: () => refreshSiteProgress(true),
         };
 
         const collections = {
@@ -358,6 +364,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
         let draftLibrary = new Map();
         let assistantBusy = false;
         let conversationRestored = false;
+        const linkedDungeonStatuses = new Map();
 
         const stepLabels = {
           1: 'Title, Description, Premise',
@@ -374,6 +381,18 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
           if (draftStatusEl) {
             draftStatusEl.textContent = text;
           }
+        }
+
+        function setStorylineLoadState(text, state = 'loading') {
+          if (loadLabelEl) {
+            loadLabelEl.textContent = text;
+          }
+          if (loadStateEl) {
+            loadStateEl.dataset.loadState = state;
+          }
+          const loading = state === 'loading';
+          wizard.setAttribute('aria-busy', String(loading));
+          wizard.inert = loading;
         }
 
         function updateDraftUrl() {
@@ -1343,26 +1362,108 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
           });
         }
 
-        function refreshObjectEditorLinks() {
-          if (!objectEditorLinks) {
+        function renderSiteProgress() {
+          storylineStepTabs?.querySelectorAll('[data-storyline-site-progress]').forEach((progress) => {
+            const result = linkedDungeonStatuses.get(progress.dataset.storylineSiteProgress);
+            if (!result || result.state === 'loading') {
+              progress.textContent = 'Loading progress. Waiting on the server...';
+              progress.title = 'Checking the latest accessible draft or published version.';
+              return;
+            }
+            if (result.state === 'error') {
+              progress.textContent = `Progress failed: ${result.error}`;
+              progress.title = 'Site progress could not be loaded. Return to this page to retry.';
+              return;
+            }
+            const status = result.data;
+            const source = {
+              active_draft: 'Draft',
+              published: 'Published',
+              missing: 'Missing',
+            }[status.source];
+            progress.textContent = `${status.completion_percent}% · ${source}`;
+            progress.title = `${source === 'Draft' ? 'Current draft' : source === 'Published' ? 'Published version' : 'Missing site'} · ${status.completion_percent}% complete`;
+          });
+        }
+
+        async function loadSiteProgress(dungeonId, refresh) {
+          const existing = linkedDungeonStatuses.get(dungeonId);
+          if (existing && (!refresh || existing.state === 'loading')) {
             return;
           }
+          const result = { state: 'loading' };
+          linkedDungeonStatuses.set(dungeonId, result);
+          renderSiteProgress();
+          try {
+            if (!dungeonStatusUrlTemplate) {
+              throw new Error('dungeon_status_url_unavailable');
+            }
+            const url = dungeonStatusUrlTemplate.replace('{dungeon_id}', encodeURIComponent(dungeonId));
+            const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(60000) });
+            const payload = await response.json();
+            if (!response.ok) {
+              throw new Error(payload?.error?.code || `site_progress_${response.status}`);
+            }
+            const status = payload?.data;
+            if (status?.dungeon_id !== dungeonId
+              || !Number.isFinite(status.completion_percent)
+              || status.completion_percent < 0 || status.completion_percent > 100
+              || !['active_draft', 'published', 'missing'].includes(status.source)) {
+              throw new Error('site_progress_response_invalid');
+            }
+            result.data = status;
+            result.state = 'ready';
+          } catch (error) {
+            result.error = error.message;
+            result.state = 'error';
+          }
+          renderSiteProgress();
+        }
+
+        function refreshSiteProgress(refresh = false) {
+          const ids = new Set(Array.from(
+            storylineStepTabs?.querySelectorAll('[data-storyline-site-progress]') || [],
+            (progress) => progress.dataset.storylineSiteProgress,
+          ));
+          ids.forEach((id) => loadSiteProgress(id, refresh));
+          renderSiteProgress();
+        }
+
+        function refreshObjectEditorLinks() {
+          if (!storylineStepTabs) {
+            return;
+          }
+          const stageLinks = new Map(Array.from(storylineStepTabs.querySelectorAll('[data-storyline-stage-links]'), (list) => {
+            list.replaceChildren();
+            list.hidden = true;
+            return [Number(list.dataset.storylineStageLinks), list];
+          }));
+          const appendStageLink = (stage, item) => {
+            const list = stageLinks.get(stage);
+            list.appendChild(item);
+            list.hidden = false;
+          };
           const blueprint = buildBlueprint();
           refreshReferenceLists(blueprint);
           // Storylines link to the site editor; room work stays inside the
           // Dungeon GM's delegated Room Editor workflow.
           const labelFor = (kind, id) => Object.hasOwn(objectLabels[kind] || {}, id) ? objectLabels[kind][id] : id;
-          const objects = (blueprint.objects?.dungeons?.generation_specs || []).map((dungeon) => {
-            const id = String(dungeon.dungeon_id || '').trim();
-            return { kind: 'dungeon', id, label: labelFor('dungeon', id) };
-          });
+          const objects = [
+            ...(blueprint.objects?.dungeons?.generation_specs || []).map((dungeon) => {
+              const id = String(dungeon.dungeon_id || '').trim();
+              return { kind: 'dungeon', id, label: labelFor('dungeon', id) };
+            }),
+            ...(blueprint.objects?.items?.generation_specs || []).map((item) => {
+              const id = String(item.item_id || '').trim();
+              return { kind: 'item', id, label: labelFor('item', id) };
+            }),
+          ];
           const unique = new Map();
           objects.forEach((object) => {
             if (object.id && objectEditorTemplates[object.kind]) {
               unique.set(`${object.kind}:${object.id}`, object);
             }
           });
-          objectEditorLinks.replaceChildren();
           const sceneCount = (blueprint.process_flow?.journal_entries || []).length;
           if (sceneCount > 0 && draftId && draftsSettings.sceneReviewUrl) {
             const sceneItem = document.createElement('li');
@@ -1375,7 +1476,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             sceneLink.textContent = `Scenes in order (${sceneCount})`;
             sceneLink.title = 'Open every scene of the saved draft on one page, in story order';
             sceneItem.appendChild(sceneLink);
-            objectEditorLinks.appendChild(sceneItem);
+            appendStageLink(2, sceneItem);
           }
           const actorCount = (blueprint.objects?.actors?.generation_specs || []).length;
           const institutionCount = blueprint.objects.institutions.length;
@@ -1390,7 +1491,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             institutionLink.textContent = `Institutions and their members (${institutionCount})`;
             institutionLink.title = 'Open every institution of the saved draft with the cast tied to it, and the cast tied to none';
             institutionItem.appendChild(institutionLink);
-            objectEditorLinks.appendChild(institutionItem);
+            appendStageLink(3, institutionItem);
           }
           if (actorCount > 0 && draftId && draftsSettings.actorGraphUrl) {
             const graphItem = document.createElement('li');
@@ -1403,16 +1504,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             graphLink.textContent = `Actors and relationships (${actorCount})`;
             graphLink.title = 'Open the affiliation and relationship graph; each actor there links to its review page';
             graphItem.appendChild(graphLink);
-            objectEditorLinks.appendChild(graphItem);
-          }
-          if (unique.size === 0 && (actorCount > 0 || sceneCount > 0)) {
-            return;
-          }
-          if (unique.size === 0) {
-            const empty = document.createElement('li');
-            empty.textContent = 'Load a storyline to see its scenes, actors and sites.';
-            objectEditorLinks.appendChild(empty);
-            return;
+            appendStageLink(4, graphItem);
           }
           unique.forEach((object) => {
             const item = document.createElement('li');
@@ -1423,46 +1515,22 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             link.href = href;
             link.target = '_blank';
             link.rel = 'noopener';
-            link.textContent = `Site: ${object.label}`;
-            link.title = `Open ${object.id} in the Dungeon Editor; its GM owns room creation and placement from this story's brief`;
+            link.textContent = `${object.kind === 'dungeon' ? 'Site' : 'Item'}: ${object.label}`;
+            link.title = object.kind === 'dungeon'
+              ? `Open ${object.id} in the Dungeon Editor; its GM owns room creation and placement from this story's brief`
+              : `Edit ${object.id} in the Item Editor`;
             link.dataset.editorShortcut = `${object.kind}:${object.id}`;
             item.appendChild(link);
             if (object.kind === 'dungeon') {
-              const validation = document.createElement('small');
-              validation.className = 'editor-page__linked-status';
-              const button = document.createElement('button');
-              button.type = 'button';
-              button.className = 'btn btn-secondary btn-sm';
-              button.textContent = 'Revalidate';
-              button.addEventListener('click', async () => {
-                button.disabled = true;
-                button.textContent = 'Validating…';
-                try {
-                  const payload = await sendAssistantIntent({
-                    type: 'tool_call',
-                    tool_name: 'revalidate_child_dungeons',
-                    arguments: { dungeon_id: object.id, profile: 'publication' },
-                  });
-                  const row = payload?.data?.tool_result?.dungeons?.[0] || null;
-                  validation.textContent = row
-                    ? (row.valid ? 'Valid' : `${Number(row.error_count || 0)} error(s)`)
-                    : 'Validation complete';
-                  if (payload?.data?.context_snapshot?.current_state) {
-                    renderCurrentState(payload.data.context_snapshot.current_state, storylineStatusElements);
-                  }
-                }
-                catch (error) {
-                  validation.textContent = `Failed: ${error.message}`;
-                }
-                finally {
-                  button.disabled = false;
-                  button.textContent = 'Revalidate';
-                }
-              });
-              item.append(validation, button);
+              item.className = 'editor-page__linked-entity';
+              const progress = document.createElement('small');
+              progress.className = 'editor-page__linked-status';
+              progress.dataset.storylineSiteProgress = object.id;
+              item.appendChild(progress);
             }
-            objectEditorLinks.appendChild(item);
+            appendStageLink(object.kind === 'dungeon' ? 5 : 6, item);
           });
+          refreshSiteProgress();
         }
 
         function refreshPreview() {
@@ -1645,9 +1713,11 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
         async function createDraft(preserveFields = false, selectedTemplateId = '') {
           if (!draftsSettings.createUrl) {
             setDraftStatus('Draft API unavailable');
+            setStorylineLoadState('Cannot create storyline: draft API unavailable.', 'error');
             return;
           }
           try {
+            setStorylineLoadState('Creating storyline. Waiting on the server...');
             setDraftStatus('Creating draft…');
             if (!csrfToken) {
               csrfToken = await fetchCsrfToken();
@@ -1689,8 +1759,10 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             await refreshDraftPicker();
             await refreshRevisionPicker();
             initAssistant();
+            setStorylineLoadState('Storyline loaded.', 'ready');
           } catch (error) {
             setDraftStatus(`Draft create failed: ${error.message}`);
+            setStorylineLoadState(`Storyline creation failed: ${error.message}`, 'error');
           }
         }
 
@@ -1698,9 +1770,11 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
           const loadUrl = resolveDraftUrl(draftsSettings.loadUrlTemplate, existingDraftId);
           if (!loadUrl) {
             setDraftStatus('Draft load URL unavailable');
+            setStorylineLoadState('Cannot load storyline: draft load URL unavailable.', 'error');
             return;
           }
           try {
+            setStorylineLoadState('Loading storyline data. Waiting on the server...');
             setDraftStatus('Loading draft…');
             const response = await fetch(loadUrl, { credentials: 'same-origin' });
             const payload = await response.json().catch(() => ({}));
@@ -1719,6 +1793,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             applyDraftOwnershipState();
             updateDraftUrl();
             refreshStorylineImagePanel();
+            setStorylineLoadState('Rendering storyline data...');
             hydrateFromPayload(draft.payload || {});
             renderCurrentState(draft.current_state, storylineStatusElements);
             refreshPreview();
@@ -1733,12 +1808,16 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             } else {
               setAssistantStatus('This snapshot is read-only. Open its working draft to edit or use the GM.');
             }
+            setStorylineLoadState('Loading storyline revision history...');
             await refreshRevisionPicker();
             if (requestedRevision !== null && Number(requestedRevision) !== draftRevision) {
               await loadDraftRevision(Number(requestedRevision));
+            } else {
+              setStorylineLoadState('Storyline loaded.', 'ready');
             }
           } catch (error) {
             setDraftStatus(`Draft load failed: ${error.message}`);
+            setStorylineLoadState(`Storyline load failed: ${error.message}`, 'error');
           }
         }
 
@@ -1747,9 +1826,11 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
           const revisionUrl = resolveDraftUrl(template, draftId).replace('{revision}', encodeURIComponent(String(revision)));
           if (!revisionUrl) {
             setDraftStatus('Draft revision URL unavailable');
+            setStorylineLoadState('Cannot load storyline revision: revision URL unavailable.', 'error');
             return;
           }
           try {
+            setStorylineLoadState(`Loading storyline revision ${revision}. Waiting on the server...`);
             setDraftStatus(`Loading revision ${revision}…`);
             const response = await fetch(revisionUrl, { credentials: 'same-origin' });
             const payload = await response.json().catch(() => ({}));
@@ -1774,8 +1855,10 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             }
             setDraftStatus(`Viewing immutable revision ${draftRevision}. Restore it as a new revision without changing the saved history.`);
             setAssistantStatus('Historical revisions are read-only. Return to the current revision to use the GM.');
+            setStorylineLoadState(`Storyline revision ${revision} loaded.`, 'ready');
           } catch (error) {
             setDraftStatus(`Draft revision load failed: ${error.message}`);
+            setStorylineLoadState(`Storyline revision load failed: ${error.message}`, 'error');
           }
         }
 
@@ -2090,12 +2173,12 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
           link.className = 'btn btn-secondary btn-sm';
           link.textContent = result.id ? `Open ${result.id} in the ${editorName}` : `Open the ${editorName}`;
           const note = document.createElement('span');
-          note.textContent = ` Its GM does this work. The same shortcut is under "In this storyline".`;
+          note.textContent = ` Its GM does this work. Site shortcuts are under Dungeons & Rooms Framework in the process steps.`;
           item.append(link, note);
           assistantLog.appendChild(item);
           assistantLog.scrollTop = assistantLog.scrollHeight;
-          const shortcut = result.id && objectEditorLinks
-            ? Array.from(objectEditorLinks.querySelectorAll('a')).find((candidate) => candidate.dataset.editorShortcut === `${result.kind}:${result.id}`)
+          const shortcut = result.id && storylineStepTabs
+            ? Array.from(storylineStepTabs.querySelectorAll('a')).find((candidate) => candidate.dataset.editorShortcut === `${result.kind}:${result.id}`)
             : null;
           if (shortcut) {
             shortcut.style.fontWeight = '700';
@@ -3130,9 +3213,12 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
           loadDraftById(existingDraftId, requestedRevision > 0 ? requestedRevision : null);
         } else if ((params.get('template_id') || '').trim() && draftsSettings.createUrl) {
           createDraft();
+        } else {
+          setStorylineLoadState('Create or load a storyline to begin.', 'idle');
         }
 
         activateStep(1);
+        window.addEventListener('focus', () => refreshSiteProgress(true));
         window.addEventListener('beforeunload', (event) => {
           if (!draftDirty) {
             return;

@@ -25,6 +25,7 @@ class StorylineActorSheetServiceTest extends TestCase {
   private int $builds = 0;
   private ?string $failActor = NULL;
   private bool $invalidGeneratedClass = FALSE;
+  private array $generationInputs = [];
 
   private function service(): StorylineActorSheetService {
     $this->draft = ['draft_id' => 'original-fixture-draft', 'revision' => 3, 'status' => 'editing', 'payload' => [
@@ -58,7 +59,7 @@ class StorylineActorSheetServiceTest extends TestCase {
         'payload' => ['class' => '', 'ancestry' => '', 'level' => 1],
       ];
     });
-    $characters->method('validateData')->willReturnCallback(static fn(array $payload): array => ['ready' => !empty($payload['class'])]);
+    $characters->method('validateData')->willReturnCallback(static fn(array $payload): array => ['ready' => in_array($payload['class'] ?? NULL, ['guard-class', 'scout-class'], TRUE)]);
     $characters->method('autofillDraft')->willReturnCallback(function (int $id, array $preferences): array {
       $this->builds++;
       if ($preferences['name'] === $this->failActor) {
@@ -82,6 +83,7 @@ class StorylineActorSheetServiceTest extends TestCase {
       $this->generations++;
       $text = $prompt([]);
       $input = json_decode(substr($text, strpos($text, '{"storyline"')), TRUE, 512, JSON_THROW_ON_ERROR);
+      $this->generationInputs[] = $input;
       $actors = [];
       foreach ($input['requested_actors'] as $row) {
         $actors[] = ['actor_id' => $row['actor']['actor_id'], 'preferences' => $row['fixed_preferences'] + [
@@ -155,6 +157,38 @@ class StorylineActorSheetServiceTest extends TestCase {
     $this->assertSame(0, $this->generations);
   }
 
+  public function testIncompleteLinkedSheetIsRebuiltThroughNativeChoices(): void {
+    $service = $this->service();
+    $this->links['original-guard'] = 77;
+    $this->sheets[77] = [
+      'character_id' => 77,
+      'revision' => 5,
+      'campaign_id' => 0,
+      'status' => 1,
+      'lifecycle_state' => 'canonical_template',
+      'payload' => [
+        'name' => 'Original Guard',
+        'class' => 'guard',
+        'ancestry' => 'fixture-folk',
+        'level' => 3,
+      ],
+    ];
+
+    $built = $service->build($this->draft['draft_id'], 3, ['original-guard']);
+
+    $this->assertSame(1, $built['completed_count']);
+    $this->assertSame(77, $built['actors'][0]['character_id']);
+    $this->assertSame('guard-class', $built['actors'][0]['class']);
+    $this->assertSame('guard-class', $this->sheets[77]['payload']['class']);
+    $this->assertSame(1, $this->builds);
+    $this->assertSame(1, $this->generations);
+    $this->assertSame(
+      ['ancestry' => 'fixture-folk', 'level' => 3],
+      $this->generationInputs[0]['requested_actors'][0]['existing_sheet'],
+    );
+    $this->assertSame(77, $this->draft['payload']['objects']['actors']['generation_specs'][0]['character_id']);
+  }
+
   public function testRetryPreservesLaterNativeSheetEdits(): void {
     $service = $this->service();
     $service->build($this->draft['draft_id'], 3);
@@ -167,6 +201,17 @@ class StorylineActorSheetServiceTest extends TestCase {
     $this->assertSame('scout-class', $this->draft['payload']['objects']['actors']['generation_specs'][0]['class']);
     $this->assertSame(2, $this->builds);
     $this->assertSame(1, $this->generations);
+  }
+
+  public function testChangedStorylineNarrativeDoesNotRewriteExistingSheet(): void {
+    $service = $this->service();
+    $service->build($this->draft['draft_id'], 3);
+    $before = $this->sheets[101];
+    $this->draft['payload']['objects']['actors']['generation_specs'][0]['motivation'] = 'New storyline goal';
+    $this->draft['payload']['objects']['actors']['generation_specs'][0]['knowledge'] = 'New report';
+    $service->build($this->draft['draft_id'], $this->draft['revision']);
+    $this->assertSame($before, $this->sheets[101]);
+    $this->assertSame(2, $this->builds);
   }
 
   public function testArchivedLibraryActorCannotBeReused(): void {

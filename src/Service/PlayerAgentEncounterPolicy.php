@@ -106,6 +106,47 @@ class PlayerAgentEncounterPolicy implements PlayerAgentPolicyInterface {
       return ['type' => 'wait', 'reason' => 'No actor_id configured for encounter policy.'];
     }
 
+    $reaction_window = is_array($snapshot['reaction_window'] ?? NULL)
+      ? $snapshot['reaction_window']
+      : [];
+    if (($reaction_window['status'] ?? '') === 'pending') {
+      $options = array_values((array) ($reaction_window['reaction_options'] ?? []));
+      usort($options, static function (array $left, array $right): int {
+        $priority = ((int) ($left['priority'] ?? 0)) <=> ((int) ($right['priority'] ?? 0));
+        return $priority !== 0
+          ? $priority
+          : strcasecmp((string) ($left['id'] ?? ''), (string) ($right['id'] ?? ''));
+      });
+      $choice = $options[0] ?? NULL;
+      if (is_array($choice)) {
+        return [
+          'type' => 'intent',
+          'reason' => 'Use the highest-priority context-valid off-turn reaction.',
+          'intent' => [
+            'type' => 'reaction',
+            'actor' => $actor_id,
+            'params' => [
+              'window_id' => (string) ($reaction_window['window_id'] ?? ''),
+              'choice_id' => (string) ($choice['id'] ?? ''),
+              'decline' => FALSE,
+            ],
+          ],
+        ];
+      }
+      return [
+        'type' => 'intent',
+        'reason' => 'Decline the active reaction window because no valid reaction option remains.',
+        'intent' => [
+          'type' => 'reaction',
+          'actor' => $actor_id,
+          'params' => [
+            'window_id' => (string) ($reaction_window['window_id'] ?? ''),
+            'decline' => TRUE,
+          ],
+        ],
+      ];
+    }
+
     $turn_actor = (string) ($snapshot['game_state']['turn']['entity'] ?? '');
     if ($turn_actor === '' || $turn_actor !== $actor_id) {
       return ['type' => 'wait', 'reason' => 'It is not this actor\'s turn.'];

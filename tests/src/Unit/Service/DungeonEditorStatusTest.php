@@ -10,6 +10,7 @@ use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorDraftStatusProjection;
+use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -111,6 +112,39 @@ class DungeonEditorStatusTest extends TestCase {
     ];
   }
 
+  public function testBulkMoveSwapsPlacementsWithoutChangingTheirIdentity(): void {
+    $service = $this->service([self::VERSION => $this->room([])]);
+    $draft = $this->draft(['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead'], [
+      $this->placement(1, self::VERSION, 0, TRUE),
+      $this->placement(2, self::VERSION, 5, FALSE),
+    ]);
+    $mutate = new \ReflectionMethod(DungeonEditorService::class, 'mutate');
+    $result = $mutate->invoke($service, $draft['dungeon'], 'move_room_placements', [
+      'moves' => [
+        ['placement_id' => self::uuid(1), 'origin' => ['q' => 5, 'r' => 0]],
+        ['placement_id' => self::uuid(2), 'origin' => ['q' => 0, 'r' => 0]],
+      ],
+    ], $draft['draft_id']);
+    $placements = $result['dungeon']['room_placements'];
+    $this->assertSame([5, 0], array_column(array_column($placements, 'origin'), 'q'));
+    $this->assertSame([self::uuid(1), self::uuid(2)], array_column($placements, 'placement_id'));
+    $this->assertNotContains('placement_overlap', array_column($service->validateAggregate([
+      'draft_id' => $draft['draft_id'], 'revision' => 5, 'dungeon' => $result['dungeon'],
+    ])['findings'], 'code'));
+  }
+
+  public function testBulkMoveRejectsDuplicatePlacementIds(): void {
+    $service = $this->service([self::VERSION => $this->room([])]);
+    $draft = $this->draft(['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead'], [
+      $this->placement(1, self::VERSION, 0, TRUE),
+    ]);
+    $move = ['placement_id' => self::uuid(1), 'origin' => ['q' => 5, 'r' => 0]];
+    $this->expectExceptionMessage('placement_move_duplicate');
+    (new \ReflectionMethod(DungeonEditorService::class, 'mutate'))->invoke(
+      $service, $draft['dungeon'], 'move_room_placements', ['moves' => [$move, $move]], $draft['draft_id'],
+    );
+  }
+
   public function testEveryFindingCarriesCodeSeverityMessageAndRoute(): void {
     $service = $this->service([self::VERSION => $this->room([])]);
     $draft = $this->draft(['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead'], [
@@ -134,6 +168,72 @@ class DungeonEditorStatusTest extends TestCase {
       'dungeon_entrance_missing' => 'draft_command',
     ], $routes);
     $this->assertSame(['error' => 2, 'warning' => 1, 'info' => 0], $validation['counts']);
+  }
+
+  /**
+   * A published room version must belong to the placement's named room.
+   */
+  public function testPlacementWithWrongRoomVersionFailsValidation(): void {
+    $service = $this->service([self::VERSION => $this->room([])]);
+    $placement = $this->placement(1, self::VERSION, 0, TRUE);
+    $placement['room_id'] = 'another-room';
+    $draft = $this->draft(['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead'], [$placement]);
+    $validation = $service->validateAggregate($draft, 'publication');
+    $this->assertFalse($validation['is_valid']);
+    $finding = array_values(array_filter($validation['findings'], static fn(array $item): bool => $item['code'] === 'placement_version_unresolved'));
+    $this->assertCount(1, $finding);
+    $this->assertStringContainsString('different room', $finding[0]['message']);
+  }
+
+  public function testStorylineEntranceCanDifferFromDungeonDefaultButMustBePlaced(): void {
+    $stories = $this->createMock(StorylineAuthoringDraftService::class);
+    $stories->method('readStoryBriefs')->willReturn(['storylines' => [
+      ['draft_id' => 'same', 'title' => 'Default', 'entrance_room' => 'tavern', 'rooms' => []],
+      ['draft_id' => 'other', 'title' => 'Street story', 'entrance_room' => 'street', 'rooms' => []],
+      ['draft_id' => 'missing', 'title' => 'Missing entrance', 'entrance_room' => 'gate', 'rooms' => []],
+      ['draft_id' => 'listed', 'title' => 'Missing listed room', 'entrance_room' => 'tower', 'rooms' => [['room_id' => 'tower'], ['room_id' => 'tower']]],
+    ]]);
+    $service = new DungeonEditorService(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      new Php(),
+      new DefinitionSchemaValidator(),
+      $this->createMock(CanonicalDefinitionService::class),
+      NULL,
+      NULL,
+      $stories,
+    );
+    $dungeon = ['dungeon_id' => 'city', 'room_placements' => [
+      ['room_id' => 'tavern', 'is_level_entrance' => TRUE],
+      ['room_id' => 'street', 'is_level_entrance' => FALSE],
+    ]];
+    $findings = (new \ReflectionMethod(DungeonEditorService::class, 'storyFindings'))->invoke($service, $dungeon);
+    $this->assertSame(
+      ['story_entrance_differs', 'story_entrance_not_placed', 'story_room_not_placed'],
+      array_column($findings, 'code'),
+    );
+    $this->assertSame(['info', 'warning', 'warning'], array_column($findings, 'severity'));
+    $this->assertStringContainsString('campaigns started from this dungeon use the default entrance', $findings[0]['message']);
+    $this->assertSame('draft_command', $findings[1]['route']);
+    $this->assertStringContainsString('puts 1 room(s) in this dungeon that are not placed: tower.', $findings[2]['message']);
+  }
+
+  public function testLoadProgressCountsActualHexesAcrossRoomPlacements(): void {
+    $room = $this->room([]);
+    $room['hexes'][] = ['q' => 1, 'r' => 0, 'terrain_type' => 'stone_floor', 'lighting' => 'bright_light', 'elevation_ft' => 0];
+    $service = $this->service([self::VERSION => $room]);
+    $events = [];
+    $service->setLoadProgressCallback(static function (array $progress) use (&$events): void {
+      $events[] = $progress;
+    });
+    $geometry = new \ReflectionMethod(DungeonEditorService::class, 'levelGeometry');
+    $geometry->invoke($service, ['room_placements' => [
+      $this->placement(1, self::VERSION, 0, TRUE),
+      $this->placement(2, self::VERSION, 5, FALSE),
+      $this->placement(3, self::uuid(77), 10, FALSE),
+    ]]);
+    $this->assertSame(['phase' => 'validating', 'completed' => 0, 'total' => 4, 'rooms' => 3], $events[0]);
+    $this->assertSame(['phase' => 'validating', 'completed' => 4, 'total' => 4, 'rooms' => 3], end($events));
   }
 
   private function districtDraft(string $kind, string $street_type = 'street', bool $on_street = TRUE): array {
@@ -168,6 +268,43 @@ class DungeonEditorStatusTest extends TestCase {
     [$service, $draft] = $this->districtDraft('district', 'street', FALSE);
     $found = array_values(array_filter($service->validateAggregate($draft)['findings'], static fn(array $f): bool => $f['code'] === 'district_building_no_street_access'));
     $this->assertSame('warning', $found[0]['severity'], 'a moved building is never rejected');
+  }
+
+  public function testDistrictInfillValidationChecksWholeFootprintAndRoutes(): void {
+    $street = $this->room([]);
+    $street['room_id'] = 'street';
+    $street['room_type'] = 'street';
+    $street['metadata'] = [];
+    $street['hexes'] = [];
+    for ($q = 0; $q <= 6; $q++) {
+      $street['hexes'][] = ['q' => $q, 'r' => 0, 'terrain_type' => 'stone_floor', 'lighting' => 'bright_light', 'elevation_ft' => 0];
+    }
+    $street['placements'] = [[
+      'instance_id' => self::uuid(500),
+      'definition_ref' => ['family' => 'obstacle'],
+      'anchor_hex' => ['q' => 1, 'r' => 0],
+      'facing' => 0,
+      'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+    ]];
+    $house = $this->room([]);
+    $house['entry_ports'] = [['port_id' => 'in', 'hex' => ['q' => 0, 'r' => 0], 'edge' => 3]];
+    $street_version = self::uuid(101);
+    $house_version = self::uuid(102);
+    $placements = [
+      ['room_id' => 'street'] + $this->placement(1, $street_version, 0, TRUE),
+      $this->placement(2, $house_version, 5, FALSE),
+    ];
+    $draft = $this->draft(['name' => 'Town', 'description' => 'A town.', 'theme' => 'town', 'kind' => 'district'], $placements);
+    $service = $this->service([$street_version => $street, $house_version => $house]);
+    $codes = array_column($service->validateAggregate($draft, 'publication')['findings'], 'code');
+    $this->assertContains('district_infill_disconnected', $codes);
+    $this->assertNotContains('district_infill_port_blocked', $codes);
+
+    $street['placements'][0]['anchor_hex']['q'] = 4;
+    $service = $this->service([$street_version => $street, $house_version => $house]);
+    $codes = array_column($service->validateAggregate($draft, 'publication')['findings'], 'code');
+    $this->assertContains('district_infill_overlap', $codes);
+    $this->assertContains('district_infill_port_blocked', $codes);
   }
 
   public function testInspectDistrictNamesTheBrokenDataPoints(): void {
@@ -258,6 +395,55 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame(90, $status['completion_percent']);
   }
 
+  /**
+   * One incomplete room cannot be rounded away by its siblings.
+   */
+  public function testDungeonRoomCompletionDoesNotRoundUpIncompleteRoom(): void {
+    $rooms = [];
+    $placements = [];
+    for ($i = 1; $i <= 4; $i++) {
+      $version = self::uuid($i);
+      $rooms[$version] = $this->room([]);
+      $rooms[$version]['room_id'] = 'room-' . $i;
+      $rooms[$version]['test_completion'] = $i === 1 ? 99 : 100;
+      $placements[] = $this->placement($i, $version, $i * 3, $i === 1);
+      $placements[$i - 1]['room_id'] = 'room-' . $i;
+    }
+    $service = $this->service($rooms);
+    $draft = $this->draft(['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead'], $placements);
+    $status = $service->summarizeDraftState($draft, [
+      'profile' => 'publication',
+      'is_valid' => TRUE,
+      'findings' => [],
+      'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
+    ]);
+
+    $this->assertSame(99, $status['room_completion_percent']);
+    $this->assertLessThanOrEqual(99, $status['completion_percent']);
+  }
+
+  /**
+   * Each placement's pinned version contributes, even for the same room.
+   */
+  public function testDungeonCompletionChecksEveryVersionOfRepeatedRoom(): void {
+    $older = $this->room([]);
+    $older['test_completion'] = 80;
+    $service = $this->service([self::VERSION => $this->room([]), self::uuid(2) => $older]);
+    $draft = $this->draft(['name' => 'Barrow', 'description' => 'A barrow.', 'theme' => 'undead'], [
+      $this->placement(1, self::VERSION, 0, TRUE),
+      $this->placement(2, self::uuid(2), 3, FALSE),
+    ]);
+    $status = $service->summarizeDraftState($draft, [
+      'profile' => 'publication',
+      'is_valid' => TRUE,
+      'findings' => [],
+      'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
+    ]);
+
+    $this->assertSame(90, $status['room_completion_percent']);
+    $this->assertLessThanOrEqual(90, $status['completion_percent']);
+  }
+
   public function testDungeonValidationFailsWhenAnyPinnedRoomFails(): void {
     $room = $this->room([]);
     $room['test_valid'] = FALSE;
@@ -283,6 +469,26 @@ class DungeonEditorStatusTest extends TestCase {
   public function testHierarchicalCompletionUsesTheChildCeiling(): void {
     $this->assertSame(90, EditorDraftStatusProjection::cappedByChildCompletion(98, 90));
     $this->assertSame(72, EditorDraftStatusProjection::cappedByChildCompletion(72, 90));
+  }
+
+  /**
+   * Rounding cannot make an incomplete component look fully complete.
+   */
+  public function testCompletionAverageDoesNotRoundIncompleteComponentsToOneHundred(): void {
+    $this->assertSame(99, EditorDraftStatusProjection::averageCompletionPercent([100, 100, 100, 99]));
+    $this->assertSame(100, EditorDraftStatusProjection::averageCompletionPercent([100, 100]));
+    $this->assertSame(90, EditorDraftStatusProjection::averageCompletionPercent([80, 100]));
+    $stages = [
+      ['stage' => 1, 'completion_percent' => 99],
+      ['stage' => 2, 'completion_percent' => 100],
+      ['stage' => 3, 'completion_percent' => 100],
+      ['stage' => 4, 'completion_percent' => 100],
+      ['stage' => 5, 'completion_percent' => 100],
+      ['stage' => 6, 'completion_percent' => 100],
+      ['stage' => 7, 'completion_percent' => 100],
+      ['stage' => 8, 'completion_percent' => 100],
+    ];
+    $this->assertSame(99, EditorDraftStatusProjection::authoringCompletionPercent($stages, 8));
   }
 
 }

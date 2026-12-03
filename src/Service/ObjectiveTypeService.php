@@ -13,6 +13,51 @@ class ObjectiveTypeService {
   protected ?array $objectiveTypeRegistry = NULL;
 
   /**
+   * Captures registry content for a candidate, not publication attestation.
+   */
+  public function describeStorylineObjectiveTypeSource(StateValidationService $validation): array {
+    $snapshot = [
+      'schema_version' => 'storyline-objective-type-source-v1',
+      'registry' => $this->loadObjectiveTypeRegistry(),
+    ];
+    $pin = [
+      'snapshot' => $snapshot,
+      'snapshot_hash' => hash('sha256', json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)),
+    ];
+    $this->withStorylineObjectiveTypeSource($pin, $validation);
+    return $pin;
+  }
+
+  /**
+   * Creates an isolated objective authority using a verified captured source.
+   *
+   * The caller must establish publication attestation and quarantine.
+   */
+  public function withStorylineObjectiveTypeSource(array $pin, StateValidationService $validation): self {
+    $snapshot = $pin['snapshot'] ?? NULL;
+    $hash = $pin['snapshot_hash'] ?? NULL;
+    if (!is_array($snapshot) || ($snapshot['schema_version'] ?? NULL) !== 'storyline-objective-type-source-v1'
+      || !is_array($snapshot['registry'] ?? NULL)
+      || !is_array($snapshot['registry']['objective_options'] ?? NULL)
+      || !array_is_list($snapshot['registry']['objective_options'])
+      || $snapshot['registry']['objective_options'] === []
+      || !is_string($hash) || preg_match('/^[a-f0-9]{64}$/', $hash) !== 1) {
+      throw new \UnexpectedValueException('storyline_objective_type_source_invalid');
+    }
+    $actual = hash('sha256', json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+    if (!hash_equals($hash, $actual)) {
+      throw new \UnexpectedValueException('storyline_objective_type_source_integrity_invalid');
+    }
+    $result = $validation->validateObjectiveTypeOptions($snapshot['registry']);
+    if (empty($result['valid'])) {
+      throw new \UnexpectedValueException('storyline_objective_type_source_invalid');
+    }
+    $service = clone $this;
+    $service->objectiveTypeRegistry = $snapshot['registry'];
+    return $service;
+  }
+
+  /**
    * Return the canonical objective type options.
    */
   public function getObjectiveTypeOptions(): array {

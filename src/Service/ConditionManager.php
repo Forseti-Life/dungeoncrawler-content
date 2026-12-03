@@ -231,6 +231,24 @@ class ConditionManager {
     }
 
     $catalog = self::CONDITIONS[$catalog_key];
+    if ($condition_type === 'frightened') {
+      $participant = $this->database->select('combat_participants', 'p')
+        ->fields('p', ['entity_ref'])
+        ->condition('id', (int) $participant_id)
+        ->execute()
+        ->fetchAssoc();
+      $entity_ref = json_decode((string) ($participant['entity_ref'] ?? '{}'), TRUE);
+      $entity_ref = is_array($entity_ref) ? $entity_ref : [];
+      $aura = $entity_ref['features']['featEffects']['feat_overrides']['aura-of-courage'] ?? NULL;
+      if (is_array($aura)) {
+        $value = max(0, (int) $value - (int) (
+          $aura['self_value_reduction_on_gain'] ?? 0
+        ));
+        if ($value === 0) {
+          return FALSE;
+        }
+      }
+    }
     $now = time();
     [$duration_type, $duration_remaining] = $this->normalizeDuration($duration);
     $applied_at_round = $this->getCurrentRound($encounter_id);

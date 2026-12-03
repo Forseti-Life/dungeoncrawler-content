@@ -1,0 +1,1119 @@
+{
+    "records": [
+        {
+            "content_type": "feat",
+            "content_id": "bardic-lore",
+            "name": "Bardic Lore",
+            "level": 1,
+            "schema_data": {
+                "id": "bardic-lore",
+                "name": "Bardic Lore",
+                "level": 1,
+                "traits": [
+                    "Bard"
+                ],
+                "prerequisites": "Enigma muse",
+                "benefit": "Gain the Bardic Lore special ability: make a Lore check on any topic even if untrained, using your occultism proficiency rank for the DC. You can also roll twice and take the better result for Lore checks.",
+                "class": "bard",
+                "feat_id": "bardic-lore",
+                "content_id": "bardic-lore",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "lingering-composition",
+            "name": "Lingering Composition",
+            "level": 1,
+            "schema_data": {
+                "id": "lingering-composition",
+                "name": "Lingering Composition",
+                "level": 1,
+                "traits": [
+                    "Bard"
+                ],
+                "prerequisites": "Maestro muse",
+                "benefit": "When casting a cantrip composition with 1-round duration, attempt a Performance check. Success: 3-round duration; critical success: 4-round duration; failure: 1-round duration; critical failure: immediately ends.",
+                "class": "bard",
+                "feat_id": "lingering-composition",
+                "content_id": "lingering-composition",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "versatile-performance",
+            "name": "Versatile Performance",
+            "level": 1,
+            "schema_data": {
+                "id": "versatile-performance",
+                "name": "Versatile Performance",
+                "level": 1,
+                "traits": [
+                    "Bard"
+                ],
+                "prerequisites": "Polymath muse",
+                "benefit": "Use Performance in place of Diplomacy to Make an Impression, Deception to lie, or Intimidation to Demoralize. You can also swap one signature spell once per day without leveling up.",
+                "class": "bard",
+                "feat_id": "versatile-performance",
+                "content_id": "versatile-performance",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "cantrip-expansion",
+            "name": "Cantrip Expansion",
+            "level": 1,
+            "schema_data": {
+                "id": "cantrip-expansion",
+                "name": "Cantrip Expansion",
+                "level": 1,
+                "traits": [
+                    "Bard"
+                ],
+                "prerequisites": "none",
+                "benefit": "Increase the number of cantrips in your spell repertoire by 2.",
+                "class": "bard",
+                "feat_id": "cantrip-expansion",
+                "content_id": "cantrip-expansion",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "esoteric-polymath",
+            "name": "Esoteric Polymath",
+            "level": 1,
+            "schema_data": {
+                "id": "esoteric-polymath",
+                "name": "Esoteric Polymath",
+                "level": 1,
+                "traits": [
+                    "Bard"
+                ],
+                "prerequisites": "Polymath muse",
+                "benefit": "Add any common spell from any tradition to your repertoire as a signature spell; you can cast it at the same spell rank it appears in your repertoire. Swap this spell once per day for another.",
+                "class": "bard",
+                "feat_id": "esoteric-polymath",
+                "content_id": "esoteric-polymath",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "inspire-competence",
+            "name": "Inspire Competence",
+            "level": 2,
+            "schema_data": {
+                "id": "inspire-competence",
+                "name": "Inspire Competence",
+                "level": 2,
+                "traits": [
+                    "Bard",
+                    "Cantrip",
+                    "Composition",
+                    "Enchantment",
+                    "Mental"
+                ],
+                "prerequisites": "none",
+                "benefit": "[free action] Composition cantrip: one ally in 60-ft emanation gains a +2 status bonus to a skill check attempted before the end of your next turn. Sustained up to 1 minute.",
+                "class": "bard",
+                "feat_id": "inspire-competence",
+                "content_id": "inspire-competence",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "melodious-spell",
+            "name": "Melodious Spell",
+            "level": 2,
+            "schema_data": {
+                "id": "melodious-spell",
+                "name": "Melodious Spell",
+                "level": 2,
+                "traits": [
+                    "Bard",
+                    "Concentrate",
+                    "Metamagic"
+                ],
+                "prerequisites": "none",
+                "benefit": "The next spell you cast this turn loses the manipulate trait, gains the auditory trait, and does not require a free hand for somatic components.",
+                "class": "bard",
+                "feat_id": "melodious-spell",
+                "content_id": "melodious-spell",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "triple-time",
+            "name": "Triple Time",
+            "level": 2,
+            "schema_data": {
+                "id": "triple-time",
+                "name": "Triple Time",
+                "level": 2,
+                "traits": [
+                    "Bard",
+                    "Cantrip",
+                    "Composition",
+                    "Enchantment",
+                    "Mental"
+                ],
+                "prerequisites": "none",
+                "benefit": "[free action] Composition cantrip: all allies in 60-ft emanation gain a +10-foot status bonus to Speed for as long as you Sustain the Cantrip.",
+                "class": "bard",
+                "feat_id": "triple-time",
+                "content_id": "triple-time",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "versatile-signature",
+            "name": "Versatile Signature",
+            "level": 2,
+            "schema_data": {
+                "id": "versatile-signature",
+                "name": "Versatile Signature",
+                "level": 2,
+                "traits": [
+                    "Bard"
+                ],
+                "prerequisites": "Polymath muse",
+                "benefit": "Swap your designated signature spells once per day during your daily preparations (instead of only on level-up).",
+                "class": "bard",
+                "feat_id": "versatile-signature",
+                "content_id": "versatile-signature",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "dirge-of-doom",
+            "name": "Dirge of Doom",
+            "level": 4,
+            "schema_data": {
+                "id": "dirge-of-doom",
+                "name": "Dirge of Doom",
+                "level": 4,
+                "traits": [
+                    "Bard",
+                    "Cantrip",
+                    "Composition",
+                    "Emotion",
+                    "Enchantment",
+                    "Fear",
+                    "Mental"
+                ],
+                "prerequisites": "none",
+                "benefit": "[free action] Composition cantrip: all enemies in 30-ft emanation become frightened 1. Sustained up to 1 minute; enemies become frightened 1 each turn they end within the aura.",
+                "class": "bard",
+                "feat_id": "dirge-of-doom",
+                "content_id": "dirge-of-doom",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "harmonize",
+            "name": "Harmonize",
+            "level": 4,
+            "schema_data": {
+                "id": "harmonize",
+                "name": "Harmonize",
+                "level": 4,
+                "traits": [
+                    "Bard",
+                    "Concentrate",
+                    "Metamagic"
+                ],
+                "prerequisites": "none",
+                "benefit": "The next spell you cast this turn is a composition spell: it does not end any currently active composition. You can have two compositions active simultaneously.",
+                "class": "bard",
+                "feat_id": "harmonize",
+                "content_id": "harmonize",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "steady-spellcasting",
+            "name": "Steady Spellcasting",
+            "level": 4,
+            "schema_data": {
+                "id": "steady-spellcasting",
+                "name": "Steady Spellcasting",
+                "level": 4,
+                "traits": [
+                    "Bard"
+                ],
+                "prerequisites": "none",
+                "benefit": "If a reaction would disrupt a spell you are Casting, roll a DC 15 flat check; on a success, the spell is not disrupted.",
+                "class": "bard",
+                "feat_id": "steady-spellcasting",
+                "content_id": "steady-spellcasting",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "inspire-heroics",
+            "name": "Inspire Heroics",
+            "level": 6,
+            "schema_data": {
+                "id": "inspire-heroics",
+                "name": "Inspire Heroics",
+                "level": 6,
+                "traits": [
+                    "Bard",
+                    "Concentrate",
+                    "Metamagic"
+                ],
+                "prerequisites": "Maestro muse",
+                "benefit": "The next action is to cast Inspire Courage or Inspire Competence. Roll Performance against the composition DC; success: the bonus from that composition increases by 1; critical success: the bonus increases by 2.",
+                "class": "bard",
+                "feat_id": "inspire-heroics",
+                "content_id": "inspire-heroics",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "house-of-imaginary-walls",
+            "name": "House of Imaginary Walls",
+            "level": 6,
+            "schema_data": {
+                "id": "house-of-imaginary-walls",
+                "name": "House of Imaginary Walls",
+                "level": 6,
+                "traits": [
+                    "Bard",
+                    "Cantrip",
+                    "Composition",
+                    "Illusion",
+                    "Visual"
+                ],
+                "prerequisites": "none",
+                "benefit": "[one-action] Composition cantrip: create an imaginary 10-ft wall adjacent to you; creatures who fail their Will save treat it as a solid barrier for 1 round.",
+                "class": "bard",
+                "feat_id": "house-of-imaginary-walls",
+                "content_id": "house-of-imaginary-walls",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "quickened-casting-bard",
+            "name": "Quickened Casting",
+            "level": 6,
+            "schema_data": {
+                "id": "quickened-casting-bard",
+                "name": "Quickened Casting",
+                "level": 6,
+                "traits": [
+                    "Bard",
+                    "Concentrate",
+                    "Metamagic"
+                ],
+                "prerequisites": "none",
+                "benefit": "Once per day, reduce the casting time of your next 1-action or 2-action occult spell by 1 action (minimum 1 action). If you used a 10th-level slot, this feat cannot apply to it.",
+                "class": "bard",
+                "feat_id": "quickened-casting-bard",
+                "content_id": "quickened-casting-bard",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "eclectic-skill",
+            "name": "Eclectic Skill",
+            "level": 8,
+            "schema_data": {
+                "id": "eclectic-skill",
+                "name": "Eclectic Skill",
+                "level": 8,
+                "traits": [
+                    "Bard"
+                ],
+                "prerequisites": "Polymath muse",
+                "benefit": "Treat all skills as if you were trained in them (use Versatile Performance for skill checks you are not trained in). Additionally, your untrained improvisation reduces DCs for all non-Lore skills.",
+                "class": "bard",
+                "feat_id": "eclectic-skill",
+                "content_id": "eclectic-skill",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "inspire-defense",
+            "name": "Inspire Defense",
+            "level": 8,
+            "schema_data": {
+                "id": "inspire-defense",
+                "name": "Inspire Defense",
+                "level": 8,
+                "traits": [
+                    "Bard",
+                    "Cantrip",
+                    "Composition",
+                    "Enchantment",
+                    "Mental"
+                ],
+                "prerequisites": "none",
+                "benefit": "[free action] Composition cantrip: all allies in 60-ft emanation gain a +1 status bonus to AC and saving throws while you Sustain the Cantrip.",
+                "class": "bard",
+                "feat_id": "inspire-defense",
+                "content_id": "inspire-defense",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "soothing-ballad",
+            "name": "Soothing Ballad",
+            "level": 8,
+            "schema_data": {
+                "id": "soothing-ballad",
+                "name": "Soothing Ballad",
+                "level": 8,
+                "traits": [
+                    "Bard",
+                    "Composition",
+                    "Emotion",
+                    "Enchantment",
+                    "Healing",
+                    "Mental"
+                ],
+                "prerequisites": "Maestro muse",
+                "benefit": "[two-actions] Focus spell: all allies in 30-ft emanation gain healing equal to 1d8 + Charisma modifier and the effects of soothe's counteract attempt (vs fear effects). Heightened (+1): healing increases by 1d8.",
+                "class": "bard",
+                "feat_id": "soothing-ballad",
+                "content_id": "soothing-ballad",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "unusual-composition",
+            "name": "Unusual Composition",
+            "level": 8,
+            "schema_data": {
+                "id": "unusual-composition",
+                "name": "Unusual Composition",
+                "level": 8,
+                "traits": [
+                    "Bard",
+                    "Concentrate",
+                    "Metamagic"
+                ],
+                "prerequisites": "none",
+                "benefit": "Your next action is to cast a composition that normally requires a visual component: you can replace the visual trigger with an auditory trigger or vice versa.",
+                "class": "bard",
+                "feat_id": "unusual-composition",
+                "content_id": "unusual-composition",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "eclectic-polymath",
+            "name": "Eclectic Polymath",
+            "level": 10,
+            "schema_data": {
+                "id": "eclectic-polymath",
+                "name": "Eclectic Polymath",
+                "level": 10,
+                "traits": [
+                    "Bard"
+                ],
+                "prerequisites": "Esoteric Polymath",
+                "benefit": "When casting the signature spell granted by Esoteric Polymath, you do not need to cast it spontaneously; it functions as if prepared at any rank you have.",
+                "class": "bard",
+                "feat_id": "eclectic-polymath",
+                "content_id": "eclectic-polymath",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "inspire-magnificence",
+            "name": "Inspire Magnificence",
+            "level": 10,
+            "schema_data": {
+                "id": "inspire-magnificence",
+                "name": "Inspire Magnificence",
+                "level": 10,
+                "traits": [
+                    "Bard",
+                    "Cantrip",
+                    "Composition",
+                    "Enchantment",
+                    "Mental"
+                ],
+                "prerequisites": "Enigma muse",
+                "benefit": "[free action] Composition cantrip: all allies in 60-ft emanation gain a +2 status bonus to skill checks and saves against magic while you Sustain. On a critical success to Sustain, the bonus becomes +3.",
+                "class": "bard",
+                "feat_id": "inspire-magnificence",
+                "content_id": "inspire-magnificence",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "polymath-greater",
+            "name": "Greater Polymath",
+            "level": 10,
+            "schema_data": {
+                "id": "polymath-greater",
+                "name": "Greater Polymath",
+                "level": 10,
+                "traits": [
+                    "Bard"
+                ],
+                "prerequisites": "Versatile Performance",
+                "benefit": "Versatile Performance now lets you substitute Performance for any skill check (not just Diplomacy, Deception, and Intimidation).",
+                "class": "bard",
+                "feat_id": "polymath-greater",
+                "content_id": "polymath-greater",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "allegro",
+            "name": "Allegro",
+            "level": 12,
+            "schema_data": {
+                "id": "allegro",
+                "name": "Allegro",
+                "level": 12,
+                "traits": [
+                    "Bard",
+                    "Cantrip",
+                    "Composition",
+                    "Enchantment",
+                    "Mental"
+                ],
+                "prerequisites": "none",
+                "benefit": "[free action] Composition cantrip: one ally in 60-ft emanation gains a +1 status bonus to Reflex saves and gains the ability to Step as a free action once per turn for as long as you Sustain the Cantrip.",
+                "class": "bard",
+                "feat_id": "allegro",
+                "content_id": "allegro",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "shared-assault",
+            "name": "Shared Assault",
+            "level": 12,
+            "schema_data": {
+                "id": "shared-assault",
+                "name": "Shared Assault",
+                "level": 12,
+                "traits": [
+                    "Bard"
+                ],
+                "prerequisites": "none",
+                "benefit": "While Inspire Courage or Inspire Defense is active, when you critically succeed on an occult spell attack against an enemy, that enemy is flat-footed to the next Strike from an ally that benefits from your composition.",
+                "class": "bard",
+                "feat_id": "shared-assault",
+                "content_id": "shared-assault",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "studious-capacity",
+            "name": "Studious Capacity",
+            "level": 12,
+            "schema_data": {
+                "id": "studious-capacity",
+                "name": "Studious Capacity",
+                "level": 12,
+                "traits": [
+                    "Bard"
+                ],
+                "prerequisites": "Enigma muse",
+                "benefit": "Add 2 additional occult cantrips to your repertoire and increase your spell repertoire known by 1 for your highest available spell rank.",
+                "class": "bard",
+                "feat_id": "studious-capacity",
+                "content_id": "studious-capacity",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "deep-lore",
+            "name": "Deep Lore",
+            "level": 14,
+            "schema_data": {
+                "id": "deep-lore",
+                "name": "Deep Lore",
+                "level": 14,
+                "traits": [
+                    "Bard"
+                ],
+                "prerequisites": "Bardic Lore",
+                "benefit": "Bardic Lore now also lets you identify spells, creatures, and magic items using Occultism as if you had the highest available lore specialization, and you gain a +2 circumstance bonus to all Lore checks.",
+                "class": "bard",
+                "feat_id": "deep-lore",
+                "content_id": "deep-lore",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "eternal-composition",
+            "name": "Eternal Composition",
+            "level": 14,
+            "schema_data": {
+                "id": "eternal-composition",
+                "name": "Eternal Composition",
+                "level": 14,
+                "traits": [
+                    "Bard"
+                ],
+                "prerequisites": "Harmonize",
+                "benefit": "You may have three compositions active simultaneously (instead of two). You can Sustain all active compositions with a single Sustain action.",
+                "class": "bard",
+                "feat_id": "eternal-composition",
+                "content_id": "eternal-composition",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "melodic-casting",
+            "name": "Melodic Casting",
+            "level": 14,
+            "schema_data": {
+                "id": "melodic-casting",
+                "name": "Melodic Casting",
+                "level": 14,
+                "traits": [
+                    "Bard",
+                    "Concentrate",
+                    "Metamagic"
+                ],
+                "prerequisites": "Melodious Spell",
+                "benefit": "The next two spells you cast this turn can each benefit from the Melodious Spell effect without using separate Metamagic actions.",
+                "class": "bard",
+                "feat_id": "melodic-casting",
+                "content_id": "melodic-casting",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "fatal-aria",
+            "name": "Fatal Aria",
+            "level": 16,
+            "schema_data": {
+                "id": "fatal-aria",
+                "name": "Fatal Aria",
+                "level": 16,
+                "traits": [
+                    "Bard",
+                    "Composition",
+                    "Death",
+                    "Emotion",
+                    "Enchantment",
+                    "Mental"
+                ],
+                "prerequisites": "none",
+                "benefit": "[two-actions] Focus spell: target one creature in 30 feet; Will save vs class DC. Critical failure: the creature dies. Failure: the creature is reduced to 0 HP and dying 1. Success: frightened 2. Critical success: unaffected. Frequency: once per day.",
+                "class": "bard",
+                "feat_id": "fatal-aria",
+                "content_id": "fatal-aria",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "perfect-encore",
+            "name": "Perfect Encore",
+            "level": 16,
+            "schema_data": {
+                "id": "perfect-encore",
+                "name": "Perfect Encore",
+                "level": 16,
+                "traits": [
+                    "Bard",
+                    "Concentrate",
+                    "Metamagic"
+                ],
+                "prerequisites": "Maestro muse",
+                "benefit": "When casting a composition spell that is not a cantrip, spend 1 Focus Point to double its effect (as if you spent 2 Focus Points). The composition is cast once and uses one spell slot.",
+                "class": "bard",
+                "feat_id": "perfect-encore",
+                "content_id": "perfect-encore",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "pied-piper",
+            "name": "Pied Piper",
+            "level": 18,
+            "schema_data": {
+                "id": "pied-piper",
+                "name": "Pied Piper",
+                "level": 18,
+                "traits": [
+                    "Bard",
+                    "Composition",
+                    "Emotion",
+                    "Enchantment",
+                    "Mental",
+                    "Move"
+                ],
+                "prerequisites": "none",
+                "benefit": "[two-actions] Focus spell: all creatures in 30 feet must attempt a Will save vs your class DC. Failure: they must use their next action to move toward you (or follow you if adjacent). They repeat the save each turn. Critical success ends the effect for that creature.",
+                "class": "bard",
+                "feat_id": "pied-piper",
+                "content_id": "pied-piper",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "polymath-apex",
+            "name": "Polymath Apex",
+            "level": 18,
+            "schema_data": {
+                "id": "polymath-apex",
+                "name": "Polymath Apex",
+                "level": 18,
+                "traits": [
+                    "Bard"
+                ],
+                "prerequisites": "Eclectic Skill",
+                "benefit": "When using Versatile Performance as a substitute skill, treat your proficiency rank for that skill as Expert (or your Performance proficiency rank, whichever is higher).",
+                "class": "bard",
+                "feat_id": "polymath-apex",
+                "content_id": "polymath-apex",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "symphony-of-the-muse",
+            "name": "Symphony of the Muse",
+            "level": 20,
+            "schema_data": {
+                "id": "symphony-of-the-muse",
+                "name": "Symphony of the Muse",
+                "level": 20,
+                "traits": [
+                    "Bard",
+                    "Concentrate",
+                    "Metamagic"
+                ],
+                "prerequisites": "Harmonize",
+                "benefit": "Cast a composition spell as a free action. This composition does not use up your one-composition-per-turn limit.",
+                "class": "bard",
+                "feat_id": "symphony-of-the-muse",
+                "content_id": "symphony-of-the-muse",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "true-facets",
+            "name": "True Facets",
+            "level": 20,
+            "schema_data": {
+                "id": "true-facets",
+                "name": "True Facets",
+                "level": 20,
+                "traits": [
+                    "Bard"
+                ],
+                "prerequisites": "none",
+                "benefit": "Choose a second muse at 20th level. You gain all the muse's granted feat and bonus spell, and access to that muse's feat prerequisites for future feats.",
+                "class": "bard",
+                "feat_id": "true-facets",
+                "content_id": "true-facets",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[bard]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "bard",
+                "pf2e"
+            ]
+        }
+    ]
+}

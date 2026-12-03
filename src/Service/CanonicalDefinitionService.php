@@ -388,7 +388,61 @@ class CanonicalDefinitionService {
    *   Per-pointer findings. Empty means valid.
    */
   public function validateDefinition(string $family, array $payload): array {
-    return $this->validator->validate($this->schemaForFamily($family), $payload);
+    $findings = $this->validator->validate($this->schemaForFamily($family), $payload);
+    if ($findings === [] && $family === 'obstacle' && isset($payload['footprint'])) {
+      if (count($payload['footprint']) > 1
+        && (($payload['movable'] ?? NULL) !== FALSE || ($payload['movement']['blocks_movement'] ?? NULL) !== TRUE)) {
+        $findings[] = [
+          'code' => 'footprint_requires_fixed_blocking',
+          'pointer' => '/footprint',
+          'schema_pointer' => '#/properties/footprint',
+          'message' => 'Multi-hex obstacles must be fixed and block movement.',
+        ];
+      }
+      $coordinates = [];
+      foreach ($payload['footprint'] as $hex) {
+        $coordinates[$hex['q'] . ':' . $hex['r']] = $hex;
+      }
+      if (count($coordinates) !== count($payload['footprint'])) {
+        $findings[] = [
+          'code' => 'footprint_duplicate',
+          'pointer' => '/footprint',
+          'schema_pointer' => '#/properties/footprint',
+          'message' => 'Footprint coordinates must be unique.',
+        ];
+      }
+      if (!isset($coordinates['0:0'])) {
+        $findings[] = [
+          'code' => 'footprint_anchor_missing',
+          'pointer' => '/footprint',
+          'schema_pointer' => '#/properties/footprint',
+          'message' => 'The footprint must contain its anchor offset (0,0).',
+        ];
+      }
+      else {
+        $visited = ['0:0' => TRUE];
+        $queue = [$coordinates['0:0']];
+        for ($i = 0; $i < count($queue); $i++) {
+          for ($edge = 0; $edge < 6; $edge++) {
+            $next = \Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer::neighbor($queue[$i], $edge);
+            $key = $next['q'] . ':' . $next['r'];
+            if (isset($coordinates[$key]) && !isset($visited[$key])) {
+              $visited[$key] = TRUE;
+              $queue[] = $next;
+            }
+          }
+        }
+        if (count($visited) !== count($coordinates)) {
+          $findings[] = [
+            'code' => 'footprint_disconnected',
+            'pointer' => '/footprint',
+            'schema_pointer' => '#/properties/footprint',
+            'message' => 'The footprint must form one connected shape.',
+          ];
+        }
+      }
+    }
+    return $findings;
   }
 
   /**
@@ -416,7 +470,49 @@ class CanonicalDefinitionService {
    * @return array<string, mixed>
    */
   public function placementSnapshot(string $family, string $definition_id): array {
-    $entry = $this->loadCanonicalEntry($family, $definition_id);
+    if ($definition_id === '' || trim($definition_id) !== $definition_id) {
+      throw new \InvalidArgumentException('definition_snapshot_identity_invalid:' . $family . ':' . $definition_id);
+    }
+    $entry = $this->loadCanonicalEntryInternal($family, $definition_id, TRUE);
+    return $this->snapshotEntry($family, $definition_id, $entry);
+  }
+
+  /**
+   * Requires a runtime actor source and definition snapshot to agree.
+   *
+   * The caller must first verify the source pin through the realization
+   * authority. This comparison is not publication attestation.
+   */
+  public function assertActorSnapshotMatchesSource(string $definition_id, array $snapshot, array $source): void {
+    if (!is_string($source['name'] ?? NULL) || !is_string($source['character_data'] ?? NULL)) {
+      throw new \UnexpectedValueException('storyline_actor_definition_source_invalid:' . $definition_id);
+    }
+    $record = $this->actorLibrary()->definitionRecordFromRow([
+      'instance_id' => $definition_id,
+      'name' => $source['name'],
+      'type' => 'npc',
+      'character_data' => $source['character_data'],
+      'changed' => 0,
+    ]);
+    $entry = [
+      'definition_id' => $record['actor_id'],
+      'name' => $record['display_name'],
+      'category' => $record['actor_type'],
+      'version' => $record['version'],
+      'schema_data' => $record['state_data'],
+      'source_module' => $record['source_module'],
+      'metadata' => $record['metadata'],
+      'source_table' => $record['source_table'],
+    ];
+    if ($snapshot !== $this->snapshotEntry(self::ACTOR_FAMILY, $definition_id, $entry)) {
+      throw new \UnexpectedValueException('storyline_actor_definition_source_conflict:' . $definition_id);
+    }
+  }
+
+  /**
+   * Builds a placement snapshot from one canonical definition entry.
+   */
+  private function snapshotEntry(string $family, string $definition_id, array $entry): array {
     $version = $this->normalizeSemanticVersion((string) $entry['version']);
     $payload = $family === self::ACTOR_FAMILY
       ? $this->actorPayload([
@@ -1149,6 +1245,13 @@ class CanonicalDefinitionService {
    * projection, because editors need every attribute.
    */
   public function loadCanonicalEntry(string $family, string $definition_id): array {
+    return $this->loadCanonicalEntryInternal($family, $definition_id, FALSE);
+  }
+
+  /**
+   * Loads a definition, requiring one exact source when capturing a snapshot.
+   */
+  private function loadCanonicalEntryInternal(string $family, string $definition_id, bool $snapshot): array {
     $this->assertFamily($family);
     $definition_id = trim($definition_id);
     if ($definition_id === '') {
@@ -1156,9 +1259,16 @@ class CanonicalDefinitionService {
     }
 
     if ($family === self::ACTOR_FAMILY) {
-      $record = $this->actorRecords($definition_id)[0] ?? NULL;
+      $records = $this->actorRecords($definition_id);
+      if ($snapshot && count($records) > 1) {
+        throw new \UnexpectedValueException('definition_snapshot_source_ambiguous:' . $family . ':' . $definition_id);
+      }
+      $record = $records[0] ?? NULL;
       if ($record === NULL) {
         throw new \OutOfBoundsException('definition_not_found');
+      }
+      if ($snapshot && $record['actor_id'] !== $definition_id) {
+        throw new \UnexpectedValueException('definition_snapshot_source_identity_mismatch:' . $family . ':' . $definition_id);
       }
 
       return [
@@ -1174,14 +1284,26 @@ class CanonicalDefinitionService {
       ];
     }
 
-    $row = $this->database->select('dungeoncrawler_content_registry', 'r')
+    $result = $this->database->select('dungeoncrawler_content_registry', 'r')
       ->fields('r', ['content_id', 'name', 'content_type', 'version', 'schema_data'])
       ->condition('content_type', $this->registryContentType($family))
       ->condition('content_id', $definition_id)
-      ->execute()
-      ->fetchAssoc();
+      ->execute();
+    if ($snapshot) {
+      $rows = $result->fetchAll(\PDO::FETCH_ASSOC);
+      if (count($rows) > 1) {
+        throw new \UnexpectedValueException('definition_snapshot_source_ambiguous:' . $family . ':' . $definition_id);
+      }
+      $row = $rows[0] ?? NULL;
+    }
+    else {
+      $row = $result->fetchAssoc();
+    }
     if (!$row) {
       throw new \OutOfBoundsException('definition_not_found');
+    }
+    if ($snapshot && ($row['content_id'] !== $definition_id || $row['content_type'] !== $this->registryContentType($family))) {
+      throw new \UnexpectedValueException('definition_snapshot_source_identity_mismatch:' . $family . ':' . $definition_id);
     }
     $data = json_decode((string) $row['schema_data'], TRUE) ?: [];
 
@@ -1260,7 +1382,9 @@ class CanonicalDefinitionService {
       'category' => $category,
       'description' => (string) ($data['description'] ?? ''),
       'tags' => array_values(array_filter((array) ($data['tags'] ?? $data['traits'] ?? []), 'is_string')),
-      'footprint' => [['q' => 0, 'r' => 0]],
+      'footprint' => $family === 'obstacle' && isset($data['footprint'])
+        ? $data['footprint']
+        : [['q' => 0, 'r' => 0]],
       'visual' => [
         'sprite_id' => (string) ($visual['sprite_id'] ?? self::defaultSpriteId($family, $id)),
         'color' => (string) ($visual['color'] ?? ''),

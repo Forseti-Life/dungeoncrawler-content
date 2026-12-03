@@ -257,6 +257,13 @@ dungeoncrawler_content.menu.character_setup:
   menu_name: main
   weight: 22
 
+dungeoncrawler_content.menu.module_import:
+  title: 'Module Import'
+  description: 'Open the Foundry module import library and wizard.'
+  route_name: dungeoncrawler_content.module_manager
+  menu_name: main
+  weight: 23
+
 dungeoncrawler_content.menu.roadmap:
   title: 'Roadmap'
   description: 'PF2E requirements implementation tracking roadmap'

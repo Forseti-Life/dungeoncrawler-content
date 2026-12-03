@@ -14,6 +14,7 @@ const shell = read('js/v2/editor/RoomEditorShell.js');
 const dungeonShell = read('js/v2/editor/DungeonEditorShell.js');
 const projection = read('js/v2/editor/DungeonMapProjection.js');
 const entry = read('js/room-editor.js');
+const statusCard = read('js/v2/editor/EditorDraftStatusCard.js');
 
 assert(roomService.includes("['district_drafts'] ="), 'street room drafts expose editable parent district drafts');
 assert(dungeonService.includes('districtDraftsForRoom'), 'district draft discovery is owned by DungeonEditorService');
@@ -24,6 +25,10 @@ assert(shell.includes('projectDungeonMap(') && dungeonShell.includes('projectDun
 assert(projection.includes('coordinateSpec') && projection.includes('basePlacementId'), 'the shared projection supports room-local district composition');
 assert(shell.includes("this._sendDistrictCommand(\n      'move_room_placement'"), 'district rooms move through the Dungeon Editor command authority');
 assert(shell.includes("this._sendDistrictCommand(\n      'rotate_room_placement'"), 'district rooms rotate through the Dungeon Editor command authority');
-assert(entry.includes('20261128-district-composition-1'), 'the Room Editor entry point busts the district-composition module cache');
+assert(shell.includes('placement.placement_id !== context.streetPlacement.placement_id'), 'the street ground placement is excluded from the district room list');
+assert(shell.includes('_renderDraftStatus') && statusCard.includes('options.districtRooms'), 'district rooms are included in the Placed in this room status list');
+assert(statusCard.includes('District room ·') && statusCard.includes('/dungeoncrawler/room-editor/'), 'district room rows link to their individual Room Editors');
+assert(shell.includes('Loading district room placements…'), 'room readiness remains loading until district placements finish loading');
+assert(/RoomEditorShell\.js\?v=[^']+/.test(entry), 'the Room Editor entry point busts the district-composition module cache');
 
 console.log('=== Room Editor district composition ===\nAll district composition contract assertions passed.');

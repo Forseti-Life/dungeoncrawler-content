@@ -2,15 +2,22 @@
 
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
+use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
+use Drupal\dungeoncrawler_content\Service\CanonicalQuestTemplateService;
+use Drupal\dungeoncrawler_content\Service\Generation\RuntimeGenerationException;
 use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
 use Drupal\dungeoncrawler_content\Service\ObjectiveTypeService;
 use Drupal\dungeoncrawler_content\Service\QuestGeneratorService;
+use Drupal\dungeoncrawler_content\Service\QuestValidatorService;
 use Drupal\dungeoncrawler_content\Service\StateValidationService;
+use Drupal\dungeoncrawler_content\Service\StorylineActorSourceBindingStorage;
 use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
 use Drupal\Tests\UnitTestCase;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
 
 /**
  * Covers canonical quest contract normalization.
@@ -54,6 +61,679 @@ class QuestGeneratorServiceTest extends UnitTestCase {
       ['xp' => 0, 'gold' => 0, 'items' => []],
       $scale->invoke($this->service, [], 1, 'moderate')
     );
+  }
+
+  public function testStorylineQuestLootSourceCapturesRuntimeEntriesAndRejectsTampering(): void {
+    [$service, $db] = $this->storylineLootFixture();
+    $first = $service->describeStorylineQuestLootTableSource('treasure');
+    $db->update('dungeoncrawler_content_loot_tables')->fields([
+      'entries' => '[{"item_id":"other","weight":1}]',
+    ])->condition('table_id', 'treasure')->execute();
+    $second = $service->describeStorylineQuestLootTableSource('treasure');
+    $this->assertNotSame($first['snapshot_hash'], $second['snapshot_hash']);
+    $this->assertSame([['item_id' => 'key', 'weight' => 2]], QuestGeneratorService::requireStorylineQuestLootTableSourcePin('treasure', $first));
+    $first['snapshot']['entries'][0]['item_id'] = 'tampered';
+    $this->expectExceptionMessage('storyline_quest_loot_source_pin_integrity_invalid:treasure');
+    QuestGeneratorService::requireStorylineQuestLootTableSourcePin('treasure', $first);
+  }
+
+  public function testStorylineQuestLootSourceRejectsEntriesWithoutItemIdentity(): void {
+    [$service, $db] = $this->storylineLootFixture();
+    $db->update('dungeoncrawler_content_loot_tables')->fields([
+      'entries' => '[{"weight":1}]',
+    ])->condition('table_id', 'treasure')->execute();
+    $this->expectExceptionMessage('storyline_quest_loot_table_entry_invalid:treasure:0');
+    $service->describeStorylineQuestLootTableSource('treasure');
+  }
+
+  public function testQuestLootLookupRejectsCaseMismatchAndAmbiguity(): void {
+    [$service, $db] = $this->storylineLootFixture();
+    try {
+      $service->describeStorylineQuestLootTableSource('Treasure');
+      $this->fail('A differently spelled table identity must not be captured.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_quest_loot_table_identity_invalid:Treasure', $exception->getMessage());
+    }
+    $db->insert('dungeoncrawler_content_loot_tables')->fields([
+      'table_id' => 'Treasure', 'entries' => '[{"item_id":"other"}]',
+    ])->execute();
+    $this->expectExceptionMessage('storyline_quest_loot_table_identity_invalid:treasure');
+    (new \ReflectionMethod($service, 'loadQuestRewardLootTableEntries'))->invoke($service, 'treasure');
+  }
+
+  public function testQuestRewardGenerationUsesExactlyIdentifiedLootTable(): void {
+    [$service] = $this->storylineLootFixture();
+    $rewards = (new \ReflectionMethod($service, 'buildScaledRewardItems'))
+      ->invoke($service, ['loot_table' => 'treasure']);
+    $this->assertSame([['item_id' => 'key', 'quantity' => 1]], $rewards);
+  }
+
+  /**
+   * Pinned reward generation must not read the changed current loot table.
+   */
+  public function testQuestRewardScalingUsesCapturedLootSource(): void {
+    [$service, $db] = $this->storylineLootFixture();
+    $pin = $service->describeStorylineQuestLootTableSource('treasure');
+    $db->delete('dungeoncrawler_content_loot_tables')->condition('table_id', 'treasure')->execute();
+    $scale = new \ReflectionMethod($service, 'scaleRewards');
+
+    $rewards = $scale->invoke($service, ['items' => ['loot_table' => 'treasure']], 1, 'moderate', ['treasure' => $pin]);
+    $this->assertSame([['item_id' => 'key', 'quantity' => 1]], $rewards['items']);
+    $this->expectExceptionMessage('storyline_quest_loot_source_pin_missing:treasure');
+    $scale->invoke($service, ['items' => ['loot_table' => 'treasure']], 1, 'moderate', []);
+  }
+
+  /**
+   * Pinned reward generation rejects changed source contents.
+   */
+  public function testQuestRewardScalingRejectsTamperedLootSource(): void {
+    [$service] = $this->storylineLootFixture();
+    $pin = $service->describeStorylineQuestLootTableSource('treasure');
+    $pin['snapshot']['entries'][0]['item_id'] = 'changed';
+    $this->expectExceptionMessage('storyline_quest_loot_source_pin_integrity_invalid:treasure');
+    (new \ReflectionMethod($service, 'scaleRewards'))
+      ->invoke($service, ['items' => ['loot_table' => 'treasure']], 1, 'moderate', ['treasure' => $pin]);
+  }
+
+  /**
+   * Generation uses captured quest and loot rows rather than current rows.
+   */
+  public function testQuestGenerationUsesCapturedSources(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, description TEXT, quest_type TEXT, objectives_schema TEXT, rewards_schema TEXT, prerequisites TEXT, story_impact TEXT)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_loot_tables} (table_id TEXT, entries TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, uuid TEXT, campaign_id INTEGER, instance_id TEXT, source_character_id INTEGER, state_data TEXT, level INTEGER, character_data TEXT)');
+    $db->query('CREATE TABLE {dc_storyline_actor_source_bindings} (campaign_character_id INTEGER PRIMARY KEY, actor_uuid TEXT, campaign_id INTEGER, instance_id TEXT, actor_id TEXT, source_character_id INTEGER, source_hash TEXT)');
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 264,
+      'uuid' => '12345678-1234-1234-1234-123456789abc',
+      'campaign_id' => 1,
+      'instance_id' => 'npc_giver',
+      'source_character_id' => 42,
+      'state_data' => '{"content_id":"other"}',
+    ])->execute();
+    $giver_snapshot = [
+      'schema_version' => 'storyline-actor-source-v1',
+      'actor_id' => 'giver',
+      'source' => ['id' => 42, 'state_data' => '{}'],
+    ];
+    $giver_pin = [
+      'snapshot' => $giver_snapshot,
+      'snapshot_hash' => hash('sha256', json_encode($giver_snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)),
+    ];
+    $transaction = $db->startTransaction();
+    (new StorylineActorSourceBindingStorage($db))->record(264, 1, 'npc_giver', 'giver', 42, $giver_pin['snapshot_hash']);
+    unset($transaction);
+    $db->insert('dc_canonical_quests')->fields([
+      'template_id' => 'quest',
+      'version' => '1.0.0',
+      'name' => 'Original quest',
+      'description' => 'Original description',
+      'quest_type' => 'story',
+      'objectives_schema' => '[]',
+      'rewards_schema' => '{"items":{"loot_table":"treasure"}}',
+      'prerequisites' => '{"level_min":2}',
+      'story_impact' => '{}',
+    ])->execute();
+    $db->insert('dungeoncrawler_content_loot_tables')->fields([
+      'table_id' => 'treasure',
+      'entries' => '[{"item_id":"key","weight":1}]',
+    ])->execute();
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
+    $authority = new CanonicalQuestTemplateService($db);
+    $state_validation = $this->createMock(StateValidationService::class);
+    $state_validation->method('validateNpcQuestGiverPolicies')->willReturn(['valid' => TRUE, 'errors' => []]);
+    $service = new QuestGeneratorService(
+      $db,
+      $logger_factory,
+      $this->createMock(NumberGenerationService::class),
+      $state_validation,
+      new ObjectiveTypeService(),
+      NULL, NULL, NULL, NULL, NULL, $authority,
+    );
+    $quest_pin = $authority->describeStorylineQuestSource('quest', '1.0.0');
+    $loot_pin = $service->describeStorylineQuestLootTableSource('treasure');
+    $db->update('dc_canonical_quests')->fields(['name' => 'Visit {room_name}'])->execute();
+    $room_quest_pin = $authority->describeStorylineQuestSource('quest', '1.0.0');
+    $db->update('dc_canonical_quests')->fields(['name' => 'Collect {item_name}'])->execute();
+    $item_quest_pin = $authority->describeStorylineQuestSource('quest', '1.0.0');
+    $item_payload = ['item_id' => 'key', 'name' => 'Old Key'];
+    $item_snapshot = [
+      'schema_version' => 'placeable-object-snapshot-v1',
+      'family' => 'item',
+      'definition_id' => 'key',
+      'definition_version' => '1.0.0',
+      'payload' => $item_payload,
+      'placeable' => [
+        'schema_version' => 'placeable-object-v1',
+        'family' => 'item',
+        'definition_id' => 'key',
+        'definition_version' => '1.0.0',
+      ],
+      'payload_hash' => hash('sha256', json_encode($item_payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
+    ];
+    $room_payload = json_encode([
+      'room_id' => 'room',
+      'name' => 'Frozen Room',
+      'placements' => [
+        [
+          'instance_id' => 'key-instance',
+          'definition_ref' => ['family' => 'item', 'definition_id' => 'key', 'version' => '1.0.0'],
+          'definition_snapshot' => $item_snapshot,
+        ],
+      ],
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    $room_source = [
+      'runtime_room_id' => 'placed-room',
+      'room_id' => 'room',
+      'version_id' => 'room-version',
+      'published_at' => 1,
+      'room_payload' => $room_payload,
+      'payload_hash' => hash('sha256', $room_payload),
+    ];
+    $policy_snapshot = [
+      'schema_version' => 'storyline-quest-giver-policy-source-v1',
+      'registry' => [
+        'schema_version' => 'npc-quest-giver-policies-v1',
+        'policies' => [
+          [
+            'policy_id' => 'giver-policy',
+            'giver_ids' => ['giver'],
+            'allowed_quest_template_ids' => ['quest'],
+            'allowed_storyline_template_ids' => [],
+            'notes' => '',
+          ],
+        ],
+      ],
+    ];
+    $policy_pin = [
+      'snapshot' => $policy_snapshot,
+      'snapshot_hash' => hash('sha256', json_encode($policy_snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)),
+    ];
+    $db->delete('dc_canonical_quests')->execute();
+    $db->delete('dungeoncrawler_content_loot_tables')->execute();
+
+    $previous_container = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    $container = new ContainerBuilder();
+    $clock = $this->createMock(TimeInterface::class);
+    $clock->method('getRequestTime')->willReturn(100);
+    $container->set('datetime.time', $clock);
+    \Drupal::setContainer($container);
+    try {
+      $generated = $service->generateQuestFromTemplate('quest', 1, [], $quest_pin, ['treasure' => $loot_pin]);
+      $this->assertSame('Original quest', $generated['quest_name']);
+      $this->assertSame('1.0.0', $generated['template_version']);
+      $objective_pin = $quest_pin;
+      $objective_pin['snapshot']['source']['objectives_schema'] = '[{"phase":1,"objectives":[{"objective_id":"reach","type":"explore","description":"Find the room.","location":"room","completion_criteria":{"kind":"flag"}}]}]';
+      $objective_pin['snapshot_hash'] = hash('sha256', json_encode($objective_pin['snapshot'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+      try {
+        $service->generateQuestFromTemplate('quest', 1, [], $objective_pin, ['treasure' => $loot_pin]);
+        $this->fail('Pinned objectives must not use mutable destination composition.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_quest_objective_composition_not_ready:quest', $exception->getMessage());
+      }
+      try {
+        $service->generateQuestFromTemplate('quest', 1, ['storyline_id' => 'story'], $quest_pin, ['treasure' => $loot_pin]);
+        $this->fail('Pinned storyline goals must not use mutable campaign storyline data.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_quest_goal_composition_not_ready:quest', $exception->getMessage());
+      }
+      $story_quest_pin = $quest_pin;
+      $story_quest_pin['snapshot']['source']['story_impact'] = '{"storyline_id":"story"}';
+      $story_quest_pin['snapshot_hash'] = hash('sha256', json_encode($story_quest_pin['snapshot'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+      try {
+        $service->generateQuestFromTemplate('quest', 1, [], $story_quest_pin, ['treasure' => $loot_pin]);
+        $this->fail('A storyline declared by a captured quest also requires pinned goal composition.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_quest_goal_composition_not_ready:quest', $exception->getMessage());
+      }
+      $rewards = json_decode($generated['generated_rewards'], TRUE, 512, JSON_THROW_ON_ERROR);
+      $this->assertSame([['item_id' => 'key', 'quantity' => 1]], $rewards['items']);
+      $summary = $service->buildQuestSummaryEntry($generated, 'player', $quest_pin);
+      $this->assertSame('Original quest', $summary['quest_name']);
+      $this->assertSame($rewards, $summary['generated_rewards']);
+      $from_giver = $service->generateQuestFromTemplate('quest', 1, ['giver_npc_id' => '264'], $quest_pin, ['treasure' => $loot_pin], $policy_pin, NULL, $giver_pin);
+      $this->assertSame('Original quest', $from_giver['quest_name']);
+      try {
+        $service->generateQuestFromTemplate('quest', 1, ['giver_npc_id' => 'giver'], $quest_pin, ['treasure' => $loot_pin]);
+        $this->fail('A pinned quest with a giver requires a captured policy.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_quest_giver_policy_source_missing:quest', $exception->getMessage());
+      }
+      try {
+        $service->generateQuestFromTemplate('quest', 1, ['giver_npc_id' => '264'], $quest_pin, ['treasure' => $loot_pin], $policy_pin);
+        $this->fail('A pinned quest giver requires an actor source.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_quest_giver_source_missing:quest', $exception->getMessage());
+      }
+      $changed_giver = $giver_pin;
+      $changed_giver['snapshot']['actor_id'] = 'other';
+      try {
+        $service->generateQuestFromTemplate('quest', 1, ['giver_npc_id' => '264'], $quest_pin, ['treasure' => $loot_pin], $policy_pin, NULL, $changed_giver);
+        $this->fail('A changed captured actor must fail.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertStringContainsString('storyline_actor_source_pin_', $exception->getMessage());
+      }
+      try {
+        $service->generateQuestFromTemplate('quest', 2, ['giver_npc_id' => '264'], $quest_pin, ['treasure' => $loot_pin], $policy_pin, NULL, $giver_pin);
+        $this->fail('A giver from another campaign must fail.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_quest_giver_binding_invalid:quest', $exception->getMessage());
+      }
+      $different_source = $giver_pin;
+      $different_source['snapshot']['source']['state_data'] = '{"changed":true}';
+      $different_source['snapshot_hash'] = hash('sha256', json_encode($different_source['snapshot'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+      foreach ([
+        ['264', $different_source],
+        ['999', $giver_pin],
+        ['giver', $giver_pin],
+      ] as [$giver_reference, $actor_pin]) {
+        try {
+          $service->generateQuestFromTemplate('quest', 1, ['giver_npc_id' => $giver_reference], $quest_pin, ['treasure' => $loot_pin], $policy_pin, NULL, $actor_pin);
+          $this->fail('A giver without the matching runtime binding must fail.');
+        }
+        catch (\UnexpectedValueException $exception) {
+          $this->assertSame('storyline_quest_giver_binding_invalid:quest', $exception->getMessage());
+        }
+      }
+      $db->insert('dc_campaign_characters')->fields([
+        'id' => 265,
+        'uuid' => '87654321-4321-4321-4321-cba987654321',
+        'campaign_id' => 1,
+        'instance_id' => 'npc_impostor',
+        'source_character_id' => 43,
+        'state_data' => '{"content_id":"giver"}',
+      ])->execute();
+      $impostor_pin = $giver_pin;
+      $impostor_pin['snapshot']['actor_id'] = 'impostor';
+      $impostor_pin['snapshot']['source']['id'] = 43;
+      $impostor_pin['snapshot_hash'] = hash('sha256', json_encode($impostor_pin['snapshot'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+      $transaction = $db->startTransaction();
+      (new StorylineActorSourceBindingStorage($db))->record(265, 1, 'npc_impostor', 'impostor', 43, $impostor_pin['snapshot_hash']);
+      unset($transaction);
+      try {
+        $service->generateQuestFromTemplate('quest', 1, ['giver_npc_id' => '265'], $quest_pin, ['treasure' => $loot_pin], $policy_pin, NULL, $impostor_pin);
+        $this->fail('Mutable campaign state must not impersonate a permitted giver.');
+      }
+      catch (RuntimeGenerationException $exception) {
+        $this->assertSame('runtime_selection_failed', $exception->getMessage());
+      }
+      try {
+        $service->generateQuestFromTemplate('quest', 1, ['location' => 'room'], $quest_pin, ['treasure' => $loot_pin]);
+        $this->fail('Pinned generation must not read mutable room hints.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_quest_room_source_incomplete:quest', $exception->getMessage());
+      }
+      $from_room = $service->generateQuestFromTemplate('quest', 1, ['location' => 'placed-room'], $room_quest_pin, ['treasure' => $loot_pin], NULL, $room_source);
+      $this->assertSame('Visit Frozen Room', $from_room['quest_name']);
+      $associated_room = json_decode($room_payload, TRUE, 512, JSON_THROW_ON_ERROR);
+      $associated_item = &$associated_room['placements'][0]['definition_snapshot'];
+      $associated_item['payload']['quest_association'] = 'quest';
+      $associated_item['payload_hash'] = hash('sha256', json_encode($associated_item['payload'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+      unset($associated_item);
+      $associated_source = $room_source;
+      $associated_source['room_payload'] = json_encode($associated_room, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+      $associated_source['payload_hash'] = hash('sha256', $associated_source['room_payload']);
+      $from_item = $service->generateQuestFromTemplate('quest', 1, ['location' => 'placed-room'], $item_quest_pin, ['treasure' => $loot_pin], NULL, $associated_source);
+      $this->assertSame('Collect Old Key', $from_item['quest_name']);
+      $wrong_room = $room_source;
+      $wrong_room['runtime_room_id'] = 'another-room';
+      try {
+        $service->generateQuestFromTemplate('quest', 1, ['location' => 'placed-room'], $room_quest_pin, ['treasure' => $loot_pin], NULL, $wrong_room);
+        $this->fail('A different runtime room cannot supply hints.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_quest_room_source_identity_invalid:quest', $exception->getMessage());
+      }
+      $bad_room = $room_source;
+      $bad_room['room_payload'] = str_replace('Frozen Room', 'Changed Room', $bad_room['room_payload']);
+      try {
+        $service->generateQuestFromTemplate('quest', 1, ['location' => 'placed-room'], $room_quest_pin, ['treasure' => $loot_pin], NULL, $bad_room);
+        $this->fail('A modified room source must fail.');
+      }
+      catch (\RuntimeException $exception) {
+        $this->assertSame('published_room_payload_integrity_invalid:room-version', $exception->getMessage());
+      }
+      $legacy_room = json_decode($room_payload, TRUE, 512, JSON_THROW_ON_ERROR);
+      $legacy_room['placements'][] = ['definition_ref' => ['family' => 'actor']];
+      $legacy_source = $room_source;
+      $legacy_source['room_payload'] = json_encode($legacy_room, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+      $legacy_source['payload_hash'] = hash('sha256', $legacy_source['room_payload']);
+      try {
+        $service->generateQuestFromTemplate('quest', 1, ['location' => 'placed-room'], $room_quest_pin, ['treasure' => $loot_pin], NULL, $legacy_source);
+        $this->fail('Legacy actor defaults are not frozen.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_quest_room_actor_defaults_unresolved:room-version', $exception->getMessage());
+      }
+      $tampered_policy = $policy_pin;
+      $tampered_policy['snapshot']['registry']['policies'][0]['giver_ids'] = ['different'];
+      try {
+        $service->generateQuestFromTemplate('quest', 1, ['giver_npc_id' => 'giver'], $quest_pin, ['treasure' => $loot_pin], $tampered_policy);
+        $this->fail('A changed captured policy must fail.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_quest_giver_policy_source_integrity_invalid', $exception->getMessage());
+      }
+      $db->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, quest_id TEXT, source_template_id TEXT, template_version TEXT)');
+      $db->insert('dc_campaign_quests')->fields([
+        'campaign_id' => 1,
+        'quest_id' => $generated['quest_id'],
+        'source_template_id' => $generated['source_template_id'],
+        'template_version' => $generated['template_version'],
+      ])->execute();
+      $db->insert('dc_campaign_characters')->fields([
+        'id' => 1,
+        'campaign_id' => 1,
+        'instance_id' => 'hero',
+        'level' => 1,
+        'character_data' => '{}',
+      ])->execute();
+      $validator = new QuestValidatorService($db, $logger_factory, $authority);
+      $this->assertSame(
+        ['valid' => FALSE, 'missing' => ['Level 2+ required']],
+        $validator->validatePrerequisites(1, $generated['quest_id'], 1, $quest_pin),
+      );
+      try {
+        $service->generateQuestFromTemplate('quest', 1, [], $quest_pin, []);
+        $this->fail('A missing captured loot source must fail.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_quest_loot_source_pin_missing:treasure', $exception->getMessage());
+      }
+      try {
+        $service->generateQuestFromTemplate('quest', 1, [], $quest_pin);
+        $this->fail('A quest source without explicit loot sources must fail.');
+      }
+      catch (\InvalidArgumentException $exception) {
+        $this->assertSame('storyline_quest_generation_sources_incomplete:quest', $exception->getMessage());
+      }
+      $quest_pin['snapshot']['source']['name'] = 'Tampered';
+      $this->expectExceptionMessage('storyline_quest_source_pin_integrity_invalid:quest');
+      $service->generateQuestFromTemplate('quest', 1, [], $quest_pin, ['treasure' => $loot_pin]);
+    }
+    finally {
+      if ($previous_container !== NULL) {
+        \Drupal::setContainer($previous_container);
+      }
+      else {
+        \Drupal::unsetContainer();
+      }
+    }
+  }
+
+  public function testQuestSummarySelectsTheCampaignQuestVersion(): void {
+    [$service, $db] = $this->questTemplateFixture();
+    $quest = [
+      'quest_id' => 'instance',
+      'source_template_id' => 'quest',
+      'template_version' => '2.0.0',
+      'generated_objectives' => [['phase' => 1, 'objectives' => [[
+        'objective_id' => 'find', 'type' => 'explore', 'description' => 'Find the place.',
+      ]]]],
+    ];
+    $summary = $service->buildQuestSummaryEntry($quest);
+    $this->assertSame('second-place', $summary['generated_objectives'][0]['objectives'][0]['location_id']);
+    $this->assertSame('2.0.0', $summary['template_version']);
+    $repeated = $service->buildQuestSummaryEntry($summary);
+    $this->assertSame('second-place', $repeated['generated_objectives'][0]['objectives'][0]['location_id']);
+    $quest['template_version'] = '1.0.0';
+    $summary = $service->buildQuestSummaryEntry($quest);
+    $this->assertSame('first-place', $summary['generated_objectives'][0]['objectives'][0]['location_id']);
+    $db->delete('dc_canonical_quests')->condition('version', '2.0.0')->execute();
+    unset($quest['template_version']);
+    $summary = $service->buildQuestSummaryEntry($quest);
+    $this->assertSame('first-place', $summary['generated_objectives'][0]['objectives'][0]['location_id']);
+  }
+
+  /**
+   * Pinned objective metadata survives changes to the mutable quest row.
+   */
+  public function testQuestSummaryUsesCapturedQuestSource(): void {
+    [$service, $db, $objective_types] = $this->questTemplateFixture();
+    $pin = (new CanonicalQuestTemplateService($db))->describeStorylineQuestSource('quest', '2.0.0');
+    $objective_type_pin = $service->describeStorylineObjectiveTypeSource();
+    $objective_types->replaceRegistry(['objective_options' => []]);
+    $db->delete('dc_canonical_quests')->condition('version', '2.0.0')->execute();
+    $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, contents_data TEXT)');
+    $db->insert('dc_campaign_rooms')->fields([
+      'campaign_id' => 1,
+      'room_id' => 'second-place',
+      'name' => 'Changed Room',
+      'contents_data' => '{}',
+    ])->execute();
+    $quest = [
+      'quest_id' => 'instance',
+      'campaign_id' => 1,
+      'source_template_id' => 'quest',
+      'template_version' => '2.0.0',
+      'generated_objectives' => [
+        [
+          'phase' => 1,
+          'objectives' => [
+            [
+              'objective_id' => 'find',
+              'type' => 'explore',
+              'description' => 'Find second-place.',
+            ],
+          ],
+        ],
+      ],
+    ];
+    $label_snapshot = [
+      'schema_version' => 'storyline-quest-label-source-v1',
+      'template_id' => 'quest',
+      'version' => '2.0.0',
+      'quest_source_hash' => $pin['snapshot_hash'],
+      'labels' => ['second-place' => 'Frozen Place'],
+    ];
+    $label_pin = [
+      'snapshot' => $label_snapshot,
+      'snapshot_hash' => hash('sha256', json_encode($label_snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)),
+    ];
+    try {
+      $service->buildQuestSummaryEntry($quest, 'player', $pin, $label_pin);
+      $this->fail('A pinned summary must not read current objective types.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_quest_summary_objective_types_missing:quest', $exception->getMessage());
+    }
+    $summary = $service->buildQuestSummaryEntry($quest, 'player', $pin, $label_pin, $objective_type_pin);
+    $this->assertSame('second-place', $summary['generated_objectives'][0]['objectives'][0]['location_id']);
+    $this->assertSame('second-place', $summary['objective_states'][0]['objectives'][0]['location_id']);
+    $this->assertSame('Find Frozen Place.', $summary['objective_states'][0]['objectives'][0]['description']);
+    $this->assertStringContainsString('Frozen Place', $summary['objective_states'][0]['objectives'][0]['next_step']);
+    $this->assertSame('discovered', $summary['objective_states'][0]['objectives'][0]['completion_criteria']['metric']);
+    $this->assertArrayNotHasKey('snapshot', $summary);
+    $changed_types = $objective_type_pin;
+    $changed_types['snapshot']['registry']['objective_options'][0]['type'] = 'changed';
+    try {
+      $service->buildQuestSummaryEntry($quest, 'player', $pin, $label_pin, $changed_types);
+      $this->fail('A modified objective registry must fail.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_objective_type_source_integrity_invalid', $exception->getMessage());
+    }
+    $tampered = $label_pin;
+    $tampered['snapshot']['labels']['second-place'] = 'Changed';
+    try {
+      $service->buildQuestSummaryEntry($quest, 'player', $pin, $tampered, $objective_type_pin);
+      $this->fail('A modified label source must fail.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_quest_summary_label_source_integrity_invalid:quest', $exception->getMessage());
+    }
+    $wrong_source = $label_pin;
+    $wrong_source['snapshot']['quest_source_hash'] = str_repeat('a', 64);
+    try {
+      $service->buildQuestSummaryEntry($quest, 'player', $pin, $wrong_source, $objective_type_pin);
+      $this->fail('Labels must match the captured quest source.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_quest_summary_label_source_invalid:quest', $exception->getMessage());
+    }
+    $this->expectExceptionMessage('storyline_quest_summary_label_missing:second-place');
+    $service->buildQuestSummaryEntry($quest, 'player', $pin, NULL, $objective_type_pin);
+  }
+
+  /**
+   * Pinned summaries reject tampering and missing or different identities.
+   */
+  public function testQuestSummaryRejectsInvalidCapturedQuestSource(): void {
+    foreach ([
+      'missing_id', 'missing_version', 'wrong_id', 'wrong_version',
+      'padded_id', 'padded_version', 'tampered', 'malformed_objectives', 'malformed_phase',
+    ] as $case) {
+      [$service, $db] = $this->questTemplateFixture();
+      $pin = (new CanonicalQuestTemplateService($db))->describeStorylineQuestSource('quest', '2.0.0');
+      $quest = ['source_template_id' => 'quest', 'template_version' => '2.0.0'];
+      if ($case === 'missing_id') {
+        unset($quest['source_template_id']);
+      }
+      elseif ($case === 'missing_version') {
+        unset($quest['template_version']);
+      }
+      elseif ($case === 'wrong_id') {
+        $quest['source_template_id'] = 'other';
+      }
+      elseif ($case === 'wrong_version') {
+        $quest['template_version'] = '1.0.0';
+      }
+      elseif ($case === 'padded_id') {
+        $quest['source_template_id'] = ' quest ';
+      }
+      elseif ($case === 'padded_version') {
+        $quest['template_version'] = ' 2.0.0 ';
+      }
+      elseif ($case === 'tampered') {
+        $pin['snapshot']['source']['objectives_schema'] = '[]';
+      }
+      else {
+        $pin['snapshot']['source']['objectives_schema'] = $case === 'malformed_phase'
+          ? '[{"objectives":{}}]'
+          : '{}';
+        $pin['snapshot_hash'] = hash('sha256', json_encode(
+          $pin['snapshot'],
+          JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR,
+        ));
+      }
+      try {
+        $service->buildQuestSummaryEntry($quest, 'player', $pin);
+        $this->fail("Expected {$case} to be rejected.");
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertStringStartsWith('storyline_quest_', $exception->getMessage(), $case);
+      }
+    }
+  }
+
+  public function testQuestSummaryRejectsAmbiguousUnversionedSource(): void {
+    [$service] = $this->questTemplateFixture();
+    $this->expectExceptionMessage('quest_template_version_ambiguous:quest');
+    $service->buildQuestSummaryEntry(['source_template_id' => 'quest']);
+  }
+
+  public function testQuestSummaryRejectsMissingVersion(): void {
+    [$service] = $this->questTemplateFixture();
+    $this->expectExceptionMessage('quest_template_missing:quest');
+    $service->buildQuestSummaryEntry(['source_template_id' => 'quest', 'template_version' => '3.0.0']);
+  }
+
+  public function testQuestGenerationRejectsAmbiguousSource(): void {
+    [$service] = $this->questTemplateFixture();
+    try {
+      $service->generateQuestFromTemplate('quest', 1, []);
+      $this->fail('An unversioned generation source must be unique.');
+    }
+    catch (RuntimeGenerationException $exception) {
+      $this->assertSame(422, $exception->httpStatus());
+      $this->assertSame('quest_template_version_ambiguous:quest', $exception->getPrevious()->getMessage());
+      $this->assertSame('quest_template_version_ambiguous:quest', $exception->getFindings()[0]['reason']);
+    }
+  }
+
+  public function testQuestGenerationReportsMissingSourceAsSelectionFailure(): void {
+    [$service] = $this->questTemplateFixture();
+    try {
+      $service->generateQuestFromTemplate('missing', 1, []);
+      $this->fail('A missing source must fail selection.');
+    }
+    catch (RuntimeGenerationException $exception) {
+      $this->assertSame(422, $exception->httpStatus());
+      $this->assertSame('quest_template_missing:missing', $exception->getPrevious()->getMessage());
+    }
+  }
+
+  public function testQuestSummaryRejectsQuarantinedSource(): void {
+    [$service, $db] = $this->questTemplateFixture();
+    $db->query('CREATE TABLE {dungeoncrawler_content_definition_quarantine} (id INTEGER, family TEXT, definition_id TEXT)');
+    $db->insert('dungeoncrawler_content_definition_quarantine')->fields([
+      'id' => 1, 'family' => 'quest', 'definition_id' => 'quest',
+    ])->execute();
+    $this->expectExceptionMessage('quest_template_quarantined:quest');
+    $service->buildQuestSummaryEntry(['source_template_id' => 'quest', 'template_version' => '1.0.0']);
+  }
+
+  private function questTemplateFixture(): array {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, quest_type TEXT, objectives_schema TEXT)');
+    foreach (['1.0.0' => 'first-place', '2.0.0' => 'second-place'] as $version => $location) {
+      $db->insert('dc_canonical_quests')->fields([
+        'template_id' => 'quest', 'version' => $version, 'name' => 'Quest', 'quest_type' => 'story',
+        'objectives_schema' => json_encode([['phase' => 1, 'objectives' => [[
+          'objective_id' => 'find', 'location_id' => $location,
+        ]]]], JSON_THROW_ON_ERROR),
+      ])->execute();
+    }
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
+    $validation = $this->createMock(StateValidationService::class);
+    $validation->method('validateObjectiveTypeOptions')->willReturn(['valid' => TRUE]);
+    $objective_types = new class extends ObjectiveTypeService {
+
+      /**
+       * Simulates the registry changing after capture.
+       */
+      public function replaceRegistry(array $registry): void {
+        $this->objectiveTypeRegistry = $registry;
+      }
+
+    };
+    $service = new QuestGeneratorService(
+      $db, $logger_factory, $this->createMock(NumberGenerationService::class),
+      $validation, $objective_types,
+      NULL, NULL, NULL, NULL, NULL, new CanonicalQuestTemplateService($db),
+    );
+    return [$service, $db, $objective_types];
+  }
+
+  private function storylineLootFixture(): array {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dungeoncrawler_content_loot_tables} (table_id TEXT COLLATE NOCASE, entries TEXT)');
+    $db->insert('dungeoncrawler_content_loot_tables')->fields([
+      'table_id' => 'treasure', 'entries' => '[{"item_id":"key","weight":2}]',
+    ])->execute();
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
+    return [new QuestGeneratorService(
+      $db,
+      $logger_factory,
+      $this->createMock(NumberGenerationService::class),
+      $this->createMock(StateValidationService::class),
+    ), $db];
   }
 
   /**
@@ -442,13 +1122,14 @@ class QuestGeneratorServiceTest extends UnitTestCase {
       $this->createMock(Connection::class),
       $logger_factory,
       $this->createMock(NumberGenerationService::class),
-      $state_validation
+      $state_validation,
+      new ObjectiveTypeService(),
     ) extends QuestGeneratorService {
-      protected function resolveObjectiveReferenceLabel(array $quest_row, string $value): string {
+      protected function resolveObjectiveReferenceLabel(array $quest_row, string $value, ?array $reference_labels = NULL): string {
         return match ($value) {
           'tavern_entrance' => 'Tavern Entrance',
           'scholar_npc' => 'Scholar',
-          default => parent::resolveObjectiveReferenceLabel($quest_row, $value),
+          default => parent::resolveObjectiveReferenceLabel($quest_row, $value, $reference_labels),
         };
       }
     };
@@ -494,7 +1175,7 @@ class QuestGeneratorServiceTest extends UnitTestCase {
       $this->createMock(NumberGenerationService::class),
       $state_validation
     ) extends QuestGeneratorService {
-      protected function loadCanonicalObjectiveMapForTemplate(?string $template_id): array {
+      protected function loadCanonicalObjectiveMapForTemplate(?string $template_id, ?string $version = NULL): array {
         if ($template_id !== 'ltba-clear-the-tomb') {
           return [];
         }
@@ -1562,6 +2243,22 @@ class QuestGeneratorServiceTest extends UnitTestCase {
       public function policies(): array {
         return $this->getQuestGiverPolicies();
       }
+
+      /**
+       * Applies the same policy decision to a captured registry.
+       */
+      public function isAllowedCaptured(int $campaign_id, string $template_id, array $context, array $pin): bool {
+        return $this->isQuestTemplateAllowedForGiver(
+          $campaign_id, $template_id, $context, $this->requireStorylineQuestGiverPolicySource($pin),
+        );
+      }
+
+      /**
+       * Simulates a changed current registry.
+       */
+      public function replacePolicies(array $registry): void {
+        $this->questGiverPolicyRegistry = $registry;
+      }
     };
 
     $this->assertNotSame([], $service->policies());
@@ -1582,6 +2279,13 @@ class QuestGeneratorServiceTest extends UnitTestCase {
     $this->assertTrue($service->isAllowed(70, 'collect_spellbooks', [
       'giver_npc_id' => 'npc_scholar_npc',
     ]));
+    $pin = $service->describeStorylineQuestGiverPolicySource();
+    $service->replacePolicies(['policies' => []]);
+    $this->assertNotSame($pin['snapshot_hash'], $service->describeStorylineQuestGiverPolicySource()['snapshot_hash']);
+    $context = ['giver_npc_id' => 'npc_tavern_keeper', 'storyline_template_id' => 'threshold-of-knowledge'];
+    $this->assertFalse($service->isAllowed(70, 'tok-find-the-missing-teacher', $context));
+    $this->assertTrue($service->isAllowedCaptured(70, 'tok-find-the-missing-teacher', $context, $pin));
+    $this->assertFalse($service->isAllowedCaptured(70, 'collect_spellbooks', $context, $pin));
   }
 
   /**

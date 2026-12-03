@@ -3,7 +3,9 @@
 namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\Core\Database\Connection;
+use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeCanonicalContentResolver;
+use Drupal\dungeoncrawler_content\Service\Generation\RuntimeGenerationException;
 
 /**
  * Plans conflict-safe canonical storyline attachment to a campaign.
@@ -64,6 +66,7 @@ final class StorylineCampaignAttachmentService {
         $template_id
       ));
     }
+    StorylineDependencyResolver::assertCompositionAvailable($template_id, $template_data);
 
     $manifest = $this->storylineRealization->describeStorylineAssets([
       'template_data' => $template_data,
@@ -71,6 +74,33 @@ final class StorylineCampaignAttachmentService {
     $snapshot = $this->loadCampaignSnapshot($campaign_id);
     $findings = [];
     $operations = [];
+    $normalized_template = $this->storylineManager->prepareStorylineDefinition($template_data);
+    $validation = $this->storylineManager->validateNormalizedStorylineDefinition($normalized_template);
+    if (empty($validation['valid'])) {
+      foreach ((array) ($validation['errors'] ?? []) as $error) {
+        $findings[] = $this->finding(
+          'storyline_definition_invalid',
+          'error',
+          'blocking_conflict',
+          'storyline',
+          $template_id,
+          (string) $error
+        );
+      }
+      if (empty($validation['errors'])) {
+        throw new \RuntimeException('Storyline validation failed without a diagnostic.');
+      }
+    }
+    foreach ((array) ($template_data['contacts'] ?? []) as $contact) {
+      if (is_array($contact) && trim((string) ($contact['relationship_state']['authored_details']['knowledge'] ?? '')) !== '') {
+        $operations[] = [
+          'authority' => 'ActorNarrativeContextService',
+          'operation' => 'deliver_actor_private_report',
+          'source_id' => (string) ($contact['entity_id'] ?? ''),
+          'contact_id' => (string) ($contact['contact_id'] ?? ''),
+        ];
+      }
+    }
 
     $existing_storyline = $this->database->select('dc_campaign_storylines', 's')
       ->fields('s', ['storyline_id', 'template_id', 'template_version', 'contract_hash', 'status', 'is_primary'])
@@ -148,6 +178,22 @@ final class StorylineCampaignAttachmentService {
         ->range(0, 1)
         ->execute()
         ->fetchAssoc();
+      if (!is_array($existing_runtime)) {
+        foreach ($room_mappings as $source_room_id => $placement_id) {
+          if (isset($snapshot['rooms'][$placement_id])) {
+            $findings[] = $this->finding(
+              'campaign_room_placement_already_exists',
+              'error',
+              'blocking_conflict',
+              'room',
+              $source_room_id,
+              'The published dungeon would create a placement id already used in this campaign. Publish a dungeon version with a distinct placement id.',
+              [],
+              ['runtime_room_id' => $placement_id, 'required_authority' => 'DungeonEditorService']
+            );
+          }
+        }
+      }
       if (is_array($existing_runtime)) {
         $runtime_dungeon_id = (string) $existing_runtime['dungeon_id'];
         $runtime_data = json_decode((string) ($existing_runtime['dungeon_data'] ?? '{}'), TRUE);
@@ -205,6 +251,7 @@ final class StorylineCampaignAttachmentService {
         );
       }
       else {
+        $this->validatePublishedDungeonProjection($published, $findings);
         $operations[] = [
           'authority' => 'CampaignInitializationService',
           'operation' => 'instantiate_published_dungeon',
@@ -271,13 +318,35 @@ final class StorylineCampaignAttachmentService {
 
     foreach ((array) ($manifest['actors'] ?? []) as $actor) {
       $instance_id = (string) $actor['runtime_instance_id'];
+      $entity_ref = (string) $actor['entity_ref'];
+      if (array_key_exists($entity_ref, (array) ($decisions['actors'] ?? []))) {
+        $decision = $decisions['actors'][$entity_ref];
+        $action = is_array($decision) ? (string) ($decision['action'] ?? '') : '';
+        $target_instance_id = is_array($decision) ? trim((string) ($decision['runtime_instance_id'] ?? '')) : '';
+        $target = $snapshot['actors'][$target_instance_id] ?? NULL;
+        $valid_map = $action === 'map' && $target_instance_id !== '' && is_array($target) && ($target['type'] ?? '') === 'npc';
+        $valid_clone = $action === 'clone' && $target_instance_id !== '' && $target === NULL;
+        if (!$valid_map && !$valid_clone) {
+          $findings[] = $this->finding(
+            'campaign_actor_mapping_invalid',
+            'error',
+            'blocking_conflict',
+            'actor',
+            $entity_ref,
+            'Map to an existing NPC, or clone to an unused campaign actor instance id.',
+            ['map', 'clone'],
+            ['runtime_instance_id' => $target_instance_id]
+          );
+        }
+        continue;
+      }
       if (!isset($snapshot['actors'][$instance_id])) {
         continue;
       }
       $existing = $snapshot['actors'][$instance_id];
       $state = json_decode((string) ($existing['state_data'] ?? '{}'), TRUE);
       $content_id = is_array($state) ? trim((string) ($state['content_id'] ?? '')) : '';
-      if ($content_id === (string) $actor['entity_ref']) {
+      if (($existing['type'] ?? '') === 'npc' && $content_id === $entity_ref) {
         $findings[] = $this->finding(
           'campaign_actor_exact_identity_reuse',
           'info',
@@ -290,34 +359,25 @@ final class StorylineCampaignAttachmentService {
         );
         continue;
       }
-      $decision = is_array($decisions['actors'][(string) $actor['entity_ref']] ?? NULL)
-        ? $decisions['actors'][(string) $actor['entity_ref']]
-        : [];
-      $action = (string) ($decision['action'] ?? '');
-      $target_instance_id = trim((string) ($decision['runtime_instance_id'] ?? ''));
-      $valid_map = $action === 'map' && $target_instance_id !== '' && isset($snapshot['actors'][$target_instance_id]);
-      $valid_clone = $action === 'clone' && $target_instance_id !== '' && !isset($snapshot['actors'][$target_instance_id]);
-      if (!$valid_map && !$valid_clone) {
-        $suggested_clone_id = substr(
-          $instance_id . '-story-' . substr(hash('sha256', $campaign_id . ':' . $template_id . ':' . $actor['entity_ref']), 0, 10),
-          0,
-          100
-        );
-        $findings[] = $this->finding(
-          'campaign_actor_mapping_required',
-          'warning',
-          'mapping_required',
-          'actor',
-          (string) $actor['entity_ref'],
-          sprintf('Runtime actor id %s belongs to a different actor.', $instance_id),
-          ['map', 'clone'],
-          [
-            'current_content_id' => $content_id,
-            'runtime_instance_id' => $instance_id,
-            'suggested_clone_instance_id' => $suggested_clone_id,
-          ]
-        );
-      }
+      $suggested_clone_id = substr(
+        $instance_id . '-story-' . substr(hash('sha256', $campaign_id . ':' . $template_id . ':' . $actor['entity_ref']), 0, 10),
+        0,
+        100
+      );
+      $findings[] = $this->finding(
+        'campaign_actor_mapping_required',
+        'warning',
+        'mapping_required',
+        'actor',
+        $entity_ref,
+        sprintf('Runtime actor id %s belongs to a different actor.', $instance_id),
+        ['map', 'clone'],
+        [
+          'current_content_id' => $content_id,
+          'runtime_instance_id' => $instance_id,
+          'suggested_clone_instance_id' => $suggested_clone_id,
+        ]
+      );
     }
 
     foreach ((array) ($manifest['items'] ?? []) as $item) {
@@ -706,7 +766,7 @@ final class StorylineCampaignAttachmentService {
     if ($template_hash === '') {
       $template_hash = hash('sha256', json_encode($template_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
     }
-    $campaign_hash = $this->hashValue($snapshot['version_source']);
+    $campaign_hash = $this->hashValue(['campaign' => $campaign, 'snapshot' => $snapshot['version_source']]);
     $plan_source = [
       'schema_version' => 'storyline-campaign-attachment-plan-v2',
       'campaign_id' => $campaign_id,
@@ -749,7 +809,7 @@ final class StorylineCampaignAttachmentService {
             )),
             'content_id' => trim((string) ($state['content_id'] ?? '')),
           ];
-        }, $snapshot['actors'])),
+        }, array_filter($snapshot['actors'], static fn(array $actor): bool => ($actor['type'] ?? '') === 'npc'))),
       ],
       'operations' => $operations,
       'findings' => $findings,
@@ -786,32 +846,49 @@ final class StorylineCampaignAttachmentService {
     if ($expected_plan_id === '') {
       throw new \InvalidArgumentException('Storyline attachment apply requires plan_id.');
     }
-    $plan = $this->plan($campaign_id, $template_id, $decisions);
-    if (!hash_equals((string) $plan['plan_id'], $expected_plan_id)) {
-      throw new \RuntimeException('storyline_attachment_plan_stale');
+    if ($this->database->driver() === 'mysql') {
+      if ($this->database->inTransaction()) {
+        throw new \RuntimeException('Storyline attachment requires its own transaction to protect concurrent inserts.');
+      }
+      $this->database->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
     }
-    if (is_string($plan['already_attached_storyline_id'] ?? NULL)) {
-      $storyline = $this->storylineManager->getCampaignStoryline(
-        $campaign_id,
-        (string) $plan['already_attached_storyline_id'],
-        FALSE
-      );
-      return [
-        'applied' => FALSE,
-        'idempotent' => TRUE,
-        'plan' => $plan,
-        'storyline' => $storyline,
-        'dungeon_projections' => [],
-        'actors' => [],
-        'relationships' => [],
-      ];
-    }
-    if (empty($plan['can_apply'])) {
-      throw new \DomainException('storyline_attachment_plan_unresolved');
-    }
-
     $transaction = $this->database->startTransaction('storyline_campaign_attachment');
     try {
+      $this->lockCampaignAttachmentState($campaign_id);
+      $plan = $this->plan($campaign_id, $template_id, $decisions);
+      if (is_string($plan['already_attached_storyline_id'] ?? NULL)) {
+        $storyline = $this->storylineManager->getCampaignStoryline(
+          $campaign_id,
+          (string) $plan['already_attached_storyline_id'],
+          FALSE
+        );
+        $original_plan_id = (string) ($storyline['storyline_data']['metadata']['campaign_attachment']['plan_id'] ?? '');
+        if (!hash_equals((string) $plan['plan_id'], $expected_plan_id)
+          && ($original_plan_id === '' || !hash_equals($original_plan_id, $expected_plan_id))) {
+          throw new \RuntimeException('storyline_attachment_plan_stale');
+        }
+        unset($transaction);
+        return [
+          'applied' => FALSE,
+          'idempotent' => TRUE,
+          'plan' => $plan,
+          'storyline' => $storyline,
+          'dungeon_projections' => [],
+          'actors' => [],
+          'relationships' => [],
+        ];
+      }
+      if (!hash_equals((string) $plan['plan_id'], $expected_plan_id)) {
+        throw new \RuntimeException('storyline_attachment_plan_stale');
+      }
+      if (empty($plan['can_apply'])) {
+        throw new \DomainException('storyline_attachment_plan_unresolved');
+      }
+      $actor_narrative_context = \Drupal::service('dungeoncrawler_content.actor_narrative_context_service');
+      $campaign_state_service = \Drupal::service('dungeoncrawler_content.campaign_state_service');
+      if (!$actor_narrative_context instanceof ActorNarrativeContextService || !$campaign_state_service instanceof CampaignStateService) {
+        throw new \RuntimeException('Storyline attachment requires actor narrative context and campaign state services.');
+      }
       $storyline = $this->storylineManager->instantiateStorylineTemplate(
         $campaign_id,
         $template_id,
@@ -820,6 +897,7 @@ final class StorylineCampaignAttachmentService {
           'activate' => FALSE,
           'is_primary' => FALSE,
           'realize_storyline_assets' => FALSE,
+          'preserve_existing_quest_links' => TRUE,
         ]
       );
       $projections = [];
@@ -897,7 +975,6 @@ final class StorylineCampaignAttachmentService {
         $campaign_id,
         $storyline,
         is_array($decisions['actors'] ?? NULL) ? $decisions['actors'] : [],
-        TRUE,
         $this->collectRoomMappings((array) $plan['operations'])
       );
       $attachment = [
@@ -934,6 +1011,9 @@ final class StorylineCampaignAttachmentService {
         (string) $storyline['storyline_id'],
         $attachment
       );
+      $campaign_state = $campaign_state_service->getState($campaign_id);
+      $world_time = (array) ($campaign_state['state'][CampaignClockService::STATE_KEY] ?? []);
+      $actor_narrative_context->deliverStorylineInformation($campaign_id, $storyline, $world_time);
       $this->relationshipManager->seedLibraryRelationships($campaign_id);
       $relationships = $this->relationshipManager->seedStorylineContacts(
         $campaign_id,
@@ -968,6 +1048,37 @@ final class StorylineCampaignAttachmentService {
   /**
    * @return array<string, mixed>
    */
+  private function lockCampaignAttachmentState(int $campaign_id): void {
+    $this->database->select('dc_campaigns', 'c')
+      ->fields('c', ['id'])
+      ->condition('id', $campaign_id)
+      ->forUpdate()
+      ->execute()
+      ->fetchAll();
+    foreach ([
+      'dc_campaign_characters' => 'id',
+      'dc_campaign_relationships' => 'id',
+      'dc_campaign_subject_registry' => 'id',
+      'dc_campaign_storylines' => 'id',
+      'dc_campaign_dungeons' => 'id',
+      'dc_campaign_rooms' => 'id',
+      'dc_campaign_connections' => 'id',
+      'dc_campaign_content_registry' => 'id',
+      'dc_campaign_quests' => 'id',
+      'dc_campaign_quest_progress' => 'id',
+      'dc_stance_state' => 'id',
+      'dc_campaign_item_instances' => 'id',
+      'dc_actor_received_information' => 'event_id',
+    ] as $table => $key) {
+      $this->database->select($table, 't')
+        ->fields('t', [$key])
+        ->condition('campaign_id', $campaign_id)
+        ->forUpdate()
+        ->execute()
+        ->fetchAll();
+    }
+  }
+
   private function loadCampaignSnapshot(int $campaign_id): array {
     $dungeons = $this->indexRows(
       $this->database->select('dc_campaign_dungeons', 'd')
@@ -987,9 +1098,8 @@ final class StorylineCampaignAttachmentService {
     );
     $actors = $this->indexRows(
       $this->database->select('dc_campaign_characters', 'a')
-        ->fields('a', ['instance_id', 'state_data', 'updated'])
+        ->fields('a', ['instance_id', 'type', 'state_data', 'updated'])
         ->condition('campaign_id', $campaign_id)
-        ->condition('type', 'npc')
         ->execute()
         ->fetchAll(\PDO::FETCH_ASSOC) ?: [],
       'instance_id'
@@ -1046,6 +1156,25 @@ final class StorylineCampaignAttachmentService {
       }
     }
 
+    $protected_rows = [];
+    foreach ([
+      'dc_campaign_characters' => 'id',
+      'dc_campaign_relationships' => 'id',
+      'dc_campaign_subject_registry' => 'id',
+      'dc_campaign_quests' => 'id',
+      'dc_campaign_quest_progress' => 'id',
+      'dc_stance_state' => 'id',
+      'dc_campaign_item_instances' => 'id',
+      'dc_actor_received_information' => 'event_id',
+    ] as $table => $key) {
+      $protected_rows[$table] = $this->database->select($table, 't')
+        ->fields('t')
+        ->condition('campaign_id', $campaign_id)
+        ->orderBy($key)
+        ->execute()
+        ->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+    }
+
     return [
       'dungeons' => $dungeons,
       'rooms' => $rooms,
@@ -1056,16 +1185,12 @@ final class StorylineCampaignAttachmentService {
       'primary_storyline' => $primary,
       'version_source' => [
         'dungeons' => array_values($dungeons),
-        'rooms' => array_map(static fn(array $row): array => [
-          'room_id' => $row['room_id'],
-          'name' => $row['name'],
-          'source_room_id' => $row['source_room_id'],
-          'updated' => $row['updated'],
-        ], array_values($rooms)),
+        'rooms' => array_values($rooms),
         'actors' => array_values($actors),
         'items' => array_values($items),
         'storylines' => $storyline_rows,
         'connections' => $connections,
+        'protected_rows' => $protected_rows,
       ],
     ];
   }
@@ -1310,7 +1435,12 @@ final class StorylineCampaignAttachmentService {
         continue;
       }
       $key = (int) $exit['q'] . ':' . (int) $exit['r'];
-      if (isset($used[$key]) || empty($hexes[$key]['h3_index_res14'])) {
+      if (
+        isset($used[$key])
+        || trim((string) ($exit['target_room_id'] ?? '')) !== ''
+        || trim((string) ($exit['connection_id'] ?? '')) !== ''
+        || empty($hexes[$key]['h3_index_res14'])
+      ) {
         continue;
       }
       $ports[] = [
@@ -1523,6 +1653,57 @@ final class StorylineCampaignAttachmentService {
       'dungeon_id' => $dungeon_id,
       'version_id' => $version_id,
     ]);
+  }
+
+  private function validatePublishedDungeonProjection(array $published, array &$findings): void {
+    $projection = new CanonicalRoomProjectionService($this->database);
+    foreach ((array) ($published['aggregate']['room_placements'] ?? []) as $placement) {
+      if (!is_array($placement)) {
+        continue;
+      }
+      $placement_id = trim((string) ($placement['placement_id'] ?? ''));
+      $room_version = $published['room_versions_by_placement'][$placement_id] ?? NULL;
+      if (!is_array($room_version) || !is_array($room_version['room'] ?? NULL)) {
+        $findings[] = $this->finding(
+          'campaign_source_room_version_not_found',
+          'error',
+          'blocking_conflict',
+          'room',
+          $placement_id,
+          'The published dungeon room version could not be resolved.'
+        );
+        continue;
+      }
+      try {
+        $projection->buildRuntimeRoom([
+          'room_id' => (string) ($placement['room_id'] ?? ''),
+          'room_version_id' => (string) ($placement['version_id'] ?? ''),
+          'room_payload' => $room_version['room'],
+          'row' => $room_version['row'],
+        ], [
+          'runtime_room_id' => $placement_id,
+          'placement' => $placement,
+          'source_kind' => 'published_dungeon',
+        ]);
+      }
+      catch (RuntimeGenerationException $exception) {
+        foreach ($exception->getFindings() as $projection_finding) {
+          $findings[] = $this->finding(
+            (string) ($projection_finding['code'] ?? $exception->getMessage()),
+            'error',
+            'blocking_conflict',
+            'room',
+            $placement_id,
+            (string) ($projection_finding['message'] ?? $exception->getMessage()),
+            [],
+            ['required_authority' => 'RoomEditorService']
+          );
+        }
+        if ($exception->getFindings() === []) {
+          throw $exception;
+        }
+      }
+    }
   }
 
   /**

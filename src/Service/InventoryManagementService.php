@@ -206,13 +206,11 @@ class InventoryManagementService {
   }
 
   /**
-   * Materialize missing character-owned item instances from persisted state.
+   * Describes the inventory entries used to materialize an actor's state.
+   *
+   * This is read-only and does not resolve or pin item definitions.
    */
-  protected function materializeCharacterInventoryInstancesFromState(
-    string $character_id,
-    int $campaign_id
-  ): int {
-    $state = $this->characterStateService->getState($character_id, $campaign_id);
+  public static function describeCharacterInventorySeed(array $state): array {
     $inventory_seed = is_array($state['inventory'] ?? NULL) ? $state['inventory'] : [];
     if ($inventory_seed === [] && is_array($state['resources']['inventory'] ?? NULL)) {
       $inventory_seed = $state['resources']['inventory'];
@@ -328,6 +326,18 @@ class InventoryManagementService {
       }
     }
 
+    return $entries;
+  }
+
+  /**
+   * Materialize missing character-owned item instances from persisted state.
+   */
+  protected function materializeCharacterInventoryInstancesFromState(
+    string $character_id,
+    int $campaign_id
+  ): int {
+    $state = $this->characterStateService->getState($character_id, $campaign_id);
+    $entries = self::describeCharacterInventorySeed($state);
     if ($entries === []) {
       return 0;
     }
@@ -2006,8 +2016,47 @@ class InventoryManagementService {
       return $item;
     }
 
+    return $this->normalizeItemWithRegistryTemplate($item, $this->getRegistryItemTemplate($item_id));
+  }
+
+  /**
+   * Normalizes against a captured source without attesting its publication.
+   */
+  public function normalizeStorylineInventoryItem(array $item, array $pin): array {
+    $item_id = $item['id'] ?? NULL;
+    if (!is_string($item_id)) {
+      throw new \UnexpectedValueException('storyline_inventory_item_pin_invalid:');
+    }
+    return $this->normalizeItemWithRegistryTemplate($item, $this->requireStorylineInventoryItemSource($item_id, $pin));
+  }
+
+  /**
+   * Validates an inventory source pin and returns its optional registry input.
+   */
+  public function requireStorylineInventoryItemSource(string $item_id, array $pin): ?array {
+    $snapshot = $pin['snapshot'] ?? NULL;
+    $hash = $pin['snapshot_hash'] ?? NULL;
+    if ($item_id === '' || trim($item_id) !== $item_id
+      || !is_array($snapshot) || ($snapshot['schema_version'] ?? NULL) !== 'storyline-inventory-item-source-v1'
+      || ($snapshot['item_id'] ?? NULL) !== $item_id
+      || !array_key_exists('registry_template', $snapshot)
+      || !is_string($hash) || preg_match('/^[a-f0-9]{64}$/', $hash) !== 1) {
+      throw new \UnexpectedValueException('storyline_inventory_item_pin_invalid:' . $item_id);
+    }
+    $actual = hash('sha256', json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+    if (!hash_equals($hash, $actual)) {
+      throw new \UnexpectedValueException('storyline_inventory_item_pin_integrity_invalid:' . $item_id);
+    }
+    $template = $snapshot['registry_template'];
+    if ($template !== NULL && (!is_array($template) || !is_string($template['name'] ?? NULL) || !is_array($template['schema'] ?? NULL))) {
+      throw new \UnexpectedValueException('storyline_inventory_item_pin_invalid:' . $item_id);
+    }
+    return $template;
+  }
+
+  private function normalizeItemWithRegistryTemplate(array $item, ?array $template): array {
+    $item_id = trim((string) $item['id']);
     $normalized = [];
-    $template = $this->getRegistryItemTemplate($item_id);
     if ($template !== NULL) {
       $normalized = $template['schema'];
       $normalized['id'] = $item_id;
@@ -2113,17 +2162,12 @@ class InventoryManagementService {
       return NULL;
     }
 
-    $row = $this->database->select('dungeoncrawler_content_registry', 'r')
-      ->fields('r', ['name', 'schema_data'])
-      ->condition('content_id', $item_id)
-      ->condition('content_type', 'item')
-      ->execute()
-      ->fetchAssoc();
-
-    if (!$row) {
+    $rows = $this->loadInventoryRegistryRows($item_id);
+    if ($rows === []) {
       return NULL;
     }
 
+    $row = $rows[0];
     $schema = json_decode((string) ($row['schema_data'] ?? '{}'), TRUE);
     if (!is_array($schema)) {
       return NULL;
@@ -2133,6 +2177,58 @@ class InventoryManagementService {
       'name' => (string) ($row['name'] ?? ''),
       'schema' => $schema,
     ];
+  }
+
+  /**
+   * Captures the current optional registry input, not a publication pin.
+   */
+  public function describeStorylineInventoryItemSource(string $item_id): array {
+    if ($item_id === '' || trim($item_id) !== $item_id) {
+      throw new \InvalidArgumentException('storyline_inventory_item_identity_invalid');
+    }
+    if (!$this->database->schema()->tableExists('dungeoncrawler_content_registry')) {
+      throw new \RuntimeException('storyline_inventory_item_registry_missing');
+    }
+    $rows = $this->loadInventoryRegistryRows($item_id);
+    if (count($rows) > 1) {
+      throw new \UnexpectedValueException('storyline_inventory_item_source_ambiguous:' . $item_id);
+    }
+    $row = $rows[0] ?? NULL;
+    if ($row !== NULL) {
+      if (($row['content_id'] ?? NULL) !== $item_id || ($row['content_type'] ?? NULL) !== 'item'
+        || !is_string($row['name'] ?? NULL)
+        || !is_string($row['schema_data'] ?? NULL)) {
+        throw new \UnexpectedValueException('storyline_inventory_item_source_invalid:' . $item_id);
+      }
+      try {
+        $schema = json_decode($row['schema_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+      }
+      catch (\JsonException $e) {
+        throw new \UnexpectedValueException('storyline_inventory_item_source_invalid:' . $item_id, 0, $e);
+      }
+      if (!is_array($schema)) {
+        throw new \UnexpectedValueException('storyline_inventory_item_source_invalid:' . $item_id);
+      }
+      $row = ['name' => $row['name'], 'schema' => $schema];
+    }
+    $snapshot = [
+      'schema_version' => 'storyline-inventory-item-source-v1',
+      'item_id' => $item_id,
+      'registry_template' => $row,
+    ];
+    return [
+      'snapshot' => $snapshot,
+      'snapshot_hash' => hash('sha256', json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)),
+    ];
+  }
+
+  private function loadInventoryRegistryRows(string $item_id): array {
+    return $this->database->select('dungeoncrawler_content_registry', 'r')
+      ->fields('r', ['content_type', 'content_id', 'name', 'schema_data'])
+      ->condition('content_id', $item_id)
+      ->condition('content_type', 'item')
+      ->range(0, 2)
+      ->execute()->fetchAll(\PDO::FETCH_ASSOC);
   }
 
   /**

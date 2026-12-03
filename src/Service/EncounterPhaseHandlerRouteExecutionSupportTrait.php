@@ -2153,6 +2153,10 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
     $condition_changes = $this->applyDailyPreparationConditionRecovery($actor_entity);
 
     if (is_array($canonical_state)) {
+      $combat_flexibility = $this->applyCombatFlexibilityDailyPreparation(
+        $canonical_state,
+        $params
+      );
       $this->applyCanonicalHealing($canonical_state, $hit_point_recovery);
       $this->restoreCanonicalSpellSlots($canonical_state);
       $this->restoreCanonicalFocusPoints($canonical_state);
@@ -2176,11 +2180,159 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
         'healing' => $hit_point_recovery,
         'conditions' => $condition_changes,
         'focus_points_restored' => $entity_focus_max,
+        'combat_flexibility' => $combat_flexibility ?? NULL,
       ],
       $game_state,
       $dungeon_data,
       $campaign_id
     );
+  }
+
+  /**
+   * Reconcile the temporary Fighter feat selected for Combat Flexibility.
+   *
+   * @param array<string,mixed> $character_state
+   * @return array<string,mixed>
+   */
+  protected function applyCombatFlexibilityDailyPreparation(array &$character_state, array $params): array {
+    $class_features = array_map(
+      static fn(mixed $feature): string => strtolower(str_replace('_', '-', (string) (
+        is_array($feature) ? ($feature['id'] ?? $feature['name'] ?? '') : $feature
+      ))),
+      (array) ($character_state['features']['classFeatures'] ?? $character_state['class_features'] ?? [])
+    );
+    if (!in_array('combat-flexibility', $class_features, TRUE)) {
+      return ['available' => FALSE, 'changed' => FALSE];
+    }
+
+    $features = is_array($character_state['features'] ?? NULL) ? $character_state['features'] : [];
+    $permanent_feats = array_values(array_filter(
+      (array) ($features['feats'] ?? $character_state['feats'] ?? []),
+      static fn(mixed $feat): bool => !is_array($feat) || empty($feat['temporary_combat_flexibility'])
+    ));
+    $selected_feat = trim((string) (
+      $params['combat_flexibility_feat']
+      ?? $params['feat_selections']['combat-flexibility']['selected_feat']
+      ?? $params['feat_selections']['combat-flexibility']['feat_id']
+      ?? ''
+    ));
+    $selected_feats = is_array(
+      $params['combat_flexibility_feats']
+      ?? $params['feat_selections']['combat-flexibility']['selected_feats']
+      ?? NULL
+    )
+      ? array_values(array_filter(array_map(
+        'strval',
+        (array) (
+          $params['combat_flexibility_feats']
+          ?? $params['feat_selections']['combat-flexibility']['selected_feats']
+        )
+      )))
+      : ($selected_feat !== '' ? [$selected_feat] : []);
+    $has_improved_flexibility = in_array('improved-flexibility', $class_features, TRUE);
+    $previous = trim((string) (
+      $features['featSelections']['combat-flexibility']['selected_feat']
+      ?? $character_state['feat_selections']['combat-flexibility']['selected_feat']
+      ?? ''
+    ));
+    if ($selected_feats === []) {
+      $features['feats'] = $permanent_feats;
+      unset($features['featSelections']['combat-flexibility']);
+      unset($character_state['feat_selections']['combat-flexibility']);
+      $character_state['features'] = $features;
+      $character_state['feats'] = $permanent_feats;
+      return ['available' => TRUE, 'changed' => $previous !== '', 'selected_feat' => NULL];
+    }
+
+    /** @var \Drupal\dungeoncrawler_content\Service\FeatLibraryService $feat_library */
+    $feat_library = \Drupal::service('dungeoncrawler_content.feat_library');
+    $fighter_feats = $feat_library->getClassFeats('fighter');
+    $expected_count = $has_improved_flexibility ? 2 : 1;
+    if (count($selected_feats) !== $expected_count) {
+      throw new \InvalidArgumentException(
+        $has_improved_flexibility
+          ? 'Improved Flexibility requires exactly two temporary Fighter feat selections.'
+          : 'Combat Flexibility requires exactly one temporary Fighter feat selection.'
+      );
+    }
+    $permanent_ids = array_values(array_filter(array_map(
+      static fn(mixed $feat): string => is_array($feat)
+        ? (string) ($feat['id'] ?? '')
+        : (string) $feat,
+      $permanent_feats
+    )));
+    $temporary_feats = [];
+    $evaluation_character = $character_state;
+    $selection_index = 0;
+    foreach ($selected_feats as $selected_feat) {
+      $max_level = $selection_index === 0 ? 8 : 14;
+      $eligible = array_values(array_filter(
+        $fighter_feats,
+        static function (array $feat) use ($selected_feat, $max_level): bool {
+          return (string) ($feat['id'] ?? '') === $selected_feat
+            && (int) ($feat['level'] ?? 1) <= $max_level;
+        }
+      ));
+      if (count($eligible) !== 1) {
+        throw new \InvalidArgumentException(
+          sprintf('Combat Flexibility selection %d requires a canonical Fighter feat of level %d or lower.', $selection_index + 1, $max_level)
+        );
+      }
+      if (in_array($selected_feat, $permanent_ids, TRUE)
+        || in_array($selected_feat, array_column($temporary_feats, 'id'), TRUE)) {
+        throw new \InvalidArgumentException(
+          'Combat Flexibility cannot select a Fighter feat the character already owns or selected in the same preparation.'
+        );
+      }
+      /** @var \Drupal\dungeoncrawler_content\Service\CharacterCreationValidationService $validator */
+      $validator = \Drupal::service('dungeoncrawler_content.character_creation_validation');
+      $eligibility = $validator->evaluateFeatEligibilityAtLevel(
+        $eligible[0],
+        $evaluation_character,
+        (int) ($character_state['basicInfo']['level'] ?? $character_state['level'] ?? 1)
+      );
+      if (!$eligibility['eligible']) {
+        throw new \InvalidArgumentException(
+          "Combat Flexibility selection '{$selected_feat}' prerequisites are not met: " . implode(' ', $eligibility['reasons'])
+        );
+      }
+      $temporary = [
+        'id' => $selected_feat,
+        'name' => (string) ($eligible[0]['name'] ?? $selected_feat),
+        'slot_type' => 'temporary_fighter_feat',
+        'temporary_combat_flexibility' => TRUE,
+        'expires_at' => 'next_daily_preparations',
+      ];
+      $temporary_feats[] = $temporary;
+      $evaluation_character['features'] = is_array($evaluation_character['features'] ?? NULL)
+        ? $evaluation_character['features']
+        : [];
+      $evaluation_character['features']['feats'] = [
+        ...(array) ($evaluation_character['features']['feats'] ?? []),
+        $temporary,
+      ];
+      $selection_index++;
+    }
+    $features['feats'] = [...$permanent_feats, ...$temporary_feats];
+    $features['featSelections'] = is_array($features['featSelections'] ?? NULL)
+      ? $features['featSelections']
+      : [];
+    $features['featSelections']['combat-flexibility'] = [
+      'selected_feat' => $selected_feat,
+      'selected_feats' => array_column($temporary_feats, 'id'),
+      'temporary' => TRUE,
+      'expires_at' => 'next_daily_preparations',
+    ];
+    $character_state['features'] = $features;
+    $character_state['feats'] = $features['feats'];
+    $character_state['feat_selections'] = $features['featSelections'];
+
+    return [
+      'available' => TRUE,
+      'changed' => array_column($temporary_feats, 'id') !== [$previous],
+      'selected_feat' => $selected_feat,
+      'selected_feats' => array_column($temporary_feats, 'id'),
+    ];
   }
 
   protected function finalizeRestActivity(?string $actor_id, string $action_type, int $duration_seconds, string $narration, array $event_context, array &$game_state, array &$dungeon_data, int $campaign_id): array {
@@ -4022,39 +4174,89 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
     if ($degree === 'critical_success') {
       // Restrained.
       if ($target_ptcp) {
-        $this->conditionManager->applyCondition((int) $target_ptcp['id'], 'restrained', 0, ['type' => 'encounter', 'remaining' => 1], 'grapple', $encounter_id);
+        $this->encounterActionExecutor->applyParticipantMutationBatch(
+          $encounter_id,
+          $actor_id,
+          [[
+            'target' => (string) $target_id,
+            'mutations' => [[
+              'kind' => 'condition_apply',
+              'condition' => 'restrained',
+              'value' => 0,
+              'duration' => ['type' => 'encounter', 'remaining' => 1],
+              'source' => ['action_id' => 'grapple'],
+            ]],
+          ]],
+          'grapple'
+        );
       }
       $condition_applied = 'restrained';
     }
     elseif ($degree === 'success') {
       // Grabbed.
       if ($target_ptcp) {
-        $this->conditionManager->applyCondition((int) $target_ptcp['id'], 'grabbed', 0, ['type' => 'encounter', 'remaining' => 1], 'grapple', $encounter_id);
+        $this->encounterActionExecutor->applyParticipantMutationBatch(
+          $encounter_id,
+          $actor_id,
+          [[
+            'target' => (string) $target_id,
+            'mutations' => [[
+              'kind' => 'condition_apply',
+              'condition' => 'grabbed',
+              'value' => 0,
+              'duration' => ['type' => 'encounter', 'remaining' => 1],
+              'source' => ['action_id' => 'grapple'],
+            ]],
+          ]],
+          'grapple'
+        );
       }
       $condition_applied = 'grabbed';
     }
     elseif ($degree === 'failure') {
       // Release existing grapple.
       if ($target_ptcp) {
-        $active = $this->conditionManager->getActiveConditions((int) $target_ptcp['id'], $encounter_id);
-        foreach ($active as $row_id => $row) {
-          if (in_array($row['condition_type'], ['grabbed', 'restrained'], TRUE) && ($row['source'] ?? '') === 'grapple') {
-            $this->conditionManager->removeCondition((int) $target_ptcp['id'], $row_id, $encounter_id);
-            break;
-          }
-        }
+        $this->encounterActionExecutor->applyParticipantMutationBatch(
+          $encounter_id,
+          $actor_id,
+          [[
+            'target' => (string) $target_id,
+            'mutations' => [
+              ['kind' => 'condition_remove', 'condition' => 'grabbed'],
+              ['kind' => 'condition_remove', 'condition' => 'restrained'],
+            ],
+          ]],
+          'grapple:release'
+        );
       }
     }
     elseif ($degree === 'critical_failure') {
       // Target may grab grappler or knock prone; default: grappler grabbed.
       if (!empty($params['target_grabs_back'])) {
         $grappler_grabbed = TRUE;
-        $this->conditionManager->applyCondition((int) $actor_ptcp['id'], 'grabbed', 0, ['type' => 'encounter', 'remaining' => 1], 'grapple_retaliation', $encounter_id);
+        $condition = 'grabbed';
+        $duration = ['type' => 'encounter', 'remaining' => 1];
       }
       else {
         $grappler_prone = TRUE;
-        $this->conditionManager->applyCondition((int) $actor_ptcp['id'], 'prone', 0, ['type' => 'encounter', 'remaining' => NULL], 'grapple_retaliation', $encounter_id);
+        $condition = 'prone';
+        $duration = ['type' => 'encounter', 'remaining' => NULL];
       }
+      $this->encounterActionExecutor->applyParticipantMutationBatch(
+        $encounter_id,
+        $actor_id,
+        [[
+          'target' => $actor_id,
+          'mutations' => [[
+            'kind' => 'condition_apply',
+            'condition' => $condition,
+            'value' => 0,
+            'duration' => $duration,
+            'source' => ['action_id' => 'grapple_retaliation'],
+          ]],
+        ]],
+        'grapple_retaliation'
+      );
     }
 
     return [
@@ -4167,7 +4369,18 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
     elseif ($degree === 'critical_failure') {
       // REQ 1693: Crit fail triggers immediate bleed damage (1d4 default).
       $bleed_damage = $this->numberGenerationService->rollPathfinderDie(4);
-      $this->hpManager->applyDamage($target_pid, $bleed_damage, 'bleed', ['source' => 'first_aid_crit_fail'], $encounter_id);
+      $actor_ref = (string) (
+        $actor_ptcp['entity_id'] ?? $actor_ptcp['id'] ?? ''
+      );
+      $target_ref = (string) (
+        $target_ptcp['entity_id'] ?? $target_pid
+      );
+      $this->encounterActionExecutor->applyDamageBatch(
+        $encounter_id,
+        $actor_ref,
+        [$target_ref => ['bleed' => $bleed_damage]],
+        'first_aid_crit_fail'
+      );
       return ['degree' => $degree, 'stabilized' => FALSE, 'dc' => $bleeding_dc, 'bleeding_stopped' => FALSE, 'bleed_damage' => $bleed_damage];
     }
 

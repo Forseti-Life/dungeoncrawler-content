@@ -1,0 +1,134 @@
+{
+  "records": [
+    {
+      "content_type": "feat",
+      "content_id": "built-in-tools",
+      "name": "Built-In Tools",
+      "level": 1,
+      "schema_data": {
+        "id": "built-in-tools",
+        "name": "Built-In Tools",
+        "level": 1,
+        "traits": [
+          "Inventor",
+          "Modification"
+        ],
+        "prerequisites": "none",
+        "benefit": "Up to two sets of tools you own, totaling 2 Bulk or less, become part of your innovation without adding to its Bulk. While you wield, wear, or stand next to the innovation, you can draw on those tools as if you were wearing them, and they do not count against the number of tool sets you can wear.",
+        "class": "inventor",
+        "feat_id": "built-in-tools",
+        "content_id": "built-in-tools",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[inventor]",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "inventor",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "explosive-leap",
+      "name": "Explosive Leap",
+      "level": 1,
+      "schema_data": {
+        "id": "explosive-leap",
+        "name": "Explosive Leap",
+        "level": 1,
+        "traits": [
+          "Fire",
+          "Inventor",
+          "Move",
+          "Unstable"
+        ],
+        "prerequisites": "none",
+        "benefit": "1 action, unstable. You jump up to 30 feet in any direction without touching the ground. If you do not land on solid ground, you fall after your next action, or at the end of your turn.",
+        "class": "inventor",
+        "feat_id": "explosive-leap",
+        "content_id": "explosive-leap",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[inventor]",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "inventor",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "haphazard-repair",
+      "name": "Haphazard Repair",
+      "level": 1,
+      "schema_data": {
+        "id": "haphazard-repair",
+        "name": "Haphazard Repair",
+        "level": 1,
+        "traits": [
+          "Inventor",
+          "Unstable"
+        ],
+        "prerequisites": "none",
+        "benefit": "1 action, unstable. You Repair your innovation at once. You must be adjacent to it and have a repair kit, but it does not need to rest on a flat surface.",
+        "class": "inventor",
+        "feat_id": "haphazard-repair",
+        "content_id": "haphazard-repair",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[inventor]",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "inventor",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "tamper",
+      "name": "Tamper",
+      "level": 1,
+      "schema_data": {
+        "id": "tamper",
+        "name": "Tamper",
+        "level": 1,
+        "traits": [
+          "Inventor",
+          "Manipulate"
+        ],
+        "prerequisites": "none",
+        "benefit": "1 action. Requirement: a free hand. Choose a weapon held or armor worn by an enemy in your reach and attempt a Crafting check against its Reflex DC. Critical success: a tampered weapon takes a -2 circumstance penalty to attack and damage rolls; tampered armor makes the wearer flat-footed with a -10-foot penalty to Speeds; either lasts until the enemy Interacts to end it. Success: the same, ending at the start of your next turn. Critical failure: you take fire damage equal to your level.",
+        "class": "inventor",
+        "feat_id": "tamper",
+        "content_id": "tamper",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[inventor]",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "inventor",
+        "pf2e"
+      ]
+    }
+  ]
+}

@@ -82,3 +82,48 @@ test('room loading state reports loading and ready states', () => {
   editor._setLoadState('Room ready.', 'ready');
   assert.equal(state.dataset.loadState, 'ready');
 });
+
+test('a rotated building can be grabbed by any footprint hex without jumping', () => {
+  const editor = shell(null);
+  const building = {
+    instance_id: 'p1',
+    definition_ref: { family: 'obstacle' },
+    anchor_hex: { q: 0, r: 0 },
+    facing: 1,
+    footprint: [{ q: 0, r: 0 }, { q: 1, r: 0 }],
+  };
+  editor.draft.room.placements = [building];
+  assert.equal(editor._findSolidPlacementAt(0, 1), building);
+  assert.equal(editor._findSolidPlacementAt(1, 0), null);
+  let overlay;
+  editor.hexCanvas = {
+    globalToAxial(x, y) { return { q: x, r: y }; },
+    globalToWorldPoint(x, y) { return { x, y }; },
+    setPanEnabled() {},
+    renderMovementBandOverlay(value) { overlay = value; },
+  };
+  editor._findRoomHex = () => ({});
+  editor._hideObjectHover = () => {};
+  const token = { x: 0, y: 0 };
+  editor._beginPlacementDrag(building, token, { data: { global: { x: 0, y: 1 } } });
+  editor._handlePlacementDragMove({ data: { global: { x: 4, y: 1 } } });
+  assert.equal(token.x, 4);
+  assert.equal(token.y, 0);
+  assert.equal(editor._dragState.currentQ, 4);
+  assert.equal(editor._dragState.currentR, 0);
+  assert.deepEqual(overlay.step, [{ q: 4, r: 0 }, { q: 4, r: 1 }]);
+});
+
+test('building preview checks every cell against terrain and port approaches', () => {
+  const editor = shell(null);
+  editor.draft.room.placements = [];
+  const building = {
+    definition_ref: { family: 'obstacle' },
+    facing: 0,
+    footprint: [{ q: 0, r: 0 }, { q: 1, r: 0 }],
+  };
+  editor._findRoomHex = (q) => ({ terrain_type: q === 5 ? 'wall' : 'stone_floor' });
+  assert.equal(editor._placementPreview(building, { q: 0, r: 0 }).valid, false);
+  assert.equal(editor._placementPreview(building, { q: 4, r: 0 }).valid, false);
+  assert.equal(editor._placementPreview(building, { q: 2, r: 0 }).valid, true);
+});

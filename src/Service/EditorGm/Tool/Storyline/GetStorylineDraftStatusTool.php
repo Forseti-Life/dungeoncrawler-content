@@ -16,14 +16,17 @@ final class GetStorylineDraftStatusTool implements EditorGmToolInterface {
     return new EditorGmToolDefinition(
       'get_storyline_draft_status',
       EditorGmToolDefinition::FAMILY_VALIDATION,
-      'Summarize completion percentage, object and branch counts, missing minimum content, validation, and next steps.',
+      'Revalidate and summarize current completion, linked-object findings, warnings, missing content, and next steps.',
       FALSE,
       'StorylineAuthoringDraftService::summarizeDraftState()',
     );
   }
 
   public function execute(array $arguments, EditorGmToolContext $context): array {
-    return StorylineBuilderGmToolContext::of($context)->status();
+    $context = StorylineBuilderGmToolContext::of($context);
+    $status = $context->drafts->summarizeDraftStatus($context->draftId);
+    $context->invalidate();
+    return $status;
   }
 
 }

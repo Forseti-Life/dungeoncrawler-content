@@ -27,6 +27,8 @@ try {
         tiles: [
           { _id: 'original-tile', texture: { src: 'modules/original/assets/lantern.svg' }, x: 120, y: 240, width: 200, height: 180, rotation: 30, alpha: 0.8, elevation: 2, sort: 3 },
           { _id: 'second-tile', texture: { src: 'modules/original/assets/lantern.svg' } },
+          { _id: 'v14-tile', texture: 'modules/original/assets/v14-tile.webp' },
+          'modules/original/assets/legacy-tile.webp',
         ],
         drawings: [{ _id: 'original-drawing' }],
         tokens: [],
@@ -57,14 +59,16 @@ try {
     grid_distance: 5,
     grid_units: 'ft',
     background_src: 'modules/original/assets/map.svg',
-    tile_image_refs: ['modules/original/assets/lantern.svg', 'modules/original/assets/lantern.svg'],
+    tile_image_refs: ['modules/original/assets/lantern.svg', 'modules/original/assets/lantern.svg', 'modules/original/assets/v14-tile.webp', 'modules/original/assets/legacy-tile.webp'],
     tile_placements: [
       { x: 120, y: 240, width: 200, height: 180, rotation: 30, alpha: 0.8, elevation: 2, sort: 3 },
+      { x: null, y: null, width: null, height: null, rotation: null, alpha: null, elevation: null, sort: null },
+      { x: null, y: null, width: null, height: null, rotation: null, alpha: null, elevation: null, sort: null },
       { x: null, y: null, width: null, height: null, rotation: null, alpha: null, elevation: null, sort: null },
     ],
     nav_order: 2,
   });
-  assert.equal(present.counts.tiles, 2);
+  assert.equal(present.counts.tiles, 4);
   assert.equal(present.counts.drawings, 1);
   assert.equal(present.counts.tokens, undefined);
   assert.equal(missing.source_context.width, null);

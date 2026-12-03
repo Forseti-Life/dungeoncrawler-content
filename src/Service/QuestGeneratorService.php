@@ -6,6 +6,7 @@ use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeGenerationException;
+use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -110,6 +111,7 @@ class QuestGeneratorService {
     ?NavigationRuntimeService $navigation_runtime = NULL,
     protected ?CampaignAuthorizationService $campaignAuthorization = NULL,
     protected ?AccountInterface $currentUser = NULL,
+    protected ?CanonicalQuestTemplateService $canonicalQuestTemplates = NULL,
   ) {
     $this->database = $database;
     $this->logger = $logger_factory->get('dungeoncrawler_content');
@@ -119,6 +121,13 @@ class QuestGeneratorService {
     $this->storylineManager = $storyline_manager;
     $this->questDestinationValidator = $quest_destination_validator;
     $this->navigationRuntime = $navigation_runtime;
+  }
+
+  /**
+   * Captures the objective registry used by the shared objective authority.
+   */
+  public function describeStorylineObjectiveTypeSource(): array {
+    return $this->getObjectiveTypeService()->describeStorylineObjectiveTypeSource($this->stateValidationService);
   }
 
   /**
@@ -134,6 +143,21 @@ class QuestGeneratorService {
    *   - location: Location identifier
    *   - npcs: Available NPCs
    *   - difficulty: Difficulty setting
+   * @param array|null $quest_source_pin
+   *   Captured source; the caller must establish publication and quarantine.
+   *   Storyline goals and objective composition are not yet available.
+   * @param array|null $loot_source_pins
+   *   Captured loot sources keyed by table ID, required with a quest source.
+   * @param array|null $giver_policy_pin
+   *   Captured giver policy source. Required for pinned quests with a giver;
+   *   caller must establish publication and quarantine.
+   * @param array|null $room_source
+   *   Published room version row and runtime_room_id. Required with a
+   *   location; callers must attest the version and runtime placement mapping.
+   * @param array|null $giver_actor_pin
+   *   Captured actor source for a pinned quest giver. The giver must be a
+   *   numeric campaign character ID with a matching durable source binding.
+   *   The caller must attest the source and enforce quarantine.
    *
    * @return array
    *   Generated quest data ready for insertion into dc_campaign_quests.
@@ -150,22 +174,93 @@ class QuestGeneratorService {
   public function generateQuestFromTemplate(
     string $template_id,
     int $campaign_id,
-    array $context
+    array $context,
+    ?array $quest_source_pin = NULL,
+    ?array $loot_source_pins = NULL,
+    ?array $giver_policy_pin = NULL,
+    ?array $room_source = NULL,
+    ?array $giver_actor_pin = NULL,
   ): array {
     try {
       $context['campaign_id'] = $campaign_id;
 
-      // Load template
-      $template = $this->loadTemplate($template_id);
-      if (empty($template)) {
-        $this->logger->error('Quest template not found: @template', ['@template' => $template_id]);
-        throw $this->selectionFailed('/template_id', 'Published canonical quest template was not found.', [
-          'template_id' => $template_id,
-          'campaign_id' => $campaign_id,
-        ]);
+      if (($quest_source_pin === NULL) !== ($loot_source_pins === NULL)) {
+        throw new \InvalidArgumentException('storyline_quest_generation_sources_incomplete:' . $template_id);
+      }
+      if ($quest_source_pin === NULL && $giver_policy_pin !== NULL) {
+        throw new \InvalidArgumentException('storyline_quest_giver_policy_requires_quest_pin:' . $template_id);
+      }
+      if ($quest_source_pin === NULL && $room_source !== NULL) {
+        throw new \InvalidArgumentException('storyline_quest_room_source_requires_quest_pin:' . $template_id);
+      }
+      if ($quest_source_pin === NULL && $giver_actor_pin !== NULL) {
+        throw new \InvalidArgumentException('storyline_quest_giver_source_requires_quest_pin:' . $template_id);
+      }
+      $giver_policy_registry = NULL;
+      if ($giver_policy_pin !== NULL) {
+        $giver_policy_registry = $this->requireStorylineQuestGiverPolicySource($giver_policy_pin);
+      }
+      if ($quest_source_pin !== NULL && $giver_policy_registry === NULL
+        && $this->normalizeNullableString($context['giver_npc_id'] ?? NULL) !== NULL) {
+        throw new \UnexpectedValueException('storyline_quest_giver_policy_source_missing:' . $template_id);
+      }
+      $giver_candidates = NULL;
+      if ($quest_source_pin !== NULL) {
+        $giver_reference = $this->normalizeNullableString($context['giver_npc_id'] ?? NULL);
+        if ($giver_reference !== NULL && $giver_actor_pin === NULL) {
+          throw new \UnexpectedValueException('storyline_quest_giver_source_missing:' . $template_id);
+        }
+        if ($giver_reference === NULL && $giver_actor_pin !== NULL) {
+          throw new \UnexpectedValueException('storyline_quest_giver_source_unexpected:' . $template_id);
+        }
+        if ($giver_reference !== NULL) {
+          $giver_candidates = $this->resolvePinnedQuestGiverPolicyIds($campaign_id, $template_id, $giver_reference, $giver_actor_pin);
+        }
+      }
+      $location = $this->normalizeNullableString($context['location'] ?? NULL);
+      if ($quest_source_pin !== NULL && (($location === NULL) !== ($room_source === NULL))) {
+        throw new \UnexpectedValueException('storyline_quest_room_source_incomplete:' . $template_id);
+      }
+      if ($quest_source_pin !== NULL) {
+        $template = CanonicalQuestTemplateService::requireStorylineQuestSourcePin($template_id, $quest_source_pin);
+        $version = $template['version'] ?? NULL;
+        if ($template_id === '' || trim($template_id) !== $template_id
+          || !is_string($version) || $version === '' || trim($version) !== $version
+          || !is_string($template['name'] ?? NULL) || !is_string($template['description'] ?? NULL)
+          || !is_string($template['quest_type'] ?? NULL)) {
+          throw new \UnexpectedValueException('storyline_quest_generation_source_invalid:' . $template_id);
+        }
+        $objectives_schema = CanonicalQuestTemplateService::storylineQuestObjectivePhases($template_id, $quest_source_pin);
+        CanonicalQuestTemplateService::describeStorylineQuestReferences($template_id, $quest_source_pin);
+        $rewards_schema = json_decode($template['rewards_schema'], TRUE, 512, JSON_THROW_ON_ERROR);
+        $pinned_story_impact = json_decode((string) ($template['story_impact'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($pinned_story_impact)) {
+          throw new \UnexpectedValueException('storyline_quest_story_impact_invalid:' . $template_id);
+        }
+        if ($this->normalizeNullableString($context['storyline_id'] ?? ($pinned_story_impact['storyline_id'] ?? NULL)) !== NULL
+          || in_array($template_id, self::INTRO_GAME_MECHANICS_TEMPLATE_IDS, TRUE)) {
+          throw new \UnexpectedValueException('storyline_quest_goal_composition_not_ready:' . $template_id);
+        }
+        if ($objectives_schema !== []) {
+          throw new \UnexpectedValueException('storyline_quest_objective_composition_not_ready:' . $template_id);
+        }
+      }
+      else {
+        try {
+          $template = $this->questTemplateAuthority()->requireCanonicalQuestTemplateRow($template_id);
+        }
+        catch (\OutOfBoundsException | \UnexpectedValueException $e) {
+          throw $this->selectionFailed('/template_id', 'The canonical quest template could not be selected.', [
+            'template_id' => $template_id,
+            'campaign_id' => $campaign_id,
+            'reason' => $e->getMessage(),
+          ], $e);
+        }
+        $objectives_schema = json_decode($template['objectives_schema'], TRUE);
+        $rewards_schema = json_decode($template['rewards_schema'], TRUE);
       }
 
-      if (!$this->isQuestTemplateAllowedForGiver($campaign_id, $template_id, $context)) {
+      if (!$this->isQuestTemplateAllowedForGiver($campaign_id, $template_id, $context, $giver_policy_registry, $giver_candidates)) {
         $this->logger->warning('Quest template @template is not allowed for giver @giver in campaign @campaign.', [
           '@template' => $template_id,
           '@giver' => (string) ($context['giver_npc_id'] ?? 'unknown'),
@@ -182,13 +277,16 @@ class QuestGeneratorService {
       $quest_id = $this->generateQuestId($campaign_id, $template_id);
 
       // Resolve variables
-      $variables = $this->buildVariables($template, $context, $campaign_id);
+      $room_hints = $room_source === NULL
+        ? ($quest_source_pin === NULL ? NULL : [])
+        : $this->storylineQuestRoomHints($room_source, $location, $template_id, $template);
+      $variables = $this->buildVariables($template, $context, $campaign_id, $room_hints);
       $quest_name = $this->resolveVariables($template['name'], $variables);
       $quest_description = $this->resolveVariables($template['description'], $variables);
 
       // Generate objectives
       $generated_objectives = $this->generateObjectives(
-        json_decode($template['objectives_schema'], TRUE),
+        $objectives_schema,
         $variables,
         $context
       );
@@ -224,9 +322,10 @@ class QuestGeneratorService {
 
       // Scale rewards
       $generated_rewards = $this->scaleRewards(
-        json_decode($template['rewards_schema'], TRUE),
+        $rewards_schema,
         $context['party_level'] ?? 1,
-        $context['difficulty'] ?? 'moderate'
+        $context['difficulty'] ?? 'moderate',
+        $loot_source_pins
       );
 
       // Build quest data
@@ -502,13 +601,13 @@ class QuestGeneratorService {
     return $generated;
   }
 
-  protected function selectionFailed(string $pointer, string $message, array $details = []): RuntimeGenerationException {
+  protected function selectionFailed(string $pointer, string $message, array $details = [], ?\Throwable $previous = NULL): RuntimeGenerationException {
     return new RuntimeGenerationException('runtime_selection_failed', [[
       'code' => 'runtime_selection_failed',
       'pointer' => $pointer,
       'message' => $message,
       'severity' => 'error',
-    ] + $details], 422);
+    ] + $details], 422, $previous);
   }
 
   /**
@@ -556,18 +655,84 @@ class QuestGeneratorService {
   /**
    * Normalize one quest row into the canonical quest summary entry contract.
    *
+   * @param array $quest_row
+   *   The campaign quest row.
    * @param string $audience
-   *   `player` or `gm`: decides how much of the quest's goal is included.
+   *   Player or GM; decides how much of the quest's goal is included.
+   * @param array|null $quest_source_pin
+   *   Captured quest source. Callers must establish publication attestation.
+   * @param array|null $label_source_pin
+   *   Captured reference labels for the pinned quest source. Callers must
+   *   establish provenance; each referenced value must be present.
+   * @param array|null $objective_type_source_pin
+   *   Captured objective registry. Required when a pinned summary contains
+   *   objective phases; callers must attest the capture and enforce quarantine.
    */
-  public function buildQuestSummaryEntry(array $quest_row, string $audience = 'player'): array {
+  public function buildQuestSummaryEntry(array $quest_row, string $audience = 'player', ?array $quest_source_pin = NULL, ?array $label_source_pin = NULL, ?array $objective_type_source_pin = NULL): array {
+    if ($quest_source_pin === NULL && $label_source_pin !== NULL) {
+      throw new \InvalidArgumentException('storyline_quest_summary_labels_require_quest_pin');
+    }
+    if ($quest_source_pin === NULL && $objective_type_source_pin !== NULL) {
+      throw new \InvalidArgumentException('storyline_quest_summary_objective_types_require_quest_pin');
+    }
+    if ($quest_source_pin !== NULL) {
+      $template_id = $this->normalizeNullableString($quest_row['source_template_id'] ?? NULL);
+      $version = $this->normalizeNullableString($quest_row['template_version'] ?? NULL);
+      if ($template_id === NULL || $version === NULL
+        || ($quest_row['source_template_id'] ?? NULL) !== $template_id
+        || ($quest_row['template_version'] ?? NULL) !== $version) {
+        throw new \UnexpectedValueException('storyline_quest_summary_source_missing');
+      }
+      $source = CanonicalQuestTemplateService::requireStorylineQuestSourcePin($template_id, $quest_source_pin);
+      if (($source['version'] ?? NULL) !== $version) {
+        throw new \UnexpectedValueException('storyline_quest_summary_version_mismatch:' . $template_id);
+      }
+      $phases = CanonicalQuestTemplateService::storylineQuestObjectivePhases($template_id, $quest_source_pin);
+      $generated = $this->decodeQuestField($quest_row['generated_objectives'] ?? []);
+      $states = $this->decodeQuestField($quest_row['objective_states'] ?? []);
+      if ($objective_type_source_pin === NULL && ($phases !== [] || $generated !== [] || $states !== [])) {
+        throw new \UnexpectedValueException('storyline_quest_summary_objective_types_missing:' . $template_id);
+      }
+      if ($objective_type_source_pin !== NULL) {
+        $service = clone $this;
+        $service->objectiveTypeService = $this->getObjectiveTypeService()
+          ->withStorylineObjectiveTypeSource($objective_type_source_pin, $this->stateValidationService);
+        return $service->projectQuestSummaryEntry($quest_row, $audience, $quest_source_pin, $label_source_pin);
+      }
+    }
+    return $this->projectQuestSummaryEntry($quest_row, $audience, $quest_source_pin, $label_source_pin);
+  }
+
+  /**
+   * Projects a summary with the selected objective authority.
+   */
+  private function projectQuestSummaryEntry(array $quest_row, string $audience, ?array $quest_source_pin, ?array $label_source_pin): array {
     $generated_objectives = $this->normalizeQuestObjectivePhases(
-      $this->decodeQuestField($quest_row['generated_objectives'] ?? [])
+      $this->decodeQuestField($quest_row['generated_objectives'] ?? []),
+      $quest_source_pin !== NULL,
     );
     $objective_states = $this->normalizeQuestObjectivePhases(
-      $this->decodeQuestField($quest_row['objective_states'] ?? $generated_objectives)
+      $this->decodeQuestField($quest_row['objective_states'] ?? $generated_objectives),
+      $quest_source_pin !== NULL,
     );
     $source_template_id = $this->normalizeNullableString($quest_row['source_template_id'] ?? NULL);
-    $canonical_objective_map = $this->loadCanonicalObjectiveMapForTemplate($source_template_id);
+    $version = $this->normalizeNullableString($quest_row['template_version'] ?? NULL);
+    if ($quest_source_pin !== NULL) {
+      if ($source_template_id === NULL || $version === NULL
+        || ($quest_row['source_template_id'] ?? NULL) !== $source_template_id
+        || ($quest_row['template_version'] ?? NULL) !== $version) {
+        throw new \UnexpectedValueException('storyline_quest_summary_source_missing');
+      }
+      $source = CanonicalQuestTemplateService::requireStorylineQuestSourcePin($source_template_id, $quest_source_pin);
+      if (($source['version'] ?? NULL) !== $version) {
+        throw new \UnexpectedValueException('storyline_quest_summary_version_mismatch:' . $source_template_id);
+      }
+      $phases = CanonicalQuestTemplateService::storylineQuestObjectivePhases($source_template_id, $quest_source_pin);
+      $canonical_objective_map = $this->canonicalObjectiveMapFromPhases($phases);
+    }
+    else {
+      $canonical_objective_map = $this->loadCanonicalObjectiveMapForTemplate($source_template_id, $version);
+    }
     if ($canonical_objective_map !== []) {
       $generated_objectives = $this->applyCanonicalObjectiveMapToPhases($generated_objectives, $canonical_objective_map);
       $objective_states = $this->applyCanonicalObjectiveMapToPhases($objective_states, $canonical_objective_map);
@@ -575,8 +740,13 @@ class QuestGeneratorService {
     if ($objective_states === []) {
       $objective_states = $generated_objectives;
     }
-    $generated_objectives = $this->hydrateObjectiveLabels($generated_objectives, $quest_row);
-    $objective_states = $this->hydrateObjectiveLabels($objective_states, $quest_row);
+    $labels = $quest_source_pin === NULL
+      ? NULL
+      : ($label_source_pin === NULL
+        ? []
+        : self::requireStorylineQuestLabelSourcePin($source_template_id, $version, $quest_source_pin['snapshot_hash'], $label_source_pin));
+    $generated_objectives = $this->hydrateObjectiveLabels($generated_objectives, $quest_row, $labels);
+    $objective_states = $this->hydrateObjectiveLabels($objective_states, $quest_row, $labels);
 
     $generated_rewards = $this->decodeQuestObjectField($quest_row['generated_rewards'] ?? []);
     $quest_data = $this->decodeQuestObjectField($quest_row['quest_data'] ?? []);
@@ -597,6 +767,7 @@ class QuestGeneratorService {
       'campaign_id' => isset($quest_row['campaign_id']) ? (int) $quest_row['campaign_id'] : 0,
       'quest_key' => trim((string) ($quest_row['quest_key'] ?? $source_template_id ?? $quest_row['quest_id'] ?? '')),
       'source_template_id' => $source_template_id,
+      'template_version' => $version,
       'title' => trim((string) ($quest_row['title'] ?? $quest_name)),
       'quest_name' => $quest_name,
       'status' => trim((string) ($quest_row['status'] ?? 'lead')) ?: 'lead',
@@ -616,33 +787,52 @@ class QuestGeneratorService {
   }
 
   /**
+   * Validates captured labels for a specific quest source, not attestation.
+   */
+  public static function requireStorylineQuestLabelSourcePin(string $template_id, string $version, string $quest_hash, array $pin): array {
+    $snapshot = $pin['snapshot'] ?? NULL;
+    $hash = $pin['snapshot_hash'] ?? NULL;
+    if (!is_array($snapshot) || ($snapshot['schema_version'] ?? NULL) !== 'storyline-quest-label-source-v1'
+      || ($snapshot['template_id'] ?? NULL) !== $template_id
+      || ($snapshot['version'] ?? NULL) !== $version
+      || ($snapshot['quest_source_hash'] ?? NULL) !== $quest_hash
+      || !is_array($snapshot['labels'] ?? NULL)
+      || !is_string($hash) || preg_match('/^[a-f0-9]{64}$/', $hash) !== 1) {
+      throw new \UnexpectedValueException('storyline_quest_summary_label_source_invalid:' . $template_id);
+    }
+    $actual = hash('sha256', json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+    if (!hash_equals($hash, $actual)) {
+      throw new \UnexpectedValueException('storyline_quest_summary_label_source_integrity_invalid:' . $template_id);
+    }
+    foreach ($snapshot['labels'] as $reference => $label) {
+      $reference = (string) $reference;
+      if ($reference === '' || trim($reference) !== $reference
+        || !is_string($label) || $label === '' || trim($label) !== $label) {
+        throw new \UnexpectedValueException('storyline_quest_summary_label_source_invalid:' . $template_id);
+      }
+    }
+    return $snapshot['labels'];
+  }
+
+  /**
    * Load canonical objective metadata for one quest template.
    *
    * @return array<string, array<string, mixed>>
    *   Objective id => canonical objective metadata.
    */
-  protected function loadCanonicalObjectiveMapForTemplate(?string $template_id): array {
+  protected function loadCanonicalObjectiveMapForTemplate(?string $template_id, ?string $version = NULL): array {
     if ($template_id === NULL || trim($template_id) === '') {
       return [];
     }
 
-    try {
-      $row = $this->database->select('dc_canonical_quests', 't')
-        ->fields('t', ['objectives_schema'])
-        ->condition('template_id', $template_id)
-        ->range(0, 1)
-        ->execute()
-        ->fetchAssoc();
-    }
-    catch (\Throwable) {
-      return [];
-    }
+    $row = $this->questTemplateAuthority()->requireCanonicalQuestTemplateRow($template_id, $version);
+    return $this->canonicalObjectiveMapFromPhases($this->decodeQuestField($row['objectives_schema'] ?? []));
+  }
 
-    if (!is_array($row)) {
-      return [];
-    }
-
-    $schema = $this->decodeQuestField($row['objectives_schema'] ?? []);
+  /**
+   * Projects objective metadata from the selected quest source.
+   */
+  private function canonicalObjectiveMapFromPhases(array $schema): array {
     $map = [];
     foreach ($schema as $phase) {
       if (!is_array($phase)) {
@@ -801,13 +991,13 @@ class QuestGeneratorService {
   /**
    * Attach player-facing labels to objective references.
    */
-  protected function hydrateObjectiveLabels(array $phases, array $quest_row): array {
+  protected function hydrateObjectiveLabels(array $phases, array $quest_row, ?array $reference_labels = NULL): array {
     foreach ($phases as $phase_index => $phase) {
       if (!is_array($phase)) {
         continue;
       }
       $phases[$phase_index]['objectives'] = array_map(
-        fn(array $objective): array => $this->hydrateObjectiveNodeLabels($objective, $quest_row),
+        fn(array $objective): array => $this->hydrateObjectiveNodeLabels($objective, $quest_row, $reference_labels),
         array_values(array_filter((array) ($phase['objectives'] ?? []), 'is_array'))
       );
     }
@@ -818,11 +1008,11 @@ class QuestGeneratorService {
   /**
    * Attach labels to a single objective node recursively.
    */
-  protected function hydrateObjectiveNodeLabels(array $objective, array $quest_row): array {
+  protected function hydrateObjectiveNodeLabels(array $objective, array $quest_row, ?array $reference_labels = NULL): array {
     foreach (['target', 'item', 'location', 'location_id', 'destination', 'destination_id'] as $field) {
       $value = trim((string) ($objective[$field] ?? ''));
       if ($value !== '') {
-        $label = $this->resolveObjectiveReferenceLabel($quest_row, $value);
+        $label = $this->resolveObjectiveReferenceLabel($quest_row, $value, $reference_labels);
         if ($label !== '' && $label !== $value) {
           foreach (['description', 'next_step'] as $text_field) {
             if (!empty($objective[$text_field]) && is_string($objective[$text_field])) {
@@ -832,11 +1022,11 @@ class QuestGeneratorService {
         }
       }
     }
-    $objective = $this->ensureObjectiveGuidance($objective, $quest_row);
+    $objective = $this->ensureObjectiveGuidance($objective, $quest_row, $reference_labels);
 
     if (is_array($objective['children'] ?? NULL)) {
       $objective['children'] = array_map(
-        fn(array $child): array => $this->hydrateObjectiveNodeLabels($child, $quest_row),
+        fn(array $child): array => $this->hydrateObjectiveNodeLabels($child, $quest_row, $reference_labels),
         array_values(array_filter($objective['children'], 'is_array'))
       );
     }
@@ -847,9 +1037,9 @@ class QuestGeneratorService {
   /**
    * Ensure every objective explains the next action and completion trigger.
    */
-  protected function ensureObjectiveGuidance(array $objective, array $quest_row): array {
+  protected function ensureObjectiveGuidance(array $objective, array $quest_row, ?array $reference_labels = NULL): array {
     if (trim((string) ($objective['next_step'] ?? '')) === '') {
-      $objective['next_step'] = $this->deriveSummaryObjectiveNextStep($objective, $quest_row);
+      $objective['next_step'] = $this->deriveSummaryObjectiveNextStep($objective, $quest_row, $reference_labels);
     }
 
     $criteria = is_array($objective['completion_criteria'] ?? NULL) ? $objective['completion_criteria'] : [];
@@ -862,7 +1052,7 @@ class QuestGeneratorService {
       'complete this objective.',
     ];
     if ($description === '' || in_array(strtolower($description), $generic_descriptions, TRUE)) {
-      $criteria['description'] = $this->deriveSummaryObjectiveCompletionDescription($objective, $quest_row);
+      $criteria['description'] = $this->deriveSummaryObjectiveCompletionDescription($objective, $quest_row, $reference_labels);
     }
     $objective['completion_criteria'] = $criteria;
 
@@ -872,15 +1062,15 @@ class QuestGeneratorService {
   /**
    * Derive a player-facing next action from the objective contract.
    */
-  protected function deriveSummaryObjectiveNextStep(array $objective, array $quest_row): string {
+  protected function deriveSummaryObjectiveNextStep(array $objective, array $quest_row, ?array $reference_labels = NULL): string {
     $type = strtolower(trim((string) ($objective['type'] ?? 'objective')));
     $description = trim((string) ($objective['description'] ?? 'this objective'));
-    $target = $this->objectiveReferenceDisplay($objective, $quest_row, 'target');
-    $item = $this->objectiveReferenceDisplay($objective, $quest_row, 'item');
-    $location = $this->objectiveReferenceDisplay($objective, $quest_row, 'location')
-      ?: $this->objectiveReferenceDisplay($objective, $quest_row, 'location_id');
-    $destination = $this->objectiveReferenceDisplay($objective, $quest_row, 'destination')
-      ?: $this->objectiveReferenceDisplay($objective, $quest_row, 'destination_id');
+    $target = $this->objectiveReferenceDisplay($objective, $quest_row, 'target', $reference_labels);
+    $item = $this->objectiveReferenceDisplay($objective, $quest_row, 'item', $reference_labels);
+    $location = $this->objectiveReferenceDisplay($objective, $quest_row, 'location', $reference_labels)
+      ?: $this->objectiveReferenceDisplay($objective, $quest_row, 'location_id', $reference_labels);
+    $destination = $this->objectiveReferenceDisplay($objective, $quest_row, 'destination', $reference_labels)
+      ?: $this->objectiveReferenceDisplay($objective, $quest_row, 'destination_id', $reference_labels);
     $count = max(1, (int) ($objective['target_count'] ?? $objective['completion_criteria']['target_count'] ?? 1));
 
     switch ($type) {
@@ -920,14 +1110,14 @@ class QuestGeneratorService {
   /**
    * Derive a concrete completion condition from the objective contract.
    */
-  protected function deriveSummaryObjectiveCompletionDescription(array $objective, array $quest_row): string {
+  protected function deriveSummaryObjectiveCompletionDescription(array $objective, array $quest_row, ?array $reference_labels = NULL): string {
     $type = strtolower(trim((string) ($objective['type'] ?? 'objective')));
-    $target = $this->objectiveReferenceDisplay($objective, $quest_row, 'target');
-    $item = $this->objectiveReferenceDisplay($objective, $quest_row, 'item');
-    $location = $this->objectiveReferenceDisplay($objective, $quest_row, 'location')
-      ?: $this->objectiveReferenceDisplay($objective, $quest_row, 'location_id');
-    $destination = $this->objectiveReferenceDisplay($objective, $quest_row, 'destination')
-      ?: $this->objectiveReferenceDisplay($objective, $quest_row, 'destination_id');
+    $target = $this->objectiveReferenceDisplay($objective, $quest_row, 'target', $reference_labels);
+    $item = $this->objectiveReferenceDisplay($objective, $quest_row, 'item', $reference_labels);
+    $location = $this->objectiveReferenceDisplay($objective, $quest_row, 'location', $reference_labels)
+      ?: $this->objectiveReferenceDisplay($objective, $quest_row, 'location_id', $reference_labels);
+    $destination = $this->objectiveReferenceDisplay($objective, $quest_row, 'destination', $reference_labels)
+      ?: $this->objectiveReferenceDisplay($objective, $quest_row, 'destination_id', $reference_labels);
     $count = max(1, (int) ($objective['target_count'] ?? $objective['completion_criteria']['target_count'] ?? 1));
 
     switch ($type) {
@@ -968,22 +1158,29 @@ class QuestGeneratorService {
   /**
    * Resolve an objective reference field into display text.
    */
-  protected function objectiveReferenceDisplay(array $objective, array $quest_row, string $field): string {
+  protected function objectiveReferenceDisplay(array $objective, array $quest_row, string $field, ?array $reference_labels = NULL): string {
     $value = trim((string) ($objective[$field] ?? ''));
     if ($value === '') {
       return '';
     }
-    $label = $this->resolveObjectiveReferenceLabel($quest_row, $value);
+    $label = $this->resolveObjectiveReferenceLabel($quest_row, $value, $reference_labels);
     return $label !== '' ? $label : $value;
   }
 
   /**
    * Resolve a quest/objective reference into a player-facing label.
    */
-  protected function resolveObjectiveReferenceLabel(array $quest_row, string $value): string {
+  protected function resolveObjectiveReferenceLabel(array $quest_row, string $value, ?array $reference_labels = NULL): string {
     $value = trim($value);
     if ($value === '') {
       return '';
+    }
+    if ($reference_labels !== NULL) {
+      $label = $reference_labels[$value] ?? NULL;
+      if (!is_string($label) || $label === '' || trim($label) !== $label) {
+        throw new \UnexpectedValueException('storyline_quest_summary_label_missing:' . $value);
+      }
+      return $label;
     }
 
     $campaign_id = isset($quest_row['campaign_id']) ? (int) $quest_row['campaign_id'] : 0;
@@ -1187,23 +1384,11 @@ class QuestGeneratorService {
     return $storylines;
   }
 
-  /**
-   * Load a quest template from the database.
-   *
-   * @param string $template_id
-   *   Template identifier.
-   *
-   * @return array|null
-   *   Template data or NULL if not found.
-   */
-  protected function loadTemplate(string $template_id): ?array {
-    $result = $this->database->select('dc_canonical_quests', 't')
-      ->fields('t')
-      ->condition('template_id', $template_id)
-      ->execute()
-      ->fetchAssoc();
-
-    return $result ?: NULL;
+  private function questTemplateAuthority(): CanonicalQuestTemplateService {
+    if ($this->canonicalQuestTemplates === NULL) {
+      throw new \LogicException('CanonicalQuestTemplateService is required for quest template reads.');
+    }
+    return $this->canonicalQuestTemplates;
   }
 
   /**
@@ -1234,6 +1419,44 @@ class QuestGeneratorService {
   }
 
   /**
+   * Captures a validated policy source, not a publication attestation.
+   */
+  public function describeStorylineQuestGiverPolicySource(): array {
+    $snapshot = [
+      'schema_version' => 'storyline-quest-giver-policy-source-v1',
+      'registry' => $this->loadQuestGiverPolicyRegistry(),
+    ];
+    return [
+      'snapshot' => $snapshot,
+      'snapshot_hash' => hash('sha256', json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)),
+    ];
+  }
+
+  /**
+   * Validates a policy capture without reading the current registry.
+   */
+  public function requireStorylineQuestGiverPolicySource(array $pin): array {
+    $snapshot = $pin['snapshot'] ?? NULL;
+    $hash = $pin['snapshot_hash'] ?? NULL;
+    if (!is_array($snapshot) || ($snapshot['schema_version'] ?? NULL) !== 'storyline-quest-giver-policy-source-v1'
+      || !is_array($snapshot['registry'] ?? NULL)
+      || !is_array($snapshot['registry']['policies'] ?? NULL)
+      || !array_is_list($snapshot['registry']['policies'])
+      || !is_string($hash) || preg_match('/^[a-f0-9]{64}$/', $hash) !== 1) {
+      throw new \UnexpectedValueException('storyline_quest_giver_policy_source_invalid');
+    }
+    $actual = hash('sha256', json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+    if (!hash_equals($hash, $actual)) {
+      throw new \UnexpectedValueException('storyline_quest_giver_policy_source_integrity_invalid');
+    }
+    $validation = $this->stateValidationService->validateNpcQuestGiverPolicies($snapshot['registry']);
+    if (!($validation['valid'] ?? FALSE)) {
+      throw new \UnexpectedValueException('storyline_quest_giver_policy_source_invalid');
+    }
+    return $snapshot['registry'];
+  }
+
+  /**
    * Return the configured NPC quest-giver policies.
    *
    * @return array<int, array<string, mixed>>
@@ -1246,15 +1469,15 @@ class QuestGeneratorService {
   /**
    * Determine whether the supplied giver may issue the template in context.
    */
-  protected function isQuestTemplateAllowedForGiver(int $campaign_id, string $template_id, array $context): bool {
+  protected function isQuestTemplateAllowedForGiver(int $campaign_id, string $template_id, array $context, ?array $policy_registry = NULL, ?array $candidate_ids = NULL): bool {
     $giver_reference = $this->normalizeNullableString($context['giver_npc_id'] ?? NULL);
     if ($giver_reference === NULL) {
       return TRUE;
     }
 
     $storyline_template_id = $this->normalizeNullableString($context['storyline_template_id'] ?? NULL);
-    $candidate_ids = $this->resolveQuestGiverPolicyIds($campaign_id, $giver_reference);
-    $policy = $this->findQuestGiverPolicy($campaign_id, $giver_reference);
+    $candidate_ids ??= $this->resolveQuestGiverPolicyIds($campaign_id, $giver_reference);
+    $policy = $this->findQuestGiverPolicy($campaign_id, $giver_reference, $policy_registry, $candidate_ids);
     if ($policy === []) {
       $this->logger->warning('Quest giver policy missing: campaign={campaign_id} giver_reference={giver_reference} candidate_ids={candidate_ids} template_id={template_id} storyline_template_id={storyline_template_id}', [
         'campaign_id' => $campaign_id,
@@ -1297,9 +1520,12 @@ class QuestGeneratorService {
   /**
    * Locate the policy row for one giver reference.
    */
-  protected function findQuestGiverPolicy(int $campaign_id, string $giver_reference): array {
-    $candidate_ids = $this->resolveQuestGiverPolicyIds($campaign_id, $giver_reference);
-    foreach ($this->getQuestGiverPolicies() as $policy) {
+  protected function findQuestGiverPolicy(int $campaign_id, string $giver_reference, ?array $policy_registry = NULL, ?array $candidate_ids = NULL): array {
+    $candidate_ids ??= $this->resolveQuestGiverPolicyIds($campaign_id, $giver_reference);
+    $policies = $policy_registry === NULL
+      ? $this->getQuestGiverPolicies()
+      : array_values(array_filter($policy_registry['policies'], 'is_array'));
+    foreach ($policies as $policy) {
       $giver_ids = array_values(array_filter(array_map('strval', is_array($policy['giver_ids'] ?? NULL) ? $policy['giver_ids'] : [])));
       if ($giver_ids === []) {
         continue;
@@ -1312,6 +1538,33 @@ class QuestGeneratorService {
     }
 
     return [];
+  }
+
+  /**
+   * Resolves policy IDs using a captured actor and its runtime binding.
+   */
+  private function resolvePinnedQuestGiverPolicyIds(int $campaign_id, string $template_id, string $giver_reference, array $pin): array {
+    if ($campaign_id <= 0 || !ctype_digit($giver_reference)
+      || (int) $giver_reference <= 0 || (string) (int) $giver_reference !== $giver_reference) {
+      throw new \UnexpectedValueException('storyline_quest_giver_binding_invalid:' . $template_id);
+    }
+    $actor_id = $pin['snapshot']['actor_id'] ?? NULL;
+    if (!is_string($actor_id) || $actor_id === '' || trim($actor_id) !== $actor_id) {
+      throw new \UnexpectedValueException('storyline_actor_source_pin_identity_invalid:' . $template_id);
+    }
+    (new StorylineRealizationService($this->database))->assertStorylineActorSourcePin($actor_id, $pin);
+    $binding = (new StorylineActorSourceBindingStorage($this->database))->find((int) $giver_reference);
+    if ($binding === NULL || (int) $binding['campaign_id'] !== $campaign_id
+      || $binding['actor_id'] !== $actor_id
+      || (int) $binding['source_character_id'] !== $pin['snapshot']['source']['id']
+      || !hash_equals($pin['snapshot_hash'], $binding['source_hash'])) {
+      throw new \UnexpectedValueException('storyline_quest_giver_binding_invalid:' . $template_id);
+    }
+    $candidates = [$actor_id];
+    if (str_starts_with($actor_id, 'npc_')) {
+      $candidates[] = substr($actor_id, 4);
+    }
+    return array_values(array_filter(array_unique($candidates), static fn(string $id): bool => $id !== ''));
   }
 
   /**
@@ -1495,16 +1748,21 @@ class QuestGeneratorService {
    *   Quest template.
    * @param array $context
    *   Generation context.
+   * @param int $campaign_id
+   *   Campaign ID.
+   * @param array|null $room_hints
+   *   Captured room hints, or NULL to resolve current hints.
    *
    * @return array
    *   Variable values.
    */
-  protected function buildVariables(array $template, array $context, int $campaign_id = 0): array {
+  protected function buildVariables(array $template, array $context, int $campaign_id = 0, ?array $room_hints = NULL): array {
     $variables = $context;
     $template_id = trim((string) ($template['template_id'] ?? ''));
     $location_id = trim((string) ($context['location'] ?? ''));
     if ($campaign_id > 0 && $template_id !== '' && $location_id !== '') {
-      foreach ($this->loadQuestAssociationContextHints($campaign_id, $location_id, $template_id, $template) as $key => $value) {
+      $hints = $room_hints ?? $this->loadQuestAssociationContextHints($campaign_id, $location_id, $template_id, $template);
+      foreach ($hints as $key => $value) {
         if (!array_key_exists($key, $variables) || $variables[$key] === '' || $variables[$key] === NULL) {
           $variables[$key] = $value;
         }
@@ -1512,6 +1770,43 @@ class QuestGeneratorService {
     }
 
     return $variables;
+  }
+
+  /**
+   * Projects hints from a captured room source, not a publication attestation.
+   */
+  private function storylineQuestRoomHints(array $source, ?string $location, string $template_id, array $template): array {
+    $version_id = $source['version_id'] ?? NULL;
+    if (!is_string($version_id) || $version_id === '' || trim($version_id) !== $version_id
+      || $location === NULL || ($source['runtime_room_id'] ?? NULL) !== $location) {
+      throw new \UnexpectedValueException('storyline_quest_room_source_identity_invalid:' . $template_id);
+    }
+    $room = RoomEditorService::decodePublishedRoomSource($version_id, $source);
+    if (!is_array($room['placements'] ?? NULL) || !array_is_list($room['placements'])) {
+      throw new \UnexpectedValueException('storyline_quest_room_source_placements_invalid:' . $version_id);
+    }
+    foreach ($room['placements'] as $placement) {
+      if (!is_array($placement) || !is_array($placement['definition_ref'] ?? NULL)) {
+        throw new \UnexpectedValueException('storyline_quest_room_source_placements_invalid:' . $version_id);
+      }
+      if (($placement['definition_ref']['family'] ?? NULL) === 'actor'
+        && !array_key_exists('actor_quest_defaults_snapshot', $placement)) {
+        throw new \UnexpectedValueException('storyline_quest_room_actor_defaults_unresolved:' . $version_id);
+      }
+    }
+    $runtime = (new CanonicalRoomProjectionService())->buildRuntimeRoom([
+      'room_id' => $source['room_id'],
+      'room_version_id' => $version_id,
+      'room_payload' => $room,
+      'row' => $source,
+    ], ['runtime_room_id' => $location]);
+    return $this->extractQuestAssociationHints(
+      (string) $runtime['name'],
+      $runtime['_contents_data'],
+      $template_id,
+      $template,
+      FALSE,
+    );
   }
 
   /**
@@ -1632,7 +1927,7 @@ class QuestGeneratorService {
    *
    * @return array<string,string>
    */
-  protected function extractQuestAssociationHints(string $room_name, $decoded_contents, string $template_id, array $template = []): array {
+  protected function extractQuestAssociationHints(string $room_name, $decoded_contents, string $template_id, array $template = [], bool $allow_registry_lookup = TRUE): array {
     $contents = is_array($decoded_contents) ? $decoded_contents : [];
     if ($contents === []) {
       return [];
@@ -1667,7 +1962,7 @@ class QuestGeneratorService {
       $quest_association = trim((string) ($item['quest_association'] ?? ''));
       $name = trim((string) ($item['name'] ?? ''));
       $item_id = trim((string) ($item['content_id'] ?? $item['id'] ?? ''));
-      if (($quest_association === '' || $name === '' || $name === 'Unknown') && $item_id !== '') {
+      if ($allow_registry_lookup && ($quest_association === '' || $name === '' || $name === 'Unknown') && $item_id !== '') {
         $reg_row = $this->database->select('dungeoncrawler_content_registry', 'r')
           ->fields('r', ['name', 'schema_data'])
           ->condition('content_type', 'item')
@@ -2180,6 +2475,8 @@ class QuestGeneratorService {
    *   Average party level.
    * @param string $difficulty
    *   Difficulty: trivial, low, moderate, severe, extreme.
+   * @param array|null $loot_table_pins
+   *   Exact loot sources, or NULL to use the current library.
    *
    * @return array
    *   Scaled rewards.
@@ -2187,7 +2484,8 @@ class QuestGeneratorService {
   protected function scaleRewards(
     array $rewards_schema,
     int $party_level,
-    string $difficulty
+    string $difficulty,
+    ?array $loot_table_pins = NULL
   ): array {
     $difficulty_multipliers = [
       'trivial' => 0.5,
@@ -2227,7 +2525,7 @@ class QuestGeneratorService {
 
     // Items
     $rewards['items'] = isset($rewards_schema['items'])
-      ? $this->buildScaledRewardItems($rewards_schema['items'])
+      ? $this->buildScaledRewardItems($rewards_schema['items'], $loot_table_pins)
       : [];
 
     // Reputation
@@ -2243,11 +2541,13 @@ class QuestGeneratorService {
    *
    * @param mixed $items_schema
    *   Item reward schema segment.
+   * @param array|null $loot_table_pins
+   *   Exact loot sources, or NULL to use the current library.
    *
    * @return array<int, array{item_id:string,quantity:int}>
    *   Concrete reward items with canonical ids and quantities.
    */
-  protected function buildScaledRewardItems(mixed $items_schema): array {
+  protected function buildScaledRewardItems(mixed $items_schema, ?array $loot_table_pins = NULL): array {
     if (is_array($items_schema) && array_is_list($items_schema)) {
       $normalized = [];
       foreach ($items_schema as $entry) {
@@ -2288,7 +2588,15 @@ class QuestGeneratorService {
     }
 
     $roll_count = $this->resolveQuestRewardQuantity($items_schema['count'] ?? 1);
-    $entries = $this->loadQuestRewardLootTableEntries($loot_table_id);
+    if ($loot_table_pins === NULL) {
+      $entries = $this->loadQuestRewardLootTableEntries($loot_table_id);
+    }
+    else {
+      if (!isset($loot_table_pins[$loot_table_id]) || !is_array($loot_table_pins[$loot_table_id])) {
+        throw new \UnexpectedValueException('storyline_quest_loot_source_pin_missing:' . $loot_table_id);
+      }
+      $entries = self::requireStorylineQuestLootTableSourcePin($loot_table_id, $loot_table_pins[$loot_table_id]);
+    }
     if ($entries === []) {
       throw new \RuntimeException(sprintf('Quest reward loot table "%s" has no entries.', $loot_table_id));
     }
@@ -2361,20 +2669,23 @@ class QuestGeneratorService {
    *   Loot table entry rows.
    */
   protected function loadQuestRewardLootTableEntries(string $loot_table_id): array {
-    $row = $this->database->select('dungeoncrawler_content_loot_tables', 'l')
-      ->fields('l', ['entries'])
+    $rows = $this->database->select('dungeoncrawler_content_loot_tables', 'l')
+      ->fields('l', ['table_id', 'entries'])
       ->condition('table_id', $loot_table_id)
-      ->range(0, 1)
+      ->range(0, 2)
       ->execute()
-      ->fetchAssoc();
-    if (!$row) {
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    if ($rows === []) {
       throw new \RuntimeException(sprintf(
         'Quest reward loot table "%s" was not found in dungeoncrawler_content_loot_tables.',
         $loot_table_id
       ));
     }
+    if (count($rows) !== 1 || ($rows[0]['table_id'] ?? NULL) !== $loot_table_id) {
+      throw new \UnexpectedValueException('storyline_quest_loot_table_identity_invalid:' . $loot_table_id);
+    }
 
-    $entries = json_decode((string) ($row['entries'] ?? '[]'), TRUE);
+    $entries = json_decode((string) ($rows[0]['entries'] ?? '[]'), TRUE);
     if (!is_array($entries) || !array_is_list($entries)) {
       throw new \RuntimeException(sprintf(
         'Quest reward loot table "%s" has invalid entries JSON.',
@@ -2383,6 +2694,58 @@ class QuestGeneratorService {
     }
 
     return $entries;
+  }
+
+  /**
+   * Captures the same loot-table entries used by quest reward generation.
+   *
+   * This is a candidate source, not a publication attestation.
+   */
+  public function describeStorylineQuestLootTableSource(string $loot_table_id): array {
+    if ($loot_table_id === '' || trim($loot_table_id) !== $loot_table_id) {
+      throw new \InvalidArgumentException('storyline_quest_loot_table_reference_invalid');
+    }
+    $entries = $this->loadQuestRewardLootTableEntries($loot_table_id);
+    if ($entries === []) {
+      throw new \UnexpectedValueException('storyline_quest_loot_table_empty:' . $loot_table_id);
+    }
+    foreach ($entries as $index => $entry) {
+      if (!is_array($entry) || !is_string($entry['item_id'] ?? NULL)
+        || $entry['item_id'] === '' || trim($entry['item_id']) !== $entry['item_id']) {
+        throw new \UnexpectedValueException('storyline_quest_loot_table_entry_invalid:' . $loot_table_id . ':' . $index);
+      }
+    }
+    $snapshot = ['schema_version' => 'storyline-quest-loot-source-v1', 'table_id' => $loot_table_id, 'entries' => $entries];
+    return [
+      'snapshot' => $snapshot,
+      'snapshot_hash' => hash('sha256', json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)),
+    ];
+  }
+
+  /**
+   * Validates captured loot entries without consulting the mutable table.
+   */
+  public static function requireStorylineQuestLootTableSourcePin(string $loot_table_id, array $pin): array {
+    $snapshot = $pin['snapshot'] ?? NULL;
+    $hash = $pin['snapshot_hash'] ?? NULL;
+    if ($loot_table_id === '' || trim($loot_table_id) !== $loot_table_id
+      || !is_array($snapshot) || !is_string($hash) || preg_match('/^[a-f0-9]{64}$/', $hash) !== 1
+      || ($snapshot['schema_version'] ?? NULL) !== 'storyline-quest-loot-source-v1'
+      || ($snapshot['table_id'] ?? NULL) !== $loot_table_id
+      || !is_array($snapshot['entries'] ?? NULL) || !array_is_list($snapshot['entries']) || $snapshot['entries'] === []) {
+      throw new \UnexpectedValueException('storyline_quest_loot_source_pin_invalid:' . $loot_table_id);
+    }
+    $actual = hash('sha256', json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+    if (!hash_equals($hash, $actual)) {
+      throw new \UnexpectedValueException('storyline_quest_loot_source_pin_integrity_invalid:' . $loot_table_id);
+    }
+    foreach ($snapshot['entries'] as $index => $entry) {
+      if (!is_array($entry) || !is_string($entry['item_id'] ?? NULL)
+        || $entry['item_id'] === '' || trim($entry['item_id']) !== $entry['item_id']) {
+        throw new \UnexpectedValueException('storyline_quest_loot_table_entry_invalid:' . $loot_table_id . ':' . $index);
+      }
+    }
+    return $snapshot['entries'];
   }
 
   /**
@@ -2430,7 +2793,7 @@ class QuestGeneratorService {
   /**
    * Normalize objective phases into the quest summary schema shape.
    */
-  protected function normalizeQuestObjectivePhases(array $phases): array {
+  protected function normalizeQuestObjectivePhases(array $phases, bool $defer_guidance = FALSE): array {
     $normalized = [];
     foreach ($phases as $phase_index => $phase) {
       if (!is_array($phase)) {
@@ -2442,7 +2805,7 @@ class QuestGeneratorService {
         if (!is_array($objective)) {
           continue;
         }
-        $objectives[] = $this->normalizeQuestObjective($objective);
+        $objectives[] = $this->normalizeQuestObjective($objective, $defer_guidance);
       }
 
       $normalized[] = [
@@ -2578,7 +2941,7 @@ class QuestGeneratorService {
   /**
    * Normalize a single objective into the schema-allowed field set.
    */
-  protected function normalizeQuestObjective(array $objective): array {
+  protected function normalizeQuestObjective(array $objective, bool $defer_guidance = FALSE): array {
     $normalized = [
       'objective_id' => trim((string) ($objective['objective_id'] ?? $objective['id'] ?? 'objective')),
       'type' => $this->getObjectiveTypeService()->determineObjectiveType($objective),
@@ -2613,7 +2976,7 @@ class QuestGeneratorService {
 
     $children = [];
     foreach ($this->extractNestedObjectiveDefinitions($objective) as $child_objective) {
-      $children[] = $this->normalizeQuestObjective($child_objective);
+      $children[] = $this->normalizeQuestObjective($child_objective, $defer_guidance);
     }
     if ($children !== []) {
       $normalized['children'] = $children;
@@ -2623,7 +2986,7 @@ class QuestGeneratorService {
     if (($normalized['completion_criteria']['kind'] ?? '') === 'count' && !isset($normalized['target_count'])) {
       $normalized['target_count'] = max(1, (int) ($normalized['completion_criteria']['target_count'] ?? 1));
     }
-    if (trim((string) ($normalized['next_step'] ?? '')) === '') {
+    if (!$defer_guidance && trim((string) ($normalized['next_step'] ?? '')) === '') {
       $normalized['next_step'] = $this->deriveSummaryObjectiveNextStep($normalized, []);
     }
     $normalized['depends_on'] = $this->normalizeObjectiveDependencies($objective['depends_on'] ?? [], $normalized['objective_id']);

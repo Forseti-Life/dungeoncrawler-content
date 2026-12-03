@@ -6,6 +6,7 @@ use Drupal\Component\Uuid\Php;
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountProxyInterface;
+use Drupal\Core\Lock\LockBackendInterface;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 use Drupal\dungeoncrawler_content\Service\DungeonAggregateException;
@@ -13,6 +14,7 @@ use Drupal\dungeoncrawler_content\Service\DungeonCommandPayloadException;
 use Drupal\dungeoncrawler_content\Service\DungeonCommandRejectedException;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\DependencyInjection\Container;
 
 /**
  * Freezes the dungeon editor shell contracts (slices 3 and 4).
@@ -122,6 +124,150 @@ class DungeonEditorShellContractTest extends TestCase {
 
   private function draft(array $dungeon): array {
     return ['draft_id' => self::uuid(999), 'revision' => 3, 'dungeon' => $dungeon];
+  }
+
+  public function testReadModelIncludesPinnedRoomContents(): void {
+    $version = self::uuid(1);
+    $room = $this->room('market', [['q' => 0, 'r' => 0]]);
+    $item = [
+      'definition_ref' => ['family' => 'item', 'definition_id' => 'lantern', 'version' => '1.0.0'],
+      'definition_snapshot' => ['placeable' => ['label' => 'Lantern']],
+    ];
+    $room['placements'] = [$item, $item];
+    $service = $this->service([$version => $room]);
+    $dungeon = $this->aggregate([$this->placement(1, 'market', $version, ['q' => 0, 'r' => 0], 0)]);
+    $draft = $this->draft($dungeon) + ['dungeon_id' => 'contract-fixture', 'status' => 'active'];
+    $model = (new \ReflectionMethod($service, 'describeDraft'))->invoke($service, $draft, []);
+    $this->assertSame([[
+      'family' => 'item', 'definition_id' => 'lantern', 'name' => 'Lantern', 'count' => 2,
+    ]], $model['placements'][0]['room']['contents']);
+  }
+
+  public function testDraftForkVerifiesPublishedSnapshotAndPreservesExistingWork(): void {
+    $options = ['database' => ':memory:'];
+    $db = new \Drupal\sqlite\Driver\Database\sqlite\Connection(
+      \Drupal\sqlite\Driver\Database\sqlite\Connection::open($options), $options,
+    );
+    $db->query('CREATE TABLE {dungeoncrawler_content_dungeons} (dungeon_id TEXT PRIMARY KEY, name TEXT, description TEXT, theme TEXT, published_version_id TEXT)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_dungeon_versions} (version_id TEXT PRIMARY KEY, dungeon_id TEXT, dungeon_payload TEXT, payload_hash TEXT, version TEXT, published_at INTEGER, publication_note TEXT)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_dungeon_editor_drafts} (draft_id TEXT PRIMARY KEY, dungeon_id TEXT, base_version_id TEXT, revision INTEGER, status TEXT, dungeon_payload TEXT, payload_hash TEXT, created_by INTEGER, updated_by INTEGER, created_at INTEGER, updated_at INTEGER)');
+    $payload = json_encode($this->aggregate([]), JSON_THROW_ON_ERROR);
+    $db->insert('dungeoncrawler_content_dungeons')->fields([
+      'dungeon_id' => 'contract-fixture', 'published_version_id' => 'version',
+    ])->execute();
+    $db->insert('dungeoncrawler_content_dungeon_versions')->fields([
+      'version_id' => 'version', 'dungeon_id' => 'contract-fixture',
+      'dungeon_payload' => $payload, 'payload_hash' => hash('sha256', $payload), 'version' => '1.0.0', 'published_at' => 1,
+    ])->execute();
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('id')->willReturn(1);
+    $uuid = $this->createMock(UuidInterface::class);
+    $uuid->method('generate')->willReturn(self::uuid(80));
+    $previous_container = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    $container = new Container();
+    $lock = $this->createMock(LockBackendInterface::class);
+    $lock->method('acquire')->willReturn(TRUE);
+    $lock->expects($this->exactly(3))->method('release');
+    $container->set('lock', $lock);
+    \Drupal::setContainer($container);
+    try {
+      $service = new class($db, $account, $uuid, new DefinitionSchemaValidator(), $this->createMock(CanonicalDefinitionService::class)) extends DungeonEditorService {
+        public function syncPublishedRoomPins(string $draft_id): array {
+          return $this->database->select('dungeoncrawler_content_dungeon_editor_drafts', 'd')
+            ->fields('d')->condition('draft_id', $draft_id)->execute()->fetchAssoc();
+        }
+        public function validateAggregate(array $draft, string $profile = 'editing'): array {
+          return [];
+        }
+        public function summarizeDraftState(array $draft, array $validation): array {
+          return [];
+        }
+      };
+      $draft = $service->createDraft('contract-fixture');
+      $this->assertSame('version', $draft['base_version_id']);
+      $this->assertSame('Contract Fixture', json_decode($draft['dungeon_payload'], TRUE)['name']);
+      $this->assertSame($draft['draft_id'], $service->createDraft('contract-fixture')['draft_id']);
+      $history = $service->history('contract-fixture');
+      $this->assertSame(['draft', 'published_version'], array_column($history['items'], 'kind'));
+      $published = $service->openDungeon('contract-fixture', TRUE, 'version');
+      $this->assertTrue($published['read_only']);
+      $this->assertNull($published['draft_id']);
+      $this->assertSame($draft['draft_id'], $service->openDungeon('contract-fixture')['draft_id']);
+      try {
+        $service->openDungeon('contract-fixture', TRUE, 'old-version');
+        $this->fail('A changed publication must not be silently substituted for the selected version.');
+      }
+      catch (\RuntimeException $exception) {
+        $this->assertSame('published_dungeon_version_changed', $exception->getMessage());
+      }
+      $db->update('dungeoncrawler_content_dungeon_editor_drafts')->fields(['status' => 'published'])->execute();
+      $db->update('dungeoncrawler_content_dungeon_versions')->fields(['payload_hash' => 'corrupt'])->execute();
+      try {
+        $service->createDraft('contract-fixture');
+        $this->fail('A corrupt published snapshot must not be copied into a draft.');
+      }
+      catch (\RuntimeException $exception) {
+        $this->assertStringContainsString('published_dungeon_payload_integrity_invalid', $exception->getMessage());
+      }
+      $this->assertSame(1, (int) $db->select('dungeoncrawler_content_dungeon_editor_drafts', 'd')->countQuery()->execute()->fetchField());
+    }
+    finally {
+      if ($previous_container !== NULL) {
+        \Drupal::setContainer($previous_container);
+      }
+      else {
+        \Drupal::unsetContainer();
+      }
+    }
+  }
+
+  public function testConcurrentDungeonDraftCreationFailsWithoutWriting(): void {
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('id')->willReturn(1);
+    $service = new DungeonEditorService(
+      $this->createMock(Connection::class), $account, new Php(), new DefinitionSchemaValidator(),
+      $this->createMock(CanonicalDefinitionService::class),
+    );
+    $previous_container = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    $container = new Container();
+    $lock = $this->createMock(LockBackendInterface::class);
+    $lock->expects($this->once())->method('acquire')->willReturn(FALSE);
+    $lock->expects($this->never())->method('release');
+    $container->set('lock', $lock);
+    \Drupal::setContainer($container);
+    try {
+      $this->expectException(\RuntimeException::class);
+      $this->expectExceptionMessage('dungeon_draft_creation_in_progress');
+      $service->createDraft('contract-fixture');
+    }
+    finally {
+      if ($previous_container !== NULL) {
+        \Drupal::setContainer($previous_container);
+      }
+      else {
+        \Drupal::unsetContainer();
+      }
+    }
+  }
+
+  public function testPublishingRejectsMissingExpectedBaseForExistingDungeon(): void {
+    $options = ['database' => ':memory:'];
+    $db = new \Drupal\sqlite\Driver\Database\sqlite\Connection(
+      \Drupal\sqlite\Driver\Database\sqlite\Connection::open($options), $options,
+    );
+    $db->query('CREATE TABLE {dungeoncrawler_content_dungeon_editor_drafts} (draft_id TEXT PRIMARY KEY, dungeon_id TEXT, base_version_id TEXT, revision INTEGER, status TEXT, created_by INTEGER)');
+    $db->insert('dungeoncrawler_content_dungeon_editor_drafts')->fields([
+      'draft_id' => self::uuid(90), 'dungeon_id' => 'contract-fixture',
+      'base_version_id' => self::uuid(1), 'revision' => 3, 'status' => 'active', 'created_by' => 1,
+    ])->execute();
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('id')->willReturn(1);
+    $service = new DungeonEditorService(
+      $db, $account, new Php(), new DefinitionSchemaValidator(), $this->createMock(CanonicalDefinitionService::class),
+    );
+    $this->expectException(\RuntimeException::class);
+    $this->expectExceptionMessage('base_version_conflict');
+    $service->publish(self::uuid(90), 3, 1, ['version' => '1.0.1']);
   }
 
   /**

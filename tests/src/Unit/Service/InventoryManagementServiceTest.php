@@ -3,6 +3,8 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\InventoryManagementService;
+use Drupal\dungeoncrawler_content\Service\CharacterStateService;
+use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -13,6 +15,89 @@ use Drupal\Tests\UnitTestCase;
  * @coversDefaultClass \Drupal\dungeoncrawler_content\Service\InventoryManagementService
  */
 class InventoryManagementServiceTest extends UnitTestCase {
+
+  public function testInventoryItemSourceCapturesRegistryContentAndAbsence(): void {
+    $options = ['database' => ':memory:'];
+    $db = new \Drupal\sqlite\Driver\Database\sqlite\Connection(
+      \Drupal\sqlite\Driver\Database\sqlite\Connection::open($options), $options
+    );
+    $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT COLLATE NOCASE, content_id TEXT COLLATE NOCASE, name TEXT, schema_data TEXT)');
+    $db->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item', 'content_id' => 'torch', 'name' => 'Torch', 'schema_data' => '{"bulk":1}',
+    ])->execute();
+    $service = new InventoryManagementService($db, $this->createMock(AccountProxyInterface::class), $this->createMock(CharacterStateService::class));
+    $first = $service->describeStorylineInventoryItemSource('torch');
+    $this->assertSame(['name' => 'Torch', 'schema' => ['bulk' => 1]], $first['snapshot']['registry_template']);
+    $db->update('dungeoncrawler_content_registry')->fields(['name' => 'Changed torch', 'schema_data' => '{"bulk":1.0}'])
+      ->condition('content_id', 'torch')->execute();
+    $this->assertNotSame($first['snapshot_hash'], $service->describeStorylineInventoryItemSource('torch')['snapshot_hash']);
+    $pinned = $service->normalizeStorylineInventoryItem(['id' => 'torch', 'name' => 'Local torch', 'type' => 'gear'], $first);
+    $this->assertSame('Torch', $pinned['name']);
+    $this->assertSame('1', $pinned['bulk']);
+    $missing = $service->describeStorylineInventoryItemSource('missing');
+    $this->assertNull($missing['snapshot']['registry_template']);
+    $db->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item', 'content_id' => 'missing', 'name' => 'New registry item', 'schema_data' => '{"bulk":5}',
+    ])->execute();
+    $pinned_missing = $service->normalizeStorylineInventoryItem(['id' => 'missing', 'name' => 'Local item', 'type' => 'gear'], $missing);
+    $this->assertSame('Local item', $pinned_missing['name']);
+    $this->assertArrayNotHasKey('bulk', $pinned_missing);
+    $tampered = $first;
+    $tampered['snapshot']['registry_template']['name'] = 'Tampered';
+    try {
+      $service->normalizeStorylineInventoryItem(['id' => 'torch'], $tampered);
+      $this->fail('A modified inventory source must not normalize an item.');
+    }
+    catch (\UnexpectedValueException $e) {
+      $this->assertSame('storyline_inventory_item_pin_integrity_invalid:torch', $e->getMessage());
+    }
+
+    try {
+      $service->describeStorylineInventoryItemSource('TORCH');
+      $this->fail('Collation-equivalent item IDs are not exact identities.');
+    }
+    catch (\UnexpectedValueException $e) {
+      $this->assertSame('storyline_inventory_item_source_invalid:TORCH', $e->getMessage());
+    }
+    $db->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'ITEM', 'content_id' => 'wrong-family', 'name' => 'Wrong family', 'schema_data' => '{}',
+    ])->execute();
+    try {
+      $service->describeStorylineInventoryItemSource('wrong-family');
+      $this->fail('Collation-equivalent families are not exact identities.');
+    }
+    catch (\UnexpectedValueException $e) {
+      $this->assertSame('storyline_inventory_item_source_invalid:wrong-family', $e->getMessage());
+    }
+
+    $db->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item', 'content_id' => 'torch', 'name' => 'Duplicate', 'schema_data' => '{}',
+    ])->execute();
+    $this->expectExceptionMessage('storyline_inventory_item_source_ambiguous:torch');
+    $service->describeStorylineInventoryItemSource('torch');
+  }
+
+  public function testInventorySeedUsesInventoryBeforeFallbackEquipment(): void {
+    $service = new InspectableInventoryManagementService([]);
+    $entries = $service->describeCharacterInventorySeed([
+      'inventory' => ['carried' => [['id' => 'lantern', 'type' => 'gear']]],
+      'equipment' => [['id' => 'ignored', 'equipped' => TRUE]],
+    ]);
+    $this->assertCount(1, $entries);
+    $this->assertSame('lantern', $entries[0]['item']['id']);
+    $this->assertSame('carried', $entries[0]['location']);
+  }
+
+  public function testInventorySeedFallsBackToNpcEquipmentAndDerivesIdentity(): void {
+    $service = new InspectableInventoryManagementService([]);
+    $entries = $service->describeCharacterInventorySeed([
+      'npcDefinition' => ['equipment' => [['name' => 'Iron Shield', 'equipped' => TRUE]]],
+    ]);
+    $this->assertCount(1, $entries);
+    $this->assertSame('iron_shield', $entries[0]['item']['id']);
+    $this->assertSame('shield', $entries[0]['item']['type']);
+    $this->assertSame('worn', $entries[0]['location']);
+  }
 
   /**
    * @covers ::calculateCurrentBulk

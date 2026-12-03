@@ -117,7 +117,7 @@ final class StorylinePlaceImageController extends ControllerBase {
             'room_id' => (string) ($pin['room_id'] ?? ''),
             'dungeon_id' => $object_id,
           ],
-          (array) ($editor_draft['placement_pins'] ?? $editor_draft['dungeon']['placement_pins'] ?? []),
+          (array) ($editor_draft['dungeon']['room_placements'] ?? []),
         )],
       ]];
     $result = $this->places->generate(

@@ -71,6 +71,38 @@ class SpellFeatActionDataValidatorServiceTest extends UnitTestCase {
     $this->assertContains('Spell damage[0].formula is invalid.', $validator->validateSpellDefinition($spell)['errors']);
   }
 
+  public function testSpellDefinitionValidatesSelectionAndMutationContracts(): void {
+    $validator = $this->buildIntegratedValidator();
+    $spell = [
+      'id' => 'selective-storm',
+      'name' => 'Selective Storm',
+      'rank' => 3,
+      'traditions' => ['arcane'],
+      'description' => 'A selectable storm changes actors and hexes.',
+      'cast_actions' => '2_actions',
+      'save_type' => 'basic_reflex',
+      'traits' => ['electricity'],
+      'conditions_caused' => ['none'],
+      'target_selection_policy' => [
+        'mode' => 'choose_up_to',
+        'maximum' => 3,
+        'allowed_scopes' => ['participant', 'hex'],
+      ],
+      'mutations' => [[
+        'kind' => 'terrain_overlay',
+        'target_scopes' => ['hex'],
+      ]],
+    ];
+    $this->assertTrue(
+      $validator->validateSpellDefinition($spell)['valid']
+    );
+    $spell['target_selection_policy']['mode'] = 'pick-random';
+    $spell['mutations'][0]['kind'] = 'rewrite-actor';
+    $errors = $validator->validateSpellDefinition($spell)['errors'];
+    $this->assertContains('Spell target selection mode is invalid.', $errors);
+    $this->assertContains('Spell mutations[0].kind is invalid.', $errors);
+  }
+
   /**
    * @covers ::validateSpellDefinition
    */

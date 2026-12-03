@@ -18,6 +18,57 @@ use Drupal\dungeoncrawler_content\Service\FeatEffectManager;
  */
 class FeatEffectManagerTest extends UnitTestCase {
 
+  public function testBarbarianRageClassFeatureUsesSharedActionContract(): void {
+    $effects = $this->manager->buildEffectState([
+      'class' => 'barbarian',
+      'class_features' => [['id' => 'rage']],
+    ]);
+
+    $this->assertContains('rage', $effects['applied_feats']);
+    $this->assertSame('enter_rage', $effects['available_actions']['at_will'][0]['activity']);
+    $this->assertSame('level + constitution_modifier', $effects['available_actions']['at_will'][0]['temporary_hp_formula']);
+
+    $vision = $this->manager->buildEffectState($this->buildCharacterWithFeat('acute-vision'));
+    $this->assertSame('darkvision', $vision['senses'][0]['type']);
+    $this->assertSame('while_raging', $vision['senses'][0]['condition']);
+
+    $intimidation = $this->manager->buildEffectState($this->buildCharacterWithFeat('raging-intimidation'));
+    $this->assertContains('demoralize', $intimidation['feat_overrides']['raging-intimidation']['actions_gain_rage_trait']);
+
+    $thrower = $this->manager->buildEffectState($this->buildCharacterWithFeat('raging-thrower'));
+    $this->assertTrue($thrower['feat_overrides']['raging-thrower']['thrown_attacks_gain_rage_melee_damage_bonus']);
+
+    $athlete = $this->manager->buildEffectState($this->buildCharacterWithFeat('raging-athlete'));
+    $this->assertTrue($athlete['feat_overrides']['raging-athlete']['climb_speed_equals_land_speed']);
+    $this->assertTrue($athlete['feat_overrides']['raging-athlete']['swim_speed_equals_land_speed']);
+
+    $scent = $this->manager->buildEffectState($this->buildCharacterWithFeat('acute-scent'));
+    $this->assertSame('imprecise_scent', $scent['senses'][0]['type']);
+    $fast = $this->manager->buildEffectState($this->buildCharacterWithFeat('fast-movement'));
+    $this->assertSame(10, $fast['feat_overrides']['fast-movement']['while_raging_speed_bonus']);
+
+    $second_wind = $this->manager->buildEffectState($this->buildCharacterWithFeat('second-wind'));
+    $this->assertTrue($second_wind['feat_overrides']['second-wind']['allows_second_rage_during_cooldown']);
+    $this->assertArrayNotHasKey('healing_formula', $second_wind['feat_overrides']['second-wind']);
+
+    $knockback = $this->manager->buildEffectState($this->buildCharacterWithFeat('knockback'));
+    $this->assertSame('shove', $knockback['available_actions']['at_will'][0]['activity']);
+    $grab = $this->manager->buildEffectState($this->buildCharacterWithFeat('furious-grab'));
+    $this->assertSame('grapple', $grab['available_actions']['at_will'][0]['activity']);
+    $pounce = $this->manager->buildEffectState($this->buildCharacterWithFeat('predator-s-pounce'));
+    $this->assertSame('movement_strike', $pounce['available_actions']['at_will'][0]['activity']);
+
+    $vicious = $this->manager->buildEffectState($this->buildCharacterWithFeat('vicious-evisceration'));
+    $this->assertSame(2, $vicious['available_actions']['at_will'][0]['on_critical_success_conditions'][0]['value']);
+    $brutal = $this->manager->buildEffectState($this->buildCharacterWithFeat('brutal-critical'));
+    $this->assertSame(1, $brutal['feat_overrides']['brutal-critical']['critical_extra_weapon_damage_dice']);
+
+    $challenge = $this->manager->buildEffectState($this->buildCharacterWithFeat('come-and-get-me'));
+    $this->assertSame('raging_challenge_stance', $challenge['available_actions']['at_will'][0]['activity']);
+    $vengeful = $this->manager->buildEffectState($this->buildCharacterWithFeat('vengeful-strike'));
+    $this->assertSame('creature_in_reach_succeeds_or_crits_against_you', $vengeful['available_actions']['at_will'][0]['trigger']);
+  }
+
   protected FeatEffectManager $manager;
 
   protected function setUp(): void {
@@ -63,6 +114,51 @@ class FeatEffectManagerTest extends UnitTestCase {
         ]],
       ],
     ], $extra_character);
+  }
+
+  public function testFighterClassFeaturesUseTheSameEffectProjection(): void {
+    $effects = $this->manager->buildEffectState([
+      'level' => 9,
+      'features' => [
+        'classFeatures' => [
+          ['id' => 'attack-of-opportunity'],
+          ['id' => 'bravery'],
+          ['id' => 'battlefield-surveyor'],
+          ['id' => 'combat-flexibility'],
+          ['id' => 'juggernaut'],
+        ],
+      ],
+    ]);
+
+    $this->assertContains('attack-of-opportunity', $effects['applied_feats']);
+    $this->assertContains('bravery', $effects['applied_feats']);
+    $this->assertSame(2, $effects['derived_adjustments']['initiative_bonus']);
+    $this->assertSame(
+      'fear effects',
+      $effects['conditional_modifiers']['outcome_upgrades'][0]['context'] ?? NULL
+    );
+    $this->assertSame(
+      1,
+      $effects['feat_overrides']['bravery']['frightened_value_reduction_on_gain'] ?? NULL
+    );
+    $this->assertSame(
+      'fighter_combat_flexibility_feat',
+      $effects['selection_grants'][0]['selection_type'] ?? NULL
+    );
+  }
+
+  public function testFighterPowerAttackScalesExtraDiceByLevel(): void {
+    $actionAt = function (int $level): array {
+      $effects = $this->manager->buildEffectState([
+        'level' => $level,
+        'feats' => [['id' => 'power-attack']],
+      ]);
+      return $effects['available_actions']['at_will'][0];
+    };
+
+    $this->assertSame(1, $actionAt(1)['on_hit_extra_weapon_damage_dice']);
+    $this->assertSame(2, $actionAt(10)['on_hit_extra_weapon_damage_dice']);
+    $this->assertSame(3, $actionAt(18)['on_hit_extra_weapon_damage_dice']);
   }
 
   /**
@@ -527,31 +623,24 @@ class FeatEffectManagerTest extends UnitTestCase {
   /**
    * @covers ::buildEffectState
    */
-  public function testMonsterHunterAddsChosenCreatureBonuses(): void {
-    $character = $this->buildCharacterWithFeatSelection('monster-hunter', [
-      'selected_monster_type' => 'undead',
-    ]);
+  public function testMonsterHunterAddsHuntPreyRecallKnowledgeTrigger(): void {
+    $character = $this->buildCharacterWithFeat('monster-hunter');
     $effects = $this->manager->buildEffectState($character);
 
     $override = $effects['feat_overrides']['monster-hunter'];
-    $this->assertSame('undead', $override['chosen_creature_trait']);
-    $this->assertSame(2, $override['recall_knowledge_bonus']);
-    $this->assertSame(2, $override['investigation_bonus']);
-    $this->assertSame('recall_knowledge', $effects['modifiers']['skills'][0]['skill']);
-    $this->assertSame('investigation', $effects['modifiers']['skills'][1]['skill']);
+    $this->assertTrue($override['hunt_prey_recall_knowledge']);
+    $this->assertSame(1, $override['on_critical_success_next_ally_attack_bonus']);
     $this->assertContains('monster-hunter', $effects['applied_feats']);
   }
 
   /**
    * @covers ::buildEffectState
    */
-  public function testMonsterHunterAddsPendingSelectionWhenCreatureTypeMissing(): void {
+  public function testMonsterHunterHasNoLegacyCreatureTypeSelection(): void {
     $character = $this->buildCharacterWithFeat('monster-hunter');
     $effects = $this->manager->buildEffectState($character);
 
-    $grant = $effects['selection_grants'][0];
-    $this->assertSame('monster-hunter', $grant['source_feat']);
-    $this->assertSame('monster_type_choice', $grant['selection_type']);
+    $this->assertSame([], $effects['selection_grants']);
     $this->assertContains('monster-hunter', $effects['applied_feats']);
   }
 
@@ -1696,6 +1785,283 @@ class FeatEffectManagerTest extends UnitTestCase {
   /**
    * @covers ::buildEffectState
    */
+  public function testFighterStanceFeatsUseSharedClassEffectPath(): void {
+    $expectations = [
+      'disarming-stance' => ['disarm_check_bonus', 1],
+      'mobile-shot-stance' => ['ranged_strikes_trigger_reactions', FALSE],
+      'disruptive-stance' => ['attack_of_opportunity_additional_triggers', ['concentrate']],
+      'dueling-dance' => ['continuous_feat', 'dueling-parry'],
+      'lunging-stance' => ['attack_of_opportunity_reach_bonus_feet', 5],
+      'paragon-s-guard' => ['shield_raised', TRUE],
+      'graceful-poise' => ['modifies_action', 'double-slice'],
+      'multishot-stance' => ['attack_penalty_for_two_strikes', -1],
+      'twinned-defense' => ['continuous_feat', 'twin-parry'],
+    ];
+
+    foreach ($expectations as $feat_id => [$field, $expected]) {
+      $effects = $this->manager->buildEffectState($this->buildCharacterWithFeat($feat_id));
+      $action = $effects['available_actions']['at_will'][0];
+
+      $this->assertSame($feat_id, $action['id']);
+      $this->assertSame('enter_stance', $action['activity']);
+      $this->assertTrue($action['stance']);
+      $this->assertSame($expected, $action['effects'][$field]);
+      $this->assertContains($feat_id, $effects['applied_feats']);
+      $this->assertEmpty($effects['todo_review_features']);
+    }
+  }
+
+  /**
+   * @covers ::buildEffectState
+   */
+  public function testStanceSavantUsesSelectedStanceAtInitiative(): void {
+    $effects = $this->manager->buildEffectState($this->buildCharacterWithFeat('stance-savant'));
+    $action = $effects['available_actions']['at_will'][0];
+
+    $this->assertSame('free', $action['action_cost']);
+    $this->assertSame('roll_initiative', $action['trigger']);
+    $this->assertTrue($action['stance_action_selection_required']);
+    $this->assertTrue($action['uses_selected_stance_action']);
+    $this->assertContains('stance-savant', $effects['applied_feats']);
+    $this->assertEmpty($effects['todo_review_features']);
+  }
+
+  /**
+   * @covers ::buildEffectState
+   */
+  public function testFighterReprisalFeatsUseSharedReactionContracts(): void {
+    $action_expectations = [
+      'aggressive-block' => ['activity', 'reaction_followup'],
+      'guardian-s-deflection' => ['trigger', 'ally_in_reach_hit_by_attack'],
+      'dueling-riposte' => ['allowed_followups', ['strike', 'disarm']],
+      'twin-riposte' => ['allowed_followups', ['strike', 'disarm']],
+    ];
+    $override_expectations = [
+      'reflexive-shield' => ['allows_shield_block_damage_source', 'reflex_save'],
+      'shield-warden' => ['can_block_for_adjacent_ally', TRUE],
+      'quick-shield-block' => ['extra_reaction_scope', 'shield-block'],
+      'combat-reflexes' => ['extra_reaction_scope', 'attack-of-opportunity'],
+      'improved-dueling-riposte' => ['active_parry_required', FALSE],
+      'improved-twin-riposte' => ['extra_reaction_scope', 'twin-riposte'],
+      'improved-reflexive-shield' => ['shield_block_applies_to_adjacent_allies', TRUE],
+      'boundless-reprisals' => ['refresh', 'enemy_turn_start'],
+    ];
+
+    foreach ($action_expectations as $feat_id => [$field, $expected]) {
+      $effects = $this->manager->buildEffectState($this->buildCharacterWithFeat($feat_id));
+      $action = $effects['available_actions']['at_will'][0];
+
+      $this->assertSame($expected, $action[$field]);
+      $this->assertContains($feat_id, $effects['applied_feats']);
+      $this->assertEmpty($effects['todo_review_features']);
+    }
+
+    foreach ($override_expectations as $feat_id => [$field, $expected]) {
+      $effects = $this->manager->buildEffectState($this->buildCharacterWithFeat($feat_id));
+
+      $this->assertSame($expected, $effects['feat_overrides'][$feat_id][$field]);
+      $this->assertContains($feat_id, $effects['applied_feats']);
+      $this->assertEmpty($effects['todo_review_features']);
+    }
+  }
+
+  /**
+   * @covers ::buildEffectState
+   */
+  public function testFighterStrikeFeatsUseSharedStrikeConditionContracts(): void {
+    $expectations = [
+      'combat-grab' => ['on_success_conditions', 0, 'condition', 'grabbed'],
+      'intimidating-strike' => ['on_critical_success_conditions', 0, 'condition', 'frightened'],
+      'knockdown' => ['followup_action', 'trip'],
+      'shatter-defenses' => ['on_success_conditions', 0, 'condition', 'flat_footed'],
+    ];
+
+    foreach ($expectations as $feat_id => $expectation) {
+      $effects = $this->manager->buildEffectState($this->buildCharacterWithFeat($feat_id));
+      $action = $effects['available_actions']['at_will'][0];
+
+      if (count($expectation) === 4) {
+        [$field, $index, $nested, $expected] = $expectation;
+        $this->assertSame($expected, $action[$field][$index][$nested]);
+      }
+      else {
+        [$field, $expected] = $expectation;
+        $this->assertSame($expected, $action[$field]);
+      }
+      $this->assertSame('melee_strike', $action['activity']);
+      $this->assertContains($feat_id, $effects['applied_feats']);
+      $this->assertEmpty($effects['todo_review_features']);
+    }
+  }
+
+  /**
+   * @covers ::buildEffectState
+   */
+  public function testFighterForcedMovementFeatsComposeSharedFollowups(): void {
+    $expectations = [
+      'brutish-shove' => ['shove', 5, 10],
+      'positioning-assault' => ['shove', 5, 5],
+      'disarming-twist' => ['disarm', 5, 10],
+    ];
+
+    foreach ($expectations as $feat_id => [$followup, $success_ft, $critical_ft]) {
+      $effects = $this->manager->buildEffectState($this->buildCharacterWithFeat($feat_id));
+      $action = $effects['available_actions']['at_will'][0];
+
+      $this->assertSame('melee_strike', $action['activity']);
+      $this->assertSame($followup, $action['followup_action']);
+      $this->assertTrue($action['followup_uses_strike_result']);
+      $this->assertFalse($action['followup_consumes_action']);
+      $this->assertContains($feat_id, $effects['applied_feats']);
+      $this->assertEmpty($effects['todo_review_features']);
+      if ($followup === 'shove' && isset($action['followup_success_distance_feet'])) {
+        $this->assertSame($success_ft, $action['followup_success_distance_feet']);
+        $this->assertSame($critical_ft, $action['followup_critical_distance_feet']);
+      }
+    }
+  }
+
+  /**
+   * @covers ::buildEffectState
+   */
+  public function testFighterManeuverUpgradesOverrideSharedActions(): void {
+    $flinging = $this->manager->buildEffectState($this->buildCharacterWithFeat('flinging-shove'));
+    $this->assertSame(10, $flinging['feat_overrides']['flinging-shove']['push_success_ft']);
+    $this->assertSame(20, $flinging['feat_overrides']['flinging-shove']['push_critical_ft']);
+    $this->assertSame('shove', $flinging['feat_overrides']['flinging-shove']['modifies']);
+
+    $improved = $this->manager->buildEffectState($this->buildCharacterWithFeat('improved-knockdown'));
+    $this->assertSame('knockdown', $improved['feat_overrides']['improved-knockdown']['modifies']);
+    $this->assertSame(1, $improved['feat_overrides']['improved-knockdown']['action_cost']);
+    $this->assertSame('critical_success', $improved['feat_overrides']['improved-knockdown']['followup_forced_degree']);
+    $this->assertFalse($improved['feat_overrides']['improved-knockdown']['followup_consumes_action']);
+
+    $powerful = $this->manager->buildEffectState($this->buildCharacterWithFeat('powerful-shove'));
+    $this->assertSame('shove', $powerful['feat_overrides']['powerful-shove']['modifies']);
+    $this->assertSame(2, $powerful['feat_overrides']['powerful-shove']['target_size_delta']);
+    $this->assertSame('strength_modifier', $powerful['feat_overrides']['powerful-shove']['collision_damage']);
+  }
+
+  /**
+   * @covers ::buildEffectState
+   */
+  public function testFighterRangedFeatsUseCompoundStrikeAndConditionContracts(): void {
+    $double = $this->manager->buildEffectState($this->buildCharacterWithFeat('double-shot'));
+    $double_action = $double['available_actions']['at_will'][0];
+    $this->assertSame(2, $double_action['strike_count']);
+    $this->assertSame(-2, $double_action['attack_bonus_adjustment']);
+    $this->assertTrue($double_action['targets_must_differ']);
+
+    $triple = $this->manager->buildEffectState($this->buildCharacterWithFeat('triple-shot'));
+    $this->assertSame('double-shot', $triple['feat_overrides']['triple-shot']['modifies']);
+    $this->assertSame(3, $triple['feat_overrides']['triple-shot']['strike_count']);
+    $this->assertSame(-4, $triple['feat_overrides']['triple-shot']['attack_bonus_adjustment']);
+
+    $debilitating = $this->manager->buildEffectState($this->buildCharacterWithFeat('debilitating-shot'));
+    $condition = $debilitating['available_actions']['at_will'][0]['on_success_conditions'][0];
+    $this->assertSame('slowed', $condition['condition']);
+    $this->assertSame(1, $condition['value']);
+
+    $assisting = $this->manager->buildEffectState($this->buildCharacterWithFeat('assisting-shot'));
+    $assisting_action = $assisting['available_actions']['at_will'][0];
+    $this->assertSame(1, $assisting_action['on_success_next_attack_bonus']);
+    $this->assertSame(2, $assisting_action['on_critical_success_next_attack_bonus']);
+
+    $aim = $this->manager->buildEffectState($this->buildCharacterWithFeat('incredible-aim'));
+    $this->assertSame(2, $aim['available_actions']['at_will'][0]['attack_bonus_adjustment']);
+    $this->assertTrue($aim['available_actions']['at_will'][0]['ignore_concealed']);
+
+    $ricochet = $this->manager->buildEffectState($this->buildCharacterWithFeat('incredible-ricochet'));
+    $this->assertTrue($ricochet['available_actions']['at_will'][0]['requires_target_attacked_this_turn']);
+    $this->assertTrue($ricochet['available_actions']['at_will'][0]['ignore_cover']);
+
+    $volley = $this->manager->buildEffectState($this->buildCharacterWithFeat('impossible-volley'));
+    $volley_action = $volley['available_actions']['at_will'][0];
+    $this->assertSame('target_count', $volley_action['strike_count_mode']);
+    $this->assertTrue($volley_action['reuse_compound_damage_roll']);
+    $this->assertSame(-2, $volley_action['attack_bonus_adjustment']);
+
+    $lunge = $this->manager->buildEffectState($this->buildCharacterWithFeat('lunge'));
+    $this->assertSame(5, $lunge['available_actions']['at_will'][0]['reach_bonus_ft']);
+
+    $dual = $this->manager->buildEffectState($this->buildCharacterWithFeat('dual-handed-assault'));
+    $this->assertSame(1, $dual['available_actions']['at_will'][0]['damage_die_step']);
+
+    $furious = $this->manager->buildEffectState($this->buildCharacterWithFeat('furious-focus'));
+    $this->assertSame(1, $furious['feat_overrides']['furious-focus']['map_attack_count']);
+
+    $agile = $this->manager->buildEffectState($this->buildCharacterWithFeat('agile-grace'));
+    $this->assertSame(-3, $agile['feat_overrides']['agile-grace']['agile_map_penalties'][2]);
+
+    $savage = $this->manager->buildEffectState($this->buildCharacterWithFeat('savage-critical'));
+    $this->assertTrue($savage['feat_overrides']['savage-critical']['natural_19_critical_on_success']);
+
+    $dueling = $this->manager->buildEffectState($this->buildCharacterWithFeat('dueling-parry'));
+    $this->assertSame(2, $dueling['available_actions']['at_will'][0]['defense_bonus']);
+    $twin = $this->manager->buildEffectState($this->buildCharacterWithFeat('twin-parry'));
+    $this->assertSame(1, $twin['available_actions']['at_will'][0]['defense_bonus']);
+    $this->assertSame(2, $twin['available_actions']['at_will'][0]['parry_weapon_defense_bonus']);
+
+    $shielded = $this->manager->buildEffectState($this->buildCharacterWithFeat('shielded-stride'));
+    $this->assertSame('half_speed', $shielded['available_actions']['at_will'][0]['stride_distance']);
+    $quick = $this->manager->buildEffectState($this->buildCharacterWithFeat('quick-reversal'));
+    $this->assertSame(2, $quick['available_actions']['at_will'][0]['strike_count']);
+    $spring = $this->manager->buildEffectState($this->buildCharacterWithFeat('spring-attack'));
+    $this->assertSame('movement_strike', $spring['available_actions']['at_will'][0]['activity']);
+    $sudden = $this->manager->buildEffectState($this->buildCharacterWithFeat('sudden-leap'));
+    $this->assertSame('long_jump', $sudden['available_actions']['at_will'][0]['jump_type']);
+
+    $blind = $this->manager->buildEffectState($this->buildCharacterWithFeat('blind-fight'));
+    $this->assertTrue($blind['feat_overrides']['blind-fight']['ignore_concealed']);
+    $this->assertSame(5, $blind['feat_overrides']['blind-fight']['hidden_flat_check_dc']);
+
+    $fearsome = $this->manager->buildEffectState($this->buildCharacterWithFeat('fearsome-brute'));
+    $this->assertSame(2, $fearsome['feat_overrides']['fearsome-brute']['frightened_damage_multiplier']);
+    $this->assertSame(3, $fearsome['feat_overrides']['fearsome-brute']['frightened_damage_multiplier_master_intimidation']);
+
+    $determination = $this->manager->buildEffectState($this->buildCharacterWithFeat('determination'));
+    $this->assertSame('condition_control', $determination['available_actions']['per_long_rest'][0]['activity']);
+    $desperate = $this->manager->buildEffectState($this->buildCharacterWithFeat('desperate-finisher'));
+    $this->assertSame('reaction_press_followup', $desperate['available_actions']['at_will'][0]['activity']);
+
+    $guiding = $this->manager->buildEffectState($this->buildCharacterWithFeat('guiding-riposte'));
+    $this->assertSame(10, $guiding['feat_overrides']['guiding-riposte']['post_hit_forced_movement']['maximum_feet']);
+    $mirror = $this->manager->buildEffectState($this->buildCharacterWithFeat('mirror-shield'));
+    $this->assertSame('reflect_spell', $mirror['available_actions']['at_will'][0]['activity']);
+    $supremacy = $this->manager->buildEffectState($this->buildCharacterWithFeat('weapon-supremacy'));
+    $this->assertSame('strike', $supremacy['feat_overrides']['weapon-supremacy']['extra_action_scope']);
+    $this->assertSame(1, $supremacy['feat_overrides']['weapon-supremacy']['extra_actions']);
+
+    foreach (['swipe', 'whirlwind-strike', 'two-weapon-flurry'] as $feat_id) {
+      $compound = $this->manager->buildEffectState($this->buildCharacterWithFeat($feat_id));
+      $action = $compound['available_actions']['at_will'][0];
+      $this->assertContains($feat_id, $compound['applied_feats']);
+      $this->assertSame('melee_strike', $action['activity']);
+      if ($feat_id !== 'whirlwind-strike') {
+        $this->assertSame(2, $action['strike_count']);
+      }
+    }
+
+    $guiding = $this->manager->buildEffectState($this->buildCharacterWithFeat('guiding-finish'));
+    $guiding_action = $guiding['available_actions']['at_will'][0];
+    $this->assertSame(10, $guiding_action['followup_success_distance_feet']);
+    $this->assertSame(5, $guiding_action['followup_failure_distance_feet']);
+
+    $advanced = $this->manager->buildEffectState($this->buildCharacterWithFeat('advanced-weapon-training'));
+    $this->assertTrue($advanced['feat_overrides']['advanced-weapon-training']['advanced_weapons_use_group_selection']);
+    $revealing = $this->manager->buildEffectState($this->buildCharacterWithFeat('revealing-stab'));
+    $this->assertTrue($revealing['available_actions']['at_will'][0]['on_success_target_state']['force_observed']);
+    $felling = $this->manager->buildEffectState($this->buildCharacterWithFeat('felling-strike'));
+    $this->assertSame(120, $felling['available_actions']['at_will'][0]['on_success_target_state']['forced_fall_distance_ft']);
+
+    $determination = $this->manager->buildEffectState($this->buildCharacterWithFeat('determination'));
+    $this->assertSame('condition_control', $determination['available_actions']['per_long_rest'][0]['activity']);
+    $this->assertSame(1, $determination['rest_resources']['per_long_rest'][0]['remaining']);
+  }
+
+  /**
+   * @covers ::buildEffectState
+   */
   public function testPowerAttackAddsHeavyStrikeAction(): void {
     $character = $this->buildCharacterWithFeat('power-attack');
     $effects = $this->manager->buildEffectState($character);
@@ -1806,8 +2172,8 @@ class FeatEffectManagerTest extends UnitTestCase {
 
     $action = $effects['available_actions']['at_will'][0];
     $this->assertSame('Twin Feint', $action['name']);
-    $this->assertSame(1, $action['action_cost']);
-    $this->assertSame('two_melee_strikes', $action['activity']);
+    $this->assertSame(2, $action['action_cost']);
+    $this->assertSame('compound_melee_strike', $action['activity']);
     $this->assertTrue($action['same_target_required']);
     $this->assertTrue($action['second_attack_target_flat_footed']);
     $this->assertContains('twin-feint', $effects['applied_feats']);
@@ -1823,9 +2189,9 @@ class FeatEffectManagerTest extends UnitTestCase {
     $action = $effects['available_actions']['at_will'][0];
     $this->assertSame('You\'re Next', $action['name']);
     $this->assertSame('reaction', $action['action_cost']);
-    $this->assertSame('you_reduce_enemy_to_zero_hp', $action['trigger']);
-    $this->assertSame('demoralize', $action['activity']);
-    $this->assertSame(2, $action['check_bonus']);
+    $this->assertSame('you_reduce_creature_to_zero_hp', $action['trigger']);
+    $this->assertSame('reaction_demoralize', $action['activity']);
+    $this->assertSame(2, $action['skill_bonus']);
     $this->assertTrue($action['target_requirements']['must_perceive_defeated_creature']);
     $this->assertTrue($action['ignore_normal_demoralize_range_limit']);
     $this->assertContains('you-re-next', $effects['applied_feats']);
@@ -1835,61 +2201,69 @@ class FeatEffectManagerTest extends UnitTestCase {
    * @covers ::buildEffectState
    */
   public function testEldritchTricksterRequestsDedicationSelectionWhenMissing(): void {
-    $character = $this->buildCharacterWithFeat('eldritch-trickster-racket');
+    $character = [
+      'class' => 'rogue',
+      'subclass' => 'eldritch-trickster-racket',
+    ];
     $effects = $this->manager->buildEffectState($character);
 
-    $grant = $effects['selection_grants']['eldritch-trickster-racket'];
-    $this->assertSame('single', $grant['type']);
-    $this->assertTrue($grant['required']);
-    $this->assertArrayHasKey('wizard-dedication', $grant['options']);
-    $this->assertTrue($effects['feat_overrides']['eldritch-trickster-racket']['selection_pending']);
-    $this->assertContains('eldritch-trickster-racket', $effects['applied_feats']);
+    $grant = $effects['selection_grants'][0];
+    $this->assertSame('rogue-racket', $grant['source_feat']);
+    $this->assertSame('eldritch_trickster_dedication', $grant['selection_type']);
+    $this->assertSame('eldritch-trickster-racket', $effects['feat_overrides']['rogue-racket']['selected_racket']);
   }
 
   /**
    * @covers ::buildEffectState
    */
   public function testEldritchTricksterPersistsSelectedDedicationMetadata(): void {
-    $character = $this->buildCharacterWithFeatSelection('eldritch-trickster-racket', [
-      'selected_dedication' => 'wizard-dedication',
-    ]);
+    $character = [
+      'class' => 'rogue',
+      'subclass' => 'eldritch-trickster-racket',
+      'feat_selections' => [
+        'eldritch-trickster-racket' => [
+          'selected_dedication' => 'wizard-dedication',
+        ],
+      ],
+    ];
     $effects = $this->manager->buildEffectState($character);
 
-    $override = $effects['feat_overrides']['eldritch-trickster-racket'];
+    $override = $effects['feat_overrides']['rogue-racket'];
     $this->assertSame('wizard-dedication', $override['selected_dedication']);
-    $this->assertSame('Wizard Dedication', $override['selected_dedication_name']);
-    $this->assertSame('wizard', $override['selected_dedication_source_class']);
-    $this->assertSame('arcane', $override['selected_dedication_tradition']);
     $this->assertTrue($override['grants_free_dedication']);
-    $this->assertContains('eldritch-trickster-racket', $effects['applied_feats']);
   }
 
   /**
    * @covers ::buildEffectState
    */
   public function testMastermindRequestsKnowledgeSkillSelectionWhenMissing(): void {
-    $character = $this->buildCharacterWithFeat('mastermind-racket');
+    $character = [
+      'class' => 'rogue',
+      'subclass' => 'mastermind-racket',
+    ];
     $effects = $this->manager->buildEffectState($character);
 
-    $grant = $effects['selection_grants']['mastermind-racket'];
-    $this->assertSame('single', $grant['type']);
-    $this->assertTrue($grant['required']);
-    $this->assertArrayHasKey('arcana', $grant['options']);
+    $grant = $effects['selection_grants'][0];
+    $this->assertSame('rogue-racket', $grant['source_feat']);
+    $this->assertSame('mastermind_knowledge_skill', $grant['selection_type']);
     $this->assertSame(['Society' => 'trained'], $effects['training_grants']['skills']);
-    $this->assertTrue($effects['feat_overrides']['mastermind-racket']['selection_pending']);
-    $this->assertContains('mastermind-racket', $effects['applied_feats']);
+    $this->assertSame('mastermind-racket', $effects['feat_overrides']['rogue-racket']['selected_racket']);
   }
 
   /**
    * @covers ::buildEffectState
    */
   public function testMastermindPersistsKnowledgeSkillAndRecallKnowledgeMetadata(): void {
-    $character = $this->buildCharacterWithFeatSelection('mastermind-racket', [
-      'selected_skill' => 'arcana',
-    ]);
+    $character = [
+      'class' => 'rogue',
+      'subclass' => 'mastermind-racket',
+      'feat_selections' => [
+        'mastermind-racket' => ['selected_skill' => 'arcana'],
+      ],
+    ];
     $effects = $this->manager->buildEffectState($character);
 
-    $override = $effects['feat_overrides']['mastermind-racket'];
+    $override = $effects['feat_overrides']['rogue-racket'];
     $this->assertSame('Society', $override['granted_skill']);
     $this->assertSame('arcana', $override['selected_knowledge_skill']);
     $this->assertSame('Arcana', $override['selected_knowledge_skill_name']);
@@ -1907,7 +2281,7 @@ class FeatEffectManagerTest extends UnitTestCase {
     }
     $this->assertNotNull($combat_advantage);
     $this->assertSame('recalled_knowledge_target', $combat_advantage['target']);
-    $this->assertContains('mastermind-racket', $effects['applied_feats']);
+    $this->assertSame('mastermind-racket', $override['selected_racket']);
   }
 
   /**
@@ -2326,8 +2700,8 @@ class FeatEffectManagerTest extends UnitTestCase {
     $effects = $this->manager->buildEffectState($character);
 
     $override = $effects['feat_overrides']['crossbow-ace'];
-    $this->assertTrue($override['quick_draw_also_reloads_crossbow']);
-    $this->assertFalse($override['loaded_crossbow_reload_requires_free_hand_draw']);
+    $this->assertSame(2, $override['next_hunt_prey_or_reload_strike_bonus']);
+    $this->assertTrue($override['simple_crossbow_die_step']);
     $this->assertContains('crossbow-ace', $effects['applied_feats']);
   }
 
@@ -2340,11 +2714,11 @@ class FeatEffectManagerTest extends UnitTestCase {
 
     $action = $effects['available_actions']['at_will'][0];
     $this->assertSame('Hunted Shot', $action['name']);
-    $this->assertSame('two_ranged_strikes', $action['activity']);
-    $this->assertSame('hunted_prey', $action['target_requirement']);
-    $this->assertTrue($action['volley_weapons_reduce_to_one_strike']);
-    $this->assertTrue($action['combine_damage_for_resistance_and_weakness_on_two_hits']);
-    $this->assertSame(2, $action['map_attack_count']);
+    $this->assertSame('compound_ranged_strike', $action['activity']);
+    $this->assertTrue($action['requires_hunted_prey']);
+    $this->assertTrue($action['requires_reload_zero']);
+    $this->assertTrue($action['combine_same_target_damage']);
+    $this->assertSame(2, $action['strike_count']);
     $this->assertContains('hunted-shot', $effects['applied_feats']);
   }
 
@@ -2357,10 +2731,10 @@ class FeatEffectManagerTest extends UnitTestCase {
 
     $action = $effects['available_actions']['at_will'][0];
     $this->assertSame('Twin Takedown', $action['name']);
-    $this->assertSame('two_melee_strikes', $action['activity']);
-    $this->assertTrue($action['different_targets_required']);
-    $this->assertTrue($action['second_strike_uses_normal_map']);
-    $this->assertTrue($action['double_slice_damage_rule']);
+    $this->assertSame('compound_melee_strike', $action['activity']);
+    $this->assertTrue($action['requires_hunted_prey']);
+    $this->assertTrue($action['requires_two_melee_weapons']);
+    $this->assertTrue($action['combine_same_target_damage']);
     $this->assertContains('twin-takedown', $effects['applied_feats']);
   }
 
@@ -3893,9 +4267,9 @@ class FeatEffectManagerTest extends UnitTestCase {
 
     $action = $effects['available_actions']['at_will'][0];
     $this->assertSame('Furious Finish', $action['name']);
-    $this->assertSame('strike_with_maximum_weapon_damage_dice', $action['activity']);
-    $this->assertTrue($action['spends_remaining_rage_rounds']);
-    $this->assertTrue($action['rage_ends_after_action']);
+    $this->assertSame('melee_strike', $action['activity']);
+    $this->assertTrue($action['maximize_weapon_damage_dice']);
+    $this->assertTrue($action['end_rage_after_strike']);
     $this->assertContains('furious-finish', $effects['applied_feats']);
   }
 
@@ -3921,12 +4295,10 @@ class FeatEffectManagerTest extends UnitTestCase {
     $character = $this->buildCharacterWithFeat('second-wind');
     $effects = $this->manager->buildEffectState($character);
 
-    $action = $effects['available_actions']['per_long_rest'][0];
-    $this->assertSame('Second Wind', $action['name']);
-    $this->assertSame('once_per_long_rest', $action['frequency']);
-    $this->assertSame('self_heal', $action['activity']);
-    $this->assertSame('barbarian_level', $action['healing_formula']);
-    $this->assertSame(1, $action['dying_override']['hp_after_stabilizing']);
+    $override = $effects['feat_overrides']['second-wind'];
+    $this->assertTrue($override['allows_second_rage_during_cooldown']);
+    $this->assertTrue($override['second_rage_fatigues_after_end']);
+    $this->assertSame(1, $override['maximum_extra_rages_before_long_rest']);
     $this->assertContains('second-wind', $effects['applied_feats']);
   }
 
@@ -3939,9 +4311,9 @@ class FeatEffectManagerTest extends UnitTestCase {
 
     $action = $effects['available_actions']['at_will'][0];
     $this->assertSame('Shake It Off', $action['name']);
-    $this->assertSame('reduce_condition', $action['activity']);
-    $this->assertSame(['persistent_damage', 'frightened', 'sickened', 'slowed'], $action['condition_options']);
-    $this->assertSame(1, $action['juggernaut_persistent_damage_bonus_reduction']);
+    $this->assertSame('rage_condition_recovery', $action['activity']);
+    $this->assertSame(['frightened', 'sickened'], $action['condition_options']);
+    $this->assertSame(1, $action['frightened_reduction']);
     $this->assertContains('shake-it-off', $effects['applied_feats']);
   }
 
@@ -3981,9 +4353,9 @@ class FeatEffectManagerTest extends UnitTestCase {
 
     $action = $effects['available_actions']['at_will'][0];
     $this->assertSame('Swipe', $action['name']);
-    $this->assertSame('melee_strike_two_adjacent_foes', $action['activity']);
-    $this->assertTrue($action['same_damage_roll_applies_to_each_target']);
-    $this->assertTrue($action['each_target_counts_as_own_strike_for_map']);
+    $this->assertSame('melee_strike', $action['activity']);
+    $this->assertSame(2, $action['strike_count']);
+    $this->assertTrue($action['reuse_compound_damage_roll']);
     $this->assertContains('swipe', $effects['applied_feats']);
   }
 
@@ -4077,15 +4449,15 @@ class FeatEffectManagerTest extends UnitTestCase {
   /**
    * @covers ::buildEffectState
    */
-  public function testSpiritsInterferenceAddsPhysicalDamageReductionRoll(): void {
+  public function testSpiritsInterferenceAddsRangedFlatCheckAction(): void {
     $character = $this->buildCharacterWithFeat('spirits-interference');
     $effects = $this->manager->buildEffectState($character);
 
     $override = $effects['feat_overrides']['spirits-interference'];
-    $this->assertSame('would_take_physical_damage', $override['trigger']);
-    $this->assertSame('1d4', $override['roll']);
-    $this->assertSame(1, $override['failure_on']);
-    $this->assertSame('rolled_amount', $override['reduction_on_other_results']);
+    $action = $effects['available_actions']['at_will'][0];
+    $this->assertSame('rage_spirit_interference', $action['activity']);
+    $this->assertSame(1, $action['action_cost']);
+    $this->assertSame(5, $override['flat_check_dc']);
     $this->assertContains('spirits-interference', $effects['applied_feats']);
   }
 
@@ -4098,8 +4470,8 @@ class FeatEffectManagerTest extends UnitTestCase {
 
     $action = $effects['available_actions']['at_will'][0];
     $this->assertSame('Animal Rage', $action['name']);
-    $this->assertSame('transform_into_instinct_animal', $action['activity']);
-    $this->assertSame('animal_form_rank_4', $action['form_reference']);
+    $this->assertSame('rage_battle_form', $action['activity']);
+    $this->assertSame('animal_form_rank_3', $action['form_reference']);
     $this->assertTrue($action['retains_rage_effects']);
     $this->assertContains('animal-rage', $effects['applied_feats']);
   }
@@ -4142,9 +4514,9 @@ class FeatEffectManagerTest extends UnitTestCase {
 
     $action = $effects['available_actions']['at_will'][0];
     $this->assertSame('Renewed Vigor', $action['name']);
-    $this->assertSame('gain_temporary_hit_points', $action['activity']);
+    $this->assertSame('gain_temporary_hp', $action['activity']);
     $this->assertSame('floor(level/2) + constitution_modifier', $action['temporary_hp_formula']);
-    $this->assertTrue($action['replaces_existing_rage_temp_hp']);
+    $this->assertTrue($action['replaces_existing_rage_temporary_hp']);
     $this->assertContains('renewed-vigor', $effects['applied_feats']);
   }
 
@@ -4172,9 +4544,10 @@ class FeatEffectManagerTest extends UnitTestCase {
 
     $action = $effects['available_actions']['at_will'][0];
     $this->assertSame('Sudden Leap', $action['name']);
-    $this->assertSame('jump_then_strike', $action['activity']);
-    $this->assertTrue($action['can_target_enemy_jumped_over']);
-    $this->assertTrue($action['jump_does_not_provoke_reactions']);
+    $this->assertSame('movement_strike', $action['activity']);
+    $this->assertSame('long_jump', $action['jump_type']);
+    $this->assertSame('twice_speed', $action['maximum_distance']);
+    $this->assertTrue($action['strike_mid_movement']);
     $this->assertContains('sudden-leap', $effects['applied_feats']);
   }
 
@@ -4185,11 +4558,10 @@ class FeatEffectManagerTest extends UnitTestCase {
     $character = $this->buildCharacterWithFeat('awesome-blow');
     $effects = $this->manager->buildEffectState($character);
 
-    $action = $effects['available_actions']['at_will'][0];
-    $this->assertSame('Awesome Blow', $action['name']);
-    $this->assertSame('critically_hit_enemy_with_melee_strike_while_raging', $action['trigger']);
-    $this->assertSame(20, $action['outcomes']['critical_failure']['push_feet']);
-    $this->assertTrue($action['outcomes']['failure']['prone']);
+    $override = $effects['feat_overrides']['awesome-blow'];
+    $this->assertSame('knockback', $override['modifies']);
+    $this->assertSame(10, $override['on_critical_success']['forced_movement_feet']);
+    $this->assertTrue($override['on_success']['prone']);
     $this->assertContains('awesome-blow', $effects['applied_feats']);
   }
 
@@ -4216,8 +4588,8 @@ class FeatEffectManagerTest extends UnitTestCase {
 
     $action = $effects['available_actions']['at_will'][0];
     $this->assertSame('Knockback', $action['name']);
-    $this->assertSame('free_shove_after_melee_strike', $action['activity']);
-    $this->assertFalse($action['multiple_attack_penalty_applies']);
+    $this->assertSame('shove', $action['activity']);
+    $this->assertTrue($action['requires_successful_strike_immediately_before']);
     $this->assertContains('knockback', $effects['applied_feats']);
   }
 
@@ -4230,9 +4602,9 @@ class FeatEffectManagerTest extends UnitTestCase {
 
     $action = $effects['available_actions']['at_will'][0];
     $this->assertSame('Terrifying Howl', $action['name']);
-    $this->assertSame('demoralize_area', $action['activity']);
-    $this->assertSame('all_enemies_in_range', $action['targets']);
-    $this->assertSame('frightened_2', $action['critical_success_effect']);
+    $this->assertSame('area_attack', $action['activity']);
+    $this->assertSame('enemies', $action['target_filter']);
+    $this->assertSame('frightened 2', $action['outcomes']['Critical Failure']);
     $this->assertContains('terrifying-howl', $effects['applied_feats']);
   }
 
@@ -4299,7 +4671,9 @@ class FeatEffectManagerTest extends UnitTestCase {
     $this->assertSame('Come and Get Me', $action['name']);
     $this->assertSame('raging_challenge_stance', $action['activity']);
     $this->assertSame(-2, $action['ac_penalty']);
-    $this->assertTrue($action['enemies_that_hit_you_become_flat_footed_to_your_next_strike']);
+    $this->assertTrue($action['actor_is_flat_footed']);
+    $this->assertTrue($action['attacker_flat_footed_after_hit']);
+    $this->assertSame(2, $action['incoming_damage_bonus']);
     $this->assertContains('come-and-get-me', $effects['applied_feats']);
   }
 
@@ -4338,8 +4712,11 @@ class FeatEffectManagerTest extends UnitTestCase {
 
     $action = $effects['available_actions']['at_will'][0];
     $this->assertSame('Vengeful Strike', $action['name']);
-    $this->assertSame('ally_within_60_feet_is_critically_hit', $action['trigger']);
-    $this->assertSame('triggering_enemy_within_reach', $action['target_requirement']);
+    $this->assertSame(
+      'creature_in_reach_succeeds_or_crits_against_you',
+      $action['trigger']
+    );
+    $this->assertSame('come_and_get_me', $action['requirements']['rage_stance']);
     $this->assertContains('vengeful-strike', $effects['applied_feats']);
   }
 
@@ -4353,8 +4730,8 @@ class FeatEffectManagerTest extends UnitTestCase {
     $action = $effects['available_actions']['at_will'][0];
     $this->assertSame('Whirlwind Strike', $action['name']);
     $this->assertSame(3, $action['action_cost']);
-    $this->assertSame('melee_strike_all_adjacent_creatures', $action['activity']);
-    $this->assertTrue($action['same_damage_roll_applies_to_all_targets']);
+    $this->assertSame('melee_strike', $action['activity']);
+    $this->assertSame('target_count', $action['strike_count_mode']);
     $this->assertContains('whirlwind-strike', $effects['applied_feats']);
   }
 
@@ -4380,10 +4757,46 @@ class FeatEffectManagerTest extends UnitTestCase {
     $effects = $this->manager->buildEffectState($character);
 
     $override = $effects['feat_overrides']['great-cleave'];
-    $this->assertSame('cleave', $override['modifies_feat']);
+    $this->assertSame('cleave', $override['modifies']);
     $this->assertTrue($override['cleave_can_chain_repeatedly']);
-    $this->assertSame(['miss', 'no_new_adjacent_foe'], $override['chain_stops_when']);
+    $this->assertSame('each_target_killed_or_knocked_out', $override['chain_condition']);
     $this->assertContains('great-cleave', $effects['applied_feats']);
+  }
+
+  /**
+   * @covers ::buildEffectState
+   */
+  public function testRemainingBarbarianFeatsProjectCanonicalRuntimeContracts(): void {
+    $expected = [
+      'share-rage' => ['action' => 'share_rage'],
+      'thrash' => ['action' => 'save_damage'],
+      'spirit-s-wrath' => ['action' => 'ranged_strike'],
+      'titan-s-stature' => ['modifies' => 'giant-s-stature'],
+      'collateral-thrash' => ['modifies' => 'thrash'],
+      'dragon-transformation' => ['action' => 'rage_battle_form'],
+      'quaking-stomp' => ['action' => 'area_attack'],
+      'reckless-abandon' => ['modifies' => 'rage_turn_start'],
+      'perfect-clarity' => ['action' => 'fortune_reroll'],
+      'contagious-rage' => ['modifies' => 'share-rage'],
+    ];
+    foreach ($expected as $feat_id => $contract) {
+      $effects = $this->manager->buildEffectState($this->buildCharacterWithFeat($feat_id));
+      if (isset($contract['action'])) {
+        $this->assertSame(
+          $contract['action'],
+          $effects['available_actions']['at_will'][0]['activity'],
+          $feat_id
+        );
+      }
+      else {
+        $this->assertSame(
+          $contract['modifies'],
+          $effects['feat_overrides'][$feat_id]['modifies'],
+          $feat_id
+        );
+      }
+      $this->assertContains($feat_id, $effects['applied_feats']);
+    }
   }
 
   /**

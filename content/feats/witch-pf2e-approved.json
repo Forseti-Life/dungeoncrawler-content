@@ -1,0 +1,495 @@
+{
+    "records": [
+        {
+            "content_type": "feat",
+            "content_id": "lesson-of-dreams",
+            "name": "Basic Lesson: Dreams",
+            "level": 2,
+            "schema_data": {
+                "id": "lesson-of-dreams",
+                "name": "Basic Lesson: Dreams",
+                "level": 2,
+                "traits": [
+                    "Witch"
+                ],
+                "prerequisites": "none",
+                "lesson_tier": "basic",
+                "lesson": "dreams",
+                "benefit": "You commune with dream spirits. You learn the veil-of-dreams hex. Your familiar learns sleep.",
+                "class": "witch",
+                "feat_id": "lesson-of-dreams",
+                "content_id": "lesson-of-dreams",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#witch",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "witch",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "lesson-of-elements",
+            "name": "Basic Lesson: Elements",
+            "level": 2,
+            "schema_data": {
+                "id": "lesson-of-elements",
+                "name": "Basic Lesson: Elements",
+                "level": 2,
+                "traits": [
+                    "Witch"
+                ],
+                "prerequisites": "none",
+                "lesson_tier": "basic",
+                "lesson": "elements",
+                "benefit": "You call on raw elemental power. You learn the elemental-betrayal hex. Your familiar learns your choice of burning hands, gust of wind, hydraulic push, or pummeling rubble.",
+                "class": "witch",
+                "feat_id": "lesson-of-elements",
+                "content_id": "lesson-of-elements",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#witch",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "witch",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "lesson-of-life",
+            "name": "Basic Lesson: Life",
+            "level": 2,
+            "schema_data": {
+                "id": "lesson-of-life",
+                "name": "Basic Lesson: Life",
+                "level": 2,
+                "traits": [
+                    "Witch"
+                ],
+                "prerequisites": "none",
+                "lesson_tier": "basic",
+                "lesson": "life",
+                "benefit": "You connect with life energy. You learn the life-boost hex. Your familiar learns spirit link.",
+                "class": "witch",
+                "feat_id": "lesson-of-life",
+                "content_id": "lesson-of-life",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#witch",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "witch",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "lesson-of-protection",
+            "name": "Basic Lesson: Protection",
+            "level": 2,
+            "schema_data": {
+                "id": "lesson-of-protection",
+                "name": "Basic Lesson: Protection",
+                "level": 2,
+                "traits": [
+                    "Witch"
+                ],
+                "prerequisites": "none",
+                "lesson_tier": "basic",
+                "lesson": "protection",
+                "benefit": "You conjure wards against harm. You learn the blood-ward hex. Your familiar learns mage armor.",
+                "class": "witch",
+                "feat_id": "lesson-of-protection",
+                "content_id": "lesson-of-protection",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#witch",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "witch",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "lesson-of-vengeance",
+            "name": "Basic Lesson: Vengeance",
+            "level": 2,
+            "schema_data": {
+                "id": "lesson-of-vengeance",
+                "name": "Basic Lesson: Vengeance",
+                "level": 2,
+                "traits": [
+                    "Witch"
+                ],
+                "prerequisites": "none",
+                "lesson_tier": "basic",
+                "lesson": "vengeance",
+                "benefit": "You call upon retribution. You learn the needle-of-vengeance hex. Your familiar learns phantom pain.",
+                "class": "witch",
+                "feat_id": "lesson-of-vengeance",
+                "content_id": "lesson-of-vengeance",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#witch",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "witch",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "lesson-of-mischief",
+            "name": "Greater Lesson: Mischief",
+            "level": 6,
+            "schema_data": {
+                "id": "lesson-of-mischief",
+                "name": "Greater Lesson: Mischief",
+                "level": 6,
+                "traits": [
+                    "Witch"
+                ],
+                "prerequisites": "none",
+                "lesson_tier": "greater",
+                "lesson": "mischief",
+                "benefit": "You dabble in chaos. You learn the deceiver's-cloak hex. Your familiar learns mad monkeys.",
+                "class": "witch",
+                "feat_id": "lesson-of-mischief",
+                "content_id": "lesson-of-mischief",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#witch",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "witch",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "lesson-of-shadow",
+            "name": "Greater Lesson: Shadow",
+            "level": 6,
+            "schema_data": {
+                "id": "lesson-of-shadow",
+                "name": "Greater Lesson: Shadow",
+                "level": 6,
+                "traits": [
+                    "Witch"
+                ],
+                "prerequisites": "none",
+                "lesson_tier": "greater",
+                "lesson": "shadow",
+                "benefit": "You command shadow and darkness. You learn the malicious-shadow hex. Your familiar learns chilling darkness.",
+                "class": "witch",
+                "feat_id": "lesson-of-shadow",
+                "content_id": "lesson-of-shadow",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#witch",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "witch",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "lesson-of-snow",
+            "name": "Greater Lesson: Snow",
+            "level": 6,
+            "schema_data": {
+                "id": "lesson-of-snow",
+                "name": "Greater Lesson: Snow",
+                "level": 6,
+                "traits": [
+                    "Witch"
+                ],
+                "prerequisites": "none",
+                "lesson_tier": "greater",
+                "lesson": "snow",
+                "benefit": "You channel winter's fury. You learn the personal-blizzard hex. Your familiar learns wall of wind.",
+                "class": "witch",
+                "feat_id": "lesson-of-snow",
+                "content_id": "lesson-of-snow",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#witch",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "witch",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "lesson-of-death",
+            "name": "Major Lesson: Death",
+            "level": 10,
+            "schema_data": {
+                "id": "lesson-of-death",
+                "name": "Major Lesson: Death",
+                "level": 10,
+                "traits": [
+                    "Witch",
+                    "Uncommon"
+                ],
+                "prerequisites": "none",
+                "lesson_tier": "major",
+                "lesson": "death",
+                "benefit": "You peer into death itself. You learn the curse-of-death hex. Your familiar learns raise dead.",
+                "class": "witch",
+                "feat_id": "lesson-of-death",
+                "content_id": "lesson-of-death",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#witch",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "witch",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "lesson-of-renewal",
+            "name": "Major Lesson: Renewal",
+            "level": 10,
+            "schema_data": {
+                "id": "lesson-of-renewal",
+                "name": "Major Lesson: Renewal",
+                "level": 10,
+                "traits": [
+                    "Witch"
+                ],
+                "prerequisites": "none",
+                "lesson_tier": "major",
+                "lesson": "renewal",
+                "benefit": "You channel renewal and rebirth. You learn the restorative-moment hex. Your familiar learns field of life.",
+                "class": "witch",
+                "feat_id": "lesson-of-renewal",
+                "content_id": "lesson-of-renewal",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#witch",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "witch",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "cackle",
+            "name": "Cackle",
+            "level": 1,
+            "schema_data": {
+                "id": "cackle",
+                "name": "Cackle",
+                "level": 1,
+                "traits": [
+                    "Witch"
+                ],
+                "prerequisites": "none",
+                "benefit": "You learn the cackle hex, which Sustains one of your active spells as a free action, and your focus pool grows by 1 Focus Point.",
+                "class": "witch",
+                "feat_id": "cackle",
+                "content_id": "cackle",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#witch",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "witch",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "cauldron",
+            "name": "Cauldron",
+            "level": 1,
+            "schema_data": {
+                "id": "cauldron",
+                "name": "Cauldron",
+                "level": 1,
+                "traits": [
+                    "Witch"
+                ],
+                "prerequisites": "none",
+                "benefit": "You can Craft oils and potions and learn the formulas for four common 1st-level oils or potions. At 4th level and every 2 levels after, you learn one more common oil or potion formula of your level or lower. A familiar can hold these formulas. When you Craft a batch of oils or potions, the batch can hold six instead of four.",
+                "class": "witch",
+                "feat_id": "cauldron",
+                "content_id": "cauldron",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#witch",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "witch",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "counterspell-witch",
+            "name": "Counterspell",
+            "level": 1,
+            "schema_data": {
+                "id": "counterspell-witch",
+                "name": "Counterspell",
+                "level": 1,
+                "traits": [
+                    "Abjuration",
+                    "Witch"
+                ],
+                "prerequisites": "none",
+                "benefit": "Reaction. Trigger: a creature Casts a Spell that you have prepared, and you can see its manifestations. Expend that prepared spell to attempt to counteract the triggering spell.",
+                "class": "witch",
+                "feat_id": "counterspell-witch",
+                "content_id": "counterspell-witch",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#witch",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "witch",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "reach-spell-witch",
+            "name": "Reach Spell",
+            "level": 1,
+            "schema_data": {
+                "id": "reach-spell-witch",
+                "name": "Reach Spell",
+                "level": 1,
+                "traits": [
+                    "Concentrate",
+                    "Metamagic",
+                    "Witch"
+                ],
+                "prerequisites": "none",
+                "benefit": "Metamagic, 1 action. If your next action is to Cast a Spell that has a range, that spell's range grows by 30 feet. A touch spell gains a range of 30 feet instead.",
+                "class": "witch",
+                "feat_id": "reach-spell-witch",
+                "content_id": "reach-spell-witch",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#witch",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "witch",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "widen-spell-witch",
+            "name": "Widen Spell",
+            "level": 1,
+            "schema_data": {
+                "id": "widen-spell-witch",
+                "name": "Widen Spell",
+                "level": 1,
+                "traits": [
+                    "Manipulate",
+                    "Metamagic",
+                    "Witch"
+                ],
+                "prerequisites": "none",
+                "benefit": "Metamagic, 1 action. If your next action is to Cast a Spell with no duration and a burst, cone, or line area, the area grows: a burst of at least 10 feet gains 5 feet of radius, a cone or line of 15 feet or less gains 5 feet of length, and a longer cone or line gains 10 feet.",
+                "class": "witch",
+                "feat_id": "widen-spell-witch",
+                "content_id": "widen-spell-witch",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#witch",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "witch",
+                "pf2e"
+            ]
+        }
+    ]
+}

@@ -71,7 +71,78 @@ final class PlacementRules {
         || !in_array($placement['definition_ref']['family'] ?? '', ['actor', 'obstacle'], TRUE)) {
         continue;
       }
-      $occupied[$placement['anchor_hex']['q'] . ':' . $placement['anchor_hex']['r']] = (string) $placement['instance_id'];
+      foreach (self::placementHexes($placement) as $hex) {
+        $occupied[RoomPlacementTransformer::hexKey($hex)] = (string) $placement['instance_id'];
+      }
+    }
+    return $occupied;
+  }
+
+  /**
+   * Projects a placement's local footprint into room coordinates.
+   *
+   * @return list<array{q: int, r: int}>
+   *   Occupied hexes in room coordinates.
+   */
+  public static function placementHexes(array $placement): array {
+    $transform = [
+      'origin' => $placement['anchor_hex'],
+      'rotation_steps' => $placement['facing'],
+    ];
+    return array_map(
+      static fn(array $offset): array => RoomPlacementTransformer::toLevel($offset, $transform),
+      $placement['footprint'],
+    );
+  }
+
+  /**
+   * Checks every occupied cell of a proposed placement.
+   *
+   * @return array{reason: string, blocker: string}|null
+   *   The first refusal, or NULL if the placement fits.
+   */
+  public static function placementRefusal(array $terrain_by_hex, array $clear, array $occupied, array $placement): ?array {
+    $family = (string) ($placement['definition_ref']['family'] ?? '');
+    foreach (self::placementHexes($placement) as $hex) {
+      $refusal = self::refusal($terrain_by_hex, $clear, $occupied, $family, RoomPlacementTransformer::hexKey($hex));
+      if ($refusal !== NULL) {
+        return $refusal;
+      }
+    }
+    return NULL;
+  }
+
+  /**
+   * Indexes fixed multi-hex blocking obstacles from a runtime room.
+   *
+   * @return array<string, bool>
+   *   Occupied hex keys.
+   */
+  public static function fixedObstacleOccupancy(array $obstacles): array {
+    $occupied = [];
+    foreach ($obstacles as $obstacle) {
+      $footprint = $obstacle['footprint'] ?? NULL;
+      if (!is_array($footprint) || count($footprint) <= 1) {
+        continue;
+      }
+      $definition = $obstacle['definition_snapshot']['payload'] ?? NULL;
+      if (!is_array($definition)
+        || !is_bool($definition['movable'] ?? NULL)
+        || !is_bool($definition['movement']['blocks_movement'] ?? NULL)
+        || !is_array($obstacle['position'] ?? NULL)
+        || !is_int($obstacle['orientation'] ?? NULL)) {
+        throw new \RuntimeException('Runtime contract violation: multi-hex obstacle is missing its immutable definition, position or orientation.');
+      }
+      if ($definition['movable'] || !$definition['movement']['blocks_movement']) {
+        continue;
+      }
+      foreach (self::placementHexes([
+        'anchor_hex' => $obstacle['position'],
+        'footprint' => $footprint,
+        'facing' => $obstacle['orientation'],
+      ]) as $hex) {
+        $occupied[RoomPlacementTransformer::hexKey($hex)] = TRUE;
+      }
     }
     return $occupied;
   }

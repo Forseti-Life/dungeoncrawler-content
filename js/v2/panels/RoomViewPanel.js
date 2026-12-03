@@ -5,6 +5,8 @@
  * Methods ported verbatim from hexmap.js UIManager.
  */
 
+import { isLevelUpAvailable } from '../utils/level-up-ui-utils.js';
+
 export class RoomViewPanel {
   constructor(container, bus) {
     this.container = container;
@@ -186,6 +188,30 @@ export class RoomViewPanel {
       const kind = rawType === 'npc' ? 'NPC' : 'PC';
       const summary = String(occupant?.presentation?.role || objectDefinition?.description || '').trim();
       const characterId = Number(occupant?.character_id || occupant?.state?.character_id || 0) || 0;
+      const launchCharacter = this.stateManager?.hexmap?.launchCharacter || {};
+      const launchIds = [
+        launchCharacter.id,
+        launchCharacter.characterId,
+        launchCharacter.character_id,
+        launchCharacter.sheet_character_id,
+      ].map((id) => Number(id || 0)).filter((id) => id > 0);
+      const sheetCharacterId = Number(
+        launchCharacter.sheet_character_id
+        || launchCharacter.character_id
+        || characterId
+      ) || characterId;
+      const isLaunchCharacter =
+        launchIds.includes(characterId)
+        || (
+          String(name || '').trim().toLowerCase()
+          === String(
+            launchCharacter.name
+            || launchCharacter.basicInfo?.name
+            || ''
+          ).trim().toLowerCase()
+          && String(launchCharacter.name || launchCharacter.basicInfo?.name || '')
+            .trim() !== ''
+        );
 
       entries.push({
         entityId,
@@ -194,6 +220,12 @@ export class RoomViewPanel {
         portraitUrl,
         summary,
         characterId,
+        sheetCharacterId,
+        levelUpAvailable: isLevelUpAvailable(occupant?.state || occupant)
+          || (
+            isLaunchCharacter
+            && isLevelUpAvailable(launchCharacter)
+          ),
       });
     });
 
@@ -226,6 +258,13 @@ export class RoomViewPanel {
       placeholder.textContent = String(entry.name || '?').trim().charAt(0).toUpperCase() || '?';
       frame.appendChild(placeholder);
     }
+    if (entry.levelUpAvailable) {
+      const levelUp = document.createElement('span');
+      levelUp.className =
+        'actor-level-up-banner actor-level-up-banner--portrait';
+      levelUp.textContent = 'Level up available';
+      frame.appendChild(levelUp);
+    }
 
     const name = document.createElement('h4');
     name.className = 'npc-portrait-card__name';
@@ -240,6 +279,28 @@ export class RoomViewPanel {
     summary.textContent = entry.summary || 'No additional summary available.';
 
     card.append(frame, name, meta, summary);
+    if (
+      entry.levelUpAvailable
+      && Number(entry.sheetCharacterId || entry.characterId || 0) > 0
+    ) {
+      card.dataset.levelUpCharacterId = String(
+        entry.sheetCharacterId || entry.characterId
+      );
+      card.addEventListener('click', () => {
+        const url = `/characters/${
+          entry.sheetCharacterId || entry.characterId
+        }`;
+        window.open(url, '_blank', 'noopener');
+      });
+      card.setAttribute('role', 'button');
+      card.tabIndex = 0;
+      card.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          card.click();
+        }
+      });
+    }
     return card;
   }
 

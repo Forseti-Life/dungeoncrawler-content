@@ -10,6 +10,8 @@ use Drupal\Core\File\FileSystemInterface;
 class ModuleArchiveExplorerService {
   private const TEXT_PREVIEW_DEFAULT_LIMIT = 262144;
   private const TEXT_PREVIEW_MAX_LIMIT = 1048576;
+  private const MAX_STAGED_MODULE_BYTES = 536870912;
+  private const CONTENT_PACK_TYPES = ['Adventure', 'JournalEntry', 'Scene', 'Item', 'RollTable'];
 
   public function __construct(
     private readonly FileSystemInterface $fileSystem,
@@ -58,6 +60,163 @@ class ModuleArchiveExplorerService {
       $archives[] = ['name' => $name, 'bytes' => $bytes, 'sha256' => $sha256];
     }
     return $archives;
+  }
+
+  /**
+   * List installed Foundry modules that contain content/adventure packs.
+   *
+   * Utility-only modules are intentionally excluded from import intake.
+   *
+   * @return array<int,array<string,mixed>>
+   */
+  public function installedContentModules(): array {
+    $root = $this->installedModulesRoot();
+    if ($root === NULL) {
+      return [];
+    }
+    $modules = [];
+    foreach (new \DirectoryIterator($root) as $directory) {
+      if (!$directory->isDir() || $directory->isDot() || $directory->isLink()) {
+        continue;
+      }
+      $manifest_path = $directory->getPathname() . '/module.json';
+      if (!is_file($manifest_path)) {
+        continue;
+      }
+      $manifest = json_decode((string) file_get_contents($manifest_path), TRUE, 512, JSON_THROW_ON_ERROR);
+      if (!is_array($manifest) || array_is_list($manifest)) {
+        throw new \UnexpectedValueException('foundry_installed_module_manifest_invalid: ' . $directory->getFilename());
+      }
+      $pack_types = array_values(array_unique(array_map(
+        static fn(mixed $pack): string => is_array($pack) ? trim((string) ($pack['type'] ?? '')) : '',
+        array_filter((array) ($manifest['packs'] ?? []), 'is_array'),
+      )));
+      $pack_types = array_values(array_filter($pack_types));
+      $content_types = array_values(array_intersect($pack_types, self::CONTENT_PACK_TYPES));
+      if ($content_types === []) {
+        continue;
+      }
+      $id = trim((string) ($manifest['id'] ?? $manifest['name'] ?? $directory->getFilename()));
+      if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/D', $id)) {
+        throw new \UnexpectedValueException('foundry_installed_module_id_invalid: ' . $directory->getFilename());
+      }
+      $modules[] = [
+        'module_id' => $id,
+        'title' => trim((string) ($manifest['title'] ?? $id)),
+        'version' => trim((string) ($manifest['version'] ?? '')),
+        'description' => trim(strip_tags((string) ($manifest['description'] ?? ''))),
+        'pack_types' => $content_types,
+        'pack_count' => count((array) ($manifest['packs'] ?? [])),
+        'directory' => $directory->getFilename(),
+        'source' => 'foundry_installed',
+      ];
+    }
+    usort($modules, static fn(array $left, array $right): int => strnatcasecmp((string) $left['title'], (string) $right['title']));
+    return $modules;
+  }
+
+  /**
+   * Stage one installed content/adventure module as an immutable ZIP intake.
+   *
+   * @return array<string,mixed>
+   */
+  public function stageInstalledContentModule(string $module_id): array {
+    $selected = array_values(array_filter(
+      $this->installedContentModules(),
+      static fn(array $module): bool => (string) ($module['module_id'] ?? '') === $module_id,
+    ));
+    if ($selected === []) {
+      throw new \OutOfBoundsException('foundry_installed_content_module_not_found');
+    }
+    $root = $this->installedModulesRoot();
+    $module = $selected[0];
+    $source = $root . '/' . $module['directory'];
+    $real_source = realpath($source);
+    if ($real_source === FALSE || !str_starts_with($real_source . '/', $root . '/')) {
+      throw new \OutOfBoundsException('foundry_installed_content_module_path_invalid');
+    }
+    $archive_name = preg_replace('/[^A-Za-z0-9._-]+/', '-', (string) ($module['module_id'] . '-' . $module['version'])) . '.zip';
+    $archive_path = $this->root() . '/' . $archive_name;
+    if (is_file($archive_path)) {
+      return $this->archiveMetadata($archive_name);
+    }
+
+    $files = [];
+    $total_bytes = 0;
+    $iterator = new \RecursiveIteratorIterator(
+      new \RecursiveDirectoryIterator($real_source, \FilesystemIterator::SKIP_DOTS),
+      \RecursiveIteratorIterator::LEAVES_ONLY,
+    );
+    foreach ($iterator as $file) {
+      if ($file->isLink() || !$file->isFile()) {
+        throw new \UnexpectedValueException('foundry_installed_content_module_link_unsupported: ' . $file->getPathname());
+      }
+      $bytes = $file->getSize();
+      $total_bytes += is_int($bytes) ? $bytes : 0;
+      if ($total_bytes > self::MAX_STAGED_MODULE_BYTES) {
+        throw new \OverflowException('foundry_installed_content_module_too_large: ' . $module_id);
+      }
+      $relative = substr($file->getPathname(), strlen($real_source) + 1);
+      $files[] = [$file->getPathname(), (string) $module['module_id'] . '/' . str_replace('\\', '/', $relative)];
+    }
+    $temporary = $archive_path . '.tmp';
+    $zip = new \ZipArchive();
+    if ($zip->open($temporary, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== TRUE) {
+      throw new \RuntimeException('foundry_installed_content_module_zip_open_failed');
+    }
+    $zip_open = TRUE;
+    try {
+      foreach ($files as [$path, $entry]) {
+        if (!$zip->addFile($path, $entry)) {
+          throw new \RuntimeException('foundry_installed_content_module_zip_add_failed: ' . $entry);
+        }
+      }
+      $closed = $zip->close();
+      $zip_open = FALSE;
+      if (!$closed) {
+        throw new \RuntimeException('foundry_installed_content_module_zip_close_failed');
+      }
+      if (!rename($temporary, $archive_path)) {
+        throw new \RuntimeException('foundry_installed_content_module_zip_move_failed');
+      }
+    }
+    catch (\Throwable $exception) {
+      if ($zip_open) {
+        $zip->close();
+      }
+      if (is_file($temporary)) {
+        unlink($temporary);
+      }
+      throw $exception;
+    }
+    return $this->archiveMetadata($archive_name);
+  }
+
+  /**
+   * @return array<string,mixed>
+   */
+  private function archiveMetadata(string $name): array {
+    $path = $this->archivePath($name);
+    $sha256 = hash_file('sha256', $path);
+    $bytes = filesize($path);
+    if (!is_string($sha256) || !is_int($bytes)) {
+      throw new \RuntimeException('module_archive_metadata_unreadable: ' . $name);
+    }
+    return [
+      'name' => $name,
+      'bytes' => $bytes,
+      'sha256' => $sha256,
+      'archive_path' => $path,
+    ];
+  }
+
+  private function installedModulesRoot(): ?string {
+    $candidate = getenv('FOUNDRY_DATA_MODULES_DIR');
+    if (!is_string($candidate) || trim($candidate) === '') {
+      $candidate = '/var/lib/foundryvtt/Data/Data/modules';
+    }
+    $root = realpath($candidate);
+    return is_string($root) && is_dir($root) ? $root : NULL;
   }
 
   /**

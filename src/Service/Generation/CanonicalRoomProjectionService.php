@@ -600,6 +600,9 @@ class CanonicalRoomProjectionService {
       if (!in_array($family, CanonicalDefinitionService::FAMILIES, TRUE)) {
         throw new RuntimeGenerationException('campaign_source_room_instantiation_invalid', [$this->finding('campaign_source_room_instantiation_invalid', '/placements', sprintf('Unsupported contents family "%s".', $family))]);
       }
+      if ($family !== 'actor' && array_key_exists('actor_quest_defaults_snapshot', $entity)) {
+        throw new \UnexpectedValueException('room_actor_quest_defaults_family_invalid:' . $definition_id);
+      }
       $snapshot = $this->requirePlacementSnapshot($entity, $source_kind);
       $bucket = match ($family) {
         'actor' => $this->actorPlacementIsCreature($definition_id, $snapshot) ? 'creatures' : 'npcs',
@@ -619,6 +622,9 @@ class CanonicalRoomProjectionService {
         'state_defaults' => is_array($entity['state_defaults'] ?? NULL) ? $entity['state_defaults'] : [],
         'overrides' => is_array($entity['overrides'] ?? NULL) ? $entity['overrides'] : [],
       ];
+      if (isset($entity['footprint'])) {
+        $entry['footprint'] = $entity['footprint'];
+      }
       $entry['definition_snapshot'] = $snapshot !== [] ? $snapshot : NULL;
       if ($family === 'item' && $definition_id !== '') {
         $entry = $this->hydrateProjectedItemPlacement(
@@ -628,7 +634,7 @@ class CanonicalRoomProjectionService {
         );
       }
       elseif ($family === 'actor' && $definition_id !== '') {
-        $entry = $this->hydrateProjectedActorPlacement($entry, $definition_id);
+        $entry = self::projectActorQuestDefaults($entry, $definition_id, $entity);
       }
       $contents[$bucket][] = $entry;
     }
@@ -662,12 +668,27 @@ class CanonicalRoomProjectionService {
       if (is_array($schema_data['tags'] ?? NULL) && $schema_data['tags'] !== []) {
         $entry['tags'] = array_values(array_filter(array_map('strval', $schema_data['tags'])));
       }
-      if (($schema_data['quest_association'] ?? NULL) !== NULL) {
-        $entry['quest_association'] = trim((string) $schema_data['quest_association']);
+      $quest_association = self::describeItemQuestAssociation($schema_data);
+      if ($quest_association !== NULL) {
+        $entry['quest_association'] = $quest_association;
       }
       return $entry;
     }
     return $entry;
+  }
+
+  /**
+   * Reads the published item's quest-association hint.
+   */
+  public static function describeItemQuestAssociation(array $payload): ?string {
+    $association = $payload['quest_association'] ?? NULL;
+    if ($association === NULL) {
+      return NULL;
+    }
+    if (!is_scalar($association)) {
+      throw new \UnexpectedValueException('room_item_quest_association_invalid');
+    }
+    return trim((string) $association);
   }
 
   /**
@@ -701,11 +722,92 @@ class CanonicalRoomProjectionService {
   /**
    * Hydrate projected actor placements with canonical room quests.
    */
-  private function hydrateProjectedActorPlacement(array $entry, string $definition_id): array {
-    if (!empty($entry['quests']) && is_array($entry['quests'])) {
+  public static function projectActorQuestDefaults(array $entry, string $definition_id, array $placement): array {
+    if (array_key_exists('actor_quest_defaults_snapshot', $placement)) {
+      $entry['quests'] = self::requireActorQuestDefaultsSnapshot($definition_id, $placement['actor_quest_defaults_snapshot']);
+      $entry['actor_quest_defaults_snapshot'] = $placement['actor_quest_defaults_snapshot'];
       return $entry;
     }
-    $default_quests = match ($definition_id) {
+    $default_quests = self::describeActorQuestDefaults($definition_id);
+    if ($default_quests !== []) {
+      $entry['quests'] = $default_quests;
+    }
+    return $entry;
+  }
+
+  /**
+   * Freezes actor quest defaults into a new room publication.
+   */
+  public static function snapshotActorQuestDefaults(string $definition_id): array {
+    if ($definition_id === '' || trim($definition_id) !== $definition_id) {
+      throw new \InvalidArgumentException('room_actor_quest_defaults_identity_invalid');
+    }
+    $snapshot = [
+      'schema_version' => 'actor-quest-defaults-v1',
+      'actor_id' => $definition_id,
+      'quests' => self::describeActorQuestDefaults($definition_id),
+    ];
+    $starter_quests = self::describeActorQuestDefaults(self::canonicalizeStarterActorId($definition_id));
+    if ($snapshot['quests'] === [] && $starter_quests !== []) {
+      $snapshot['starter_quests'] = $starter_quests;
+    }
+    return $snapshot;
+  }
+
+  /**
+   * Validates defaults embedded in a hash-verified room publication.
+   */
+  public static function requireActorQuestDefaultsSnapshot(string $definition_id, mixed $snapshot): array {
+    if ($definition_id === '' || trim($definition_id) !== $definition_id
+      || !is_array($snapshot)
+      || array_diff(array_keys($snapshot), ['schema_version', 'actor_id', 'quests', 'starter_quests']) !== []
+      || ($snapshot['schema_version'] ?? NULL) !== 'actor-quest-defaults-v1'
+      || ($snapshot['actor_id'] ?? NULL) !== $definition_id
+      || !is_array($snapshot['quests'] ?? NULL) || !array_is_list($snapshot['quests'])) {
+      throw new \UnexpectedValueException('room_actor_quest_defaults_snapshot_invalid:' . $definition_id);
+    }
+    self::validateActorQuestList($definition_id, $snapshot['quests']);
+    if (array_key_exists('starter_quests', $snapshot)) {
+      if ($snapshot['quests'] !== [] || !is_array($snapshot['starter_quests']) || !array_is_list($snapshot['starter_quests'])) {
+        throw new \UnexpectedValueException('room_actor_quest_defaults_snapshot_invalid:' . $definition_id);
+      }
+      self::validateActorQuestList($definition_id, $snapshot['starter_quests']);
+    }
+    return $snapshot['quests'];
+  }
+
+  /**
+   * Validates one captured quest list.
+   */
+  private static function validateActorQuestList(string $definition_id, array $quests): void {
+    $ids = [];
+    foreach ($quests as $quest) {
+      if (!is_array($quest) || count($quest) !== 3 || !is_string($quest['quest_id'] ?? NULL)
+        || $quest['quest_id'] === '' || trim($quest['quest_id']) !== $quest['quest_id']
+        || !is_string($quest['title'] ?? NULL) || !is_string($quest['description'] ?? NULL)
+        || isset($ids[$quest['quest_id']])) {
+        throw new \UnexpectedValueException('room_actor_quest_defaults_snapshot_invalid:' . $definition_id);
+      }
+      $ids[$quest['quest_id']] = TRUE;
+    }
+  }
+
+  /**
+   * Normalizes historical starter-room actor references.
+   */
+  public static function canonicalizeStarterActorId(string $definition_id): string {
+    $normalized = strtolower(trim($definition_id));
+    if (str_starts_with($normalized, 'npc_') || str_starts_with($normalized, 'npc-')) {
+      $normalized = substr($normalized, 4);
+    }
+    return trim($normalized);
+  }
+
+  /**
+   * Describes code-derived quest defaults used in room actor projections.
+   */
+  public static function describeActorQuestDefaults(string $definition_id): array {
+    return match ($definition_id) {
       'tavern_keeper' => [
         ['quest_id' => 'gather_wine', 'title' => 'Collect Wine Bottles', 'description' => 'Eldric needs wine bottles for the evening service'],
         ['quest_id' => 'gather_torch_components', 'title' => 'Gather Torch Materials', 'description' => 'Help brighten the tavern by collecting torch components'],
@@ -721,10 +823,6 @@ class CanonicalRoomProjectionService {
       ],
       default => [],
     };
-    if ($default_quests !== []) {
-      $entry['quests'] = $default_quests;
-    }
-    return $entry;
   }
 
   private function assertCampaignRoomPersistencePayload(array $runtime_room, array $layout, array $contents): void {

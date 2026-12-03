@@ -38,6 +38,7 @@ class ActorNarrativeContextService {
     $actor_row = $this->resolveCampaignActorRow($campaign_id, $entity_ref);
     $actor_id = (int) ($actor_row['id'] ?? 0);
     $actor_name = trim((string) ($actor_row['name'] ?? ''));
+    $received_information = $this->loadReceivedInformation($campaign_id, $actor_id);
 
     $quest_links_as_giver = $this->loadQuestLinksAsGiver($campaign_id, $actor_id, $room_id);
     $quest_links_as_contact = $this->loadQuestLinksAsContact($campaign_id, $entity_ref, $actor_name, $room_id, $actor_id);
@@ -75,6 +76,7 @@ class ActorNarrativeContextService {
         'as_contact' => $quest_links_as_contact,
       ],
       'storyline_links' => $storyline_links,
+      'received_information' => $received_information,
       'storyline_branch_context' => $branch_context,
       'knowledge_directives' => [
         'knows_linked_objectives' => $knows_active_objectives,
@@ -86,8 +88,99 @@ class ActorNarrativeContextService {
         $quest_links_as_contact,
         $storyline_links,
         $branch_context,
+        $received_information,
       ),
     ];
+  }
+
+  /**
+   * Deliver an attached storyline's authored knowledge to its recipients.
+   */
+  public function deliverStorylineInformation(int $campaign_id, array $storyline, array $world_time): int {
+    if (!$this->database->schema()->tableExists('dc_actor_received_information')) {
+      throw new \RuntimeException('Storyline attachment requires the actor received-information schema update.');
+    }
+    $storyline_id = trim((string) ($storyline['storyline_id'] ?? ''));
+    $template_id = trim((string) ($storyline['template_id'] ?? ''));
+    $version = trim((string) ($storyline['template_version'] ?? ''));
+    $contract_hash = trim((string) ($storyline['storyline_data']['metadata']['campaign_attachment']['template_contract_hash'] ?? ''));
+    if ($campaign_id <= 0 || $storyline_id === '' || $template_id === '' || $version === '' || $contract_hash === '') {
+      throw new \InvalidArgumentException('Storyline information delivery requires campaign, storyline, template and version identities.');
+    }
+    $count = 0;
+    foreach ((array) ($storyline['storyline_data']['contacts'] ?? []) as $contact) {
+      if (!is_array($contact)) {
+        continue;
+      }
+      $content = trim((string) ($contact['relationship_state']['authored_details']['knowledge'] ?? ''));
+      if ($content === '') {
+        continue;
+      }
+      $entity_id = trim((string) ($contact['entity_id'] ?? ''));
+      $contact_id = trim((string) ($contact['contact_id'] ?? '')) ?: $entity_id;
+      $instance_id = trim((string) ($contact['runtime_entity_id'] ?? ''));
+      if ($entity_id === '' || $contact_id === '' || $instance_id === '') {
+        throw new \RuntimeException('Storyline information recipient lacks a resolved actor or contact identity.');
+      }
+      $actor_id = $this->database->select('dc_campaign_characters', 'c')
+        ->fields('c', ['id'])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('instance_id', $instance_id)
+        ->condition('type', 'npc')
+        ->range(0, 1)
+        ->execute()
+        ->fetchField();
+      if (!$actor_id) {
+        throw new \RuntimeException(sprintf('Storyline information recipient %s was not realized in campaign %d.', $instance_id, $campaign_id));
+      }
+      $event_id = hash('sha256', json_encode([$campaign_id, $storyline_id, $contact_id, (int) $actor_id, 'knowledge'], JSON_THROW_ON_ERROR));
+      $existing = $this->database->select('dc_actor_received_information', 'i')
+        ->fields('i', ['content'])
+        ->condition('event_id', $event_id)
+        ->range(0, 1)
+        ->execute()
+        ->fetchField();
+      if ($existing !== FALSE && $existing !== NULL) {
+        if ($existing !== $content) {
+          throw new \RuntimeException('Storyline information delivery identity conflicts with an existing report.');
+        }
+        continue;
+      }
+      $this->database->insert('dc_actor_received_information')->fields([
+        'event_id' => $event_id,
+        'campaign_id' => $campaign_id,
+        'campaign_character_id' => (int) $actor_id,
+        'storyline_id' => $storyline_id,
+        'template_id' => $template_id,
+        'template_version' => $version,
+        'template_contract_hash' => $contract_hash,
+        'contact_id' => $contact_id,
+        'delivery_type' => 'unattributed_report',
+        'visibility' => 'actor_private',
+        'status' => 'received',
+        'world_time' => $world_time === [] ? NULL : json_encode($world_time, JSON_THROW_ON_ERROR),
+        'content' => $content,
+        'created_at' => time(),
+      ])->execute();
+      $count++;
+    }
+    return $count;
+  }
+
+  protected function loadReceivedInformation(int $campaign_id, int $actor_id): array {
+    if ($actor_id <= 0 || !$this->database->schema()->tableExists('dc_actor_received_information')) {
+      return [];
+    }
+    return $this->database->select('dc_actor_received_information', 'i')
+      ->fields('i', ['event_id', 'storyline_id', 'template_id', 'template_version', 'template_contract_hash', 'delivery_type', 'world_time', 'content', 'created_at'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('campaign_character_id', $actor_id)
+      ->condition('visibility', 'actor_private')
+      ->condition('status', 'received')
+      ->orderBy('created_at')
+      ->orderBy('event_id')
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC) ?: [];
   }
 
   /**
@@ -442,11 +535,18 @@ class ActorNarrativeContextService {
     array $quests_as_contact,
     array $storyline_links,
     array $branch_context,
+    array $received_information,
   ): string {
     $lines = ['=== ACTOR NARRATIVE CONTEXT (ROLE-SCOPED) ==='];
     $lines[] = 'Only use these facts as this actor would reasonably know them. Do not reveal hidden future beats.';
-    $lines[] = 'Your authored character facts and these quest records take precedence over contradictory earlier dialogue. Correct earlier mistakes naturally; do not invent work, contacts, or item locations.';
+    $lines[] = 'Your established experiences and relationships take precedence over contradictory reports. Do not invent work, contacts, or item locations.';
     $lines[] = 'Completed tasks are history, not new offers. Remember the handoff without restarting it, awarding rewards again, or claiming the entire storyline is finished.';
+    if ($received_information !== []) {
+      $lines[] = '- You received these unattributed reports. They are claims, not verified facts or personal memories; keep them private unless you choose to share them:';
+      foreach ($received_information as $report) {
+        $lines[] = '  - ' . json_encode((string) $report['content'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+      }
+    }
 
     $offerable = array_values(array_filter($quests_as_giver, static function (array $quest): bool {
       $status = strtolower(trim((string) ($quest['status'] ?? '')));
@@ -532,6 +632,7 @@ class ActorNarrativeContextService {
       && $quests_as_contact === []
       && $storyline_links === []
       && $branch_context === []
+      && $received_information === []
     ) {
       $lines[] = '- No linked quest/storyline obligations are currently known for ' . $actor_name . '.';
     }

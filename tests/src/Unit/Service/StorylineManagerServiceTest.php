@@ -3,9 +3,12 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Component\Uuid\UuidInterface;
+use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Query\SelectInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
+use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\CampaignStateService;
 use Drupal\dungeoncrawler_content\Service\ContentRegistry;
 use Drupal\dungeoncrawler_content\Service\ObjectiveTypeService;
@@ -23,6 +26,145 @@ use Drupal\Tests\UnitTestCase;
  * @coversDefaultClass \Drupal\dungeoncrawler_content\Service\StorylineManagerService
  */
 class StorylineManagerServiceTest extends UnitTestCase {
+
+  /**
+   * Tests that usage ignores superseded versions and keeps distinct identities.
+   */
+  public function testPlaceUsageShowsOnlyCurrentVersionsPerStoryline(): void {
+    $row = static function (string $draft_id, string $storyline_id, string $status, string $place, string $room): array {
+      return [
+        'draft_id' => $draft_id,
+        'status' => $status,
+        'revision' => 1,
+        'published_template_id' => $status === 'published' ? $storyline_id : NULL,
+        'draft_payload' => json_encode([
+          'storyline_id' => $storyline_id,
+          'title' => 'Same title',
+          'objects' => [
+            'dungeons' => ['generation_specs' => [['dungeon_id' => $place]]],
+            'rooms' => ['generation_specs' => [['dungeon_id' => $place, 'room_id' => $room]]],
+          ],
+        ], JSON_THROW_ON_ERROR),
+      ];
+    };
+    $rows = [
+      $row('editing-current', 'ONE', 'editing', 'new-place', 'new-room'),
+      $row('editing-old', 'one', 'editing', 'old-place', 'old-room'),
+      $row('published-old', 'one', 'published', 'old-place', 'old-room'),
+      $row('published-current', 'one', 'published', 'current-place', 'current-room'),
+      $row('another-story', 'two', 'editing', 'current-place', 'current-room'),
+    ];
+    $service = $this->buildPlaceUsageService($rows, [
+      'one' => ['template_data' => ['metadata' => ['authorship' => ['draft_id' => 'published-current']]]],
+    ]);
+
+    $index = $service->placeUsageIndex();
+    $this->assertArrayNotHasKey('old-place', $index['dungeons']);
+    $this->assertArrayNotHasKey('old-room', $index['rooms']);
+    $this->assertSame(['editing-current'], array_column($index['dungeons']['new-place'], 'draft_id'));
+    $this->assertSame(['published-current', 'another-story'], array_column($index['dungeons']['current-place'], 'draft_id'));
+    $this->assertSame(['published-current', 'another-story'], array_column($index['rooms']['current-room'], 'draft_id'));
+  }
+
+  public function testStoryBriefsPreferLatestDraftOtherwiseCurrentPublication(): void {
+    $row = static fn(string $id, string $status): array => [
+      'draft_id' => $id,
+      'status' => $status,
+      'revision' => 1,
+      'published_template_id' => $status === 'published' ? 'story' : NULL,
+      'draft_payload' => json_encode([
+        'storyline_id' => 'story', 'title' => 'Story',
+        'objects' => [
+          'dungeons' => ['generation_specs' => [['dungeon_id' => 'city']]],
+          'rooms' => ['generation_specs' => [['dungeon_id' => 'city', 'room_id' => $id]]],
+        ],
+      ], JSON_THROW_ON_ERROR),
+    ];
+    $service = $this->buildPlaceUsageService([
+      $row('editing-current', 'editing'),
+      $row('editing-old', 'editing'),
+      $row('published-old', 'published'),
+      $row('published-current', 'published'),
+    ], ['story' => ['template_data' => ['metadata' => ['authorship' => ['draft_id' => 'published-current']]]]]);
+    $briefs = $service->readStoryBriefs('dungeon', 'city')['storylines'];
+    $this->assertSame(['editing-current'], array_column($briefs, 'draft_id'));
+    $this->assertSame(['editing-current'], array_map(
+      static fn(array $brief): string => $brief['rooms'][0]['room_id'],
+      $briefs,
+    ));
+    $published_only = $this->buildPlaceUsageService([
+      $row('published-old', 'published'),
+      $row('published-current', 'published'),
+    ], ['story' => ['template_data' => ['metadata' => ['authorship' => ['draft_id' => 'published-current']]]]]);
+    $this->assertSame(['published-current'], array_column($published_only->readStoryBriefs('dungeon', 'city')['storylines'], 'draft_id'));
+
+    $draft_elsewhere = $row('editing-current', 'editing');
+    $payload = json_decode($draft_elsewhere['draft_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $payload['objects']['dungeons']['generation_specs'][0]['dungeon_id'] = 'elsewhere';
+    $payload['objects']['rooms']['generation_specs'][0]['dungeon_id'] = 'elsewhere';
+    $draft_elsewhere['draft_payload'] = json_encode($payload, JSON_THROW_ON_ERROR);
+    $removed = $this->buildPlaceUsageService([
+      $draft_elsewhere,
+      $row('published-current', 'published'),
+    ], ['story' => ['template_data' => ['metadata' => ['authorship' => ['draft_id' => 'published-current']]]]]);
+    $this->assertSame([], $removed->readStoryBriefs('dungeon', 'city')['storylines']);
+  }
+
+  /**
+   * Tests that a missing canonical publication pointer is reported.
+   */
+  public function testPlaceUsageRejectsMissingCurrentPublication(): void {
+    $rows = [
+      [
+        'draft_id' => 'published-old',
+        'status' => 'published',
+        'published_template_id' => 'one',
+        'draft_payload' => json_encode(['storyline_id' => 'one'], JSON_THROW_ON_ERROR),
+      ],
+    ];
+    $service = $this->buildPlaceUsageService($rows, ['one' => ['template_data' => []]]);
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('storyline_place_usage_current_publication_missing:one');
+    $service->placeUsageIndex();
+  }
+
+  /**
+   * Builds a storyline authority with a controlled usage query.
+   */
+  private function buildPlaceUsageService(array $rows, array $templates): StorylineAuthoringDraftService {
+    $result = new class($rows) {
+
+      /**
+       * Creates a query result containing the given rows.
+       */
+      public function __construct(private array $rows) {}
+
+      /**
+       * Returns the query rows.
+       */
+      public function fetchAll($mode): array {
+        return $this->rows;
+      }
+
+    };
+    $query = $this->createMock(SelectInterface::class);
+    $query->method('fields')->willReturnSelf();
+    $query->expects($this->once())->method('condition')->with('status', ['editing', 'published'], 'IN')->willReturnSelf();
+    $query->method('orderBy')->willReturnSelf();
+    $query->method('execute')->willReturn($result);
+    $database = $this->createMock(Connection::class);
+    $database->method('select')->willReturn($query);
+    $manager = $this->createMock(StorylineManagerService::class);
+    $manager->method('getTemplate')->willReturnCallback(static fn(string $id): ?array => $templates[$id] ?? NULL);
+
+    return new StorylineAuthoringDraftService(
+      $database,
+      $manager,
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $this->createMock(TimeInterface::class),
+    );
+  }
 
   /**
    * @covers ::normalizeTemplateDefinition

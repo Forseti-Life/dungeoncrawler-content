@@ -16,12 +16,12 @@ final class StorylineQuestRecordBuilder {
    * canonical fields it fills.
    */
   private const TARGET_FIELDS = [
-    'collect' => ['item' => ['item']],
-    'kill' => ['target' => ['target']],
-    'investigate' => ['target' => ['target']],
-    'interact' => ['target' => ['target']],
+    'collect' => ['item' => ['item'], 'location' => ['location', 'location_id']],
+    'kill' => ['target' => ['target'], 'location' => ['location', 'location_id']],
+    'investigate' => ['target' => ['target'], 'location' => ['location', 'location_id']],
+    'interact' => ['target' => ['target'], 'location' => ['location', 'location_id']],
     'explore' => ['location' => ['location', 'location_id']],
-    'escort' => ['destination' => ['destination', 'destination_id']],
+    'escort' => ['destination' => ['destination', 'destination_id'], 'location' => ['location', 'location_id']],
   ];
 
   /**

@@ -8,6 +8,51 @@ namespace Drupal\dungeoncrawler_content\Service;
 trait EncounterPhaseHandlerRuntimeTrait {
   use EncounterPhaseHandlerRouteExecutionTrait;
 
+  /**
+   * Infer canonical reaction-trigger traits from an existing intent.
+   *
+   * @return array<int, string>
+   */
+  protected function inferReactionTriggerTraits(string $type, array $params): array {
+    $traits = array_map(
+      static fn($trait): string => strtolower(trim((string) $trait)),
+      (array) ($params['action_traits'] ?? $params['traits'] ?? [])
+    );
+    if (strtolower($type) === 'feat') {
+      $feat_id = strtolower((string) ($params['feat_id'] ?? $params['featId'] ?? $params['option_id'] ?? ''));
+      foreach ((array) (ClassFeatEffects::EFFECTS[$feat_id]['actions'] ?? []) as $action) {
+        if (is_array($action) && strtolower((string) ($action['id'] ?? '')) === $feat_id) {
+          $traits = array_merge($traits, array_map(
+            static fn($trait): string => strtolower(trim((string) $trait)),
+            (array) ($action['traits'] ?? [])
+          ));
+          break;
+        }
+      }
+    }
+    $type_traits = match (strtolower($type)) {
+      'stride', 'step', 'leap', 'high_jump', 'long_jump', 'climb', 'swim', 'fly', 'crawl',
+      'maneuver_in_flight', 'tumble_through' => ['move'],
+      'interact', 'reload', 'draw_weapon', 'drink_potion', 'activate_item' => ['manipulate'],
+      'cast_spell' => ['manipulate', 'concentrate'],
+      default => [],
+    };
+    $weapon = is_array($params['weapon'] ?? NULL) ? $params['weapon'] : [];
+    $attack_type = strtolower((string) (
+      $params['attack_type']
+      ?? $weapon['type']
+      ?? $weapon['attack_type']
+      ?? ''
+    ));
+    if (strtolower($type) === 'strike'
+      && (in_array($attack_type, ['ranged', 'thrown'], TRUE)
+        || is_numeric($weapon['range_increment'] ?? NULL)
+        || is_numeric($weapon['range'] ?? NULL))) {
+      $type_traits[] = 'ranged';
+    }
+    return array_values(array_unique(array_filter(array_merge($traits, $type_traits))));
+  }
+
   protected function processIntentCore(array $intent, array &$game_state, array &$dungeon_data, int $campaign_id): array {
     $type = $intent['type'] ?? '';
     $actor_id = $intent['actor'] ?? NULL;
@@ -23,10 +68,93 @@ trait EncounterPhaseHandlerRuntimeTrait {
       ? (int) $game_state['encounter_id']
       : NULL;
 
+    if ($encounter_id
+      && $type !== 'reaction'
+      && empty($params['skip_reaction_window'])
+      && ($game_state['reaction_window']['status'] ?? '') !== 'open'
+      && ($game_state['reaction_window']['status'] ?? '') !== 'ready_to_finalize') {
+      $encounter = $this->encounterStore->loadEncounter($encounter_id);
+      $participant = $encounter
+        ? $this->findEncounterParticipantByEntityId($encounter, (string) $actor_id)
+        : NULL;
+      if (is_array($participant)) {
+        $reaction_action = [
+          'type' => (string) $type,
+          'traits' => $this->inferReactionTriggerTraits($type, $params),
+          'actor_id' => (int) ($participant['id'] ?? 0),
+          'actor_entity_id' => (string) $actor_id,
+          'target_id' => $target_id,
+          'dungeon_data' => $dungeon_data,
+          'resume' => [
+            'type' => (string) $type,
+            'actor_id' => (string) $actor_id,
+            'target_id' => $target_id,
+            'params' => $params + ['skip_reaction_window' => TRUE],
+          ],
+        ];
+        $reaction_window = $this->reactionWindow->detectAndOpen(
+          $game_state,
+          $encounter_id,
+          (int) ($participant['id'] ?? 0),
+          $reaction_action,
+          $campaign_id
+        );
+        if ($reaction_window !== NULL) {
+          return [
+            'result' => [
+              'awaiting_reaction' => TRUE,
+              'reaction_window_id' => (string) $reaction_window['window_id'],
+              'action' => (string) $type,
+            ],
+            'mutations' => [],
+            'events' => [],
+          ];
+        }
+      }
+    }
+
     if ($encounter_id) {
       $canonical_turn = $this->loadCanonicalTurnState((int) $encounter_id);
       if ($canonical_turn !== NULL) {
         $this->syncGameStateWithCanonicalTurn($game_state, $canonical_turn);
+      }
+    }
+
+    $actor_index = $this->findDungeonEntityIndexByInstanceId($dungeon_data, (string) $actor_id);
+    if ($actor_index !== NULL) {
+      $actor_state = $this->loadCanonicalCharacterState(
+        $dungeon_data['entities'][$actor_index],
+        $campaign_id
+      );
+      if (is_array($actor_state)) {
+        $action_traits = $this->inferReactionTriggerTraits($type, $params);
+        $feat_overrides = (array) (
+          $actor_state['features']['featEffects']['feat_overrides'] ?? []
+        );
+        foreach ($feat_overrides as $override) {
+          if (!is_array($override)) {
+            continue;
+          }
+          $rage_actions = array_map(
+            'strtolower',
+            array_map('strval', (array) ($override['actions_usable_while_raging'] ?? []))
+          );
+          if (in_array(strtolower((string) $type), $rage_actions, TRUE)) {
+            $action_traits[] = 'rage';
+          }
+        }
+        if (!$this->rageRuntime->permitsAction($actor_state, $action_traits, (string) $type)) {
+          return [
+            'abort_response' => [
+              'success' => FALSE,
+              'result' => ['error' => 'Rage blocks this concentrate action unless it also has the Rage trait.'],
+              'mutations' => [],
+              'events' => [],
+              'phase_transition' => NULL,
+              'narration' => NULL,
+            ],
+          ];
+        }
       }
     }
 
@@ -110,10 +238,15 @@ trait EncounterPhaseHandlerRuntimeTrait {
         }
       }
       else {
+      $skill_feat_params = $params;
+      $skill_feat_params['encounter_id'] = (int) ($encounter_id ?? 0);
+      if (is_string($target_id) && trim($target_id) !== '') {
+        $skill_feat_params['target_id'] = $target_id;
+      }
       $skill_feat_route_response = $this->encounterIntentRouter->handleSkillFeatRouteWithCampaignContext(
         $type,
         $actor_id,
-        $params,
+        $skill_feat_params,
         $game_state,
         $dungeon_data,
         $campaign_id,
@@ -201,7 +334,16 @@ trait EncounterPhaseHandlerRuntimeTrait {
         $params,
         $game_state,
         $this->routeReadyIntentExecution(...),
-        $this->routeReactionIntentExecution(...),
+        function (?string $reaction_actor_id, ?string $reaction_target_id, array $reaction_params, array &$reaction_state) use (&$dungeon_data, $campaign_id): array {
+          return $this->routeReactionIntentExecution(
+            $reaction_actor_id,
+            $reaction_target_id,
+            $reaction_params,
+            $reaction_state,
+            $dungeon_data,
+            $campaign_id
+          );
+        },
         $result,
         $events
       );

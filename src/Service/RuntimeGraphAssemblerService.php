@@ -381,6 +381,7 @@ class RuntimeGraphAssemblerService {
       'name' => (string) ($room_row['name'] ?? ''),
       'description' => (string) ($room_row['description'] ?? ''),
       'hexes' => is_array($layout_data['hexes'] ?? NULL) ? $layout_data['hexes'] : [],
+      'obstacles' => is_array($contents_data['obstacles'] ?? NULL) ? $contents_data['obstacles'] : [],
       'metadata' => is_array($layout_data['metadata'] ?? NULL) ? $layout_data['metadata'] : [],
       'exits' => $exit_payloads,
       'entry_points' => is_array($layout_data['entry_points'] ?? NULL) ? $layout_data['entry_points'] : [],

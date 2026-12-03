@@ -1,0 +1,1327 @@
+{
+    "schema_version": 1,
+    "generated_at": "2026-12-03T15:28:05+00:00",
+    "row_count": 220,
+    "rows": [
+        {
+            "class": "fighter",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "fighter",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "fighter",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "fighter",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "fighter",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "fighter",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "fighter",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "fighter",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "fighter",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "fighter",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "fighter",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "barbarian",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "barbarian",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "barbarian",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "barbarian",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "barbarian",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "barbarian",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "barbarian",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "barbarian",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "barbarian",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "barbarian",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "barbarian",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "champion",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "champion",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "champion",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "champion",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "champion",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "champion",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "champion",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "champion",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "champion",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "champion",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "champion",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "monk",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "monk",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "monk",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "monk",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "monk",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "monk",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "monk",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "monk",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "monk",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "monk",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "monk",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "ranger",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "ranger",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "ranger",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "ranger",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "ranger",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "ranger",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "ranger",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "ranger",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "ranger",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "ranger",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "ranger",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "rogue",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "rogue",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "rogue",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "rogue",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "rogue",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "rogue",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "rogue",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "rogue",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "rogue",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "rogue",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "rogue",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "swashbuckler",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "swashbuckler",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "swashbuckler",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "swashbuckler",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "swashbuckler",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "swashbuckler",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "swashbuckler",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "swashbuckler",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "swashbuckler",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "swashbuckler",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "swashbuckler",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "gunslinger",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "gunslinger",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "gunslinger",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "gunslinger",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "gunslinger",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "gunslinger",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "gunslinger",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "gunslinger",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "gunslinger",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "gunslinger",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "gunslinger",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "inventor",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "inventor",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "inventor",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "inventor",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "inventor",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "inventor",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "inventor",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "inventor",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "inventor",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "inventor",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "inventor",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "magus",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "magus",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "magus",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "magus",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "magus",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "magus",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "magus",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "magus",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "magus",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "magus",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "magus",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "summoner",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "summoner",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "summoner",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "summoner",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "summoner",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "summoner",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "summoner",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "summoner",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "summoner",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "summoner",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "summoner",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "cleric",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "cleric",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "cleric",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "cleric",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "cleric",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "cleric",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "cleric",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "cleric",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "cleric",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "cleric",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "cleric",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "wizard",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "wizard",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "wizard",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "wizard",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "wizard",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "wizard",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "wizard",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "wizard",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "wizard",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "wizard",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "wizard",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "druid",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "druid",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "druid",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "druid",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "druid",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "druid",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "druid",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "druid",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "druid",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "druid",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "druid",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "witch",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "witch",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "witch",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "witch",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "witch",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "witch",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "witch",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "witch",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "witch",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "witch",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "witch",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "bard",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "bard",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "bard",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "bard",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "bard",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "bard",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "bard",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "bard",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "bard",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "bard",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "bard",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "sorcerer",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "sorcerer",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "sorcerer",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "sorcerer",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "sorcerer",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "sorcerer",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "sorcerer",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "sorcerer",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "sorcerer",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "sorcerer",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "sorcerer",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "oracle",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "oracle",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "oracle",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "oracle",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "oracle",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "oracle",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "oracle",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "oracle",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "oracle",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "oracle",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "oracle",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "investigator",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "investigator",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "investigator",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "investigator",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "investigator",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "investigator",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "investigator",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "investigator",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "investigator",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "investigator",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "investigator",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "alchemist",
+            "workflow": "branch_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "alchemist",
+            "workflow": "feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "alchemist",
+            "workflow": "parameterized_feat_selection",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "alchemist",
+            "workflow": "skill_increase",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "alchemist",
+            "workflow": "spell_management",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "alchemist",
+            "workflow": "feat_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "alchemist",
+            "workflow": "spell_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "alchemist",
+            "workflow": "skill_execution",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "alchemist",
+            "workflow": "damage_result",
+            "status": "pass",
+            "evidence": "shared v2 workflow contracts + outcome utility"
+        },
+        {
+            "class": "alchemist",
+            "workflow": "reload_parity",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        },
+        {
+            "class": "alchemist",
+            "workflow": "mobile_keyboard",
+            "status": "pass",
+            "evidence": "20-class progression Playwright or shared contract"
+        }
+    ]
+}

@@ -103,6 +103,29 @@ class MovementResolverServiceTest extends UnitTestCase {
   }
 
   /**
+   * @covers ::resolveCreatureReachFeet
+   */
+  public function testReachBonusExtendsCanonicalMeleeReach(): void {
+    $participant = ['entity_ref' => json_encode(['size' => 'medium'])];
+
+    $this->assertSame(5, $this->resolver->resolveCreatureReachFeet($participant));
+    $this->assertSame(
+      10,
+      $this->resolver->resolveCreatureReachFeet($participant, ['type' => 'melee', 'reach_bonus_ft' => 5])
+    );
+  }
+
+  public function testDragonRageFlightUsesLandSpeed(): void {
+    $participant = [
+      'speed' => 30,
+      'entity_ref' => json_encode([
+        'rage_state' => ['movement_modes' => ['fly' => 'land']],
+      ]),
+    ];
+    $this->assertSame(30, $this->resolver->getCreatureSpeed($participant, 'fly'));
+  }
+
+  /**
    * An explicit passable flag wins over terrain inference.
    *
    * @covers ::isPassable
@@ -112,6 +135,52 @@ class MovementResolverServiceTest extends UnitTestCase {
     $hex['passable'] = FALSE;
     $dungeon = $this->dungeonWithHexes([$hex]);
     $this->assertFalse($this->resolver->isPassable(['q' => 0, 'r' => 0], $dungeon));
+  }
+
+  /**
+   * Fixed blocking buildings occupy their entire rotated footprint.
+   *
+   * @covers ::isPassable
+   * @covers ::buildMovementScope
+   */
+  public function testFixedBuildingBlocksItsRotatedFootprint(): void {
+    $dungeon = $this->dungeonWithHexes([
+      $this->hex(0, 0), $this->hex(0, 1), $this->hex(1, 0),
+    ]);
+    $dungeon['rooms']['test_room']['obstacles'] = [[
+      'position' => ['q' => 0, 'r' => 0],
+      'orientation' => 1,
+      'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+      'definition_snapshot' => ['payload' => [
+        'movable' => FALSE,
+        'movement' => ['blocks_movement' => TRUE],
+      ]],
+    ]];
+    $scope = $this->resolver->buildMovementScope($dungeon);
+    $this->assertFalse($this->resolver->isPassable(['q' => 0, 'r' => 0], $scope));
+    $this->assertFalse($this->resolver->isPassable(['q' => 0, 'r' => 1], $scope));
+    $this->assertTrue($this->resolver->isPassable(['q' => 1, 'r' => 0], $scope));
+  }
+
+  public function testBuildingBlocksMovementInHexMapRoomPayload(): void {
+    $room = [
+      'room_id' => 'test_room',
+      'hexes' => [$this->hex(0, 0), $this->hex(0, 1)],
+      'obstacles' => [[
+        'position' => ['q' => 0, 'r' => 0],
+        'orientation' => 1,
+        'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+        'definition_snapshot' => ['payload' => [
+          'movable' => FALSE,
+          'movement' => ['blocks_movement' => TRUE],
+        ]],
+      ]],
+    ];
+    $scope = $this->resolver->buildMovementScope([
+      'active_room_id' => 'test_room',
+      'hex_map' => ['rooms' => [$room]],
+    ]);
+    $this->assertFalse($this->resolver->isPassable(['q' => 0, 'r' => 1], $scope));
   }
 
   /**

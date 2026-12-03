@@ -11,6 +11,7 @@ use Drupal\Core\Session\AccountInterface;
 use Drupal\dungeoncrawler_content\Service\ActorDocumentConverter;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 use Drupal\dungeoncrawler_content\Service\StateValidationService;
+use Drupal\dungeoncrawler_content\Service\StorylineActorSourceBindingStorage;
 
 /**
  * Executes typed actor commands (DC-ACTOR-AUTHORITY-20261114 C1-C9).
@@ -376,6 +377,9 @@ class ActorCommandProcessor {
       }
       if ((int) $row['version'] !== $expected_revision) {
         throw new \RuntimeException('revision_conflict', 409);
+      }
+      if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked((int) $row['id'], $row['state_data'] ?? NULL)) {
+        throw new \DomainException('storyline_actor_prepared_replacement_forbidden:' . $row['id']);
       }
       $before = $this->converter->convertRow($row, self::decode($row['character_data']) ?? [], self::decode($row['state_data']) ?? []);
       $now = $this->time->getRequestTime();

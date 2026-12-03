@@ -19,6 +19,84 @@ use Drupal\Tests\UnitTestCase;
 class InstitutionMembershipServiceTest extends UnitTestCase {
 
   /**
+   * Previewed source seeds use the same contact data as runtime membership.
+   */
+  public function testStorylineContactMembershipPreviewMatchesSourceInputs(): void {
+    $options = ['database' => ':memory:'];
+    $db = new \Drupal\sqlite\Driver\Database\sqlite\Connection(
+      \Drupal\sqlite\Driver\Database\sqlite\Connection::open($options),
+      $options,
+    );
+    $db->query('CREATE TABLE {dc_campaign_characters} (campaign_id INTEGER, instance_id TEXT, ancestry TEXT, class TEXT, character_data TEXT)');
+    $row = [
+      'ancestry' => 'elf',
+      'class' => 'wizard',
+      'character_data' => '{"institution_refs":["institution_place_child"]}',
+    ];
+    $db->insert('dc_campaign_characters')->fields(['campaign_id' => 42, 'instance_id' => 'guide'] + $row)->execute();
+    $service = new class(
+      $db,
+      $this->createMock(CampaignSubjectRegistryService::class),
+      new InstitutionNormalizationService(),
+      $this->createMock(RelationshipManagerService::class),
+    ) extends InstitutionMembershipService {
+      public array $captured = [];
+
+      public function syncCampaignNpcMemberships(int $campaign_id, string $npc_entity_ref, array $npc_data, bool $preserve_existing = FALSE): int {
+        $this->captured = $npc_data;
+        if ($campaign_id !== 42 || $npc_entity_ref !== 'guide' || !$preserve_existing) {
+          throw new \LogicException('unexpected_storyline_membership_scope');
+        }
+        return 1;
+      }
+
+    };
+    $selections = ['institution_organization_guild'];
+    $preview = $service->describeStorylineContactMembershipInputs($row, $selections);
+    $this->assertSame(1, $service->syncStorylineContactMemberships(42, [
+      'storyline_data' => ['contacts' => [[
+        'entity_id' => 'guide',
+        'runtime_entity_id' => 'guide',
+        'relationship_state' => ['affiliations' => $selections],
+      ]]],
+    ]));
+    $this->assertSame($preview, $service->buildNpcInstitutionInputs($service->captured));
+    $this->assertSame(['institution_place_child', 'institution_organization_guild'], $service->captured['institution_refs']);
+  }
+
+  public function testAdditiveMembershipSyncDoesNotDeleteExistingSeeds(): void {
+    $database = $this->createMock(Connection::class);
+    $database->method('select')->willReturnCallback($this->buildSelectCallback(
+      relationshipRows: [[
+        'id' => 73,
+        'relationship_id' => 'campaign_npc--npc_mara--institution_member--institution--institution_organization_wharf-consortium',
+        'target_id' => 'institution_organization_wharf-consortium',
+        'status' => 'active',
+        'relationship_state' => json_encode([
+          'edge_kind' => 'institution_membership',
+          'source_scope' => 'npc_creation',
+          'mutation_state' => 'seeded',
+        ]),
+      ]]
+    ));
+    $database->expects($this->never())->method('delete');
+    $registry = $this->createMock(CampaignSubjectRegistryService::class);
+    $registry->method('isSubjectRegistryReady')->willReturn(TRUE);
+    $relationships = $this->createMock(RelationshipManagerService::class);
+    $relationships->method('isRelationshipStorageReady')->willReturn(TRUE);
+    $relationships->expects($this->never())->method('upsertRuntimeRelationship');
+    $service = new class($database, $registry, new InstitutionNormalizationService(), $relationships) extends InstitutionMembershipService {
+      protected function seedActorFactionSentiments(int $campaign_id, string $source_type, string $source_id, array $resolved_memberships, bool $preserve_existing = FALSE): void {
+        if (!$preserve_existing) {
+          throw new \LogicException('Additive sync must preserve existing sentiments.');
+        }
+      }
+    };
+
+    $this->assertSame(0, $service->syncMemberships(1, 'campaign_npc', 'npc_mara', [], TRUE));
+  }
+
+  /**
    * @covers ::mutateInstitutionSentiment
    */
   public function testMutateInstitutionSentimentMarksEdgeAsTouched(): void {
@@ -98,25 +176,11 @@ class InstitutionMembershipServiceTest extends UnitTestCase {
   /**
    * @covers ::seedAuthoredInstitutionSentiment
    */
-  public function testSeedAuthoredInstitutionSentimentWritesSeededEdgeOverActorCreationDefault(): void {
+  public function testSeedAuthoredInstitutionSentimentWritesAbsentEdge(): void {
     $database = $this->createMock(Connection::class);
     $database->method('select')
       ->willReturnCallback($this->buildSelectCallback(
-        relationshipRows: [[
-          'id' => 93,
-          'relationship_id' => 'campaign_npc--campaign_42_npc_outcast--institution_sentiment--institution--institution_kin_blackroot-clan',
-          'target_id' => 'institution_kin_blackroot-clan',
-          'relationship_state' => json_encode([
-            'edge_kind' => 'institution_sentiment',
-            'sentiment_domain' => 'political',
-            'knowledge_state' => 'unknown',
-            'score' => 0,
-            'seed_source' => 'actor_creation',
-            'seed_profile_key' => 'unknown-neutral-default',
-            'mutation_state' => 'seeded',
-            'mutation_count' => 0,
-          ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        ]]
+        relationshipRows: []
       ));
 
     $registry = $this->createMock(CampaignSubjectRegistryService::class);
@@ -167,6 +231,33 @@ class InstitutionMembershipServiceTest extends UnitTestCase {
       'mutation_count' => 0,
       'target_display_name' => 'Blackroot Clan',
     ], $captured_relationship['relationship_state'] ?? []);
+  }
+
+  public function testSeedAuthoredInstitutionSentimentPreservesUntouchedSeed(): void {
+    $database = $this->createMock(Connection::class);
+    $database->method('select')->willReturnCallback($this->buildSelectCallback(
+      relationshipRows: [[
+        'id' => 93,
+        'relationship_id' => 'campaign_npc--campaign_42_npc_outcast--institution_sentiment--institution--institution_kin_blackroot-clan',
+        'target_id' => 'institution_kin_blackroot-clan',
+        'relationship_state' => json_encode(['mutation_state' => 'seeded', 'score' => 0]),
+      ]]
+    ));
+    $registry = $this->createMock(CampaignSubjectRegistryService::class);
+    $registry->method('isSubjectRegistryReady')->willReturn(TRUE);
+    $registry->method('loadInstitutionSubject')->willReturn([
+      'subject_domain' => 'kin',
+      'display_name' => 'Blackroot Clan',
+    ]);
+    $relationships = $this->createMock(RelationshipManagerService::class);
+    $relationships->method('isRelationshipStorageReady')->willReturn(TRUE);
+    $relationships->expects($this->never())->method('upsertRuntimeRelationship');
+    $service = new InstitutionMembershipService($database, $registry, new InstitutionNormalizationService(), $relationships);
+
+    $this->assertSame(0, $service->seedAuthoredInstitutionSentiment(
+      42, 'campaign_npc', 'campaign_42_npc_outcast', 'institution_kin_blackroot-clan',
+      -50, 'storyline_authored', 'storyline-authored-exile', 'Cast out.'
+    ));
   }
 
   /**

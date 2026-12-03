@@ -2763,6 +2763,7 @@ class ModuleConversionReleaseService {
       [
         'version' => $publish_version,
         'publication_note' => 'module conversion resource ' . $resource_id,
+        'expected_base_version_id' => $published_draft['base_version_id'] ?? NULL,
       ]
     );
     $target_id = trim((string) ($published['dungeon_id'] ?? ''));
@@ -3011,6 +3012,23 @@ class ModuleConversionReleaseService {
   }
 
   /**
+   * Build the object checklist before a conversion release is registered.
+   *
+   * @param array<string,mixed> $plan
+   * @param array<string,mixed> $receipts
+   *
+   * @return array<string,mixed>
+   */
+  public function validateStorylineImportPlan(array $plan, array $receipts = [], string $release_id = ''): array {
+    $this->assertPlanContract($plan);
+    return $this->storylineImportValidation(
+      ['release_id' => $release_id],
+      is_array($plan['resources'] ?? NULL) ? $plan['resources'] : [],
+      $receipts,
+    );
+  }
+
+  /**
    * Validate conversion completeness across source objects and native outputs.
    *
    * This is read-only: it inspects one release and reports blocking findings.
@@ -3036,6 +3054,9 @@ class ModuleConversionReleaseService {
     $resources = is_array($plan['resources'] ?? NULL) ? $plan['resources'] : [];
     $mapping = is_array($release['mapping'] ?? NULL) ? $release['mapping'] : [];
     $receipts = is_array($mapping['native_receipts'] ?? NULL) ? $mapping['native_receipts'] : [];
+    if ($profile === 'storyline_import') {
+      return $this->validateStorylineImportPlan($plan, $receipts, (string) ($release['release_id'] ?? ''));
+    }
 
     $pins = $this->resolveValidationPins($release, $options);
     $scene_coverage = NULL;
@@ -3379,10 +3400,147 @@ class ModuleConversionReleaseService {
     if ($profile === NULL) {
       return 'original_adaptation';
     }
-    if (!is_string($profile) || !in_array(trim($profile), ['original_adaptation', 'encounter_complete_adaptation', 'source_faithful'], TRUE)) {
+    if (!is_string($profile) || !in_array(trim($profile), ['storyline_import', 'original_adaptation', 'encounter_complete_adaptation', 'source_faithful'], TRUE)) {
       throw $this->error('module_release_validation_profile_invalid', '/profile', 'Unknown conversion validation profile.', 422);
     }
     return trim($profile);
+  }
+
+  /**
+   * Validate the minimum importer contract before Storyline Editor completion.
+   *
+   * Name and description are the only required converted-object fields. Every
+   * other field that the importer does not carry into the storyline is
+   * reported as a warning for later editor work.
+   *
+   * @param array<string,mixed> $release
+   * @param array<int,mixed> $resources
+   * @param array<string,mixed> $receipts
+   *
+   * @return array<string,mixed>
+   */
+  private function storylineImportValidation(array $release, array $resources, array $receipts): array {
+    $items = [];
+    $blocking_findings = [];
+    $warnings = [];
+    $counts = [
+      'total' => 0,
+      'ready' => 0,
+      'pending' => 0,
+      'blocked' => 0,
+      'warnings' => 0,
+      'with_receipts' => 0,
+    ];
+    $family_counts = [];
+    foreach ($resources as $resource) {
+      if (!is_array($resource)) {
+        continue;
+      }
+      $resource_id = trim((string) ($resource['resource_id'] ?? ''));
+      $resource_type = trim((string) ($resource['resource_type'] ?? 'unknown'));
+      $source = is_array($resource['source'] ?? NULL) ? $resource['source'] : [];
+      $source_context = is_array($source['source_context'] ?? NULL) ? $source['source_context'] : [];
+      $name = '';
+      foreach ([
+        $source['label'] ?? NULL,
+        $resource['label'] ?? NULL,
+        $source['id'] ?? NULL,
+        $resource_id,
+      ] as $name_candidate) {
+        $candidate = trim((string) $name_candidate);
+        if ($candidate !== '') {
+          $name = $candidate;
+          break;
+        }
+      }
+      $source_description = trim((string) ($source_context['description'] ?? ''));
+      $description = $source_description !== ''
+        ? $source_description
+        : ($name !== ''
+          ? sprintf('Imported %s "%s". Review and refine this description in the Storyline Editor.', $resource_type, $name)
+          : '');
+      $missing_required = [];
+      if ($name === '') {
+        $missing_required[] = 'name';
+      }
+      if ($description === '') {
+        $missing_required[] = 'description';
+      }
+      $unmapped_fields = array_values(array_filter(
+        array_keys($source_context),
+        static fn(mixed $field): bool => is_string($field)
+          && !in_array($field, ['name', 'label', 'description', 'fallback_label'], TRUE),
+      ));
+      $object_warnings = array_values(array_unique(array_merge(
+        $unmapped_fields,
+        array_values(array_filter((array) ($source['missing_source_fields'] ?? []), 'is_string')),
+        $source_description === '' && $description !== '' ? ['description_generated_for_storyline_review'] : [],
+      )));
+      $has_receipt = isset($receipts[$resource_id]) && is_array($receipts[$resource_id]);
+      $status = $missing_required !== [] ? 'blocked' : ($has_receipt ? 'ready' : 'pending');
+      $counts['total']++;
+      $counts[$status]++;
+      $counts['warnings'] += count($object_warnings);
+      $counts['with_receipts'] += $has_receipt ? 1 : 0;
+      $family_counts[$resource_type] ??= ['total' => 0, 'ready' => 0, 'pending' => 0, 'blocked' => 0, 'warnings' => 0];
+      $family_counts[$resource_type]['total']++;
+      $family_counts[$resource_type][$status]++;
+      $family_counts[$resource_type]['warnings'] += count($object_warnings);
+
+      foreach ($missing_required as $field) {
+        $blocking_findings[] = [
+          'scope' => 'module_storyline_import',
+          'severity' => 'error',
+          'code' => 'module_import_primary_field_missing',
+          'pointer' => '/plan/resources/' . $resource_id . '/' . $field,
+          'message' => sprintf('Imported %s object requires a %s before it can enter the storyline checklist.', $resource_type, $field),
+          'context' => ['resource_id' => $resource_id, 'resource_type' => $resource_type, 'field' => $field],
+        ];
+      }
+      foreach ($object_warnings as $field) {
+        $warnings[] = [
+          'scope' => 'module_storyline_import',
+          'severity' => 'warning',
+          'code' => 'module_import_field_deferred_to_storyline_editor',
+          'pointer' => '/plan/resources/' . $resource_id . '/' . $field,
+          'message' => sprintf('%s is not imported into the storyline and requires Storyline Editor follow-up.', $field),
+          'context' => ['resource_id' => $resource_id, 'resource_type' => $resource_type, 'field' => $field],
+        ];
+      }
+      $items[] = [
+        'resource_id' => $resource_id,
+        'resource_type' => $resource_type,
+        'name' => $name,
+        'description' => $description,
+        'status' => $status,
+        'required_fields' => [
+          'name' => $name !== '',
+          'description' => $description !== '',
+        ],
+        'description_origin' => $source_description !== '' ? 'source' : 'generated_placeholder',
+        'receipt_recorded' => $has_receipt,
+        'warnings' => $object_warnings,
+      ];
+    }
+    ksort($family_counts);
+    return [
+      'schema_version' => 'module-storyline-import-validation-v1',
+      'release_id' => (string) ($release['release_id'] ?? ''),
+      'profile' => 'storyline_import',
+      'complete' => $blocking_findings === [],
+      'primary_contract' => [
+        'required_fields' => ['name', 'description'],
+        'other_fields' => 'warning',
+        'completion_owner' => 'storyline_editor',
+      ],
+      'counts' => $counts,
+      'family_counts' => $family_counts,
+      'import_checklist' => $items,
+      'warning_count' => count($warnings),
+      'blocking_findings' => $blocking_findings,
+      'warning_findings' => array_slice($warnings, 0, 250),
+      'all_findings' => array_merge($blocking_findings, array_slice($warnings, 0, 250)),
+    ];
   }
 
   /**

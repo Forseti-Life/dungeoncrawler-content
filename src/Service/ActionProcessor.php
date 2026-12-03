@@ -72,10 +72,14 @@ class ActionProcessor {
         return $this->executeStride($participant_id, $action_data['distance'] ?? 0, $action_data['path'] ?? [], $encounter_id);
 
       case 'strike':
-        return $this->executeStrike($participant_id, $action_data['target_id'] ?? NULL, $action_data, $encounter_id);
+        throw new \DomainException(
+          'Legacy ActionProcessor strike path is disabled; use the canonical action resolution pipeline.'
+        );
 
       case 'cast_spell':
-        return $this->executeCastSpell($participant_id, $action_data['spell_id'] ?? $action_data['spell_name'] ?? '', $action_data['spell_level'] ?? 1, $action_data['targets'] ?? [], $encounter_id);
+        throw new \DomainException(
+          'Legacy ActionProcessor spell path is disabled; use the canonical action resolution pipeline.'
+        );
 
       case 'counteract':
       case 'dispel':
@@ -101,6 +105,10 @@ class ActionProcessor {
    * @see /docs/dungeoncrawler/issues/combat-engine-service.md#executestrike
    */
   public function executeStrike($attacker_id, $target_id, $weapon, $encounter_id) {
+    throw new \DomainException(
+      'Legacy ActionProcessor strike path is disabled; use the canonical action resolution pipeline.'
+    );
+
     $state = $this->loadEncounterState($encounter_id);
     if ($state['status'] === 'error') {
       return $state;
@@ -274,6 +282,10 @@ class ActionProcessor {
    * @see /docs/dungeoncrawler/issues/combat-engine-service.md#executecastspell
    */
   public function executeCastSpell($caster_id, $spell_id, $spell_level, array $targets, $encounter_id) {
+    throw new \DomainException(
+      'Legacy ActionProcessor spell path is disabled; use the canonical action resolution pipeline.'
+    );
+
     $state = $this->loadEncounterState($encounter_id);
     if ($state['status'] === 'error') {
       return $state;

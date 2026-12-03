@@ -24,16 +24,184 @@ class FeatEffectManager {
 
     $effects = $this->createEffectsEnvelope();
 
+    foreach ((array) ($character_data['class_features'] ?? []) as $feature) {
+      $feature_name = is_array($feature)
+        ? (string) ($feature['id'] ?? $feature['name'] ?? '')
+        : (string) $feature;
+      $feature_id = $this->normalizeFeatReference($feature_name);
+      if ($feature_id !== '' && isset(ClassFeatEffects::EFFECTS[$feature_id])) {
+        $this->applyClassFeatEffects(
+          $effects,
+          $feature_id,
+          ClassFeatEffects::EFFECTS[$feature_id]
+        );
+      }
+    }
+    $class_id = strtolower((string) (
+      $character_data['class']
+      ?? $character_data['basicInfo']['class']
+      ?? ''
+    ));
+    if ($class_id === 'rogue') {
+      $this->applyRogueRacketState($effects, $character_data);
+    }
+
     foreach ($this->extractSelectedFeatIds($character_data) as $feat_id) {
       if (isset(ClassFeatEffects::EFFECTS[$feat_id])) {
         $this->applyClassFeatEffects($effects, $feat_id, ClassFeatEffects::EFFECTS[$feat_id]);
+        $this->applyClassFeatSelectionState($effects, $feat_id, $character_data);
         continue;
       }
-      if ($this->routeFeatToTodoReview($effects, $feat_id, $character_data)) {
+      $fighter_class_features = [
+        'attack-of-opportunity',
+        'shield-block-fighter',
+        'bravery',
+        'fighter-weapon-training',
+        'fighter-weapon-mastery',
+        'battlefield-surveyor',
+        'weapon-specialization',
+        'combat-flexibility',
+        'improved-flexibility',
+        'juggernaut',
+        'armor-expertise',
+        'fighter-expertise',
+        'weapon-legend',
+        'greater-weapon-specialization',
+        'armor-mastery',
+        'versatile-legend',
+      ];
+      if (!in_array($feat_id, $fighter_class_features, TRUE)
+        && $this->routeFeatToTodoReview($effects, $feat_id, $character_data)) {
         continue;
       }
 
       switch ($feat_id) {
+        case 'attack-of-opportunity':
+          $effects['available_actions']['at_will'][] = [
+            'id' => 'attack-of-opportunity',
+            'name' => 'Attack of Opportunity',
+            'action_cost' => 'reaction',
+            'trigger' => 'foe_uses_manipulate_or_move_or_ranged_action_or_leaves_reach',
+            'effect' => 'melee_strike',
+            'counts_toward_map' => FALSE,
+          ];
+          $effects['applied_feats'][] = $feat_id;
+          break;
+
+        case 'improved-flexibility':
+          $this->addSelectionGrant(
+            $effects,
+            $feat_id,
+            'fighter_improved_flexibility_feats',
+            2,
+            'Choose two temporary Fighter feats: the first of level 8 or lower, then one of level 14 or lower using the first as prerequisite when required.'
+          );
+          $effects['feat_overrides']['combat-flexibility'] = array_merge(
+            is_array($effects['feat_overrides']['combat-flexibility'] ?? NULL)
+              ? $effects['feat_overrides']['combat-flexibility']
+              : [],
+            [
+              'temporary_feat_count' => 2,
+              'first_max_level' => 8,
+              'second_max_level' => 14,
+            ]
+          );
+          $effects['applied_feats'][] = $feat_id;
+          break;
+
+        case 'shield-block-fighter':
+          $effects['available_actions']['at_will'][] = [
+            'id' => 'shield-block',
+            'name' => 'Shield Block',
+            'action_cost' => 'reaction',
+            'trigger' => 'raised_shield_takes_physical_damage',
+            'effect' => 'reduce_damage_by_shield_hardness',
+          ];
+          $effects['applied_feats'][] = $feat_id;
+          break;
+
+        case 'bravery':
+          $effects['conditional_modifiers']['outcome_upgrades'][] = [
+            'id' => 'bravery-fear-outcomes',
+            'target' => 'saving_throw',
+            'from' => 'success',
+            'to' => 'critical_success',
+            'context' => 'fear effects',
+          ];
+          $effects['feat_overrides'][$feat_id] = [
+            'frightened_value_reduction_on_gain' => 1,
+          ];
+          $effects['notes'][] = 'Bravery: fear saves can improve from success to critical success, and newly gained frightened values are reduced by 1.';
+          $effects['applied_feats'][] = $feat_id;
+          break;
+
+        case 'battlefield-surveyor':
+          $effects['derived_adjustments']['initiative_bonus'] += 2;
+          $effects['notes'][] = 'Battlefield Surveyor: +2 circumstance bonus to initiative Perception checks.';
+          $effects['applied_feats'][] = $feat_id;
+          break;
+
+        case 'weapon-specialization':
+          $effects['feat_overrides'][$feat_id] = [
+            'weapon_damage_bonus_formula' => 'expert_2_master_3_legendary_4',
+          ];
+          $effects['notes'][] = 'Weapon Specialization: project class-rank weapon damage bonus.';
+          $effects['applied_feats'][] = $feat_id;
+          break;
+
+        case 'greater-weapon-specialization':
+          $effects['feat_overrides'][$feat_id] = [
+            'weapon_damage_bonus_formula' => 'expert_4_master_6_legendary_8',
+          ];
+          $effects['notes'][] = 'Greater Weapon Specialization: project full class-rank weapon damage bonus.';
+          $effects['applied_feats'][] = $feat_id;
+          break;
+
+        case 'combat-flexibility':
+          $this->addSelectionGrant(
+            $effects,
+            $feat_id,
+            'fighter_combat_flexibility_feat',
+            1,
+            'Choose one temporary Fighter feat of level 8 or lower during daily preparations.'
+          );
+          $effects['applied_feats'][] = $feat_id;
+          break;
+
+          $effects['conditional_modifiers']['outcome_upgrades'][] = [
+            'id' => 'juggernaut-fortitude-outcomes',
+            'target' => 'saving_throw',
+            'save' => 'Fortitude',
+            'from' => 'success',
+            'to' => 'critical_success',
+          ];
+          $effects['notes'][] = 'Class proficiency feature persisted: Juggernaut.';
+          $effects['applied_feats'][] = $feat_id;
+          break;
+
+        case 'evasion':
+          $effects['conditional_modifiers']['outcome_upgrades'][] = [
+            'id' => 'evasion-reflex-outcomes',
+            'target' => 'saving_throw',
+            'save' => 'Reflex',
+            'from' => 'success',
+            'to' => 'critical_success',
+          ];
+          $effects['notes'][] = 'Evasion: Reflex successes can improve to critical successes.';
+          $effects['applied_feats'][] = $feat_id;
+          break;
+
+        case 'fighter-weapon-training':
+        case 'fighter-weapon-mastery':
+        case 'armor-expertise':
+        case 'fighter-expertise':
+        case 'weapon-legend':
+        case 'armor-mastery':
+        case 'versatile-legend':
+          $effects['notes'][] = 'Class proficiency feature persisted: ' . $this->humanizeFeatId($feat_id) . '.';
+          $effects['applied_feats'][] = $feat_id;
+          break;
+
         case 'toughness':
           $effects['derived_adjustments']['hp_max_bonus'] += $level;
           $effects['feat_overrides']['toughness'] = [
@@ -175,14 +343,19 @@ class FeatEffectManager {
           break;
 
         case 'power-attack':
+          $extra_weapon_damage_dice = $level >= 18 ? 3 : ($level >= 10 ? 2 : 1);
           $effects['available_actions']['at_will'][] = [
             'id' => 'power-attack',
             'name' => 'Power Attack',
             'action_cost' => 2,
             'activity' => 'melee_strike',
             'map_attack_count' => 2,
-            'on_hit_extra_weapon_damage_dice' => 1,
-            'description' => 'Make a melee Strike that counts as two attacks for multiple attack penalty; on a hit, deal one extra weapon damage die.',
+            'on_hit_extra_weapon_damage_dice' => $extra_weapon_damage_dice,
+            'description' => sprintf(
+              'Make a melee Strike that counts as two attacks for multiple attack penalty; on a hit, deal %d extra weapon damage die%s.',
+              $extra_weapon_damage_dice,
+              $extra_weapon_damage_dice === 1 ? '' : 's'
+            ),
           ];
           $effects['applied_feats'][] = $feat_id;
           break;
@@ -485,21 +658,6 @@ class FeatEffectManager {
           $effects['applied_feats'][] = $feat_id;
           break;
 
-        case 'animal-companion':
-          $selected_companion = $this->resolveFeatSelectionValue($character_data, 'animal-companion', ['selected_companion_species', 'species_id']);
-          if ($selected_companion === NULL || $selected_companion === '') {
-            $this->addSelectionGrant($effects, 'animal-companion', 'animal_companion_choice', 1, 'Create an animal companion via the Animal Companion API.');
-            $effects['notes'][] = 'Animal Companion: pending companion selection slot.';
-          }
-          else {
-            $effects['feat_overrides']['animal-companion'] = [
-              'selected_companion_species' => $selected_companion,
-            ];
-            $effects['notes'][] = 'Animal Companion: ' . $selected_companion . ' companion selected.';
-          }
-          $effects['applied_feats'][] = $feat_id;
-          break;
-
         case 'animal-companion-druid':
           $selected_companion = $this->resolveFeatSelectionValue($character_data, 'animal-companion-druid', ['selected_companion_species', 'species_id']);
           if ($selected_companion === NULL || $selected_companion === '') {
@@ -549,83 +707,6 @@ class FeatEffectManager {
         case 'improved-familiar-attunement':
           // +1 additional familiar ability per day (above base 2).
           $effects['notes'][] = 'Improved Familiar Attunement: familiar gains +1 daily ability selection (counted by FamiliarService::getMaxAbilityCount).';
-          $effects['applied_feats'][] = $feat_id;
-          break;
-
-        case 'monster-hunter':
-          $selected_monster_type = $this->resolveFeatSelectionValue($character_data, 'monster-hunter', ['selected_monster_type', 'monster_type']);
-          if ($selected_monster_type === NULL || $selected_monster_type === '') {
-            $this->addSelectionGrant(
-              $effects,
-              'monster-hunter',
-              'monster_type_choice',
-              1,
-              'Choose a creature type for Monster Hunter.'
-            );
-            $effects['notes'][] = 'Monster Hunter: choose a creature type to gain the feat’s Recall Knowledge and Investigation bonuses.';
-          }
-          else {
-            $effects['modifiers']['skills'][] = [
-              'skill' => 'recall_knowledge',
-              'type' => 'circumstance',
-              'value' => 2,
-              'condition' => 'against creatures with the ' . $selected_monster_type . ' trait',
-              'source' => 'monster-hunter',
-            ];
-            $effects['modifiers']['skills'][] = [
-              'skill' => 'investigation',
-              'type' => 'circumstance',
-              'value' => 2,
-              'condition' => 'against creatures with the ' . $selected_monster_type . ' trait',
-              'source' => 'monster-hunter',
-            ];
-            $effects['feat_overrides']['monster-hunter'] = [
-              'chosen_creature_trait' => $selected_monster_type,
-              'recall_knowledge_bonus' => 2,
-              'investigation_bonus' => 2,
-            ];
-            $effects['notes'][] = 'Monster Hunter: +2 circumstance bonus to Recall Knowledge and Investigation against ' . $selected_monster_type . ' creatures.';
-          }
-          $effects['applied_feats'][] = $feat_id;
-          break;
-
-        case 'hunted-shot':
-          $effects['available_actions']['at_will'][] = [
-            'id' => 'hunted-shot',
-            'name' => 'Hunted Shot',
-            'action_cost' => 1,
-            'activity' => 'two_ranged_strikes',
-            'traits' => ['Flourish'],
-            'target_requirement' => 'hunted_prey',
-            'volley_weapons_reduce_to_one_strike' => TRUE,
-            'combine_damage_for_resistance_and_weakness_on_two_hits' => TRUE,
-            'map_attack_count' => 2,
-            'description' => 'Make two ranged Strikes against your hunted prey, or one if using a volley weapon. If both hit, combine damage for resistances and weaknesses.',
-          ];
-          $effects['applied_feats'][] = $feat_id;
-          break;
-
-        case 'crossbow-ace':
-          $effects['feat_overrides']['crossbow-ace'] = [
-            'quick_draw_also_reloads_crossbow' => TRUE,
-            'loaded_crossbow_reload_requires_free_hand_draw' => FALSE,
-          ];
-          $effects['applied_feats'][] = $feat_id;
-          break;
-
-        case 'twin-takedown':
-          $effects['available_actions']['at_will'][] = [
-            'id' => 'twin-takedown',
-            'name' => 'Twin Takedown',
-            'action_cost' => 1,
-            'activity' => 'two_melee_strikes',
-            'traits' => ['Flourish'],
-            'weapon_requirement' => 'different_weapons',
-            'different_targets_required' => TRUE,
-            'second_strike_uses_normal_map' => TRUE,
-            'double_slice_damage_rule' => TRUE,
-            'description' => 'Make two Strikes with different weapons against different targets. The second Strike uses normal MAP, and Double Slice damage rules apply.',
-          ];
           $effects['applied_feats'][] = $feat_id;
           break;
 
@@ -774,49 +855,6 @@ class FeatEffectManager {
             'activity' => 'metamagic',
             'applies_to_next_spell_only' => TRUE,
             'description' => 'Metamagic: your next damaging spell deals nonlethal damage.',
-          ];
-          $effects['applied_feats'][] = $feat_id;
-          break;
-
-        case 'trap-finder':
-          $effects['conditional_modifiers'][] = [
-            'type' => 'perception',
-            'target' => 'find_traps',
-            'bonus' => 1,
-            'bonus_type' => 'circumstance',
-            'source' => 'Trap Finder',
-          ];
-          $effects['conditional_modifiers'][] = [
-            'type' => 'ac',
-            'target' => 'attacks_by_traps',
-            'bonus' => 1,
-            'bonus_type' => 'circumstance',
-            'source' => 'Trap Finder',
-          ];
-          $effects['conditional_modifiers'][] = [
-            'type' => 'saving_throw',
-            'target' => 'effects_from_traps',
-            'bonus' => 1,
-            'bonus_type' => 'circumstance',
-            'source' => 'Trap Finder',
-          ];
-          $effects['feat_overrides']['trap-finder'] = [
-            'can_find_legendary_traps' => TRUE,
-            'disable_device_critical_failure_does_not_trigger_trap' => TRUE,
-          ];
-          $effects['applied_feats'][] = $feat_id;
-          break;
-
-        case 'twin-feint':
-          $effects['available_actions']['at_will'][] = [
-            'id' => 'twin-feint',
-            'name' => 'Twin Feint',
-            'action_cost' => 1,
-            'activity' => 'two_melee_strikes',
-            'weapon_requirement' => 'two_melee_weapons',
-            'same_target_required' => TRUE,
-            'second_attack_target_flat_footed' => TRUE,
-            'description' => 'Make one Strike with each of your two melee weapons against the same target. The target is automatically flat-footed against the second attack.',
           ];
           $effects['applied_feats'][] = $feat_id;
           break;
@@ -2489,6 +2527,7 @@ class FeatEffectManager {
             'name' => 'Moment of Clarity',
             'action_cost' => 1,
             'activity' => 'allow_concentrate_action_while_raging',
+            'rage_concentrate_permission_duration' => 'end_of_turn',
             'description' => 'Briefly quell your rage so you can use a concentrate action even while raging.',
           ];
           $effects['applied_feats'][] = $feat_id;
@@ -2499,6 +2538,7 @@ class FeatEffectManager {
             'actions_gain_rage_trait' => ['demoralize', 'scare_to_death'],
             'actions_usable_while_raging' => ['demoralize', 'scare_to_death'],
             'bonus_feat_grants' => ['intimidating-glare'],
+            'grants_skill_feat_when_prerequisites_met' => 'intimidating-glare',
           ];
           $effects['applied_feats'][] = $feat_id;
           break;
@@ -2507,6 +2547,8 @@ class FeatEffectManager {
           $effects['feat_overrides']['raging-thrower'] = [
             'thrown_attacks_gain_rage_melee_damage_bonus' => TRUE,
             'giant_instinct_oversized_thrown_bonus_damage' => 6,
+            'critical_specialization_applies_to_thrown' => TRUE,
+            'devastator_applies_to_thrown' => TRUE,
           ];
           $effects['applied_feats'][] = $feat_id;
           break;
@@ -2548,19 +2590,12 @@ class FeatEffectManager {
           break;
 
         case 'second-wind':
-          $effects['available_actions']['per_long_rest'][] = [
-            'id' => 'second-wind',
-            'name' => 'Second Wind',
-            'action_cost' => 1,
-            'frequency' => 'once_per_long_rest',
-            'activity' => 'self_heal',
-            'healing_formula' => 'barbarian_level',
-            'dying_override' => [
-              'stabilize_at' => 0,
-              'hp_after_stabilizing' => 1,
-            ],
-            'description' => 'Once per day, recover HP equal to your barbarian level, or if dying, stabilize and regain 1 HP instead.',
+          $effects['feat_overrides']['second-wind'] = [
+            'allows_second_rage_during_cooldown' => TRUE,
+            'second_rage_fatigues_after_end' => TRUE,
+            'maximum_extra_rages_before_long_rest' => 1,
           ];
+          $effects['notes'][] = 'Second Wind permits one additional Rage before the normal cooldown; its end applies fatigued until rest.';
           $effects['applied_feats'][] = $feat_id;
           break;
 
@@ -2590,6 +2625,7 @@ class FeatEffectManager {
             'condition' => 'while_raging',
             'athletics_uses_rage_proficiency' => TRUE,
             'climb_speed_equals_land_speed' => TRUE,
+            'swim_speed_equals_land_speed' => TRUE,
             'jumps_treat_athletics_roll_as_10' => TRUE,
             'difficult_terrain_does_not_reduce_jump_distance' => TRUE,
           ];
@@ -2651,6 +2687,15 @@ class FeatEffectManager {
             'triggers' => ['grapple_success', 'shove_success', 'trip_success'],
             'extra_damage' => 'rage_melee_damage_bonus',
             'extra_damage_type' => 'bludgeoning',
+          ];
+          $effects['applied_feats'][] = $feat_id;
+          break;
+
+        case 'furious-bully':
+          $effects['feat_overrides']['furious-bully'] = [
+            'condition' => 'while_raging',
+            'athletics_bonus' => 2,
+            'bonus_type' => 'circumstance',
           ];
           $effects['applied_feats'][] = $feat_id;
           break;
@@ -3083,115 +3128,6 @@ class FeatEffectManager {
             'allowed_movement_types' => ['Stride', 'Burrow', 'Climb', 'Fly', 'Swim'],
             'traits' => ['Flourish', 'Open'],
             'description' => 'Move twice, then make a melee Strike if you end within melee reach of an enemy. You can use equivalent movement types if you have them.',
-          ];
-          $effects['applied_feats'][] = $feat_id;
-          break;
-
-        case 'nimble-dodge':
-          $effects['available_actions']['at_will'][] = [
-            'id' => 'nimble-dodge',
-            'name' => 'Nimble Dodge',
-            'action_cost' => 'reaction',
-            'trigger' => 'creature_targets_you_with_attack',
-            'requirements' => ['can_see_attacker' => TRUE],
-            'bonus_type' => 'circumstance',
-            'ac_bonus' => 2,
-            'duration' => 'triggering_attack_only',
-            'description' => 'Trigger: a creature targets you with an attack and you can see the attacker. Gain a +2 circumstance bonus to AC against the triggering attack.',
-          ];
-          $effects['applied_feats'][] = $feat_id;
-          break;
-
-        case 'you-re-next':
-          $effects['available_actions']['at_will'][] = [
-            'id' => 'you-re-next',
-            'name' => 'You\'re Next',
-            'action_cost' => 'reaction',
-            'trigger' => 'you_reduce_enemy_to_zero_hp',
-            'activity' => 'demoralize',
-            'bonus_type' => 'circumstance',
-            'check_bonus' => 2,
-            'target_limit' => 1,
-            'target_requirements' => [
-              'can_see_you' => TRUE,
-              'must_perceive_defeated_creature' => TRUE,
-            ],
-            'ignore_normal_demoralize_range_limit' => TRUE,
-            'description' => 'Trigger: you reduce an enemy to 0 Hit Points. Attempt to Demoralize one creature you can see with a +2 circumstance bonus; it need not be within 30 feet, but must be able to perceive the fallen foe.',
-          ];
-          $effects['applied_feats'][] = $feat_id;
-          break;
-
-        case 'eldritch-trickster-racket':
-          $selected_dedication = $this->resolveEldritchTricksterDedication($character_data);
-          $available_dedications = $this->resolveEldritchTricksterDedicationOptions();
-          if ($selected_dedication === NULL) {
-            $effects['selection_grants']['eldritch-trickster-racket'] = [
-              'type' => 'single',
-              'required' => TRUE,
-              'prompt' => 'Choose a free multiclass spellcasting dedication.',
-              'options' => array_map(
-                static fn(array $dedication): string => (string) ($dedication['name'] ?? $dedication['id'] ?? ''),
-                $available_dedications
-              ),
-            ];
-            $effects['feat_overrides']['eldritch-trickster-racket'] = [
-              'selection_pending' => TRUE,
-              'available_dedications' => array_values($available_dedications),
-              'granted_dedication_type' => 'multiclass_spellcasting_archetype',
-              'magical_trickster_available_at_level' => 2,
-            ];
-            $effects['applied_feats'][] = $feat_id;
-            break;
-          }
-
-          $effects['feat_overrides']['eldritch-trickster-racket'] = [
-            'selected_dedication' => $selected_dedication['id'],
-            'selected_dedication_name' => $selected_dedication['name'],
-            'selected_dedication_source_class' => $selected_dedication['source_class'],
-            'selected_dedication_tradition' => $selected_dedication['tradition'],
-            'granted_dedication_type' => 'multiclass_spellcasting_archetype',
-            'grants_free_dedication' => TRUE,
-            'magical_trickster_available_at_level' => 2,
-          ];
-          $effects['applied_feats'][] = $feat_id;
-          break;
-
-        case 'mastermind-racket':
-          $selected_skill = $this->resolveMastermindKnowledgeSkill($character_data);
-          if ($selected_skill === NULL) {
-            $effects['selection_grants']['mastermind-racket'] = [
-              'type' => 'single',
-              'required' => TRUE,
-              'prompt' => 'Choose an additional knowledge skill.',
-              'options' => $this->resolveMastermindKnowledgeSkillOptions(),
-            ];
-            $effects['feat_overrides']['mastermind-racket'] = [
-              'selection_pending' => TRUE,
-              'granted_skill' => 'Society',
-              'available_knowledge_skills' => $this->resolveMastermindKnowledgeSkillOptions(),
-            ];
-            $this->addSkillTraining($effects, 'Society');
-            $effects['applied_feats'][] = $feat_id;
-            break;
-          }
-
-          $this->addSkillTraining($effects, 'Society');
-          $this->addSkillTraining($effects, $selected_skill['name']);
-          $effects['feat_overrides']['mastermind-racket'] = [
-            'granted_skill' => 'Society',
-            'selected_knowledge_skill' => $selected_skill['id'],
-            'selected_knowledge_skill_name' => $selected_skill['name'],
-            'recall_knowledge_flat_footed_on_success' => TRUE,
-            'recall_knowledge_flat_footed_duration' => 'until_start_of_next_turn',
-            'recall_knowledge_critical_success_duration' => '1_minute',
-          ];
-          $effects['conditional_modifiers'][] = [
-            'type' => 'combat_advantage',
-            'target' => 'recalled_knowledge_target',
-            'benefit' => 'target_flat_footed_to_your_attacks',
-            'duration' => 'until_start_of_next_turn',
-            'source' => 'Mastermind',
           ];
           $effects['applied_feats'][] = $feat_id;
           break;
@@ -6302,8 +6238,141 @@ class FeatEffectManager {
     foreach ($spec['lore'] ?? [] as $lore) {
       $this->addLoreTraining($effects, $lore);
     }
-    $effects['notes'][] = $spec['note'];
+    if (is_array($spec['resource'] ?? NULL)) {
+      $resource = $spec['resource'];
+      $bucket = strtolower((string) ($resource['bucket'] ?? 'per_long_rest'));
+      if ($bucket === 'per_long_rest') {
+        $max_uses = max(1, (int) ($resource['max_uses'] ?? 1));
+        $remaining = max(0, (int) ($resource['remaining'] ?? $max_uses));
+        $used = max(0, $max_uses - $remaining);
+        $effects['rest_resources']['per_long_rest'][] = [
+          'id' => $feat_id,
+          'name' => str_replace('-', ' ', $feat_id),
+          'used' => $used,
+          'max' => $max_uses,
+          'remaining' => $remaining,
+          'reset_on' => (string) ($resource['reset_on'] ?? 'long_rest'),
+        ];
+      }
+    }
+    if (isset($spec['note'])) {
+      $effects['notes'][] = $spec['note'];
+    }
     $effects['applied_feats'][] = $feat_id;
+  }
+
+  /**
+   * Enrich shared class feat contracts with canonical character selections.
+   */
+  private function applyClassFeatSelectionState(
+    array &$effects,
+    string $feat_id,
+    array $character_data
+  ): void {
+    if ($feat_id === 'animal-companion') {
+      $selected = $this->resolveFeatSelectionValue(
+        $character_data,
+        'animal-companion',
+        ['selected_companion_species', 'species_id']
+      );
+      if ($selected === NULL || $selected === '') {
+        $this->addSelectionGrant(
+          $effects,
+          'animal-companion',
+          'animal_companion_choice',
+          1,
+          'Create an animal companion via the Animal Companion API.'
+        );
+      }
+      else {
+        $effects['feat_overrides']['animal-companion']['selected_companion_species'] =
+          $selected;
+      }
+    }
+  }
+
+  /**
+   * Project permanent Rogue racket selections without treating rackets as feats.
+   */
+  private function applyRogueRacketState(
+    array &$effects,
+    array $character_data
+  ): void {
+    $racket = strtolower(trim((string) (
+      $character_data['subclass']
+      ?? $character_data['basicInfo']['subclass']
+      ?? $character_data['rogue_state']['racket']
+      ?? ''
+    )));
+    if ($racket === '') {
+      return;
+    }
+    $effects['feat_overrides']['rogue-racket'] = [
+      'selected_racket' => $racket,
+    ];
+    if ($racket === 'eldritch-trickster-racket') {
+      $selected_dedication = $this->resolveEldritchTricksterDedication(
+        $character_data
+      );
+      if ($selected_dedication === NULL) {
+        $this->addSelectionGrant(
+          $effects,
+          'rogue-racket',
+          'eldritch_trickster_dedication',
+          1,
+          'Choose a free multiclass spellcasting dedication.'
+        );
+      }
+      else {
+        $effects['feat_overrides']['rogue-racket'] += [
+          'selected_dedication' => $selected_dedication['id'],
+          'grants_free_dedication' => TRUE,
+          'magical_trickster_available_at_level' => 4,
+        ];
+      }
+    }
+    elseif ($racket === 'mastermind-racket') {
+      $this->addSkillTraining($effects, 'Society');
+      $selected_skill = $this->resolveMastermindKnowledgeSkill($character_data);
+      if ($selected_skill === NULL) {
+        $this->addSelectionGrant(
+          $effects,
+          'rogue-racket',
+          'mastermind_knowledge_skill',
+          1,
+          'Choose one additional knowledge skill.'
+        );
+      }
+      else {
+        $this->addSkillTraining($effects, $selected_skill['name']);
+        $effects['feat_overrides']['rogue-racket'] += [
+          'selected_knowledge_skill' => $selected_skill['id'],
+          'recall_knowledge_flat_footed_on_success' => TRUE,
+          'selected_knowledge_skill_name' => $selected_skill['name'],
+          'granted_skill' => 'Society',
+        ];
+        $effects['conditional_modifiers'][] = [
+          'type' => 'combat_advantage',
+          'target' => 'recalled_knowledge_target',
+          'benefit' => 'target_flat_footed_to_your_attacks',
+          'duration' => 'until_start_of_next_turn',
+          'source' => 'Mastermind',
+        ];
+      }
+    }
+    elseif ($racket === 'ruffian') {
+      $this->addSkillTraining($effects, 'Intimidation');
+    }
+    elseif ($racket === 'scoundrel') {
+      $this->addSkillTraining($effects, 'Deception');
+      $effects['feat_overrides']['rogue-racket']['critical_feint_broad_flat_footed'] =
+        TRUE;
+    }
+    elseif ($racket === 'thief') {
+      $this->addSkillTraining($effects, 'Thievery');
+      $effects['feat_overrides']['rogue-racket']['dexterity_to_finesse_damage'] =
+        TRUE;
+    }
   }
 
   /**
@@ -6428,6 +6497,25 @@ class FeatEffectManager {
       foreach ($character_data['features']['feats'] as $feat) {
         if (is_array($feat) && !empty($feat['id'])) {
           $ids[] = (string) $feat['id'];
+        }
+      }
+    }
+
+    foreach ([
+      $character_data['features']['classFeatures'] ?? NULL,
+      $character_data['class_features'] ?? NULL,
+      $character_data['classFeatures'] ?? NULL,
+    ] as $class_features) {
+      if (!is_array($class_features)) {
+        continue;
+      }
+      foreach ($class_features as $feature) {
+        if (is_string($feature) && trim($feature) !== '') {
+          $ids[] = strtolower(str_replace('_', '-', trim($feature)));
+          continue;
+        }
+        if (is_array($feature) && !empty($feature['id'])) {
+          $ids[] = strtolower(str_replace('_', '-', (string) $feature['id']));
         }
       }
     }

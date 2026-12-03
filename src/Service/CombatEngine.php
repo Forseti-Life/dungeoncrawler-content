@@ -94,8 +94,12 @@ class CombatEngine {
   protected ?InstitutionMembershipService $institutionMembershipService;
   protected ?RelationshipsActorIdentityResolverService $relationshipsActorIdentityResolver;
   protected ?AttackModifierResolverService $attackModifierResolver;
+  protected ?EffectApplicationService $effectApplication;
+  protected ?EffectRollModifierService $effectRollModifier;
+  protected ?EffectLifecycleService $effectLifecycle;
+  protected ?CombatEffectModifierService $combatEffectModifier;
 
-  public function __construct(Connection $database, CombatEncounterStore $store, HPManager $hp_manager, NumberGenerationService $number_generation, CombatCalculator $combat_calculator = NULL, Calculator $calculator = NULL, ConditionManager $condition_manager = NULL, MovementResolverService $movement_resolver = NULL, AfflictionManager $affliction_manager = NULL, ?RelationshipAttitudeService $relationship_attitude_service = NULL, ?InstitutionMembershipService $institution_membership_service = NULL, ?RelationshipsActorIdentityResolverService $relationships_actor_identity_resolver = NULL, ?AttackModifierResolverService $attack_modifier_resolver = NULL, protected ?StorylineManagerService $storylineManager = NULL) {
+  public function __construct(Connection $database, CombatEncounterStore $store, HPManager $hp_manager, NumberGenerationService $number_generation, CombatCalculator $combat_calculator = NULL, Calculator $calculator = NULL, ConditionManager $condition_manager = NULL, MovementResolverService $movement_resolver = NULL, AfflictionManager $affliction_manager = NULL, ?RelationshipAttitudeService $relationship_attitude_service = NULL, ?InstitutionMembershipService $institution_membership_service = NULL, ?RelationshipsActorIdentityResolverService $relationships_actor_identity_resolver = NULL, ?AttackModifierResolverService $attack_modifier_resolver = NULL, protected ?StorylineManagerService $storylineManager = NULL, ?EffectApplicationService $effectApplication = NULL, ?EffectRollModifierService $effectRollModifier = NULL, ?EffectLifecycleService $effectLifecycle = NULL, ?CombatEffectModifierService $combatEffectModifier = NULL) {
     $this->database = $database;
     $this->store = $store;
     $this->hpManager = $hp_manager;
@@ -109,6 +113,10 @@ class CombatEngine {
     $this->institutionMembershipService = $institution_membership_service;
     $this->relationshipsActorIdentityResolver = $relationships_actor_identity_resolver;
     $this->attackModifierResolver = $attack_modifier_resolver ?? new AttackModifierResolverService($movement_resolver, $condition_manager);
+    $this->effectApplication = $effectApplication;
+    $this->effectRollModifier = $effectRollModifier;
+    $this->effectLifecycle = $effectLifecycle;
+    $this->combatEffectModifier = $combatEffectModifier;
   }
 
   /**
@@ -147,6 +155,50 @@ class CombatEngine {
           'initiative_roll' => $roll,
         ]);
       }
+    }
+
+    $updated = $this->store->loadEncounter((int) $encounter_id)
+      ?: $encounter;
+    foreach ((array) ($updated['participants'] ?? []) as $participant) {
+      $entity = $this->decodeParticipantEntityRef($participant);
+      if (!is_array($entity)
+        || strtolower((string) (
+          $entity['basicInfo']['class'] ?? $entity['class'] ?? ''
+        )) !== 'rogue') {
+        continue;
+      }
+      $initiative_skill = strtolower((string) (
+        $entity['initiative_skill']
+        ?? $participant['initiative_skill']
+        ?? ''
+      ));
+      if (!in_array($initiative_skill, ['deception', 'stealth'], TRUE)) {
+        continue;
+      }
+      $entity = (new RogueRuntimeService($this->numberGeneration))
+        ->setSurpriseAttackTargets(
+          $entity,
+          array_values(array_map(
+            static fn(array $target): string => (string) (
+              $target['entity_id'] ?? $target['id'] ?? ''
+            ),
+            array_filter(
+              (array) ($updated['participants'] ?? []),
+              static fn(array $target): bool =>
+                strtolower((string) ($target['team'] ?? '')) !==
+                strtolower((string) ($participant['team'] ?? ''))
+                && !empty($target['entity_id'] ?? $target['id'])
+            )
+          )),
+          1
+        );
+      $this->store->updateParticipant(
+        (int) $participant['id'],
+        ['entity_ref' => json_encode(
+          $entity,
+          JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+        )]
+      );
     }
 
     $this->store->updateEncounter((int) $encounter_id, [
@@ -232,6 +284,15 @@ class CombatEngine {
     $base_actions = 3;
     $pid = (int) $participant_id;
     $eid = (int) $encounter_id;
+    $turn_target_id = (string) ($current['entity_id'] ?? $pid);
+    if ($this->effectLifecycle !== NULL) {
+      $this->effectLifecycle->expireElapsedTargetEffects();
+      $this->effectLifecycle->expireTargetEffectsForTrigger(
+        'participant',
+        $turn_target_id,
+        'start_of_turn'
+      );
+    }
 
     if ($this->conditionManager) {
       // Quickened: +1 action.
@@ -274,6 +335,29 @@ class CombatEngine {
       ? (json_decode($participant_row['entity_ref'], TRUE) ?: [])
       : [];
     $entity_data_changed = FALSE;
+    $source_entity_id = (string) (
+      $entity_data['entity_id']
+      ?? $entity_data['instance_id']
+      ?? $entity_data['entity_instance_id']
+      ?? ''
+    );
+    if ($source_entity_id !== '') {
+      $source_turn_condition_ids = $this->database->select('combat_conditions', 'c')
+        ->fields('c', ['id'])
+        ->condition('encounter_id', $eid)
+        ->condition('duration_type', 'until_source_turn')
+        ->condition('source', 'snagging-strike:' . $source_entity_id)
+        ->isNull('removed_at_round')
+        ->execute()
+        ->fetchCol();
+      foreach ($source_turn_condition_ids as $condition_id) {
+        $this->store->removeCondition((int) $condition_id, (int) ($encounter['current_round'] ?? 0));
+      }
+    }
+    if (!empty($entity_data['flourish_used_this_turn'])) {
+      $entity_data['flourish_used_this_turn'] = FALSE;
+      $entity_data_changed = TRUE;
+    }
 
     if ($participant_row) {
       $mount_entity_id = $entity_data['mounted_on'] ?? NULL;
@@ -323,10 +407,34 @@ class CombatEngine {
       $regen_bypassed = !empty($entity_data['regeneration_bypassed']);
 
       if ($fast_healing > 0) {
-        $result['fast_healing'] = $this->hpManager->applyHealing($pid, $fast_healing, 'fast_healing', $eid);
+        $fast = $this->applyCanonicalTargetMutationBatch(
+          $pid,
+          $pid,
+          $eid,
+          [[
+            'kind' => 'heal',
+            'amount' => $fast_healing,
+            'source' => ['action_id' => 'fast_healing'],
+          ]],
+          'fast_healing'
+        );
+        $result['fast_healing'] =
+          $fast['target_results'][0]['mutations'][0]['healing_result'] ?? [];
       }
       if ($regeneration > 0 && !$regen_bypassed) {
-        $result['regeneration'] = $this->hpManager->applyHealing($pid, $regeneration, 'regeneration', $eid);
+        $regen = $this->applyCanonicalTargetMutationBatch(
+          $pid,
+          $pid,
+          $eid,
+          [[
+            'kind' => 'heal',
+            'amount' => $regeneration,
+            'source' => ['action_id' => 'regeneration'],
+          ]],
+          'regeneration'
+        );
+        $result['regeneration'] =
+          $regen['target_results'][0]['mutations'][0]['healing_result'] ?? [];
       }
 
       // GAP-2178: Clear the one-turn regeneration_bypassed flag now that regen
@@ -358,7 +466,19 @@ class CombatEngine {
           // REQ 2266: At 0 air — unconscious, begin suffocating.
           if ($this->conditionManager) {
             if (!$this->conditionManager->hasCondition($pid, 'unconscious', $eid)) {
-              $this->conditionManager->applyCondition($pid, 'unconscious', 1, 'persistent', 'suffocation', $eid);
+              $this->applyCanonicalTargetMutationBatch(
+                $pid,
+                $pid,
+                $eid,
+                [[
+                  'kind' => 'condition_apply',
+                  'condition' => 'unconscious',
+                  'value' => 1,
+                  'duration' => 'persistent',
+                  'source' => ['action_id' => 'suffocation'],
+                ]],
+                'suffocation'
+              );
             }
           }
           $result['suffocating'] = TRUE;
@@ -398,6 +518,21 @@ class CombatEngine {
     }
 
     $end_effects = $this->processEndOfTurnEffects((int) $participant_id, (int) $encounter_id, (int) ($encounter['current_round'] ?? 1));
+    if ($this->effectLifecycle !== NULL) {
+      $turn_target_id = (string) (
+        $current['entity_id'] ?? $participant_id
+      );
+      $this->effectLifecycle->expireTargetEffectsForTrigger(
+        'participant',
+        $turn_target_id,
+        'end_of_turn'
+      );
+      $this->effectLifecycle->advanceTargetDurations(
+        'participant',
+        $turn_target_id,
+        'end_of_turn'
+      );
+    }
 
     // Reload encounter state after effects to capture defeated participants.
     $encounter_after = $this->store->loadEncounter((int) $encounter_id);
@@ -852,7 +987,20 @@ class CombatEngine {
       if ($condition['condition_type'] === 'persistent_damage') {
         $damage = (int) ($condition['value'] ?? 0);
         $assisted = !empty($condition['assisted']);
-        $result = $this->hpManager->applyDamage($participant_id, $damage, 'persistent', ['condition' => 'persistent_damage'], $encounter_id);
+        $application = $this->applyCanonicalDamageBatch(
+          $participant_id,
+          $participant_id,
+          $damage,
+          'persistent',
+          $encounter_id,
+          [
+            'action_id' => 'persistent_damage',
+            'source' => [
+              'condition' => 'persistent_damage',
+            ],
+          ]
+        );
+        $result = $application;
         // Req 2103: DC 15 to clear; DC 10 when assisted.
         $flat_result = $this->calculator->rollFlatCheck($assisted ? 10 : 15);
         $cleared = $flat_result['success'];
@@ -955,22 +1103,187 @@ class CombatEngine {
       return ['error' => "Target participant {$target_id} not found in encounter {$encounter_id}"];
     }
 
+    $encounter = $this->store->loadEncounter($encounter_id) ?? [];
+    $attacker_entity_data = $this->decodeParticipantEntityRef($attacker);
+    $target_entity_data = $this->decodeParticipantEntityRef($target);
+    $ranger_runtime_state = $attacker_entity_data;
+    $shared_ranger = is_array(
+      $attacker_entity_data['shared_ranger_state'] ?? NULL
+    ) ? $attacker_entity_data['shared_ranger_state'] : [];
+    $shared_expired = (int) ($shared_ranger['expires_round'] ?? 0) > 0
+      && (int) ($encounter['current_round'] ?? $encounter['round'] ?? 0)
+        > (int) $shared_ranger['expires_round'];
+    if (!$shared_expired && $shared_ranger !== [] && empty(
+      $attacker_entity_data['ranger_state']['prey']
+    )) {
+      $ranger_runtime_state['ranger_state'] = [
+        'edge' => (string) (
+          $attacker_entity_data['shared_ranger_state']['edge'] ?? ''
+        ),
+        'prey' => (array) (
+          $attacker_entity_data['shared_ranger_state']['prey'] ?? []
+        ),
+      ];
+    }
+    $ranger_runtime = new RangerRuntimeService($this->numberGeneration);
+    $ranger_map_penalty = $ranger_runtime->resolveMapPenalty(
+      $ranger_runtime_state,
+      (string) ($target['entity_id'] ?? $target_id),
+      max(1, (int) ($attacker['attacks_this_turn'] ?? 0) + 1),
+      $weapon
+    );
+    if ($ranger_map_penalty !== NULL) {
+      $weapon['override_map_penalty'] = $ranger_map_penalty;
+    }
+    $temporary_attack_bonus = 0;
+    if (is_array($target_entity_data)) {
+      $temporary_attack_bonus = $this->consumeTemporaryAttackBonus(
+        $target_entity_data,
+        (int) ($encounter['current_round'] ?? $encounter['round'] ?? 0)
+      );
+      if ($temporary_attack_bonus > 0) {
+        $this->store->updateParticipant((int) $target_id, [
+          'entity_ref' => json_encode($target_entity_data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+        ]);
+      }
+    }
+    $action_traits = array_map(
+      static fn(mixed $trait): string => strtolower(trim((string) $trait)),
+      (array) ($weapon['action_traits'] ?? [])
+    );
+    $is_swashbuckler = strtolower((string) (
+      $attacker_entity_data['basicInfo']['class']
+      ?? $attacker_entity_data['class']
+      ?? ''
+    )) === 'swashbuckler';
+    $swashbuckler = $is_swashbuckler
+      ? new SwashbucklerRuntimeService($this->numberGeneration)
+      : NULL;
+    $round = (int) ($encounter['current_round'] ?? $encounter['round'] ?? 1);
+    $is_confident_finisher = $is_swashbuckler && strtolower((string) (
+      $weapon['action_id'] ?? ''
+    )) === 'confident-finisher';
+    $is_gunslinger = strtolower((string) (
+      $attacker_entity_data['basicInfo']['class']
+      ?? $attacker_entity_data['class']
+      ?? ''
+    )) === 'gunslinger';
+    $weapon_group = strtolower((string) ($weapon['group'] ?? ''));
+    $is_gun_or_crossbow = in_array($weapon_group, ['firearm', 'crossbow'], TRUE);
+    if ($is_gunslinger && $is_gun_or_crossbow) {
+      $gunslinger_fire = (new GunslingerRuntimeService())->fire(
+        $attacker_entity_data,
+        $weapon
+      );
+      $attacker_entity_data = $gunslinger_fire['character_data'];
+      $weapon['range_increment_bonus_ft'] = (int) (
+        $gunslinger_fire['range_bonus'] ?? 0
+      );
+      $weapon['crack_shot_precision_per_die'] = (int) (
+        $gunslinger_fire['precision_per_die'] ?? 0
+      );
+      $this->store->updateParticipant(
+        $participant_id,
+        ['entity_ref' => json_encode(
+          $attacker_entity_data,
+          JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+        )]
+      );
+    }
+    if ($swashbuckler?->attackLocked($attacker_entity_data, $round)) {
+      return [
+        'error' => 'No additional Attack actions may be used after a Finisher this turn.',
+      ];
+    }
+    if ($is_confident_finisher) {
+      $attacker_entity_data = $swashbuckler->beginFinisher(
+        $attacker_entity_data,
+        $weapon,
+        $round
+      );
+      $this->store->updateParticipant(
+        $participant_id,
+        ['entity_ref' => json_encode(
+          $attacker_entity_data,
+          JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+        )]
+      );
+    }
+    $previous_attacks = (int) ($attacker['attacks_this_turn'] ?? 0);
+    if (empty($weapon['suppress_action_trait_policy'])
+      && in_array('press', $action_traits, TRUE)
+      && $previous_attacks === 0) {
+      return ['error' => 'Press actions require a prior attack this turn.'];
+    }
+    if (empty($weapon['suppress_action_trait_policy'])
+      && in_array('flourish', $action_traits, TRUE)
+      && !empty($attacker_entity_data['flourish_used_this_turn'])) {
+      return ['error' => 'Only one Flourish action can be used per turn.'];
+    }
+
     // REQ 2230: AoO (skip_map) does not count toward MAP — use existing count, no penalty.
     $skip_map = !empty($weapon['skip_map']);
     if ($skip_map) {
-      $attacks_this_turn = (int) ($attacker['attacks_this_turn'] ?? 0);
+      $attacks_this_turn = $previous_attacks;
       $map_penalty = 0;
     }
     else {
-      $attacks_this_turn = (int) ($attacker['attacks_this_turn'] ?? 0) + 1;
+      $map_attack_count = max(1, (int) ($weapon['map_attack_count'] ?? 1));
+      $attacks_this_turn = $previous_attacks + $map_attack_count;
       $is_agile = !empty($weapon['is_agile']);
-      $map_penalty = $this->combatCalculator->calculateMultipleAttackPenalty($attacks_this_turn, $is_agile);
+      $map_attack_number = max(
+        1,
+        (int) ($weapon['map_attack_number'] ?? ($previous_attacks + 1))
+      );
+      $map_penalty = is_numeric($weapon['override_map_penalty'] ?? NULL)
+        ? (int) $weapon['override_map_penalty']
+        : $this->combatCalculator->calculateMultipleAttackPenalty($map_attack_number, $is_agile);
+      $agile_map_penalties = is_array($weapon['agile_map_penalties'] ?? NULL)
+        ? $weapon['agile_map_penalties']
+        : [];
+      if ($is_agile && $agile_map_penalties !== []) {
+        $map_key = min(3, max(1, (int) $map_attack_number));
+        $map_penalty = (int) ($agile_map_penalties[$map_key] ?? $map_penalty);
+      }
     }
 
-    $natural_roll = $this->numberGeneration->rollPathfinderDie(20);
-    $attack_bonus = (int) ($weapon['attack_bonus'] ?? 0);
-    $total = $natural_roll + $attack_bonus + $map_penalty;
+    $natural_roll = is_numeric($weapon['forced_attack_roll'] ?? NULL)
+      ? max(1, min(20, (int) $weapon['forced_attack_roll']))
+      : $this->numberGeneration->rollPathfinderDie(20);
+    if ($previous_attacks === 0) {
+      $natural_roll = max(
+        $natural_roll,
+        min(20, (int) ($weapon['forced_attack_roll_minimum'] ?? 0))
+      );
+    }
+    $attack_bonus = (int) ($weapon['attack_bonus'] ?? 0)
+      + $temporary_attack_bonus
+      + $this->resolveRageTurnStartAttackBonus($attacker_entity_data);
     $target_ac = (int) ($target['ac'] ?? 10);
+    if (strtolower((string) ($weapon['action_id'] ?? '')) === 'cover-fire') {
+      if (!empty($weapon['cover_fire_target_ducks'])) {
+        $target_ac += 2;
+        $this->applyCanonicalTargetMutationBatch(
+          $participant_id,
+          $target_id,
+          $encounter_id,
+          [[
+            'kind' => 'modifier_effect',
+            'definition_id' => 'cover-fire-ranged-penalty',
+            'stats' => ['ranged_attack'],
+            'weapon_type' => 'ranged',
+            'value' => -2,
+            'modifier_type' => 'circumstance',
+            'duration' => ['type' => 'rounds', 'remaining' => 1],
+          ]],
+          'cover-fire'
+        );
+      }
+      else {
+        $attack_bonus += 1;
+      }
+    }
+    $total = $natural_roll + $attack_bonus + $map_penalty;
 
     $flanking = FALSE;
     $cover = ['tier' => 'none', 'ac_bonus' => 0];
@@ -999,6 +1312,14 @@ class CombatEngine {
       $target_ac += (int) ($tactical['target_ac_adjustment'] ?? 0);
       $flanking = !empty($tactical['flanking']);
       $cover = is_array($tactical['cover'] ?? NULL) ? $tactical['cover'] : $cover;
+      if (!empty($weapon['cover_fire_target_ducks'])
+        && strtolower((string) ($cover['tier'] ?? '')) !== 'none') {
+        $target_ac += 2;
+      }
+      if (!empty($weapon['ignore_cover'])) {
+        $target_ac -= (int) ($cover['ac_bonus'] ?? 0);
+        $cover = ['tier' => 'ignored', 'ac_bonus' => 0];
+      }
       $aquatic_info = is_array($tactical['aquatic'] ?? NULL) ? $tactical['aquatic'] : $aquatic_info;
       $target_aquatic = [
         'is_underwater' => !empty($aquatic_info['target_underwater']),
@@ -1026,13 +1347,87 @@ class CombatEngine {
 
     // REQ 2274-2278: Detection state and light level checks.
     $detection_info = ['state' => self::DETECTION_STATE_OBSERVED, 'light_level' => self::LIGHT_BRIGHT, 'flat_check' => NULL];
-    $attacker_entity_data = $this->decodeParticipantEntityRef($attacker);
-    $target_entity_data   = $this->decodeParticipantEntityRef($target);
     $attacker_entity_id   = $attacker_entity_data['entity_id'] ?? (string) $participant_id;
 
     // GAP-2227: Raise a Shield applies its AC bonus until start of target's next turn.
     if (!empty($target_entity_data['shield_raised'])) {
       $target_ac += (int) ($target_entity_data['shield_raised_ac_bonus'] ?? 0);
+    }
+    $target_ac += $this->resolveRageArmorClassPenalty($target_entity_data);
+    $target_ac += $this->resolveMonkStanceArmorClass($target_entity_data);
+    $target_ac += $this->resolveMonkStanceDexterityCapAdjustment($target_entity_data);
+    $challenge_entry = $attacker_entity_data['rage_state']['come_and_get_me_attackers'][(string) $target_id] ?? NULL;
+    $challenge_target_active = is_array($challenge_entry)
+      && (int) ($encounter['current_round'] ?? $encounter['round'] ?? 0)
+        <= (int) ($challenge_entry['expires_round'] ?? 0);
+    if ($challenge_target_active) {
+      $target_ac -= 2;
+    }
+    elseif ($challenge_entry !== NULL) {
+      unset($attacker_entity_data['rage_state']['come_and_get_me_attackers'][(string) $target_id]);
+    }
+    $target_ac += $this->resolveActiveDefenseBonus(
+      $target_entity_data,
+      (int) ($encounter['current_round'] ?? $encounter['round'] ?? 0)
+    );
+    $deny_advantage = $target_entity_data['features']['featEffects']['feat_overrides']['deny-advantage'] ?? NULL;
+    $attacker_level = (int) (
+      $attacker_entity_data['basicInfo']['level']
+      ?? $attacker_entity_data['level']
+      ?? 1
+    );
+    $target_level = (int) (
+      $target_entity_data['basicInfo']['level']
+      ?? $target_entity_data['level']
+      ?? 1
+    );
+    if (is_array($deny_advantage)
+      && $attacker_level <= $target_level
+      && $flanking) {
+      $target_ac += 2;
+    }
+    $outwit = $ranger_runtime->outwitProjection(
+      $target_entity_data,
+      (string) ($attacker['entity_id'] ?? $participant_id),
+      []
+    );
+    $target_ac += (int) ($outwit['armor_class'] ?? 0);
+    $weapon_type = strtolower((string) ($weapon['type'] ?? 'melee'));
+    $active_damage_modifier = 0;
+    if ($this->combatEffectModifier !== NULL) {
+      $attacker_ref = (string) (
+        $attacker['entity_id'] ?? $participant_id
+      );
+      $active_damage_modifier = (int) (
+        $this->combatEffectModifier->resolve(
+          $attacker_ref,
+          'damage',
+          ['against_entity_ref' => '']
+        )['value'] ?? 0
+      );
+    }
+    $interference = $target_entity_data['features']['featEffects']['feat_overrides']['spirits-interference'] ?? [];
+    if ($weapon_type === 'ranged'
+      && !empty($target_entity_data['rage_state']['active'])
+      && !empty($target_entity_data['rage_state']['spirits_interference'])
+      && is_array($interference)
+      && (int) ($interference['flat_check_dc'] ?? 0) > 0) {
+      $spirit_flat = $this->rollFlatCheck((int) $interference['flat_check_dc']);
+      $detection_info['spirits_interference_flat_check'] = $spirit_flat;
+      if (!$spirit_flat['success']) {
+        return [
+          'roll' => $natural_roll,
+          'attack_bonus' => $attack_bonus,
+          'map_penalty' => $map_penalty,
+          'total' => $total,
+          'target_ac' => $target_ac,
+          'degree' => 'failure',
+          'damage_dealt' => NULL,
+          'damage_result' => NULL,
+          'detection' => $detection_info,
+          'error' => 'Attack misses: DC 5 flat check failed from Spirits\' Interference.',
+        ];
+      }
     }
 
     if (!empty($dungeon_data)) {
@@ -1049,6 +1444,23 @@ class CombatEngine {
     $state_order = [self::DETECTION_STATE_OBSERVED => 0, self::DETECTION_STATE_HIDDEN => 1, self::DETECTION_STATE_UNDETECTED => 2, self::DETECTION_STATE_UNNOTICED => 3];
     $effective_state = ($state_order[$sense_state] ?? 0) >= ($state_order[$stored_state] ?? 0) ? $sense_state : $stored_state;
     $detection_info['state'] = $effective_state;
+    if (is_array($deny_advantage)
+      && $attacker_level <= $target_level
+      && in_array(
+        $effective_state,
+        [self::DETECTION_STATE_HIDDEN, self::DETECTION_STATE_UNDETECTED],
+        TRUE
+      )) {
+      $target_ac += 2;
+    }
+    if ($ranger_runtime->isPrey(
+      $ranger_runtime_state,
+      (string) ($target['entity_id'] ?? $target_id)
+    )) {
+      $effective_state = self::DETECTION_STATE_OBSERVED;
+      $detection_info['state'] = $effective_state;
+      $detection_info['hunted_prey'] = TRUE;
+    }
 
     // REQ 2276: Undetected/unnoticed target — attacker must guess; auto-miss if wrong position.
     if ($effective_state === self::DETECTION_STATE_UNDETECTED || $effective_state === self::DETECTION_STATE_UNNOTICED) {
@@ -1071,7 +1483,7 @@ class CombatEngine {
     // REQ 2276: Hidden target is flat-footed; attacker rolls DC 11 flat check.
     if ($effective_state === self::DETECTION_STATE_HIDDEN) {
       $target_ac -= 2;
-      $hidden_flat = $this->rollFlatCheck(11);
+      $hidden_flat = $this->rollFlatCheck((int) ($weapon['hidden_flat_check_dc'] ?? 11));
       $detection_info['flat_check'] = $hidden_flat;
       if (!$hidden_flat['success']) {
         return [
@@ -1093,7 +1505,8 @@ class CombatEngine {
 
     // REQ 2274/2277: Concealed condition or dim light → DC 5 flat check.
     // (concealed by condition is handled in RulesEngine.validateAttack; here we handle light-based concealment).
-    if ($detection_info['light_level'] === self::LIGHT_DIM
+    if (empty($weapon['ignore_concealed'])
+      && $detection_info['light_level'] === self::LIGHT_DIM
       && $effective_state === self::DETECTION_STATE_OBSERVED
       && empty($attacker_entity_data['low_light_vision'])
       && empty($attacker_entity_data['darkvision'])
@@ -1121,16 +1534,287 @@ class CombatEngine {
 
 
 
-    $degree = $this->combatCalculator->calculateDegreeOfSuccess($total, $target_ac, $natural_roll);
+    if ($this->effectRollModifier !== NULL) {
+      $check = $this->effectRollModifier->resolveCheck(
+        $attack_bonus + $map_penalty,
+        $target_ac,
+        [],
+        $natural_roll
+      );
+      $total = (int) $check['total'];
+      $degree = (string) $check['degree'];
+    }
+    else {
+      $degree = $this->combatCalculator->calculateDegreeOfSuccess(
+        $total,
+        $target_ac,
+        $natural_roll
+      );
+    }
+    if ($natural_roll === 19
+      && $degree === 'success'
+      && !empty($weapon['natural_19_critical_on_success'])
+      && strtolower((string) ($weapon['proficiency_rank'] ?? '')) ===
+        strtolower((string) ($weapon['critical_promotion_proficiency_rank'] ?? ''))) {
+      $degree = 'critical_success';
+    }
 
     $damage_dealt = NULL;
     $damage_result = NULL;
+    $come_and_get_me_temporary_hp = NULL;
+    $sneak_damage = 0;
+    $swashbuckler_precision_damage = 0;
+    $effect_mutations = [];
+    $is_flat_footed = FALSE;
 
     if ($degree === 'critical_success' || $degree === 'success') {
-      $damage_roll = $this->numberGeneration->rollNotation($weapon['damage_dice'] ?? '1d4');
+      $damage_roll = is_array($weapon['forced_damage_roll'] ?? NULL)
+        ? $weapon['forced_damage_roll']
+        : $this->numberGeneration->rollNotation($weapon['damage_dice'] ?? '1d4');
+      if (!empty($weapon['maximize_weapon_damage_dice'])
+        && is_array($damage_roll['rolls'] ?? NULL)
+        && preg_match('/^\\d+d(\\d+)/', (string) ($weapon['damage_dice'] ?? ''), $match)) {
+        $die = (int) $match[1];
+        $damage_roll['rolls'] = array_map(static fn(): int => $die, $damage_roll['rolls']);
+        $damage_roll['subtotal'] = array_sum($damage_roll['rolls']);
+        $damage_roll['total'] = $damage_roll['subtotal'] + (int) ($damage_roll['modifier'] ?? 0);
+      }
       $dice_total = (int) ($damage_roll['subtotal'] ?? array_sum($damage_roll['rolls'] ?? [$damage_roll['total'] ?? 1]));
+      $critical_extra_dice = max(0, (int) ($weapon['critical_extra_weapon_damage_dice'] ?? 0));
+      if ($degree === 'critical_success' && $critical_extra_dice > 0) {
+        $dice_total += $this->resolveCriticalWeaponExtraDamage(
+          (string) ($weapon['damage_dice'] ?? ''),
+          $critical_extra_dice
+        );
+      }
       $ability_mod = (int) ($weapon['ability_modifier'] ?? $damage_roll['modifier'] ?? 0);
-      $damage_static = (int) ($damage_roll['modifier'] ?? 0) + $ability_mod;
+      $damage_static = (int) ($damage_roll['modifier'] ?? 0)
+        + $ability_mod
+        + (int) ($weapon['circumstance_damage_bonus'] ?? 0);
+      $damage_static += $active_damage_modifier;
+      if (strtolower((string) (
+        $attacker_entity_data['basicInfo']['class']
+        ?? $attacker_entity_data['class']
+        ?? ''
+      )) === 'inventor') {
+        $damage_static += (new InventorRuntimeService())
+          ->overdriveDamage($attacker_entity_data);
+      }
+      if (strtolower((string) (
+        $attacker_entity_data['basicInfo']['class']
+        ?? $attacker_entity_data['class']
+        ?? ''
+      )) === 'magus') {
+        $magus = new MagusRuntimeService();
+        $damage_static += $magus->cascadeDamage($attacker_entity_data);
+        $damage_static += (int) ($weapon['spellstrike_spell_damage'] ?? 0);
+      }
+      if (preg_match('/^(?<count>\d+)d/', (string) (
+        $weapon['damage_dice'] ?? ''
+      ), $weapon_dice_match) === 1
+        && (int) ($weapon['crack_shot_precision_per_die'] ?? 0) > 0) {
+        $damage_static += (int) $weapon_dice_match['count']
+          * (int) $weapon['crack_shot_precision_per_die'];
+      }
+      $rogue = new RogueRuntimeService($this->numberGeneration);
+      $target_conditions_flat_footed = $this->conditionManager
+        && ($this->conditionManager->hasCondition(
+          (int) $target_id,
+          'flat_footed',
+          $encounter_id
+        ) || $this->conditionManager->hasCondition(
+          (int) $target_id,
+          'flat-footed',
+          $encounter_id
+        ));
+      $dread_striker = !empty(
+        $attacker_entity_data['features']['featEffects']['feat_overrides']['dread-striker']
+      ) && $this->conditionManager
+        && $this->conditionManager->getConditionValue(
+          (int) $target_id,
+          'frightened',
+          $encounter_id
+        ) > 0;
+      $target_ref = (string) ($target['entity_id'] ?? $target_id);
+      $surprise_round = (int) (
+        $attacker_entity_data['rogue_state']['surprise_attack_round'] ?? 0
+      );
+      $surprise_flat_footed = $surprise_round === (int) (
+        $encounter['current_round'] ?? $encounter['round'] ?? 0
+      ) && in_array(
+        $target_ref,
+        array_map('strval', (array) (
+          $attacker_entity_data['rogue_state']['surprise_attack_targets'] ?? []
+        )),
+        TRUE
+      );
+      $is_flat_footed = !empty($target_conditions_flat_footed)
+        || $dread_striker
+        || $flanking
+        || !empty($target_entity_data['flat_footed_to'][(string) (
+          $attacker['entity_id'] ?? $participant_id
+        )])
+        || !empty($weapon['force_target_flat_footed'])
+        || $surprise_flat_footed;
+      $target_traits = array_map(
+        'strtolower',
+        array_map('strval', (array) ($target_entity_data['traits'] ?? []))
+      );
+      $precision_immune = in_array('ooze', $target_traits, TRUE)
+        || in_array('construct', $target_traits, TRUE)
+        || in_array('undead', $target_traits, TRUE)
+        || !empty($target_entity_data['immune_to_precision']);
+      $powerful_sneak = !empty(
+        $attacker_entity_data['features']['featEffects']['feat_overrides']['powerful-sneak']
+      );
+      $is_rogue = strtolower((string) (
+        $attacker_entity_data['basicInfo']['class']
+        ?? $attacker_entity_data['class']
+        ?? ''
+      )) === 'rogue';
+      $sneak_damage = $is_rogue
+        ? $rogue->resolveSneakAttack(
+            $attacker_entity_data,
+            $target_ref,
+            $weapon,
+            $is_flat_footed,
+            $precision_immune,
+            $powerful_sneak
+          )
+        : 0;
+      $damage_static += $sneak_damage;
+      $precision = $ranger_runtime->consumePrecisionHit(
+        $ranger_runtime_state,
+        (string) ($target['entity_id'] ?? $target_id),
+        (int) ($encounter['current_round'] ?? $encounter['round'] ?? 0)
+      );
+      if (!empty($attacker_entity_data['shared_ranger_state'])) {
+        $ranger_runtime_state = $precision['character_data'];
+      }
+      else {
+        $attacker_entity_data = $precision['character_data'];
+      }
+      $damage_static += (int) $precision['damage'];
+      if ((int) $precision['damage'] > 0) {
+        $this->store->updateParticipant(
+          $participant_id,
+          ['entity_ref' => json_encode(
+            $attacker_entity_data,
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+          )]
+        );
+      }
+      if ($sneak_damage > 0) {
+        $sneak_dice = 1;
+        $level = max(1, (int) (
+          $attacker_entity_data['basicInfo']['level']
+          ?? $attacker_entity_data['level']
+          ?? 1
+        ));
+        $sneak_dice = $level >= 17 ? 4 : ($level >= 11 ? 3 : ($level >= 5 ? 2 : 1));
+        $attacker_entity_data['rogue_state']['last_sneak_attack_dice'] = $sneak_dice;
+        $attacker_entity_data['rogue_state']['last_sneak_attack_target'] = $target_ref;
+        $this->store->updateParticipant(
+          $participant_id,
+          ['entity_ref' => json_encode(
+            $attacker_entity_data,
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+          )]
+        );
+      }
+      $poison = is_array($attacker_entity_data['poisoned_weapon'] ?? NULL)
+        ? $attacker_entity_data['poisoned_weapon']
+        : NULL;
+      if (is_array($poison)) {
+        $poison_damage = 0;
+        if (preg_match('/^(\\d+)d(\\d+)$/', (string) (
+          $poison['damage_formula'] ?? ''
+        ), $match) === 1) {
+          for ($index = 0; $index < (int) $match[1]; $index++) {
+            $poison_damage += $this->numberGeneration->rollPathfinderDie(
+              (int) $match[2]
+            );
+          }
+        }
+        if ($poison_damage > 0) {
+          $effect_mutations[] = [
+            'kind' => 'damage',
+            'delivery' => 'attack',
+            'components' => [[
+              'amount' => $poison_damage,
+              'damage_type' => 'poison',
+            ]],
+            'source' => ['action_id' => 'poison-weapon'],
+          ];
+        }
+        unset($attacker_entity_data['poisoned_weapon']);
+        $this->store->updateParticipant(
+          $participant_id,
+          ['entity_ref' => json_encode(
+            $attacker_entity_data,
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+          )]
+        );
+      }
+      $target_traits = array_map(
+        'strtolower',
+        array_map('strval', (array) ($target_entity_data['traits'] ?? []))
+      );
+      $faith = $attacker_entity_data['features']['featEffects']['feat_overrides']['aura-of-faith'] ?? NULL;
+      if (is_array($faith) && in_array('evil', $target_traits, TRUE)) {
+        $damage_static += 1;
+      }
+      $smite = is_array($attacker_entity_data['smite_evil'] ?? NULL)
+        ? $attacker_entity_data['smite_evil']
+        : [];
+      if ((string) ($smite['target_id'] ?? '') === (string) $target_id
+        && (int) ($smite['expires_round'] ?? 0) >= (int) (
+          $encounter['current_round'] ?? $encounter['round'] ?? 0
+        )) {
+        $damage_static += (int) ($smite['damage_bonus'] ?? 4);
+      }
+      if (!is_array($faith) && in_array('evil', $target_traits, TRUE)) {
+        $round = (int) ($encounter['current_round'] ?? $encounter['round'] ?? 0);
+        foreach ($allies as $ally) {
+          $ally_data = $this->decodeParticipantEntityRef($ally);
+          $ally_faith = $ally_data['features']['featEffects']['feat_overrides']['aura-of-faith'] ?? NULL;
+          $hit_round = (int) (
+            $ally_data['aura_of_faith_hits'][$participant_id] ?? 0
+          );
+          if (!is_array($ally_faith)
+            || !$this->participantsWithinFeet($attacker, $ally, 15)
+            || $hit_round === $round) {
+            continue;
+          }
+          $damage_static += 1;
+          $ally_data['aura_of_faith_hits'][(string) $participant_id] = $round;
+          $this->store->updateParticipant(
+            (int) $ally['id'],
+            ['entity_ref' => json_encode(
+              $ally_data,
+              JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+            )]
+          );
+          break;
+        }
+      }
+      if (!empty($target_entity_data['rage_state']['come_and_get_me'])) {
+        $damage_static += (int) (
+          $target_entity_data['rage_state']['come_and_get_me_incoming_damage_bonus']
+          ?? 2
+        );
+      }
+      $frightened_multiplier = (int) ($weapon['frightened_damage_multiplier'] ?? 0);
+      if ($frightened_multiplier > 0 && $this->conditionManager) {
+        $frightened = (int) (
+          $this->conditionManager->getConditionValue(
+            (int) $target_id,
+            'frightened',
+            (int) $encounter_id
+          ) ?? 0
+        );
+        $damage_static += $frightened * $frightened_multiplier;
+      }
       $damage_type = $weapon['damage_type'] ?? 'untyped';
 
       // REQ 2264: Fire trait actions automatically fail underwater.
@@ -1155,39 +1839,423 @@ class CombatEngine {
       // Record attack in participant state only after any auto-fail checks.
       // REQ 2230: AoO (skip_map) is a reaction — do not consume actions or MAP count.
       $updates = ['attacks_this_turn' => $attacks_this_turn];
-      if (!$skip_map) {
-        $updates['actions_remaining'] = max(0, (int) ($attacker['actions_remaining'] ?? 3) - 1);
+      if (!$skip_map && empty($weapon['defer_action_cost'])) {
+        $updates['actions_remaining'] = max(
+          0,
+          (int) ($attacker['actions_remaining'] ?? 3) - max(1, (int) ($weapon['action_cost'] ?? 1))
+        );
+      }
+      if (in_array('flourish', $action_traits, TRUE)) {
+        $attacker_entity_data['flourish_used_this_turn'] = TRUE;
+        $updates['entity_ref'] = json_encode($attacker_entity_data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
       }
       $this->store->updateParticipant($participant_id, $updates);
 
       if ($degree === 'critical_success') {
         $damage_dealt = $this->calculator->applyCriticalDamage($damage_roll['rolls'] ?? [], $damage_static)['doubled_total'];
+        $critical_persistent = $this->resolveCriticalPersistentDamage(
+          $target_id,
+          $weapon,
+          $encounter_id
+        );
+        if ($critical_persistent !== []) {
+          $effect_mutations[] = $critical_persistent;
+        }
+        $brutal = $attacker_entity_data['features']['featEffects']['feat_overrides']['brutal-beating'] ?? NULL;
+        if (is_array($brutal)
+          && $sneak_damage > 0
+          && $this->conditionManager) {
+          $effect_mutations[] = [
+            'kind' => 'condition_apply',
+            'condition' => 'frightened',
+            'value' => 1,
+            'duration' => ['type' => 'rounds', 'remaining' => 1],
+            'source' => ['action_id' => 'brutal-beating'],
+          ];
+        }
+        if ($sneak_damage > 0
+          && $this->conditionManager
+          && !empty(
+            $attacker_entity_data['features']['featEffects']['feat_overrides']['unbalancing-blow']
+          )) {
+          $effect_mutations[] = [
+            'kind' => 'condition_apply',
+            'condition' => 'flat_footed',
+            'value' => 0,
+            'duration' => ['type' => 'rounds', 'remaining' => 1],
+            'source' => ['action_id' => 'unbalancing-blow'],
+          ];
+        }
+        $rogue_crit_weapon = strtolower((string) ($weapon['category'] ?? '')) === 'simple'
+          || in_array(
+            strtolower((string) ($weapon['weapon_id'] ?? '')),
+            ['rapier', 'sap', 'shortbow', 'shortsword'],
+            TRUE
+          )
+          || !empty($weapon['is_unarmed']);
+        $ruffian_specialization = strtolower((string) (
+          $attacker_entity_data['rogue_state']['racket'] ?? ''
+        )) === 'ruffian'
+          && strtolower((string) ($weapon['category'] ?? '')) === 'simple';
+        if ($is_flat_footed
+          && !$ruffian_specialization
+          && $rogue_crit_weapon
+          && $this->conditionManager
+          && !empty(
+            $attacker_entity_data['features']['featEffects']['feat_overrides']['rogue-weapon-expertise']
+          )) {
+          $effect_mutations = array_merge(
+            $effect_mutations,
+            $this->resolveBrawlingCriticalSpecialization(
+            (int) $target_id,
+            (string) ($weapon['damage_type'] ?? ''),
+            $encounter_id
+            )
+          );
+        }
+        if ($sneak_damage > 0
+          && $this->conditionManager
+          && strtolower((string) (
+            $attacker_entity_data['rogue_state']['racket'] ?? ''
+          )) === 'ruffian'
+          && strtolower((string) ($weapon['category'] ?? '')) === 'simple') {
+          $effect_mutations = array_merge(
+            $effect_mutations,
+            $this->resolveBrawlingCriticalSpecialization(
+            (int) $target_id,
+            (string) ($weapon['damage_type'] ?? 'physical'),
+            $encounter_id
+            )
+          );
+        }
+        $stance_persistent = is_array($weapon['critical_persistent_damage'] ?? NULL)
+          ? $weapon['critical_persistent_damage']
+          : [];
+        if ($this->conditionManager && preg_match(
+          '/^(?<count>\d+)d(?<size>\d+)$/',
+          (string) ($stance_persistent['formula'] ?? ''),
+          $persistent_match
+        ) === 1) {
+          $amount = 0;
+          for ($i = 0; $i < (int) $persistent_match['count']; $i++) {
+            $amount += $this->numberGeneration->rollPathfinderDie(
+              (int) $persistent_match['size']
+            );
+          }
+          $effect_mutations[] = [
+            'kind' => 'persistent_damage',
+            'condition' => (string) (
+              $stance_persistent['condition'] ?? 'persistent_damage_bleed'
+            ),
+            'damage_type' => 'bleed',
+            'amount' => $amount,
+            'duration' => 'persistent',
+            'source' => ['action_id' => 'stance-critical'],
+          ];
+        }
+        if ($this->conditionManager
+          && ($weapon['group'] ?? '') === 'brawling'
+          && !empty(
+            $attacker_entity_data['features']['featEffects']['feat_overrides']['brawling-focus']
+          )) {
+          $effect_mutations = array_merge(
+            $effect_mutations,
+            $this->resolveBrawlingCriticalSpecialization(
+            $target_id,
+            (string) ($weapon['damage_type'] ?? ''),
+            $encounter_id
+            )
+          );
+        }
       }
       else {
         $damage_dealt = $dice_total + $damage_static;
+      }
+      $sword_and_pistol = $attacker_entity_data['features']['featEffects']['feat_overrides']['sword-and-pistol'] ?? NULL;
+      if (is_array($sword_and_pistol)
+        && (int) ($weapon['hands'] ?? 0) === 1) {
+        if ($is_gun_or_crossbow) {
+          $target_entity_data['flat_footed_to'][
+            (string) ($attacker['entity_id'] ?? $participant_id)
+          ] = [
+            'expires_round' => $round + 1,
+            'weapon_types' => ['one_handed_melee'],
+          ];
+        }
+        else {
+          $attacker_entity_data['gunslinger_state']['next_ranged_suppresses_reactions']
+            = [
+              'target_id' => (string) ($target['entity_id'] ?? $target_id),
+              'expires_round' => $round + 1,
+            ];
+          $this->store->updateParticipant(
+            $participant_id,
+            ['entity_ref' => json_encode(
+              $attacker_entity_data,
+              JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+            )]
+          );
+        }
+        $this->store->updateParticipant(
+          (int) $target_id,
+          ['entity_ref' => json_encode(
+            $target_entity_data,
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+          )]
+        );
+      }
+      if ($is_swashbuckler
+        && $swashbuckler) {
+        $swashbuckler_precision_damage = $precision_immune
+          ? 0
+          : ($is_confident_finisher
+            ? $swashbuckler->rollPreciseStrikeFinisher($attacker_entity_data)
+            : (int) ($weapon['swashbuckler_precise_strike_flat'] ?? 0));
+        $damage_dealt += $swashbuckler_precision_damage;
+        if ($is_confident_finisher) {
+          $exemplary = $swashbuckler->exemplaryFinisherEffect(
+            $attacker_entity_data
+          );
+          $attacker_entity_data['swashbuckler_state']['last_exemplary_finisher_effect']
+            = $exemplary;
+          if (($exemplary['type'] ?? '') === 'free_step') {
+            $attacker_entity_data['swashbuckler_state']['free_step_available'] = TRUE;
+          }
+          elseif (($exemplary['type'] ?? '') === 'end_demoralize_immunity') {
+            unset($target_entity_data['demoralize_immune_to'][
+              (string) ($attacker['entity_id'] ?? $participant_id)
+            ]);
+            $this->store->updateParticipant(
+              (int) $target_id,
+              ['entity_ref' => json_encode(
+                $target_entity_data,
+                JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+              )]
+            );
+          }
+          elseif (($exemplary['type'] ?? '') === 'flat_footed') {
+            $effect_mutations[] = [
+              'kind' => 'condition_apply',
+              'condition' => 'flat_footed',
+              'value' => 0,
+              'duration' => ['type' => 'rounds', 'remaining' => 1],
+              'source' => ['action_id' => 'exemplary-finisher'],
+            ];
+          }
+          elseif (($exemplary['type'] ?? '') === 'conditional_damage_bonus'
+            && $this->conditionManager
+            && (
+              $this->conditionManager->hasCondition(
+                (int) $target_id,
+                'grabbed',
+                $encounter_id
+              )
+              || $this->conditionManager->hasCondition(
+                (int) $target_id,
+                'restrained',
+                $encounter_id
+              )
+              || $this->conditionManager->hasCondition(
+                (int) $target_id,
+                'prone',
+                $encounter_id
+              )
+            )
+            && preg_match('/^(?<count>\d+)d/', (string) (
+              $weapon['damage_dice'] ?? ''
+            ), $damage_dice_match) === 1) {
+            $damage_dealt += (int) $damage_dice_match['count'] * 2;
+          }
+          elseif (($exemplary['type'] ?? '') === 'attack_penalty') {
+            $effect_mutations[] = [
+              'kind' => 'modifier_effect',
+              'definition_id' => 'exemplary-finisher',
+              'stats' => ['attack'],
+              'value' => -(int) ($exemplary['value'] ?? 2),
+              'modifier_type' => 'circumstance',
+              'against_entity_ref' => (string) (
+                $attacker['entity_id'] ?? $participant_id
+              ),
+              'duration' => [
+                'type' => 'rounds',
+                'remaining' => 1,
+              ],
+            ];
+          }
+          $this->store->updateParticipant(
+            $participant_id,
+            ['entity_ref' => json_encode(
+              $attacker_entity_data,
+              JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+            )]
+          );
+        }
+      }
+      if ($challenge_target_active) {
+        $constitution = (int) (
+          $attacker_entity_data['abilities']['constitution']
+          ?? $attacker_entity_data['constitution']
+          ?? 10
+        );
+        $temporary_hp = max(0, (int) floor(($constitution - 10) / 2));
+        if ($degree === 'critical_success') {
+          $temporary_hp *= 2;
+        }
+        $come_and_get_me_temporary_hp = $this->hpManager->applyTemporaryHP(
+          (int) $participant_id,
+          $temporary_hp,
+          'come-and-get-me',
+          $encounter_id
+        );
+        unset($attacker_entity_data['rage_state']['come_and_get_me_attackers'][(string) $target_id]);
+        $this->store->updateParticipant(
+          (int) $participant_id,
+          ['entity_ref' => json_encode(
+            $attacker_entity_data,
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+          )]
+        );
       }
 
       // REQ 2262: Resistance 5 to fire/acid for underwater targets.
       if (($target_aquatic['is_underwater'] ?? FALSE) && in_array(strtolower($damage_type), ['fire', 'acid'])) {
         $damage_dealt = max(0, $damage_dealt - 5);
       }
+      $damage_dealt = max(0, $damage_dealt - $this->resolveChampionAuraResistance(
+        $target,
+        $target_entity_data,
+        $allies,
+        strtolower((string) $damage_type)
+      ));
+      $damage_dealt = max(0, $damage_dealt - $this->resolveMonkStanceResistance(
+        $target_entity_data
+      ));
+      $target_ref = (string) ($target['entity_id'] ?? $target_id);
+      if ($ranger_runtime->isPrey($ranger_runtime_state, $target_ref)
+        && $this->conditionManager
+        && (in_array(
+          strtolower((string) ($weapon['type'] ?? '')),
+          ['ranged'],
+          TRUE
+        ) || isset($weapon['range_increment']))) {
+        $round = (int) (
+          $encounter['current_round'] ?? $encounter['round'] ?? 0
+        );
+        $hit_key = $round . ':' . $target_ref;
+        $hits = (int) (
+          $attacker_entity_data['ranger_state']['ranged_hits'][$hit_key] ?? 0
+        ) + 1;
+        $attacker_entity_data['ranger_state']['ranged_hits'][$hit_key] = $hits;
+        $distracting = !empty(
+          $attacker_entity_data['features']['featEffects']['feat_overrides']['distracting-shot']
+        );
+        if ($distracting
+          && ($degree === 'critical_success' || $hits >= 2)) {
+          $greater = !empty(
+            $attacker_entity_data['features']['featEffects']['feat_overrides']['greater-distracting-shot']
+          );
+          $duration = $greater
+            && ($degree === 'critical_success' || $hits >= 2)
+            ? ['type' => 'turn_end', 'remaining' => 1]
+            : ['type' => 'rounds', 'remaining' => 1];
+          $effect_mutations[] = [
+            'kind' => 'condition_apply',
+            'condition' => 'flat_footed',
+            'value' => 0,
+            'duration' => $duration,
+            'source' => ['action_id' => 'distracting-shot'],
+          ];
+        }
+        $this->store->updateParticipant(
+          (int) $participant_id,
+          ['entity_ref' => json_encode(
+            $attacker_entity_data,
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+          )]
+        );
+      }
 
       $is_nonlethal = !empty($weapon['is_nonlethal']) || !empty($weapon['nonlethal']) || !empty($weapon['traits']['nonlethal']);
-      $damage_result = $this->hpManager->applyDamage(
-        $target_id,
-        $damage_dealt,
-        $damage_type,
-        ['attacker' => $participant_id],
-        $encounter_id,
-        $is_nonlethal,
-        $degree === 'critical_success'
-      );
+      if (!empty($weapon['defer_damage'])) {
+        $damage_result = [
+          'deferred' => TRUE,
+          'damage' => $damage_dealt,
+          'damage_type' => $damage_type,
+          'new_hp' => (int) ($target['hp'] ?? 0),
+        ];
+      }
+      else {
+        $damage_result = $this->applyCanonicalDamageBatch(
+          $participant_id,
+          $target_id,
+          $damage_dealt,
+          (string) $damage_type,
+          $encounter_id,
+          [
+            'action_id' => (string) (
+              $weapon['action_id'] ?? 'strike'
+            ),
+            'source' => [
+              'attacker' => $participant_id,
+              'bypass_all_resistance' => !empty(
+                $weapon['bypass_all_resistance']
+              ),
+            ],
+            'is_nonlethal' => $is_nonlethal,
+            'is_critical' => $degree === 'critical_success',
+            'additional_mutations' => $effect_mutations,
+          ]
+        );
+      }
     }
     else {
+      $failure_damage_mode = strtolower((string) ($weapon['on_failure_damage_mode'] ?? ''));
+      $damage_type = (string) ($weapon['damage_type'] ?? 'physical');
+      $damage_notation = (string) ($weapon['damage_dice'] ?? '1d4');
+      $damage_dealt = 0;
+      if ($degree === 'failure') {
+        $damage_dealt = $failure_damage_mode === 'swashbuckler_confident_finisher'
+          ? (int) ($weapon['confident_finisher_failure_damage'] ?? 0)
+          : $this->resolveStrikeFailureDamage(
+              $damage_notation,
+              $failure_damage_mode
+            );
+      }
+      $damage_dealt = max(0, $damage_dealt);
+      if ($damage_dealt > 0) {
+        $damage_result = $this->applyCanonicalDamageBatch(
+          $participant_id,
+          $target_id,
+          $damage_dealt,
+          (string) $damage_type,
+          $encounter_id,
+          [
+            'action_id' => (string) (
+              $weapon['action_id'] ?? 'strike_failure'
+            ),
+            'source' => [
+              'attacker' => $participant_id,
+              'source' => 'strike_failure',
+            ],
+            'additional_mutations' => $effect_mutations,
+          ]
+        );
+      }
       // Misses and other non-damaging outcomes still consume the declared attack.
-      $updates = ['attacks_this_turn' => $attacks_this_turn];
-      if (!$skip_map) {
-        $updates['actions_remaining'] = max(0, (int) ($attacker['actions_remaining'] ?? 3) - 1);
+      $updates = [
+        'attacks_this_turn' => !empty($weapon['on_failure_do_not_increase_map'])
+          ? $previous_attacks
+          : $attacks_this_turn,
+      ];
+      if (!$skip_map && empty($weapon['defer_action_cost'])) {
+        $updates['actions_remaining'] = max(
+          0,
+          (int) ($attacker['actions_remaining'] ?? 3) - max(1, (int) ($weapon['action_cost'] ?? 1))
+        );
+      }
+      if (in_array('flourish', $action_traits, TRUE)) {
+        $attacker_entity_data['flourish_used_this_turn'] = TRUE;
+        $updates['entity_ref'] = json_encode($attacker_entity_data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
       }
       $this->store->updateParticipant($participant_id, $updates);
     }
@@ -1201,11 +2269,318 @@ class CombatEngine {
       'degree'        => $degree,
       'damage_dealt'  => $damage_dealt,
       'damage_result' => $damage_result,
+      'come_and_get_me_temporary_hp' => $come_and_get_me_temporary_hp,
+      'sneak_attack_damage' => $sneak_damage,
+      'target_flat_footed' => $is_flat_footed,
+      'target_fortitude_bonus' => (int) ($target['fortitude_save'] ?? 0),
+      'damage_roll' => $damage_roll ?? NULL,
       'flanking'      => $flanking,
       'cover'         => $cover['tier'],
       'detection'     => $detection_info,
       'error'         => NULL,
     ];
+  }
+
+  /**
+   * Resolve rule-defined Strike damage on a normal failure.
+   */
+  protected function resolveStrikeFailureDamage(string $notation, string $mode): int {
+    if (preg_match('/^(?<count>\d+)d(?<size>\d+)(?<rest>.*)$/', $notation, $matches) !== 1) {
+      return 0;
+    }
+
+    return max(0, match (strtolower($mode)) {
+      'fixed_addends' => (static function (string $rest): int {
+        preg_match_all('/[+-]\d+/', $rest, $modifiers);
+        return array_sum(array_map('intval', $modifiers[0] ?? []));
+      })((string) $matches['rest']),
+      'weapon_dice_count' => (int) $matches['count'],
+      'one_weapon_die' => $this->numberGeneration->rollPathfinderDie((int) $matches['size']),
+      default => 0,
+    });
+  }
+
+  /**
+   * Apply strike damage through the one canonical effect-mutation path.
+   *
+   * @param array<string, mixed> $options
+   *
+   * @return array<string, mixed>
+   */
+  protected function applyCanonicalDamageBatch(
+    int $attacker_id,
+    int $target_id,
+    int $amount,
+    string $damage_type,
+    int $encounter_id,
+    array $options = []
+  ): array {
+    if ($this->effectApplication === NULL) {
+      throw new \RuntimeException(
+        'Combat damage requires the canonical effect application service.'
+      );
+    }
+    $attacker = $this->database->select('combat_participants', 'p')
+      ->fields('p', ['entity_id'])
+      ->condition('id', $attacker_id)
+      ->condition('encounter_id', $encounter_id)
+      ->execute()
+      ->fetchAssoc();
+    $target = $this->database->select('combat_participants', 'p')
+      ->fields('p', ['entity_id'])
+      ->condition('id', $target_id)
+      ->condition('encounter_id', $encounter_id)
+      ->execute()
+      ->fetchAssoc();
+    $attacker_ref = is_array($attacker)
+      ? (string) ($attacker['entity_id'] ?? $attacker_id)
+      : (string) $attacker_id;
+    $target_ref = is_array($target)
+      ? (string) ($target['entity_id'] ?? $target_id)
+      : (string) $target_id;
+    $application = $this->effectApplication->apply([
+      'contract_version' => 'effect-batch-v1',
+      'action_id' => (string) ($options['action_id'] ?? 'strike'),
+      'source' => [
+        'scope' => 'participant',
+        'id' => $attacker_ref,
+        'entity_ref' => $attacker_ref,
+        'participant_id' => $attacker_id,
+      ],
+      'targets' => [[
+        'target' => [
+          'scope' => 'participant',
+          'id' => $target_ref,
+          'entity_ref' => $target_ref,
+          'participant_id' => $target_id,
+        ],
+        'mutations' => array_merge([[
+          'kind' => 'damage',
+          'delivery' => 'attack',
+          'components' => [[
+            'amount' => $amount,
+            'damage_type' => $damage_type,
+          ]],
+          'source' => $options['source'] ?? [
+            'attacker' => $attacker_id,
+          ],
+          'is_nonlethal' => !empty($options['is_nonlethal']),
+          'is_critical' => !empty($options['is_critical']),
+        ]], (array) ($options['additional_mutations'] ?? [])),
+      ]],
+    ], [
+      'encounter_id' => $encounter_id,
+      'action_id' => (string) ($options['action_id'] ?? 'strike'),
+      'source' => [
+        'scope' => 'participant',
+        'id' => $attacker_ref,
+        'participant_id' => $attacker_id,
+      ],
+    ]);
+    $results = $application['target_results'][0]['mutations'][0]['damage_results']
+      ?? [];
+    return is_array($results[0] ?? NULL)
+      ? $results[0]
+      : ['new_hp' => 0, 'final_damage' => 0, 'new_status' => 'active'];
+  }
+
+  /**
+   * Apply resolved Strike-side state/effect mutations through the canonical path.
+   *
+   * @param array<int, array<string, mixed>> $mutations
+   *
+   * @return array<string, mixed>
+   */
+  protected function applyCanonicalTargetMutationBatch(
+    int $source_participant_id,
+    int $target_participant_id,
+    int $encounter_id,
+    array $mutations,
+    string $action_id
+  ): array {
+    if ($this->effectApplication === NULL) {
+      throw new \RuntimeException(
+        'Strike state mutations require the canonical effect application service.'
+      );
+    }
+    $source = $this->database->select('combat_participants', 'p')
+      ->fields('p', ['entity_id'])
+      ->condition('id', $source_participant_id)
+      ->condition('encounter_id', $encounter_id)
+      ->execute()
+      ->fetchAssoc();
+    $target = $this->database->select('combat_participants', 'p')
+      ->fields('p', ['entity_id'])
+      ->condition('id', $target_participant_id)
+      ->condition('encounter_id', $encounter_id)
+      ->execute()
+      ->fetchAssoc();
+    if (!is_array($source) || !is_array($target)) {
+      throw new \RuntimeException(
+        'Strike effect source or target participant is unavailable.'
+      );
+    }
+    $source_ref = (string) (
+      $source['entity_id'] ?? $source_participant_id
+    );
+    $target_ref = (string) (
+      $target['entity_id'] ?? $target_participant_id
+    );
+    return $this->effectApplication->apply([
+      'contract_version' => 'effect-batch-v1',
+      'action_id' => $action_id,
+      'source' => [
+        'scope' => 'participant',
+        'id' => $source_ref,
+        'entity_ref' => $source_ref,
+        'participant_id' => $source_participant_id,
+      ],
+      'targets' => [[
+        'target' => [
+          'scope' => 'participant',
+          'id' => $target_ref,
+          'entity_ref' => $target_ref,
+          'participant_id' => $target_participant_id,
+        ],
+        'mutations' => $mutations,
+      ]],
+    ], [
+      'encounter_id' => $encounter_id,
+      'action_id' => $action_id,
+      'source' => [
+        'scope' => 'participant',
+        'id' => $source_ref,
+        'participant_id' => $source_participant_id,
+      ],
+    ]);
+  }
+
+  /**
+   * Apply Brawling Focus through the shared condition lifecycle.
+   */
+  protected function resolveBrawlingCriticalSpecialization(
+    int $target_id,
+    string $damage_type,
+    int $encounter_id
+  ): array {
+    $damage_type = strtolower($damage_type);
+    if ($damage_type === 'bludgeoning') {
+      return [[
+        'kind' => 'condition_apply',
+        'condition' => 'prone',
+        'value' => 0,
+        'duration' => ['type' => 'encounter', 'remaining' => NULL],
+        'source' => ['action_id' => 'brawling-focus'],
+      ]];
+    }
+    if ($damage_type === 'slashing') {
+      return [[
+        'kind' => 'persistent_damage',
+        'condition' => 'persistent_damage_bleed',
+        'damage_type' => 'bleed',
+        'amount' => $this->numberGeneration->rollPathfinderDie(6),
+        'duration' => 'persistent',
+        'source' => ['action_id' => 'brawling-focus'],
+      ]];
+    }
+    if ($damage_type === 'piercing') {
+      return [[
+        'kind' => 'condition_apply',
+        'condition' => 'frightened',
+        'value' => 1,
+        'duration' => ['type' => 'rounds', 'remaining' => 1],
+        'source' => ['action_id' => 'brawling-focus'],
+      ]];
+    }
+    return [];
+  }
+
+  /**
+   * Roll Barbarian-style extra weapon dice on a critical success.
+   */
+  protected function resolveCriticalWeaponExtraDamage(string $notation, int $dice_count): int {
+    if ($dice_count <= 0
+      || preg_match('/^\\d+d(\\d+)/', $notation, $match) !== 1) {
+      return 0;
+    }
+    $total = 0;
+    for ($i = 0; $i < $dice_count; $i++) {
+      $total += $this->numberGeneration->rollPathfinderDie((int) $match[1]);
+    }
+    return $total;
+  }
+
+  /**
+   * Apply feat-projected persistent damage on a critical success.
+   */
+  protected function resolveCriticalPersistentDamage(
+    int $target_id,
+    array $weapon,
+    int $encounter_id
+  ): array {
+    $critical_persistent = is_array($weapon['critical_persistent_damage'] ?? NULL)
+      ? $weapon['critical_persistent_damage']
+      : [];
+    if ($critical_persistent === []
+      || !$this->conditionManager
+      || preg_match('/^\\d+d(\\d+)/', (string) ($weapon['damage_dice'] ?? ''), $match) !== 1) {
+      return [];
+    }
+    $dice_count = max(1, (int) ($critical_persistent['weapon_damage_dice_multiplier'] ?? 1));
+    $amount = 0;
+    for ($i = 0; $i < $dice_count; $i++) {
+      $amount += $this->numberGeneration->rollPathfinderDie((int) $match[1]);
+    }
+    return [
+      'kind' => 'persistent_damage',
+      'condition' => (string) (
+        $critical_persistent['condition'] ?? 'persistent_damage_bleed'
+      ),
+      'damage_type' => 'bleed',
+      'amount' => $amount,
+      'duration' => 'persistent',
+      'source' => ['action_id' => 'brutal-critical'],
+    ];
+  }
+
+  /**
+   * Consume target-scoped one-use attack bonuses active in the current round.
+   */
+  protected function consumeTemporaryAttackBonus(array &$target_entity_data, int $current_round): int {
+    $bonuses = is_array($target_entity_data['temporary_attack_bonuses'] ?? NULL)
+      ? array_values($target_entity_data['temporary_attack_bonuses'])
+      : [];
+    $active_bonus = 0;
+    foreach ($bonuses as $bonus) {
+      if (!is_array($bonus)) {
+        continue;
+      }
+      $created_round = (int) ($bonus['created_round'] ?? 0);
+      if ($current_round > 0 && $created_round > 0 && $created_round < $current_round) {
+        continue;
+      }
+      $active_bonus = max($active_bonus, (int) ($bonus['bonus'] ?? 0));
+    }
+    $target_entity_data['temporary_attack_bonuses'] = [];
+    return $active_bonus;
+  }
+
+  /**
+   * Resolve same-round active-defense bonuses with circumstance non-stacking.
+   */
+  protected function resolveActiveDefenseBonus(array $entity_data, int $current_round): int {
+    $bonus = 0;
+    foreach ((array) ($entity_data['active_defense_bonuses'] ?? []) as $entry) {
+      if (!is_array($entry)) {
+        continue;
+      }
+      $created_round = (int) ($entry['created_round'] ?? 0);
+      if ($current_round > 0 && $created_round > 0 && $created_round < $current_round) {
+        continue;
+      }
+      $bonus = max($bonus, (int) ($entry['bonus'] ?? 0));
+    }
+    return $bonus;
   }
 
   /**
@@ -1230,6 +2605,201 @@ class CombatEngine {
    */
   protected function decodeParticipantEntityRef(array $participant_row) {
     return !empty($participant_row['entity_ref']) ? json_decode($participant_row['entity_ref'], TRUE) : [];
+  }
+
+  /**
+   * Resolve the shared Barbarian Rage defense penalty.
+   */
+  protected function resolveRageArmorClassPenalty(array $entity_ref): int {
+    $penalty = 0;
+    if (!empty($entity_ref['rage_state']['active'])) {
+      $penalty -= 1;
+      $challenge = !empty($entity_ref['rage_state']['come_and_get_me'])
+        ? (int) ($entity_ref['rage_state']['come_and_get_me_ac_penalty'] ?? -2)
+        : 0;
+      $penalty += $challenge;
+    }
+    if (!empty($entity_ref['shared_rage_state']['active'])) {
+      $penalty += (int) ($entity_ref['shared_rage_state']['armor_class_penalty'] ?? -1);
+    }
+    foreach ((array) ($entity_ref['rage_state']['turn_start_states'] ?? []) as $state) {
+      if (is_array($state)) {
+        $penalty += (int) ($state['armor_class_penalty'] ?? 0);
+      }
+    }
+    return $penalty;
+  }
+
+  /**
+   * Check a participant range in canonical five-foot hexes.
+   */
+  protected function participantsWithinFeet(array $a, array $b, int $feet): bool {
+    if (!isset($a['position_q'], $a['position_r'], $b['position_q'], $b['position_r'])) {
+      return TRUE;
+    }
+    $dq = (int) $a['position_q'] - (int) $b['position_q'];
+    $dr = (int) $a['position_r'] - (int) $b['position_r'];
+    $distance = (int) ((abs($dq) + abs($dr) + abs($dq + $dr)) / 2);
+    return $distance * 5 <= $feet;
+  }
+
+  /**
+   * Resolve self and allied Champion aura resistance.
+   *
+   * @param array<int, array<string, mixed>> $allies
+   */
+  protected function resolveChampionAuraResistance(
+    array $target,
+    array $target_entity_data,
+    array $allies,
+    string $damage_type
+  ): int {
+    $sources = [['participant' => $target, 'entity' => $target_entity_data]];
+    foreach ($allies as $candidate) {
+      if (!is_array($candidate)
+        || strtolower((string) ($candidate['team'] ?? '')) !==
+          strtolower((string) ($target['team'] ?? ''))) {
+        continue;
+      }
+      $sources[] = [
+        'participant' => $candidate,
+        'entity' => $this->decodeParticipantEntityRef($candidate),
+      ];
+    }
+    $resistance = 0;
+    foreach ($sources as $source) {
+      $entity = is_array($source['entity'] ?? NULL) ? $source['entity'] : [];
+      $overrides = $entity['features']['featEffects']['feat_overrides'] ?? [];
+      $value = 0;
+      foreach (['aura-of-life', 'aura-of-righteousness', 'wyrmbane-aura'] as $feat_id) {
+        $definition = is_array($overrides[$feat_id] ?? NULL)
+          ? $overrides[$feat_id]
+          : [];
+        $value = max(
+          $value,
+          (int) ($definition['resistance'][$damage_type] ?? 0)
+        );
+        if (in_array($damage_type, (array) ($definition['resistance_types'] ?? []), TRUE)) {
+          $charisma = (int) (
+            $entity['abilities']['charisma']
+            ?? $entity['abilities']['cha']
+            ?? 10
+          );
+          $value = max($value, max(0, (int) floor(($charisma - 10) / 2)));
+        }
+      }
+      if ($value > 0
+        && $this->participantsWithinFeet(
+          $target,
+          (array) ($source['participant'] ?? []),
+          15
+        )) {
+        $resistance = max($resistance, $value);
+      }
+    }
+    return $resistance;
+  }
+
+  /**
+   * Resolve Rage-owned attack bonuses active at the actor's turn start.
+   */
+  protected function resolveRageTurnStartAttackBonus(array $entity_ref): int {
+    $bonus = 0;
+    foreach ((array) ($entity_ref['rage_state']['turn_start_states'] ?? []) as $state) {
+      if (is_array($state)) {
+        $bonus += (int) ($state['attack_bonus'] ?? 0);
+      }
+    }
+    if (!empty($entity_ref['shared_rage_state']['active'])) {
+      $bonus += (int) ($entity_ref['shared_rage_state']['attack_bonus'] ?? 0);
+    }
+    return $bonus;
+  }
+
+  /**
+   * Resolve active Monk stance AC without duplicating stance state ownership.
+   */
+  protected function resolveMonkStanceArmorClass(array $entity_ref): int {
+    $best_by_type = [];
+    foreach ((array) ($entity_ref['stance_state']['active_stances'] ?? []) as $stance) {
+      $stance_id = strtolower((string) (
+        is_array($stance) ? ($stance['stance_id'] ?? '') : $stance
+      ));
+      $action = ClassFeatEffects::EFFECTS[$stance_id]['actions'][0] ?? [];
+      $effects = is_array($action['effects'] ?? NULL) ? $action['effects'] : [];
+      $type = strtolower((string) ($effects['ac_bonus_type'] ?? 'circumstance'));
+      $best_by_type[$type] = max(
+        (int) ($best_by_type[$type] ?? 0),
+        (int) ($effects['ac_bonus'] ?? 0)
+      );
+    }
+    return array_sum($best_by_type);
+  }
+
+  /**
+   * Resolve active all-damage stance resistance, including Ironblood scaling.
+   */
+  protected function resolveMonkStanceResistance(array $entity_ref): int {
+    $level = max(1, (int) (
+      $entity_ref['basicInfo']['level']
+      ?? $entity_ref['level']
+      ?? 1
+    ));
+    $resistance = 0;
+    foreach ((array) ($entity_ref['stance_state']['active_stances'] ?? []) as $stance) {
+      $stance_id = strtolower((string) (
+        is_array($stance) ? ($stance['stance_id'] ?? '') : $stance
+      ));
+      $action = ClassFeatEffects::EFFECTS[$stance_id]['actions'][0] ?? [];
+      $effects = is_array($action['effects'] ?? NULL) ? $action['effects'] : [];
+      $value = (int) ($effects['all_damage_resistance'] ?? 0);
+      foreach ((array) ($effects['resistance_level_scaling'] ?? []) as $required_level => $scaled) {
+        if ($level >= (int) $required_level) {
+          $value = max($value, (int) $scaled);
+        }
+      }
+      foreach ((array) ($entity_ref['active_defense_bonuses'] ?? []) as $bonus) {
+        if (is_array($bonus)
+          && is_numeric($bonus['dexterity_cap'] ?? NULL)) {
+          $candidate = (int) $bonus['dexterity_cap'];
+          $cap = $cap === NULL ? $candidate : min($cap, $candidate);
+        }
+      }
+      if ($value > 0) {
+        $resistance = max($resistance, $value);
+      }
+    }
+    return $resistance;
+  }
+
+  /**
+   * Reconcile existing AC with an active stance Dexterity modifier cap.
+   */
+  protected function resolveMonkStanceDexterityCapAdjustment(array $entity_ref): int {
+    $cap = NULL;
+    foreach ((array) ($entity_ref['stance_state']['active_stances'] ?? []) as $stance) {
+      $stance_id = strtolower((string) (
+        is_array($stance) ? ($stance['stance_id'] ?? '') : $stance
+      ));
+      $action = ClassFeatEffects::EFFECTS[$stance_id]['actions'][0] ?? [];
+      if (array_key_exists(
+        'dexterity_cap',
+        (array) ($action['effects'] ?? [])
+      )) {
+        $candidate = (int) $action['effects']['dexterity_cap'];
+        $cap = $cap === NULL ? $candidate : min($cap, $candidate);
+      }
+    }
+    if ($cap === NULL) {
+      return 0;
+    }
+    $dexterity = (int) (
+      $entity_ref['abilities']['dexterity']
+      ?? $entity_ref['abilities']['dex']
+      ?? 10
+    );
+    $modifier = (int) floor(($dexterity - 10) / 2);
+    return min(0, $cap - $modifier);
   }
 
   /**

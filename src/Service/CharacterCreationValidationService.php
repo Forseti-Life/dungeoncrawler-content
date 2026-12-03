@@ -343,6 +343,60 @@ class CharacterCreationValidationService {
             $form_state->setErrorByName('arcane_thesis', $this->t('Select an arcane thesis for your Wizard.'));
           }
         }
+        elseif ($class_val === 'fighter') {
+          $fighter_group = trim((string) $form_state->getValue('subclass', ''));
+          if ($fighter_group === '' || !array_key_exists($fighter_group, CharacterManager::getWeaponGroupOptions())) {
+            $form_state->setErrorByName('subclass', $this->t('Select a valid weapon group for your Fighter.'));
+          }
+        }
+        elseif ($class_val === 'champion') {
+          $cause = strtolower(trim((string) $form_state->getValue('subclass', '')));
+          $alignment = trim((string) $form_state->getValue('alignment', ''));
+          $deity = trim((string) $form_state->getValue('deity', ''));
+          $causes = ChampionRuntimeService::CAUSES;
+          if (!isset($causes[$cause])) {
+            $form_state->setErrorByName(
+              'subclass',
+              $this->t('Select a Champion cause.')
+            );
+          }
+          elseif ($alignment !== '' && strcasecmp(
+            $alignment,
+            $causes[$cause]['alignment']
+          ) !== 0) {
+            $form_state->setErrorByName(
+              'subclass',
+              $this->t('@cause requires @alignment alignment.', [
+                '@cause' => ucfirst($cause),
+                '@alignment' => $causes[$cause]['alignment'],
+              ])
+            );
+          }
+          if ($deity === '') {
+            $form_state->setErrorByName(
+              'deity',
+              $this->t('Champions must select a deity or guiding divine patron.')
+            );
+          }
+        }
+        elseif ($class_val === 'rogue') {
+          $racket = strtolower(trim((string) $form_state->getValue('subclass', '')));
+          if (!isset(CharacterRulesCatalog::CLASSES['rogue']['racket']['options'][$racket])) {
+            $form_state->setErrorByName(
+              'subclass',
+              $this->t('Select a Rogue racket.')
+            );
+          }
+        }
+        elseif ($class_val === 'ranger') {
+          $edge = strtolower(trim((string) $form_state->getValue('subclass', '')));
+          if (!isset(CharacterRulesCatalog::CLASSES['ranger']['hunters_edge']['options'][$edge])) {
+            $form_state->setErrorByName(
+              'subclass',
+              $this->t("Select a valid Ranger Hunter's Edge.")
+            );
+          }
+        }
 
         // Validate cantrip and spell counts for caster classes.
         $cantrip_limit = (int) $form_state->get('cantrip_limit');
@@ -397,16 +451,13 @@ class CharacterCreationValidationService {
         }
         $selected_class_feat = trim((string) $form_state->getValue('class_feat', ''));
         $selected_bonus_feat = trim((string) $form_state->getValue(['feat_selections', 'natural-ambition', 'bonus_class_feat'], ''));
-        if ($selected_class_feat === 'monster-hunter' || $selected_bonus_feat === 'monster-hunter') {
-          $this->validateMonsterHunterSelection($form_state);
-        }
         if ($selected_class_feat === 'staff-nexus' || $selected_bonus_feat === 'staff-nexus') {
           $this->validateStaffNexusSelection($form_state, $class_val);
         }
-        if ($selected_class_feat === 'eldritch-trickster-racket' || $selected_bonus_feat === 'eldritch-trickster-racket') {
+        if (strtolower(trim((string) $form_state->getValue('subclass', ''))) === 'eldritch-trickster-racket') {
           $this->validateEldritchTricksterSelection($form_state, $class_val);
         }
-        if ($selected_class_feat === 'mastermind-racket' || $selected_bonus_feat === 'mastermind-racket') {
+        if (strtolower(trim((string) $form_state->getValue('subclass', ''))) === 'mastermind-racket') {
           $this->validateMastermindSelection($form_state, $class_val);
         }
         $animal_companion_source = $this->resolveAnimalCompanionSelectionSource($form_state, $form_state->characterData(), $class_val);
@@ -449,6 +500,17 @@ class CharacterCreationValidationService {
         if ($stored_class_feat === 'domain-initiate' || $stored_bonus_feat === 'domain-initiate') {
           $selected_deity = trim((string) $form_state->getValue('deity', $stored_character_data['deity'] ?? ''));
           $this->validateDomainInitiateSelection($form_state, $selected_deity);
+        }
+        if ($stored_class_feat === 'deity-s-domain' || $stored_bonus_feat === 'deity-s-domain') {
+          $selected_deity = trim((string) $form_state->getValue(
+            'deity',
+            $stored_character_data['deity'] ?? ''
+          ));
+          $this->validateDomainInitiateSelection(
+            $form_state,
+            $selected_deity,
+            'deity-s-domain'
+          );
         }
 
         if ($general_feat_value === 'specialty-crafting') {
@@ -607,6 +669,31 @@ class CharacterCreationValidationService {
       '#description' => $this->t('Optional: Capture your character\'s long-term identity and campaign arc. Think in terms of a character you\'ll want to revisit across many expeditions.'),
     ];
     $this->applySchemaValidationAttributes($form['concept'], $schema_fields, 'concept');
+    $form['progression'] = [
+      '#type' => 'fieldset',
+      '#title' => $this->t('Progression'),
+      '#attributes' => ['class' => ['character-creation-progression']],
+      '#tree' => FALSE,
+    ];
+    $form['progression']['level'] = [
+      '#type' => 'number',
+      '#title' => $this->t('Level'),
+      '#min' => 1,
+      '#max' => 20,
+      '#step' => 1,
+      '#default_value' => max(1, (int) ($character_data['level'] ?? 1)),
+      '#parents' => ['level'],
+      '#description' => $this->t('Editable at any time. Direct edits are recorded as GM/player-authorized character changes.'),
+    ];
+    $form['progression']['experience_points'] = [
+      '#type' => 'number',
+      '#title' => $this->t('Experience points'),
+      '#min' => 0,
+      '#step' => 1,
+      '#default_value' => max(0, (int) ($character_data['experience_points'] ?? 0)),
+      '#parents' => ['experience_points'],
+      '#description' => $this->t('Reaching the next level threshold produces a passive level-up notice; the character does not advance automatically.'),
+    ];
   }
 
   public function buildStep2Fields(array &$form, FormStateInterface|CharacterCreationInput $form_state, array $character_data, array $schema_fields): void {
@@ -1161,7 +1248,12 @@ class CharacterCreationValidationService {
     // Key Ability Selection.
     $key_ability_raw = $class_data['key_ability'] ?? '';
     $key_options = $selected_class === 'rogue'
-      ? $this->resolveRogueKeyAbilityOptions($selected_class_feat)
+      ? $this->resolveRogueKeyAbilityOptions((string) (
+          $form_state->getValue(
+            'subclass',
+            $character_data['subclass'] ?? ''
+          )
+        ))
       : $this->abilityScoreTracker->normalizeAbilityOptions($key_ability_raw);
 
     if (count($key_options) > 1) {
@@ -1195,6 +1287,97 @@ class CharacterCreationValidationService {
         '#markup' => '<div class="class-info">'
         . '<p><strong>' . $this->t('Key Ability:') . '</strong> ' . ucfirst($key_ability ?? 'Unknown') . ' ' . $this->t('(automatically applied)') . '</p>'
         . '</div>',
+      ];
+    }
+
+    if ($selected_class === 'rogue') {
+      $rackets = CharacterRulesCatalog::CLASSES['rogue']['racket']['options'];
+      $options = [];
+      foreach ($rackets as $id => $racket) {
+        $options[$id] = $this->t(
+          '@name — @description',
+          [
+            '@name' => ucfirst(str_replace('-racket', '', $id)),
+            '@description' => $racket['note'] ?? '',
+          ]
+        );
+      }
+      $form['class_dynamic']['rogue_racket_section'] = [
+        '#markup' => '<div class="section-instructions rogue-racket-section">'
+          . '<h3>' . $this->t('Rogue Racket') . '</h3>'
+          . '<p>' . $this->t('Your racket is a permanent subclass choice and determines your Sneak Attack and skill branch.') . '</p>'
+          . '</div>',
+      ];
+      $form['class_dynamic']['subclass'] = [
+        '#type' => 'radios',
+        '#title' => $this->t('Rogue racket'),
+        '#options' => $options,
+        '#default_value' => (string) ($character_data['subclass'] ?? ''),
+        '#required' => TRUE,
+      ];
+    }
+    elseif ($selected_class === 'ranger') {
+      $edges = CharacterRulesCatalog::CLASSES['ranger']['hunters_edge']['options'];
+      $edge_options = [];
+      foreach ($edges as $id => $edge) {
+        $edge_options[$id] = $this->t(
+          '@name — @description',
+          [
+            '@name' => $edge['name'] ?? ucfirst($id),
+            '@description' => $edge['description'] ?? '',
+          ]
+        );
+      }
+      $form['class_dynamic']['ranger_edge_section'] = [
+        '#markup' => '<div class="section-instructions ranger-edge-section">'
+          . '<h3>' . $this->t("Hunter's Edge") . '</h3>'
+          . '<p>' . $this->t('Choose the permanent benefit applied when attacking hunted prey.') . '</p>'
+          . '</div>',
+      ];
+      $form['class_dynamic']['subclass'] = [
+        '#type' => 'radios',
+        '#title' => $this->t("Hunter's Edge"),
+        '#options' => $edge_options,
+        '#default_value' => (string) ($character_data['subclass'] ?? ''),
+        '#required' => TRUE,
+      ];
+    }
+    elseif ($selected_class === 'champion') {
+      $cause_options = [
+        'paladin' => $this->t('Paladin — Lawful Good; Retributive Strike'),
+        'redeemer' => $this->t('Redeemer — Neutral Good; Glimpse of Redemption'),
+        'liberator' => $this->t('Liberator — Chaotic Good; Liberating Step'),
+      ];
+      $form['class_dynamic']['champion_cause_section'] = [
+        '#markup' => '<div class="section-instructions champion-cause-section">'
+          . '<h3>' . $this->t('Champion Cause') . '</h3>'
+          . '<p>' . $this->t('Your cause fixes your code and Champion reaction. Choose the alignment and deity that match it.') . '</p>'
+          . '</div>',
+      ];
+      $form['class_dynamic']['subclass'] = [
+        '#type' => 'radios',
+        '#title' => $this->t('Champion cause'),
+        '#options' => $cause_options,
+        '#default_value' => (string) ($character_data['subclass'] ?? ''),
+        '#required' => TRUE,
+        '#description' => $this->t('A Champion cause is permanent unless the character is rebuilt.'),
+      ];
+    }
+    elseif ($selected_class === 'fighter') {
+      $weapon_groups = CharacterManager::getWeaponGroupOptions();
+      $form['class_dynamic']['fighter_weapon_group_section'] = [
+        '#markup' => '<div class="section-instructions fighter-weapon-group-section">'
+          . '<h3>' . $this->t('Choose Weapon Group') . '</h3>'
+          . '<p>' . $this->t('This group receives the Fighter mastery and legendary proficiency milestones.') . '</p>'
+          . '</div>',
+      ];
+      $form['class_dynamic']['subclass'] = [
+        '#type' => 'radios',
+        '#title' => $this->t('Fighter weapon group'),
+        '#options' => $weapon_groups,
+        '#default_value' => (string) ($character_data['subclass'] ?? ''),
+        '#required' => TRUE,
+        '#description' => $this->t('Choose the weapon group mastered at higher Fighter levels.'),
       ];
     }
 
@@ -1263,13 +1446,14 @@ class CharacterCreationValidationService {
       }
       $this->attachOptionCardSettings($form['class_dynamic'], 'class_feat', $feat_cards, 'single', $class_feat_disabled_ids);
 
-      if ($selected_class_feat === 'monster-hunter') {
-        $this->buildMonsterHunterSelectionSection($form['class_dynamic'], $form_state, $character_data);
-      }
-      if ($selected_class === 'rogue' && $selected_class_feat === 'eldritch-trickster-racket') {
+      $selected_racket = strtolower((string) $form_state->getValue(
+        'subclass',
+        $character_data['subclass'] ?? ''
+      ));
+      if ($selected_class === 'rogue' && $selected_racket === 'eldritch-trickster-racket') {
         $this->buildEldritchTricksterSelectionSection($form['class_dynamic'], $form_state, $character_data);
       }
-      if ($selected_class === 'rogue' && $selected_class_feat === 'mastermind-racket') {
+      if ($selected_class === 'rogue' && $selected_racket === 'mastermind-racket') {
         $this->buildMastermindSelectionSection($form['class_dynamic'], $form_state, $character_data);
       }
 
@@ -1279,15 +1463,6 @@ class CharacterCreationValidationService {
           ['feat_selections', 'natural-ambition', 'bonus_class_feat'],
           $character_data['feat_selections']['natural-ambition']['bonus_class_feat'] ?? ''
         );
-        if ($selected_class_feat !== 'monster-hunter' && $selected_bonus_feat === 'monster-hunter') {
-          $this->buildMonsterHunterSelectionSection($form['class_dynamic'], $form_state, $character_data);
-        }
-        if ($selected_class === 'rogue' && $selected_class_feat !== 'eldritch-trickster-racket' && $selected_bonus_feat === 'eldritch-trickster-racket') {
-          $this->buildEldritchTricksterSelectionSection($form['class_dynamic'], $form_state, $character_data);
-        }
-        if ($selected_class === 'rogue' && $selected_class_feat !== 'mastermind-racket' && $selected_bonus_feat === 'mastermind-racket') {
-          $this->buildMastermindSelectionSection($form['class_dynamic'], $form_state, $character_data);
-        }
       }
 
       $animal_companion_source = $this->resolveAnimalCompanionSelectionSource($form_state, $character_data, $selected_class);
@@ -1589,6 +1764,9 @@ class CharacterCreationValidationService {
       'bloodline_section',
       'patron_section',
       'arcane_school_section',
+      'champion_cause_section',
+      'ranger_edge_section',
+      'rogue_racket_section',
     ], [
       'subclass',
     ]);
@@ -1752,6 +1930,9 @@ class CharacterCreationValidationService {
       'sorcerer' => (string) $this->t('Bloodline'),
       'witch' => (string) $this->t('Patron'),
       'wizard' => (string) $this->t('Arcane School'),
+      'champion' => (string) $this->t('Cause'),
+      'ranger' => (string) $this->t("Hunter's Edge"),
+      'rogue' => (string) $this->t('Racket'),
       default => (string) $this->t('Subclass'),
     };
   }
@@ -1761,7 +1942,6 @@ class CharacterCreationValidationService {
       'adapted-cantrip' => (string) $this->t('Adapted Cantrip'),
       'natural-ambition' => (string) $this->t('Natural Ambition'),
       'animal-companion', 'animal-companion-druid' => (string) $this->t('Animal Companion'),
-      'monster-hunter' => (string) $this->t('Monster Hunter'),
       'eldritch-trickster-racket' => (string) $this->t('Eldritch Trickster'),
       'mastermind-racket' => (string) $this->t('Mastermind'),
       'staff-nexus' => (string) $this->t('Staff Nexus'),
@@ -1890,6 +2070,16 @@ class CharacterCreationValidationService {
     if ($selected_class_feat === 'domain-initiate' || $selected_bonus_feat === 'domain-initiate') {
       $selected_deity = trim((string) $form_state->getValue('deity', $character_data['deity'] ?? ''));
       $this->buildDomainInitiateSelectionSection($form['deity_dependent'], $form_state, $character_data, $selected_deity);
+    }
+    if ($selected_class_feat === 'deity-s-domain' || $selected_bonus_feat === 'deity-s-domain') {
+      $selected_deity = trim((string) $form_state->getValue('deity', $character_data['deity'] ?? ''));
+      $this->buildDomainInitiateSelectionSection(
+        $form['deity_dependent'],
+        $form_state,
+        $character_data,
+        $selected_deity,
+        'deity-s-domain'
+      );
     }
 
     // --- General Feat Selection ---
@@ -4357,7 +4547,13 @@ class CharacterCreationValidationService {
     ];
   }
 
-  public function buildDomainInitiateSelectionSection(array &$container, FormStateInterface|CharacterCreationInput $form_state, array $character_data, string $selected_deity): void {
+  public function buildDomainInitiateSelectionSection(
+    array &$container,
+    FormStateInterface|CharacterCreationInput $form_state,
+    array $character_data,
+    string $selected_deity,
+    string $feat_id = 'domain-initiate'
+  ): void {
     if (!isset($container['feat_selections']) || !is_array($container['feat_selections'])) {
       $container['feat_selections'] = [
         '#type' => 'container',
@@ -4365,9 +4561,9 @@ class CharacterCreationValidationService {
       ];
     }
 
-    $stored_selection = $character_data['feat_selections']['domain-initiate'] ?? [];
+    $stored_selection = $character_data['feat_selections'][$feat_id] ?? [];
     $selected_domain = (string) $form_state->getValue(
-      ['feat_selections', 'domain-initiate', 'selected_domain'],
+      ['feat_selections', $feat_id, 'selected_domain'],
       $stored_selection['selected_domain'] ?? ''
     );
 
@@ -4380,20 +4576,20 @@ class CharacterCreationValidationService {
       $selected_domain = '';
     }
 
-    $container['feat_selections']['domain-initiate'] = [
+    $container['feat_selections'][$feat_id] = [
       '#type' => 'container',
       '#attributes' => ['class' => ['feat-selection-section']],
     ];
     $container['feat_selections']['domain-initiate']['intro'] = [
       '#markup' => '<div class="spell-help"><strong>'
-      . $this->t('Domain Initiate')
+      . $this->t($feat_id === 'deity-s-domain' ? 'Deity\'s Domain' : 'Domain Initiate')
       . '</strong><br>'
       . (!empty($domain_options)
           ? $this->t('Choose one domain from your deity\'s domain list to gain its initial domain spell as a focus spell.')
           : $this->t('Enter a supported deity above to choose a domain for Domain Initiate.'))
       . '</div>',
     ];
-    $container['feat_selections']['domain-initiate']['selected_domain'] = [
+    $container['feat_selections'][$feat_id]['selected_domain'] = [
       '#type' => 'select',
       '#title' => $this->t('Choose your initial domain'),
       '#options' => $domain_options,
@@ -4468,30 +4664,6 @@ class CharacterCreationValidationService {
         '@category' => $granted_target,
       ])
       . '</div>',
-    ];
-  }
-
-  public function buildMonsterHunterSelectionSection(array &$container, FormStateInterface|CharacterCreationInput $form_state, array $character_data): void {
-    if (!isset($container['feat_selections']) || !is_array($container['feat_selections'])) {
-      $container['feat_selections'] = [
-        '#type' => 'container',
-        '#tree' => TRUE,
-      ];
-    }
-    $container['feat_selections']['monster-hunter'] = [
-      '#type' => 'container',
-      '#attributes' => ['class' => ['feat-selection-section']],
-    ];
-    $container['feat_selections']['monster-hunter']['selected_monster_type'] = [
-      '#type' => 'select',
-      '#title' => $this->t('Choose the creature type you hunt'),
-      '#options' => $this->getMonsterHunterOptions(),
-      '#default_value' => (string) $form_state->getValue(
-        ['feat_selections', 'monster-hunter', 'selected_monster_type'],
-        $character_data['feat_selections']['monster-hunter']['selected_monster_type'] ?? ''
-      ),
-      '#empty_option' => $this->t('- Select a creature type -'),
-      '#description' => $this->t('Monster Hunter applies to the chosen creature trait for Recall Knowledge and Investigation checks.'),
     ];
   }
 
@@ -5137,16 +5309,6 @@ class CharacterCreationValidationService {
     }
   }
 
-  public function validateMonsterHunterSelection(CharacterCreationInput $form_state): void {
-    $selected_monster_type = trim((string) $form_state->getValue(['feat_selections', 'monster-hunter', 'selected_monster_type'], ''));
-    if ($selected_monster_type === '' || !array_key_exists($selected_monster_type, $this->getMonsterHunterOptions())) {
-      $form_state->setErrorByName(
-        'feat_selections][monster-hunter][selected_monster_type',
-        $this->t('Choose a creature type for Monster Hunter.')
-      );
-    }
-  }
-
   public function validateEldritchTricksterSelection(CharacterCreationInput $form_state, string $selected_class): void {
     if ($selected_class !== 'rogue') {
       $form_state->setErrorByName('class_feat', $this->t('Eldritch Trickster is only available to rogues.'));
@@ -5267,7 +5429,11 @@ class CharacterCreationValidationService {
     }
   }
 
-  public function validateDomainInitiateSelection(CharacterCreationInput $form_state, string $selected_deity): void {
+  public function validateDomainInitiateSelection(
+    CharacterCreationInput $form_state,
+    string $selected_deity,
+    string $feat_id = 'domain-initiate'
+  ): void {
     $valid_domains = $this->characterManager->getDeityDomainsForInput($selected_deity);
     if ($valid_domains === []) {
       $form_state->setErrorByName(
@@ -5277,11 +5443,14 @@ class CharacterCreationValidationService {
       return;
     }
 
-    $selected_domain = trim((string) $form_state->getValue(['feat_selections', 'domain-initiate', 'selected_domain'], ''));
+    $selected_domain = trim((string) $form_state->getValue(
+      ['feat_selections', $feat_id, 'selected_domain'],
+      ''
+    ));
     if ($selected_domain === '' || !in_array($selected_domain, $valid_domains, TRUE)) {
       $form_state->setErrorByName(
-        'feat_selections][domain-initiate][selected_domain',
-        $this->t('Choose a valid domain from your deity\'s domain list for Domain Initiate.')
+        'feat_selections][' . $feat_id . '][selected_domain',
+        $this->t('Choose a valid domain from your deity\'s domain list.')
       );
     }
   }
@@ -5321,23 +5490,6 @@ class CharacterCreationValidationService {
       'fortitude' => $this->t('Fortitude'),
       'reflex' => $this->t('Reflex'),
       'will' => $this->t('Will'),
-    ];
-  }
-
-  public function getMonsterHunterOptions(): array {
-    return [
-      'aberration' => $this->t('Aberration'),
-      'animal' => $this->t('Animal'),
-      'beast' => $this->t('Beast'),
-      'construct' => $this->t('Construct'),
-      'dragon' => $this->t('Dragon'),
-      'elemental' => $this->t('Elemental'),
-      'fey' => $this->t('Fey'),
-      'fungus' => $this->t('Fungus'),
-      'giant' => $this->t('Giant'),
-      'humanoid' => $this->t('Humanoid'),
-      'ooze' => $this->t('Ooze'),
-      'undead' => $this->t('Undead'),
     ];
   }
 
@@ -5615,35 +5767,48 @@ class CharacterCreationValidationService {
   }
 
   public function isCreationFeatEligible(array $feat, array $character_data): bool {
-    if ((int) ($feat['level'] ?? 1) !== 1) {
-      return FALSE;
+    return $this->isFeatEligibleAtLevel($feat, $character_data, 1);
+  }
+
+  /**
+   * Evaluate one feat against a character at a specific target level.
+   *
+   * @return array{eligible: bool, reasons: array<int,string>}
+   */
+  public function evaluateFeatEligibilityAtLevel(array $feat, array $character_data, int $level): array {
+    $reasons = [];
+    $required_level = (int) ($feat['level'] ?? 1);
+    if ($required_level > $level) {
+      $reasons[] = sprintf('Requires level %d.', $required_level);
     }
     // A proficiency feat that would raise nothing for this class is not a
     // choice; the same rule rejects it in validation.
     $feat_id = (string) ($feat['id'] ?? '');
     if ($feat_id === 'armor-proficiency' && $this->resolveArmorProficiencyTarget($character_data) === NULL) {
-      return FALSE;
+      $reasons[] = 'No additional armor proficiency tier is available.';
     }
     if ($feat_id === 'weapon-proficiency' && (CharacterManager::resolveWeaponProficiencyGrant($character_data, 0)['mode'] ?? '') === 'no_upgrade') {
-      return FALSE;
+      $reasons[] = 'No additional weapon proficiency benefit is available.';
     }
 
     $prerequisites = trim((string) ($feat['prerequisites'] ?? ''));
-    if ($prerequisites === '' || strtolower($prerequisites) === 'none') {
-      return TRUE;
-    }
-
-    foreach (preg_split('/\s*,\s*/', $prerequisites) ?: [] as $clause) {
-      $clause = trim($clause);
-      if ($clause === '') {
-        continue;
-      }
-      if (!$this->doesCreationPrerequisiteClausePass($clause, $character_data)) {
-        return FALSE;
+    if ($prerequisites !== '' && strtolower($prerequisites) !== 'none') {
+      foreach (preg_split('/\s*(?:,|;|\+)\s*/', $prerequisites) ?: [] as $clause) {
+        $clause = trim($clause);
+        if ($clause === '' || strtolower($clause) === 'oath') {
+          continue;
+        }
+        if ($clause !== '' && !$this->doesCreationPrerequisiteClausePass($clause, $character_data)) {
+          $reasons[] = 'Prerequisite not met: ' . $clause . '.';
+        }
       }
     }
 
-    return TRUE;
+    return ['eligible' => $reasons === [], 'reasons' => array_values(array_unique($reasons))];
+  }
+
+  public function isFeatEligibleAtLevel(array $feat, array $character_data, int $level): bool {
+    return $this->evaluateFeatEligibilityAtLevel($feat, $character_data, $level)['eligible'];
   }
 
   public function doesCreationPrerequisiteClausePass(string $clause, array $character_data): bool {
@@ -5672,6 +5837,17 @@ class CharacterCreationValidationService {
       static fn(string $skill): string => strtolower(trim($skill)),
       is_array($character_data['trained_skills'] ?? NULL) ? $character_data['trained_skills'] : []
     );
+    foreach ((array) ($character_data['skills'] ?? []) as $skill_name => $skill) {
+      $rank = is_array($skill)
+        ? (string) ($skill['proficiency'] ?? $skill['rank'] ?? 'untrained')
+        : (string) $skill;
+      if (!is_string($skill_name)) {
+        $skill_name = is_array($skill) ? (string) ($skill['name'] ?? '') : '';
+      }
+      if (in_array(strtolower($rank), ['trained', 'expert', 'master', 'legendary'], TRUE)) {
+        $trained_skills[] = strtolower((string) $skill_name);
+      }
+    }
     $background_skill = strtolower(trim((string) ($character_data['background_skill_training'] ?? '')));
     if ($background_skill !== '') {
       $trained_skills[] = $background_skill;
@@ -5680,6 +5856,56 @@ class CharacterCreationValidationService {
 
     if ($normalized === 'spellcasting class feature') {
       return $class_id !== '' && $this->characterManager->resolveClassTradition($class_id, $character_data) !== NULL;
+    }
+    if (in_array($normalized, ['paladin', 'redeemer', 'liberator'], TRUE)) {
+      return $class_id === 'champion' && $subclass === $normalized;
+    }
+    if ($normalized === 'tenets of good') {
+      return $class_id === 'champion'
+        && in_array($subclass, ['paladin', 'redeemer', 'liberator'], TRUE);
+    }
+    if ($normalized === 'devotion spells' || $normalized === 'lay on hands devotion spell') {
+      return $class_id === 'champion'
+        && (empty($character_data['champion_state']['code_suspended']));
+    }
+    foreach ([
+      'steed ally' => 'steed',
+      'blade ally' => 'blade',
+      'shield ally' => 'shield',
+    ] as $label => $ally) {
+      if ($normalized === $label) {
+        return in_array(
+          $ally,
+          (array) (
+            $character_data['champion_state']['divine_allies']
+            ?? [$character_data['divine_ally'] ?? '']
+          ),
+          TRUE
+        );
+      }
+    }
+    if (in_array($normalized, [
+      'champion\'s reaction',
+      'champion reaction',
+      'champion\'s reaction + shield warden',
+    ], TRUE)) {
+      return $class_id === 'champion';
+    }
+    if ($normalized === 'exalt + vengeful oath') {
+      return (int) ($character_data['level'] ?? $character_data['basicInfo']['level'] ?? 1) >= 11
+        && in_array(
+          'vengeful-oath',
+          (array) ($character_data['champion_state']['oaths'] ?? []),
+          TRUE
+        );
+    }
+    if (in_array($normalized, ['fiendsbane oath', 'shining oath', 'dragonslayer oath'], TRUE)) {
+      $oath_id = strtolower(str_replace(' ', '-', $normalized));
+      return in_array(
+        $oath_id,
+        (array) ($character_data['champion_state']['oaths'] ?? []),
+        TRUE
+      );
     }
 
     if (preg_match('/^trained in (.+)$/i', $atom, $matches) === 1) {
@@ -5734,6 +5960,22 @@ class CharacterCreationValidationService {
       $class_feat,
       $general_feat,
     ]);
+    foreach ([
+      $character_data['features']['feats'] ?? NULL,
+      $character_data['features']['classFeatures'] ?? NULL,
+      $character_data['features']['class_features'] ?? NULL,
+      $character_data['feats'] ?? NULL,
+    ] as $owned_feats) {
+      foreach ((array) $owned_feats as $owned_feat) {
+        $owned_id = is_array($owned_feat)
+          ? (string) ($owned_feat['id'] ?? $owned_feat['feat_id'] ?? '')
+          : (string) $owned_feat;
+        if ($owned_id !== '') {
+          $owned_feat_ids[] = strtolower(str_replace('_', '-', $owned_id));
+        }
+      }
+    }
+    $owned_feat_ids = array_values(array_unique(array_filter(array_map('strtolower', $owned_feat_ids))));
     $normalized_atom_id = strtolower(str_replace([' ', '_'], ['-', '-'], $normalized));
     return in_array($normalized_atom_id, $owned_feat_ids, TRUE);
   }

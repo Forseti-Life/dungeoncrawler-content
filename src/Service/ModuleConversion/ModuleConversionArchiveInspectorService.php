@@ -12,6 +12,7 @@ class ModuleConversionArchiveInspectorService {
   private const DEFAULT_MAX_ARCHIVE_BYTES = 536870912;
   private const DEFAULT_MAX_ARCHIVE_ENTRIES = 25000;
   private const DEFAULT_MAX_ENTRY_BYTES = 33554432;
+  private const DEFAULT_MAX_ASSET_ENTRY_BYTES = 134217728;
   private const DEFAULT_MAX_TOTAL_UNCOMPRESSED_BYTES = 2147483648;
   private const DEFAULT_MAX_COMPRESSION_RATIO = 300;
   private const DEFAULT_MAX_PATH_DEPTH = 16;
@@ -205,13 +206,14 @@ class ModuleConversionArchiveInspectorService {
   /**
    * @param array<string,mixed> $limits
    *
-   * @return array{max_archive_bytes:int,max_archive_entries:int,max_entry_bytes:int,max_total_uncompressed_bytes:int,max_compression_ratio:int,max_path_depth:int,max_json_documents:int}
+   * @return array{max_archive_bytes:int,max_archive_entries:int,max_entry_bytes:int,max_asset_entry_bytes:int,max_total_uncompressed_bytes:int,max_compression_ratio:int,max_path_depth:int,max_json_documents:int}
    */
   private function normalizeLimits(array $limits): array {
     $normalized = [
       'max_archive_bytes' => (int) ($limits['max_archive_bytes'] ?? self::DEFAULT_MAX_ARCHIVE_BYTES),
       'max_archive_entries' => (int) ($limits['max_archive_entries'] ?? self::DEFAULT_MAX_ARCHIVE_ENTRIES),
       'max_entry_bytes' => (int) ($limits['max_entry_bytes'] ?? self::DEFAULT_MAX_ENTRY_BYTES),
+      'max_asset_entry_bytes' => (int) ($limits['max_asset_entry_bytes'] ?? self::DEFAULT_MAX_ASSET_ENTRY_BYTES),
       'max_total_uncompressed_bytes' => (int) ($limits['max_total_uncompressed_bytes'] ?? self::DEFAULT_MAX_TOTAL_UNCOMPRESSED_BYTES),
       'max_compression_ratio' => (int) ($limits['max_compression_ratio'] ?? self::DEFAULT_MAX_COMPRESSION_RATIO),
       'max_path_depth' => (int) ($limits['max_path_depth'] ?? self::DEFAULT_MAX_PATH_DEPTH),
@@ -300,11 +302,13 @@ class ModuleConversionArchiveInspectorService {
           'compressed_size' => $comp_size,
         ]);
       }
-      if ($size > $limits['max_entry_bytes']) {
-        throw $this->error('module_conversion_archive_entry_too_large', 'Archive entry exceeds max_entry_bytes.', [
+      $entry_limit = $this->isLargeAssetEntry($name) ? $limits['max_asset_entry_bytes'] : $limits['max_entry_bytes'];
+      if ($size > $entry_limit) {
+        throw $this->error('module_conversion_archive_entry_too_large', 'Archive entry exceeds the applicable entry-size limit.', [
           'entry' => $name,
           'size' => $size,
-          'max_entry_bytes' => $limits['max_entry_bytes'],
+          'max_entry_bytes' => $entry_limit,
+          'entry_kind' => $entry_limit === $limits['max_asset_entry_bytes'] ? 'asset' : 'structured_or_code',
         ]);
       }
       if ($size > 0 && $comp_size === 0) {
@@ -340,6 +344,14 @@ class ModuleConversionArchiveInspectorService {
       ];
     }
     return $entries;
+  }
+
+  private function isLargeAssetEntry(string $entry): bool {
+    return in_array(
+      strtolower(pathinfo($entry, PATHINFO_EXTENSION)),
+      ['png', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'webm', 'mp4', 'ogg', 'mp3', 'wav', 'm4a', 'pdf'],
+      TRUE,
+    );
   }
 
   /**

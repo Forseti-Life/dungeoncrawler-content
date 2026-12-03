@@ -6,6 +6,50 @@ namespace Drupal\dungeoncrawler_content\Service;
  * Core route execution methods part A.
  */
 trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
+  /**
+   * Resolve and persist a Swashbuckler Panache skill-check transition.
+   */
+  protected function resolveSwashbucklerPanacheCheck(
+    ?int $encounter_id,
+    ?string $actor_id,
+    string $activity,
+    ?string $degree = NULL
+  ): int {
+    if ($encounter_id === NULL || !$actor_id) {
+      return 0;
+    }
+    $encounter = $this->encounterStore->loadEncounter($encounter_id);
+    $participant = $encounter
+      ? $this->findEncounterParticipantByEntityId($encounter, $actor_id)
+      : NULL;
+    if (!is_array($participant)) {
+      return 0;
+    }
+    $state = json_decode((string) ($participant['entity_ref'] ?? '{}'), TRUE);
+    $state = is_array($state) ? $state : [];
+    if (strtolower((string) (
+      $state['basicInfo']['class'] ?? $state['class'] ?? ''
+    )) !== 'swashbuckler') {
+      return 0;
+    }
+    $runtime = new SwashbucklerRuntimeService();
+    $bonus = $runtime->panacheCheckBonus($state, $activity);
+    if ($degree !== NULL) {
+      if (!$runtime->canEarnPanache($state, $activity)) {
+        return $bonus;
+      }
+      $state = $runtime->earnPanache($state, $activity, $degree);
+      $this->encounterStore->updateParticipant(
+        (int) $participant['id'],
+        ['entity_ref' => json_encode(
+          $state,
+          JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+        )]
+      );
+    }
+    return $bonus;
+  }
+
   protected function routeEndTurnIntentExecution(
     string $type,
     ?int $encounter_id,
@@ -171,10 +215,26 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         $this->encounterStore->updateParticipant($participant_id, ['status' => 'active']);
       }
 
-      $this->hpManager->applyHealing($participant_id, $max_hp, 'party_recovery_end_turn_stopgap', (int) $encounter_id);
+      $recovery_mutations = [[
+        'kind' => 'heal',
+        'amount' => $max_hp,
+        'source' => ['action_id' => 'party_recovery_end_turn_stopgap'],
+      ]];
       foreach ($this->conditionManager->getActiveConditions($participant_id, (int) $encounter_id) as $condition_id => $condition_row) {
-        $this->conditionManager->removeCondition($participant_id, (int) $condition_id, (int) $encounter_id);
+        $recovery_mutations[] = [
+          'kind' => 'condition_remove',
+          'condition' => (string) ($condition_row['condition_type'] ?? ''),
+        ];
       }
+      $this->encounterActionExecutor->applyParticipantMutationBatch(
+        (int) $encounter_id,
+        $entity_id,
+        [[
+          'target' => $entity_id,
+          'mutations' => $recovery_mutations,
+        ]],
+        'party_recovery_end_turn_stopgap'
+      );
       // is_defeated may still be set if applyHealing's own internal reload
       // predates our status override above; make sure it's cleared explicitly.
       $this->encounterStore->updateParticipant($participant_id, ['is_defeated' => 0]);
@@ -487,6 +547,30 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         ],
       ];
     }
+    $ready_action_id = strtolower(str_replace(
+      '_',
+      '-',
+      trim((string) (is_array($ready_action) ? ($ready_action['id'] ?? $ready_action['action'] ?? '') : $ready_action))
+    ));
+    $ready_traits = array_map(
+      static fn(mixed $trait): string => strtolower(trim((string) $trait)),
+      (array) (
+        $params['ready_action_traits']
+        ?? (is_array($ready_action) ? ($ready_action['traits'] ?? []) : [])
+      )
+    );
+    if ($ready_action_id === 'exacting-strike' || in_array('press', $ready_traits, TRUE)) {
+      return [
+        'abort_response' => [
+          'success' => FALSE,
+          'result' => ['error' => 'Press actions cannot be Readied.'],
+          'mutations' => [],
+          'events' => [],
+          'phase_transition' => NULL,
+          'narration' => NULL,
+        ],
+      ];
+    }
 
     $game_state['turn']['ready'] = [
       'action' => $ready_action,
@@ -537,23 +621,152 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     ?string $actor_id,
     ?string $target_id,
     array $params,
-    array &$game_state
+    array &$game_state,
+    ?array &$dungeon_data = NULL,
+    int $campaign_id = 0
   ): array {
-    $reaction_available = $game_state['turn']['reaction_available'] ?? TRUE;
-    if (!$reaction_available) {
-      return [
-        'abort_response' => [
-          'success' => FALSE,
-          'result' => ['error' => 'Reaction already spent this round.'],
-          'mutations' => [],
+    $window_id = trim((string) ($params['window_id'] ?? ''));
+    if ($window_id !== '') {
+      $actor_decision = $this->reactionWindow->submitDecision(
+        $game_state,
+        $window_id,
+        (string) $actor_id,
+        [
+          'choice_id' => $params['choice_id'] ?? $params['reaction_id'] ?? NULL,
+          'decline' => !empty($params['decline']),
+        ]
+      );
+      if (($actor_decision['decision']['type'] ?? '') === 'decline') {
+        $reaction_result = $this->reactionWindow->resolveDecision(
+          $game_state,
+          $window_id,
+          (string) $actor_id
+        );
+        return [
+          'result' => [
+            'reaction_used' => FALSE,
+            'reaction_declined' => TRUE,
+            'window_id' => $window_id,
+            'reaction_result' => $reaction_result,
+            'resume_action' => ($game_state['reaction_window']['status'] ?? '') === 'closed'
+              ? ($game_state['reaction_window']['trigger']['resume'] ?? NULL)
+              : NULL,
+          ],
           'events' => [],
-          'phase_transition' => NULL,
-          'narration' => NULL,
+        ];
+      }
+      $params['reaction_type'] = (string) (
+        $actor_decision['decision']['choice_id']
+        ?? $params['reaction_type']
+        ?? 'generic'
+      );
+      $window_reaction_result = $this->reactionWindow->resolveDecision(
+        $game_state,
+        $window_id,
+        (string) $actor_id
+      );
+      $post_reaction_effects = $this->applyPostReactionEffects(
+        $window_reaction_result,
+        $params + [
+          '_reaction_trigger' => $game_state['reaction_window']['trigger'] ?? [],
         ],
+        $game_state
+      );
+      if (!empty($window_reaction_result['enter_rage']) && is_array($dungeon_data)) {
+        $this->applyWoundedRageReaction(
+          (string) $actor_id,
+          $window_id,
+          $game_state,
+          $dungeon_data,
+          $campaign_id
+        );
+      }
+      if (($window_reaction_result['type'] ?? '') === 'perfect-clarity'
+        && is_array($dungeon_data)) {
+        $window_reaction_result = $this->applyPerfectClarityReaction(
+          (string) $actor_id,
+          $window_reaction_result,
+          $game_state,
+          $dungeon_data,
+          $campaign_id
+        );
+      }
+      $resumed_action = NULL;
+      if (($game_state['reaction_window']['status'] ?? '') === 'closed') {
+        $resume = $game_state['reaction_window']['trigger']['resume'] ?? NULL;
+        if (!empty($window_reaction_result['reflected']) && is_array($resume)) {
+          $resume['params'] = is_array($resume['params'] ?? NULL) ? $resume['params'] : [];
+          $resume['params']['reflected_spell_attack'] = TRUE;
+          $resume['params']['reflection_reactor_id'] = (string) $actor_id;
+          $resume['params']['reflection_result'] = $window_reaction_result;
+        }
+        if (($window_reaction_result['type'] ?? '') === 'perfect-clarity'
+          && is_array($resume)) {
+          $resume['params'] = is_array($resume['params'] ?? NULL) ? $resume['params'] : [];
+          $resume['params']['forced_attack_roll'] = (int) (
+            $window_reaction_result['selected_roll'] ?? 0
+          );
+          $resume['params']['attack_bonus_adjustment'] = !empty(
+            $window_reaction_result['selected_reroll']
+          ) ? 2 : 0;
+        }
+        if ($this->shouldResumeReactionTrigger($game_state['reaction_window'])) {
+          $resumed_action = $this->resumeReactionTriggerAction(
+            $resume,
+            $game_state,
+            (array) ($game_state['reaction_window']['trigger'] ?? [])
+          );
+        }
+        else {
+          $resumed_action = [
+            'trigger_cancelled' => TRUE,
+            'reason' => 'A resolved reaction interrupted the triggering action.',
+          ];
+        }
+      }
+      return [
+        'result' => [
+          'reaction_used' => TRUE,
+          'reaction_type' => (string) $params['reaction_type'],
+          'window_id' => $window_id,
+          'reaction_result' => $window_reaction_result,
+          'post_reaction_effects' => $post_reaction_effects,
+          'resume_action' => ($game_state['reaction_window']['status'] ?? '') === 'closed'
+            ? ($game_state['reaction_window']['trigger']['resume'] ?? NULL)
+            : NULL,
+          'resumed_action' => $resumed_action,
+        ],
+        'events' => [],
       ];
     }
+    $reaction_available = $game_state['turn']['reaction_available'] ?? TRUE;
+    if ($window_id === '' && !$reaction_available) {
+      $restricted_scope = str_replace(
+        '-',
+        '_',
+        strtolower((string) ($params['reaction_type'] ?? ''))
+      );
+      if (!TurnActionPoolService::consumeRestricted(
+        $game_state['turn'],
+        $restricted_scope,
+        1
+      )) {
+        return [
+          'abort_response' => [
+            'success' => FALSE,
+            'result' => ['error' => 'Reaction already spent this round.'],
+            'mutations' => [],
+            'events' => [],
+            'phase_transition' => NULL,
+            'narration' => NULL,
+          ],
+        ];
+      }
+    }
 
-    $game_state['turn']['reaction_available'] = FALSE;
+    if ($window_id === '') {
+      $game_state['turn']['reaction_available'] = FALSE;
+    }
     $ready_data = $game_state['turn']['ready'] ?? NULL;
     if ($ready_data && ($ready_data['action'] ?? '') === 'strike') {
       $game_state['turn']['attacks_this_turn'] = (int) ($ready_data['map_at_ready'] ?? 0);
@@ -585,6 +798,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         'reaction_packet' => $reaction_packet,
         'reaction_used' => TRUE,
         'reaction_type' => $reaction_type,
+        'window_id' => $window_id !== '' ? $window_id : NULL,
       ],
       'events' => [
         GameEventLogger::buildEvent('reaction', 'encounter', $actor_id, [
@@ -595,6 +809,279 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
           'round' => $game_state['round'] ?? NULL,
         ], NULL, $target_id),
       ],
+    ];
+  }
+
+  /**
+   * Decide whether reaction outcomes permit the original action to continue.
+   */
+  protected function shouldResumeReactionTrigger(array $window): bool {
+    $trigger_type = strtolower((string) ($window['trigger']['action']['type'] ?? ''));
+    foreach ((array) ($window['actors'] ?? []) as $actor) {
+      $result = is_array($actor['result'] ?? NULL) ? $actor['result'] : [];
+      if (!empty($result['cancel_trigger'])) {
+        return FALSE;
+      }
+      if ($trigger_type === 'stride'
+        && !empty($result['movement_stopped'])) {
+        return FALSE;
+      }
+      if (in_array($trigger_type, ['cast_spell', 'interact'], TRUE)
+        && !empty($result['disrupted'])) {
+        return FALSE;
+      }
+    }
+    return TRUE;
+  }
+
+  /**
+   * Resume the original action after all eligible reactors resolve.
+   *
+   * @param array<string, mixed>|null $resume
+   * @param array<string, mixed> $trigger
+   *
+   * @return array<string, mixed>|null
+   */
+  protected function resumeReactionTriggerAction(
+    ?array $resume,
+    array &$game_state,
+    array $trigger
+  ): ?array {
+    if (!is_array($resume)) {
+      return NULL;
+    }
+    $actor_id = (string) ($resume['actor_id'] ?? '');
+    $target_id = is_string($resume['target_id'] ?? NULL) ? $resume['target_id'] : NULL;
+    $params = is_array($resume['params'] ?? NULL) ? $resume['params'] : [];
+    $dungeon_data = is_array($trigger['action']['dungeon_data'] ?? NULL)
+      ? $trigger['action']['dungeon_data']
+      : [];
+    $campaign_id = (int) ($trigger['campaign_id'] ?? $game_state['campaign_id'] ?? 0);
+    return $this->processIntentCore([
+      'type' => (string) ($resume['type'] ?? ''),
+      'actor' => $actor_id,
+      'target' => $target_id,
+      'params' => $params,
+    ], $game_state, $dungeon_data, $campaign_id);
+  }
+
+  /**
+   * Execute generic post-reaction packets through existing movement consumers.
+   *
+   * @return array<int, array<string, mixed>>
+   */
+  protected function applyPostReactionEffects(
+    array $reaction_result,
+    array $params,
+    array &$game_state
+  ): array {
+    $results = [];
+    foreach ((array) ($reaction_result['post_reaction_effects'] ?? []) as $effect) {
+      if (!is_array($effect)
+        || strtolower((string) ($effect['effect'] ?? '')) !== 'forced_movement') {
+        continue;
+      }
+
+      $trigger = is_array($params['_reaction_trigger'] ?? NULL)
+        ? $params['_reaction_trigger']
+        : [];
+      $dungeon_data = is_array($params['_dungeon_data'] ?? NULL)
+        ? $params['_dungeon_data']
+        : (is_array($trigger['action']['dungeon_data'] ?? NULL) ? $trigger['action']['dungeon_data'] : []);
+      $encounter_id = (int) (
+        $params['encounter_id']
+        ?? $trigger['encounter_id']
+        ?? 0
+      );
+      $target_ref = trim((string) ($effect['target_entity_ref'] ?? ''));
+      $source_ref = trim((string) ($effect['source_entity_ref'] ?? ''));
+      $to_hex = $params['reaction_to_hex'] ?? $params['to_hex'] ?? NULL;
+      if ($encounter_id <= 0 || $target_ref === '' || $source_ref === '' || !is_array($to_hex)) {
+        throw new \RuntimeException('Post-reaction forced movement requires encounter, source, target, and destination.');
+      }
+      $encounter = $this->encounterStore->loadEncounter($encounter_id);
+      $target = $encounter ? $this->findEncounterParticipantByEntityId($encounter, $target_ref) : NULL;
+      $source = $encounter ? $this->findEncounterParticipantByEntityId($encounter, $source_ref) : NULL;
+      if (!is_array($target) || !is_array($source) || !$this->movementResolver) {
+        throw new \RuntimeException('Post-reaction forced movement participants are unavailable.');
+      }
+      $from_hex = [
+        'q' => (int) ($target['position_q'] ?? 0),
+        'r' => (int) ($target['position_r'] ?? 0),
+      ];
+      $destination = [
+        'q' => (int) ($to_hex['q'] ?? 0),
+        'r' => (int) ($to_hex['r'] ?? 0),
+      ];
+      $distance_ft = $this->movementResolver->distanceFeet($from_hex, $destination);
+      $maximum_feet = max(0, (int) ($effect['maximum_feet'] ?? 0));
+      if (($effect['maximum_mode'] ?? '') === 'speed') {
+        $maximum_feet = max(0, $this->movementResolver->getCreatureSpeed($source, 'land'));
+      }
+      elseif (($effect['maximum_mode'] ?? '') === 'half_speed') {
+        $maximum_feet = max(
+          0,
+          (int) floor($this->movementResolver->getCreatureSpeed($source, 'land') / 2)
+        );
+      }
+      elseif (($effect['maximum_mode'] ?? '') === 'step') {
+        $maximum_feet = 5;
+      }
+      if ($distance_ft > $maximum_feet) {
+        throw new \RuntimeException('Post-reaction forced movement exceeds its configured maximum.');
+      }
+      if (($effect['destination_constraint'] ?? '') === 'within_source_reach') {
+        $source_hex = [
+          'q' => (int) ($source['position_q'] ?? 0),
+          'r' => (int) ($source['position_r'] ?? 0),
+        ];
+        $reach = $this->movementResolver->resolveCreatureReachFeet($source);
+        if (!$this->movementResolver->isWithinReach($source_hex, $destination, $reach)) {
+          throw new \RuntimeException('Post-reaction destination must remain within source reach.');
+        }
+      }
+      $results[] = $this->processStride(
+        $encounter_id,
+        $target_ref,
+        [
+          'to_hex' => $destination,
+          'is_forced' => TRUE,
+          'distance_ft' => $distance_ft,
+          'action_cost' => 0,
+        ],
+        $game_state,
+        $dungeon_data,
+        (int) ($trigger['campaign_id'] ?? $game_state['campaign_id'] ?? 0)
+      );
+    }
+    return $results;
+  }
+
+  /**
+   * Apply Wounded Rage after its canonical reaction window resolves.
+   */
+  protected function applyWoundedRageReaction(
+    string $actor_id,
+    string $window_id,
+    array &$game_state,
+    array &$dungeon_data,
+    int $campaign_id
+  ): void {
+    $actor_index = $this->findDungeonEntityIndexByInstanceId($dungeon_data, $actor_id);
+    $encounter = !empty($game_state['encounter_id'])
+      ? $this->encounterStore->loadEncounter((int) $game_state['encounter_id'])
+      : NULL;
+    $participant = $encounter
+      ? $this->findEncounterParticipantByEntityId($encounter, $actor_id)
+      : NULL;
+    if ($actor_index === NULL || !is_array($participant)) {
+      throw new \RuntimeException('Wounded Rage actor state or encounter participant is unavailable.');
+    }
+    $entity = $dungeon_data['entities'][$actor_index];
+    $state = $this->loadCanonicalCharacterState($entity, $campaign_id);
+    if (!is_array($state)) {
+      throw new \RuntimeException('Wounded Rage canonical actor state is unavailable.');
+    }
+    $quick_rage = FALSE;
+    foreach ((array) ($state['features']['classFeatures'] ?? []) as $feature) {
+      $feature_id = strtolower((string) (
+        is_array($feature) ? ($feature['id'] ?? $feature['name'] ?? '') : $feature
+      ));
+      if ($feature_id === 'quick-rage') {
+        $quick_rage = TRUE;
+        break;
+      }
+    }
+    $state = $this->rageRuntime->enterRage($state, [
+      'class' => (string) ($state['basicInfo']['class'] ?? $state['class'] ?? ''),
+      'instinct' => (string) (
+        $state['subclass']
+        ?? $state['basicInfo']['subclass']
+        ?? $state['instinct']
+        ?? ''
+      ),
+      'level' => (int) ($state['basicInfo']['level'] ?? $state['level'] ?? 1),
+      'temporary_hp' => (int) ($participant['temp_hp'] ?? 0),
+      'round' => (int) ($game_state['round'] ?? 0),
+      'source_id' => $window_id,
+      'quick_rage' => $quick_rage,
+    ]);
+    $this->hpManager->applyTemporaryHP(
+      (int) $participant['id'],
+      (int) $state['rage_state']['temp_hp_granted'],
+      'wounded-rage',
+      (int) $game_state['encounter_id']
+    );
+    $this->persistCanonicalCharacterState($entity, $campaign_id, $state);
+    $dungeon_data['entities'][$actor_index]['state']['rage_state'] = $state['rage_state'];
+  }
+
+  /**
+   * Apply Perfect Clarity's reroll and mandatory Rage ending.
+   *
+   * @return array<string, mixed>
+   */
+  protected function applyPerfectClarityReaction(
+    string $actor_id,
+    array $reaction_result,
+    array &$game_state,
+    array &$dungeon_data,
+    int $campaign_id
+  ): array {
+    $actor_index = $this->findDungeonEntityIndexByInstanceId($dungeon_data, $actor_id);
+    $encounter = !empty($game_state['encounter_id'])
+      ? $this->encounterStore->loadEncounter((int) $game_state['encounter_id'])
+      : NULL;
+    $participant = $encounter
+      ? $this->findEncounterParticipantByEntityId($encounter, $actor_id)
+      : NULL;
+    if ($actor_index === NULL || !is_array($participant)) {
+      throw new \RuntimeException('Perfect Clarity actor state or encounter participant is unavailable.');
+    }
+    $entity = $dungeon_data['entities'][$actor_index];
+    $state = $this->loadCanonicalCharacterState($entity, $campaign_id);
+    if (!is_array($state)) {
+      throw new \RuntimeException('Perfect Clarity canonical actor state is unavailable.');
+    }
+    $resolution = $this->rageRuntime->resolveFortuneReroll(
+      $state,
+      (int) ($reaction_result['original_roll'] ?? 0),
+      $this->numberGenerationService->rollPathfinderDie(20),
+      (int) ($reaction_result['modifier'] ?? 0),
+      [
+        'reroll_bonus' => (int) ($reaction_result['reroll_bonus'] ?? 2),
+        'now' => time(),
+        'round' => (int) ($game_state['round'] ?? 0),
+        'current_temporary_hp' => (int) ($participant['temp_hp'] ?? 0),
+      ]
+    );
+    $state = $resolution['character_data'];
+    $this->clearSharedRageRecipients(
+      (int) $game_state['encounter_id'],
+      $actor_id
+    );
+    $temporary_hp = $this->hpManager->replaceTemporaryHP(
+      (int) $participant['id'],
+      (int) ($state['rage_state']['temp_hp_after'] ?? 0),
+      'perfect-clarity',
+      (int) $game_state['encounter_id']
+    );
+    $this->persistCanonicalCharacterState($entity, $campaign_id, $state);
+    $entity_ref = json_decode((string) ($participant['entity_ref'] ?? '{}'), TRUE);
+    $entity_ref = is_array($entity_ref) ? $entity_ref : [];
+    $entity_ref['rage_state'] = $state['rage_state'];
+    $this->encounterStore->updateParticipant(
+      (int) $participant['id'],
+      ['entity_ref' => json_encode($entity_ref, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)]
+    );
+    $dungeon_data['entities'][$actor_index]['state']['rage_state'] = $state['rage_state'];
+    return $reaction_result + [
+      'selected_total' => $resolution['selected_total'],
+      'selected_roll' => $resolution['selected_roll'],
+      'selected_reroll' => $resolution['selected_reroll'],
+      'rerolled_total' => $resolution['rerolled_total'],
+      'temporary_hp' => $temporary_hp,
+      'rage_ended' => TRUE,
     ];
   }
 
@@ -967,7 +1454,21 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     $state_effect_packets = [];
     if ($participant) {
       $participant_id = (int) $participant['id'];
-      $this->conditionManager->applyCondition($participant_id, 'prone', 1, 'persistent', 'drop_prone', $encounter_id);
+      $this->encounterActionExecutor->applyParticipantMutationBatch(
+        (int) $encounter_id,
+        (string) $actor_id,
+        [[
+          'target' => (string) $actor_id,
+          'mutations' => [[
+            'kind' => 'condition_apply',
+            'condition' => 'prone',
+            'value' => 0,
+            'duration' => 'persistent',
+            'source' => ['action_id' => 'drop_prone'],
+          ]],
+        ]],
+        'drop_prone'
+      );
       $state_effect_packets[] = $this->unifiedStateEffectEngine->buildStateEffectChangePacket(
         (string) $actor_id,
         (string) $actor_id,
@@ -1593,6 +2094,28 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     }
 
     $entity_data = !empty($participant['entity_ref']) ? json_decode($participant['entity_ref'], TRUE) : [];
+    $feature_ids = array_map(
+      static fn(mixed $feature): string => strtolower(str_replace('_', '-', (string) (is_array($feature) ? ($feature['id'] ?? $feature['name'] ?? '') : $feature))),
+      array_merge(
+        (array) ($entity_data['class_features'] ?? []),
+        (array) ($entity_data['features'] ?? []),
+        (array) ($entity_data['feats'] ?? []),
+        (array) ($entity_data['abilities'] ?? [])
+      )
+    );
+    if (!in_array('shield-block', $feature_ids, TRUE)
+      && !in_array('shield-block-fighter', $feature_ids, TRUE)) {
+      return [
+        'abort_response' => [
+          'success' => FALSE,
+          'result' => ['error' => 'Character does not have the Shield Block feat.'],
+          'mutations' => [],
+          'events' => [],
+          'phase_transition' => NULL,
+          'narration' => NULL,
+        ],
+      ];
+    }
     if (empty($entity_data['shield_raised'])) {
       return [
         'abort_response' => [
@@ -1625,8 +2148,13 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     $shield_takes = (int) floor($reduced / 2);
     $entity_takes = $reduced - $shield_takes;
 
-    if ($entity_takes > 0 && $this->hpManager) {
-      $this->hpManager->applyDamage((int) $participant['id'], $entity_takes, 'physical', ['source' => 'shield_block_residual'], $encounter_id);
+    if ($entity_takes > 0) {
+      $this->encounterActionExecutor->applyDamageBatch(
+        (int) $encounter_id,
+        (string) $actor_id,
+        [(string) $actor_id => ['physical' => $entity_takes]],
+        'shield_block_residual'
+      );
     }
 
     $shield['hp'] = max(0, (int) ($shield['hp'] ?? $shield['max_hp'] ?? 10) - $shield_takes);
@@ -1725,8 +2253,11 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     }
 
     $entity_data = !empty($participant['entity_ref']) ? json_decode($participant['entity_ref'], TRUE) : [];
-    $class_features = $entity_data['class_features'] ?? [];
-    if (!in_array('attack_of_opportunity', (array) $class_features, TRUE)) {
+    $class_features = array_map(
+      static fn(mixed $feature): string => strtolower(str_replace('_', '-', (string) (is_array($feature) ? ($feature['id'] ?? $feature['name'] ?? '') : $feature))),
+      (array) ($entity_data['class_features'] ?? $entity_data['features'] ?? [])
+    );
+    if (!in_array('attack-of-opportunity', $class_features, TRUE)) {
       return [
         'abort_response' => [
           'success' => FALSE,
@@ -1850,13 +2381,20 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     $balanced = in_array($degree, ['success', 'critical_success'], TRUE);
     $state_effect_packets = [];
     if ($degree === 'critical_failure' || $degree === 'failure') {
-      $this->conditionManager->applyCondition(
-        (int) $actor_id,
-        'flat_footed',
-        0,
-        ['remaining_attacks' => PHP_INT_MAX],
-        'balance_fail',
-        (int) $encounter_id
+      $this->encounterActionExecutor->applyParticipantMutationBatch(
+        (int) $encounter_id,
+        (string) $actor_id,
+        [[
+          'target' => (string) $actor_id,
+          'mutations' => [[
+            'kind' => 'condition_apply',
+            'condition' => 'flat_footed',
+            'value' => 0,
+            'duration' => ['remaining_attacks' => PHP_INT_MAX],
+            'source' => ['action_id' => 'balance_fail'],
+          ]],
+        ]],
+        'balance'
       );
       $state_effect_packets[] = $this->unifiedStateEffectEngine->buildStateEffectChangePacket(
         (string) $actor_id,
@@ -2003,7 +2541,12 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
   ): array {
     $target_ref = $params['target_id'] ?? $target_id ?? '';
     $dc = (int) ($params['dc'] ?? 15);
-    $deception = (int) ($params['deception_bonus'] ?? $params['skill_bonus'] ?? 0);
+    $deception = (int) ($params['deception_bonus'] ?? $params['skill_bonus'] ?? 0)
+      + $this->resolveSwashbucklerPanacheCheck(
+        $encounter_id,
+        $actor_id,
+        'feint'
+      );
     $d20 = $this->numberGenerationService->rollPathfinderDie(20);
     $total = $d20 + $deception;
     $degree = $this->combatCalculator->calculateDegreeOfSuccess($total, $dc, $d20);
@@ -2012,7 +2555,21 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     $state_effect_packets = [];
     if ($degree === 'critical_success') {
       $feinted = TRUE;
-      $this->conditionManager->applyCondition((int) $target_ref, 'flat_footed', 0, ['remaining_attacks' => PHP_INT_MAX], 'feint_crit', (int) $encounter_id);
+      $this->encounterActionExecutor->applyParticipantMutationBatch(
+        (int) $encounter_id,
+        (string) $actor_id,
+        [[
+          'target' => (string) $target_ref,
+          'mutations' => [[
+            'kind' => 'condition_apply',
+            'condition' => 'flat_footed',
+            'value' => 0,
+            'duration' => ['remaining_attacks' => PHP_INT_MAX],
+            'source' => ['action_id' => 'feint_crit'],
+          ]],
+        ]],
+        'feint'
+      );
       $state_effect_packets[] = $this->unifiedStateEffectEngine->buildStateEffectChangePacket(
         (string) $actor_id,
         (string) $target_ref,
@@ -2025,7 +2582,21 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     }
     elseif ($degree === 'success') {
       $feinted = TRUE;
-      $this->conditionManager->applyCondition((int) $target_ref, 'flat_footed', 0, ['remaining_attacks' => 1], 'feint', (int) $encounter_id);
+      $this->encounterActionExecutor->applyParticipantMutationBatch(
+        (int) $encounter_id,
+        (string) $actor_id,
+        [[
+          'target' => (string) $target_ref,
+          'mutations' => [[
+            'kind' => 'condition_apply',
+            'condition' => 'flat_footed',
+            'value' => 0,
+            'duration' => ['remaining_attacks' => 1],
+            'source' => ['action_id' => 'feint'],
+          ]],
+        ]],
+        'feint'
+      );
       $state_effect_packets[] = $this->unifiedStateEffectEngine->buildStateEffectChangePacket(
         (string) $actor_id,
         (string) $target_ref,
@@ -2034,6 +2605,40 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         'applied',
         0,
         ['encounter_id' => $encounter_id, 'action' => 'feint', 'degree' => $degree]
+      );
+    }
+    $encounter = $this->encounterStore->loadEncounter((int) $encounter_id);
+    $actor_participant = $encounter
+      ? $this->findEncounterParticipantByEntityId($encounter, (string) $actor_id)
+      : NULL;
+    $actor_state = $actor_participant
+      ? json_decode((string) ($actor_participant['entity_ref'] ?? '{}'), TRUE)
+      : [];
+    $actor_state = is_array($actor_state) ? $actor_state : [];
+    $goading = $actor_state['features']['featEffects']['feat_overrides']['goading-feint'] ?? NULL;
+    $target_participant = $encounter
+      ? $this->findEncounterParticipantByEntityId($encounter, (string) $target_ref)
+      : NULL;
+    if ($feinted && is_array($goading) && is_array($target_participant)) {
+      $this->encounterActionExecutor->applyParticipantMutationBatch(
+        (int) $encounter_id,
+        (string) $actor_id,
+        [[
+          'target' => (string) $target_ref,
+          'mutations' => [[
+            'kind' => 'modifier_effect',
+            'definition_id' => 'goading-feint:' . (string) $actor_id,
+            'stats' => ['attack'],
+            'value' => -2,
+            'modifier_type' => 'circumstance',
+            'against_entity_ref' => (string) $actor_id,
+            'duration' => [
+              'type' => 'rounds',
+              'remaining' => 1,
+            ],
+          ]],
+        ]],
+        'goading-feint'
       );
     }
 
@@ -2084,6 +2689,12 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         );
       }
     }
+    $this->resolveSwashbucklerPanacheCheck(
+      $encounter_id,
+      $actor_id,
+      'feint',
+      $degree
+    );
     return [
       'result' => array_merge($result, [
         'execution_request' => $execution_request,
@@ -2114,7 +2725,12 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
   ): array {
     $target_ref = $params['target_id'] ?? $target_id ?? '';
     $dc = (int) ($params['dc'] ?? 15);
-    $deception = (int) ($params['deception_bonus'] ?? $params['skill_bonus'] ?? 0);
+    $deception = (int) ($params['deception_bonus'] ?? $params['skill_bonus'] ?? 0)
+      + $this->resolveSwashbucklerPanacheCheck(
+        $encounter_id,
+        $actor_id,
+        'create-a-diversion'
+      );
     $d20 = $this->numberGenerationService->rollPathfinderDie(20);
     $total = $d20 + $deception;
     $degree = $this->combatCalculator->calculateDegreeOfSuccess($total, $dc, $d20);
@@ -2170,6 +2786,12 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         );
       }
     }
+    $this->resolveSwashbucklerPanacheCheck(
+      $encounter_id,
+      $actor_id,
+      'create-a-diversion',
+      $degree
+    );
     return [
       'result' => array_merge($result, [
         'execution_request' => $execution_request,
@@ -2292,7 +2914,12 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     $base_dc = (int) ($params['dc'] ?? 15);
     $dc_context = $this->applyNpcAttitudeToSocialDc($base_dc, $params, $target_id ?: $target_ref, $campaign_id);
     $dc = $dc_context['dc'];
-    $intimidation = (int) ($params['intimidation_bonus'] ?? $params['skill_bonus'] ?? 0);
+    $intimidation = (int) ($params['intimidation_bonus'] ?? $params['skill_bonus'] ?? 0)
+      + $this->resolveSwashbucklerPanacheCheck(
+        $encounter_id,
+        $actor_id,
+        'demoralize'
+      );
     $d20 = $this->numberGenerationService->rollPathfinderDie(20);
     $total = $d20 + $intimidation;
     $degree = $this->combatCalculator->calculateDegreeOfSuccess($total, $dc, $d20);
@@ -2305,7 +2932,21 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       $game_state['encounter_state'][$immune_key] = TRUE;
       if ($degree === 'critical_success') {
         $demoralized = TRUE;
-        $this->conditionManager->applyCondition((int) $target_ref, 'frightened', 2, [], 'demoralize_crit', (int) $encounter_id);
+        $this->encounterActionExecutor->applyParticipantMutationBatch(
+          (int) $encounter_id,
+          (string) $actor_id,
+          [[
+            'target' => (string) $target_ref,
+            'mutations' => [[
+              'kind' => 'condition_apply',
+              'condition' => 'frightened',
+              'value' => 2,
+              'duration' => [],
+              'source' => ['action_id' => 'demoralize_crit'],
+            ]],
+          ]],
+          'demoralize'
+        );
         $state_effect_packets[] = $this->unifiedStateEffectEngine->buildStateEffectChangePacket(
           (string) $actor_id,
           (string) $target_ref,
@@ -2318,7 +2959,21 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       }
       elseif ($degree === 'success') {
         $demoralized = TRUE;
-        $this->conditionManager->applyCondition((int) $target_ref, 'frightened', 1, [], 'demoralize', (int) $encounter_id);
+        $this->encounterActionExecutor->applyParticipantMutationBatch(
+          (int) $encounter_id,
+          (string) $actor_id,
+          [[
+            'target' => (string) $target_ref,
+            'mutations' => [[
+              'kind' => 'condition_apply',
+              'condition' => 'frightened',
+              'value' => 1,
+              'duration' => [],
+              'source' => ['action_id' => 'demoralize'],
+            ]],
+          ]],
+          'demoralize'
+        );
         $state_effect_packets[] = $this->unifiedStateEffectEngine->buildStateEffectChangePacket(
           (string) $actor_id,
           (string) $target_ref,
@@ -2388,6 +3043,12 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         );
       }
     }
+    $this->resolveSwashbucklerPanacheCheck(
+      $encounter_id,
+      $actor_id,
+      'demoralize',
+      $degree
+    );
 
     return [
       'result' => array_merge($result, [
@@ -2979,7 +3640,21 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     $fell = ($degree === 'critical_failure');
     $state_effect_packets = [];
     if (!$has_climb_speed && !$fell) {
-      $this->conditionManager->applyCondition((int) $participant['id'], 'flat_footed', 0, ['type' => 'encounter', 'remaining' => 1], 'climb', $encounter_id);
+      $this->encounterActionExecutor->applyParticipantMutationBatch(
+        (int) $encounter_id,
+        (string) $actor_id,
+        [[
+          'target' => (string) $actor_id,
+          'mutations' => [[
+            'kind' => 'condition_apply',
+            'condition' => 'flat_footed',
+            'value' => 0,
+            'duration' => ['type' => 'encounter', 'remaining' => 1],
+            'source' => ['action_id' => 'climb'],
+          ]],
+        ]],
+        'climb'
+      );
       $state_effect_packets[] = $this->unifiedStateEffectEngine->buildStateEffectChangePacket(
         (string) $actor_id,
         (string) $actor_id,
@@ -3120,7 +3795,68 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     array $params,
     array &$game_state
   ): array {
+    $params['athletics_bonus'] = (int) ($params['athletics_bonus'] ?? 0)
+      + $this->resolveFuriousBullyBonus((int) $encounter_id, (string) $actor_id)
+      + $this->resolveSwashbucklerPanacheCheck(
+        $encounter_id,
+        $actor_id,
+        'grapple'
+      );
     $result = $this->processGrapple($encounter_id, $actor_id, $target_id, $params, $game_state);
+    $this->resolveSwashbucklerPanacheCheck(
+      $encounter_id,
+      $actor_id,
+      'grapple',
+      (string) ($result['degree'] ?? '')
+    );
+    $brutal_bully = $this->applyBrutalBullyDamage(
+      (int) $encounter_id,
+      (string) $actor_id,
+      (string) $target_id,
+      (string) ($result['degree'] ?? '')
+    );
+    if ($brutal_bully !== NULL) {
+      $result['brutal_bully'] = $brutal_bully;
+    }
+    $crushing_grab = $this->applyCrushingGrabDamage(
+      (int) $encounter_id,
+      (string) $actor_id,
+      (string) $target_id,
+      (string) ($result['degree'] ?? '')
+    );
+    if ($crushing_grab !== NULL) {
+      $result['crushing_grab'] = $crushing_grab;
+    }
+    $alternate = is_array($params['alternate_outcomes'] ?? NULL)
+      ? ($params['alternate_outcomes'][(string) ($result['degree'] ?? '')] ?? NULL)
+      : NULL;
+    if (is_array($alternate)) {
+      $encounter = $this->encounterStore->loadEncounter((int) $encounter_id);
+      $target = $encounter
+        ? $this->findEncounterParticipantByEntityId($encounter, (string) $target_id)
+        : NULL;
+      if (!is_array($target)) {
+        throw new \RuntimeException('Alternate Grapple outcome target is unavailable.');
+      }
+      $this->encounterActionExecutor->applyParticipantMutationBatch(
+        (int) $encounter_id,
+        (string) $actor_id,
+        [[
+          'target' => (string) $target_id,
+          'mutations' => [[
+            'kind' => 'condition_apply',
+            'condition' => (string) $alternate['condition'],
+            'value' => (int) ($alternate['value'] ?? 0),
+            'duration' => (string) (
+              $alternate['duration'] ?? 'encounter'
+            ),
+            'source' => ['action_id' => 'sleeper-hold'],
+          ]],
+        ]],
+        'grapple'
+      );
+      $result['alternate_condition'] = $alternate;
+    }
     $mutations = $result['mutations'] ?? [];
     $state_effect_packet = NULL;
     if (is_string($result['condition_applied'] ?? NULL) && trim((string) $result['condition_applied']) !== '' && is_string($target_id) && trim($target_id) !== '') {
@@ -3168,6 +3904,26 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         ], NULL, $target_id),
       ],
     ];
+  }
+
+  /**
+   * Resolve the Rage-gated Athletics bonus from Furious Bully.
+   */
+  protected function resolveFuriousBullyBonus(int $encounter_id, string $actor_id): int {
+    $encounter = $this->encounterStore->loadEncounter($encounter_id);
+    $actor = $encounter
+      ? $this->findEncounterParticipantByEntityId($encounter, $actor_id)
+      : NULL;
+    if (!is_array($actor)) {
+      return 0;
+    }
+    $entity_ref = json_decode((string) ($actor['entity_ref'] ?? '{}'), TRUE);
+    $entity_ref = is_array($entity_ref) ? $entity_ref : [];
+    $override = $entity_ref['features']['featEffects']['feat_overrides']['furious-bully'] ?? NULL;
+    return !empty($entity_ref['rage_state']['active'])
+      && is_array($override)
+      ? (int) ($override['athletics_bonus'] ?? 2)
+      : 0;
   }
 
   /**
@@ -3233,7 +3989,21 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       $encounter = $this->encounterStore->loadEncounter($encounter_id);
       $participant = $encounter ? $this->findEncounterParticipantByEntityId($encounter, $actor_id) : NULL;
       if ($participant) {
-        $this->conditionManager->applyCondition((int) $participant['id'], 'prone', 0, ['type' => 'encounter', 'remaining' => NULL], 'high_jump', $encounter_id);
+        $this->encounterActionExecutor->applyParticipantMutationBatch(
+          (int) $encounter_id,
+          (string) $actor_id,
+          [[
+            'target' => (string) $actor_id,
+            'mutations' => [[
+              'kind' => 'condition_apply',
+              'condition' => 'prone',
+              'value' => 0,
+              'duration' => ['type' => 'encounter', 'remaining' => NULL],
+              'source' => ['action_id' => 'high_jump'],
+            ]],
+          ]],
+          'high_jump'
+        );
         $state_effect_packets[] = $this->unifiedStateEffectEngine->buildStateEffectChangePacket(
           (string) $actor_id,
           (string) $actor_id,
@@ -3375,7 +4145,21 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     elseif ($degree === 'critical_failure') {
       $fell_prone = TRUE;
       if ($participant) {
-        $this->conditionManager->applyCondition((int) $participant['id'], 'prone', 0, ['type' => 'encounter', 'remaining' => NULL], 'long_jump', $encounter_id);
+        $this->encounterActionExecutor->applyParticipantMutationBatch(
+          (int) $encounter_id,
+          (string) $actor_id,
+          [[
+            'target' => (string) $actor_id,
+            'mutations' => [[
+              'kind' => 'condition_apply',
+              'condition' => 'prone',
+              'value' => 0,
+              'duration' => ['type' => 'encounter', 'remaining' => NULL],
+              'source' => ['action_id' => 'long_jump'],
+            ]],
+          ]],
+          'long_jump'
+        );
         $state_effect_packets[] = $this->unifiedStateEffectEngine->buildStateEffectChangePacket(
           (string) $actor_id,
           (string) $actor_id,
@@ -3438,34 +4222,159 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     array &$dungeon_data,
     int $campaign_id
   ): array {
-    $athletics = (int) ($params['athletics_bonus'] ?? 0);
+    $encounter = $encounter_id ? $this->encounterStore->loadEncounter((int) $encounter_id) : NULL;
+    $actor_participant = $encounter
+      ? $this->findEncounterParticipantByEntityId($encounter, (string) $actor_id)
+      : NULL;
+    $participant_overrides = is_array($actor_participant)
+      ? $this->resolveFeatOverridesFromParticipant($actor_participant)
+      : [];
+    $shove_overrides = [];
+    $forced_source_action = strtolower((string) ($params['feat_id'] ?? ''));
+    $allows_shove_override = $forced_source_action === ''
+      || $forced_source_action === 'brutish-shove';
+    if ($allows_shove_override) {
+      foreach ($participant_overrides as $override) {
+        if (is_array($override)
+          && strtolower((string) ($override['modifies'] ?? '')) === 'shove') {
+          $shove_overrides = array_replace_recursive($shove_overrides, $override);
+        }
+      }
+    }
+    $params = array_merge($params, $shove_overrides);
+    $athletics = (int) ($params['athletics_bonus'] ?? 0)
+      + $this->resolveFuriousBullyBonus((int) $encounter_id, (string) $actor_id)
+      + $this->resolveSwashbucklerPanacheCheck(
+        $encounter_id,
+        $actor_id,
+        'shove'
+      );
     $dc = (int) ($params['fortitude_dc'] ?? 15);
+    $encounter = $encounter ?: ($encounter_id
+      ? $this->encounterStore->loadEncounter((int) $encounter_id)
+      : NULL);
+    $target_participant = is_array($encounter)
+      ? $this->findEncounterParticipantByEntityId($encounter, (string) $target_id)
+      : NULL;
+    $maximum_size_delta = max(0, (int) ($params['target_size_delta'] ?? 0));
+    if (is_array($actor_participant)
+      && is_array($target_participant)
+      && !$this->isShoveSizeAllowed($actor_participant, $target_participant, $maximum_size_delta)) {
+      return [
+        'abort_response' => [
+          'success' => FALSE,
+          'result' => [
+            'error' => 'Target is too large to Shove.',
+            'size_blocked' => TRUE,
+          ],
+          'mutations' => [],
+          'events' => [],
+          'phase_transition' => NULL,
+          'narration' => NULL,
+        ],
+      ];
+    }
     $attacks_this_turn = $game_state['turn']['attacks_this_turn'] ?? 0;
-    $map = $this->combatCalculator->calculateMultipleAttackPenalty($attacks_this_turn, !empty($params['is_agile']));
-    $d20 = $this->numberGenerationService->rollPathfinderDie(20);
-    $total = $d20 + $athletics + $map;
-    $degree = $this->combatCalculator->calculateDegreeOfSuccess($total, $dc, $d20);
+    $forced_degree = strtolower(trim((string) ($params['forced_degree'] ?? '')));
+    $map = 0;
+    $d20 = 0;
+    $total = 0;
+    if (in_array($forced_degree, ['critical_success', 'success', 'failure', 'critical_failure'], TRUE)) {
+      $degree = $forced_degree;
+    }
+    else {
+      $map = $this->combatCalculator->calculateMultipleAttackPenalty($attacks_this_turn, !empty($params['is_agile']));
+      $d20 = $this->numberGenerationService->rollPathfinderDie(20);
+      $total = $d20 + $athletics + $map;
+      $degree = $this->combatCalculator->calculateDegreeOfSuccess($total, $dc, $d20);
+    }
 
     $push_ft = 0;
     $attacker_prone = FALSE;
     $target_participant = NULL;
     if ($degree === 'critical_success') {
-      $push_ft = 10;
+      $push_ft = (int) ($params['push_critical_ft'] ?? 10);
     }
     elseif ($degree === 'success') {
-      $push_ft = 5;
+      $push_ft = (int) ($params['push_success_ft'] ?? 5);
+    }
+    elseif ($degree === 'failure'
+      && ((int) ($params['push_failure_ft'] ?? 0) > 0
+        || strtolower((string) ($params['failure_push_source_action'] ?? '')) ===
+          strtolower((string) ($params['feat_id'] ?? '')))) {
+      $push_ft = (int) ($params['push_failure_ft'] ?? $params['failure_push_ft'] ?? 0);
     }
     elseif ($degree === 'critical_failure') {
       $encounter = $this->encounterStore->loadEncounter($encounter_id);
       $participant = $encounter ? $this->findEncounterParticipantByEntityId($encounter, $actor_id) : NULL;
       if ($participant) {
-        $this->conditionManager->applyCondition((int) $participant['id'], 'prone', 0, ['type' => 'encounter', 'remaining' => NULL], 'shove', $encounter_id);
+        $this->encounterActionExecutor->applyParticipantMutationBatch(
+          (int) $encounter_id,
+          (string) $actor_id,
+          [[
+            'target' => (string) $actor_id,
+            'mutations' => [[
+              'kind' => 'condition_apply',
+              'condition' => 'prone',
+              'value' => 0,
+              'duration' => ['type' => 'encounter', 'remaining' => NULL],
+              'source' => ['action_id' => 'shove'],
+            ]],
+          ]],
+          'shove'
+        );
       }
       $attacker_prone = TRUE;
     }
+    $awesome_outcome = [];
+    if ($degree === 'critical_success'
+      && is_array($params['on_critical_success'] ?? NULL)) {
+      $awesome_outcome = $params['on_critical_success'];
+    }
+    elseif ($degree === 'success'
+      && is_array($params['on_success'] ?? NULL)) {
+      $awesome_outcome = $params['on_success'];
+    }
+    if ($push_ft > 0 && !empty($params['on_critical_success']) && !empty($awesome_outcome['prone'])) {
+      $encounter = $this->encounterStore->loadEncounter((int) $encounter_id);
+      $target_participant = $encounter
+        ? $this->findEncounterParticipantByEntityId($encounter, (string) $target_id)
+        : NULL;
+      if (is_array($target_participant)) {
+        $this->encounterActionExecutor->applyParticipantMutationBatch(
+          (int) $encounter_id,
+          (string) $actor_id,
+          [[
+            'target' => (string) $target_id,
+            'mutations' => [[
+              'kind' => 'condition_apply',
+              'condition' => 'prone',
+              'value' => 0,
+              'duration' => ['type' => 'encounter', 'remaining' => NULL],
+              'source' => ['action_id' => 'awesome-blow'],
+            ]],
+          ]],
+          'awesome-blow'
+        );
+      }
+    }
+    $brutal_bully = $this->applyBrutalBullyDamage(
+      (int) $encounter_id,
+      (string) $actor_id,
+      (string) $target_id,
+      (string) $degree
+    );
 
-    $game_state['turn']['attacks_this_turn'] = $attacks_this_turn + 1;
-    $game_state['turn']['actions_remaining'] = max(0, ($game_state['turn']['actions_remaining'] ?? 0) - 1);
+    if (empty($params['does_not_consume_action'])) {
+      $game_state['turn']['attacks_this_turn'] = $attacks_this_turn + 1;
+      $game_state['turn']['actions_remaining'] = max(0, ($game_state['turn']['actions_remaining'] ?? 0) - 1);
+    }
+    $this->resolveSwashbucklerPanacheCheck(
+      $encounter_id,
+      $actor_id,
+      'shove',
+      $degree
+    );
     $forced_result = [];
     $forced_mutations = [];
     $hazard_events = [];
@@ -3475,13 +4384,50 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     $forced_execution_request = NULL;
     $forced_resolution_envelope = NULL;
     $forced_movement_packet = NULL;
+    $collision_damage = 0;
+    $collision_damage_packet = NULL;
     if ($push_ft > 0 && $encounter_id && $actor_id !== NULL && $target_id !== NULL) {
       $encounter = $this->encounterStore->loadEncounter((int) $encounter_id);
-      $actor_participant = $encounter ? $this->findEncounterParticipantByEntityId($encounter, (string) $actor_id) : NULL;
+      $actor_participant = $actor_participant
+        ?: ($encounter ? $this->findEncounterParticipantByEntityId($encounter, (string) $actor_id) : NULL);
       $target_participant = $encounter ? $this->findEncounterParticipantByEntityId($encounter, (string) $target_id) : NULL;
       if ($actor_participant && $target_participant) {
         $forced_destination = $this->resolveForcedShoveDestinationHex($actor_participant, $target_participant, (int) $push_ft, $dungeon_data);
         if ($forced_destination !== NULL) {
+          if (!empty($forced_destination['stopped_by_obstacle'])
+            && ($params['collision_damage'] ?? '') === 'strength_modifier') {
+            $collision_damage = $this->resolveShoveCollisionDamage($actor_participant);
+            if ($collision_damage > 0) {
+              $collision_application = $this->encounterActionExecutor
+                ->applyDamageBatch(
+                  $encounter_id,
+                  (string) $actor_id,
+                  [(string) $target_id => [
+                    'bludgeoning' => $collision_damage,
+                  ]],
+                  'powerful-shove:collision'
+                );
+              $collision_result = $collision_application['target_results'][0]['mutations'][0]['damage_results'][0]
+                ?? [];
+              $collision_damage = (int) (
+                $collision_result['final_damage']
+                ?? $collision_result['hp_damage']
+                ?? $collision_damage
+              );
+              $collision_damage_packet = $this->unifiedDamageEngine->buildDamageApplicationPacket(
+                (string) $actor_id,
+                (string) $target_id,
+                'effect',
+                $collision_damage,
+                'bludgeoning',
+                ['shove', 'collision'],
+                [
+                  'encounter_id' => $encounter_id,
+                  'action' => 'powerful-shove',
+                ]
+              );
+            }
+          }
           $forced_result = $this->processStride(
             (int) $encounter_id,
             (string) $target_id,
@@ -3564,6 +4510,9 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     if (is_array($hazard_damage_packet)) {
       $resolution_packets[] = $hazard_damage_packet;
     }
+    if (is_array($collision_damage_packet)) {
+      $resolution_packets[] = $collision_damage_packet;
+    }
     $resolution_result = [
       'degree' => $degree,
       'push_ft' => $push_ft,
@@ -3571,6 +4520,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       'forced_to' => $forced_result['to_hex'] ?? NULL,
       'attacker_prone' => $attacker_prone,
       'hazard_count' => is_array($hazard_events) ? count($hazard_events) : 0,
+      'collision_damage' => $collision_damage,
     ];
     $resolution_envelope = $this->combatResolutionContractService->buildResolutionEnvelope(
       $execution_request,
@@ -3592,6 +4542,8 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       'hazard_execution_request' => $hazard_execution_request,
       'hazard_resolution_envelope' => $hazard_resolution_envelope,
       'damage_packet' => $hazard_damage_packet,
+      'collision_damage' => $collision_damage,
+      'collision_damage_packet' => $collision_damage_packet,
     ];
     if ($hazard_events !== []) {
       $shove_event_payload['hazard_events'] = $hazard_events;
@@ -3611,6 +4563,8 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         'execution_request' => $hazard_execution_request,
         'resolution_envelope' => $hazard_resolution_envelope,
         'damage_packet' => $hazard_damage_packet,
+        'collision_damage' => $collision_damage,
+        'collision_damage_packet' => $collision_damage_packet,
         'round' => $game_state['round'] ?? NULL,
       ], NULL, (string) $target_id);
     }
@@ -3634,10 +4588,108 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         'hazard_resolution_envelope' => $hazard_resolution_envelope,
         'hazard_events' => $hazard_events,
         'damage_packet' => $hazard_damage_packet,
+        'brutal_bully' => $brutal_bully,
+        'awesome_blow' => $awesome_outcome,
       ],
       'mutations' => $forced_mutations,
       'events' => $events,
     ];
+  }
+
+  /**
+   * Apply shared Rage-driven extra damage after a successful combat maneuver.
+   *
+   * @return array<string, mixed>|null
+   */
+  protected function applyBrutalBullyDamage(
+    int $encounter_id,
+    string $actor_id,
+    string $target_id,
+    string $degree
+  ): ?array {
+    if (!in_array(strtolower($degree), ['success', 'critical_success'], TRUE)) {
+      return NULL;
+    }
+
+    $encounter = $this->encounterStore->loadEncounter($encounter_id);
+    $actor = $encounter ? $this->findEncounterParticipantByEntityId($encounter, $actor_id) : NULL;
+    $target = $encounter ? $this->findEncounterParticipantByEntityId($encounter, $target_id) : NULL;
+    if (!is_array($actor) || !is_array($target)) {
+      return NULL;
+    }
+    $entity_ref = json_decode((string) ($actor['entity_ref'] ?? '{}'), TRUE);
+    $entity_ref = is_array($entity_ref) ? $entity_ref : [];
+    if (empty($entity_ref['rage_state']['active'])
+      || !isset($entity_ref['features']['featEffects']['feat_overrides']['brutal-bully'])) {
+      return NULL;
+    }
+    $strength = $entity_ref['abilities']['strength'] ?? $entity_ref['strength'] ?? 10;
+    $damage = max(0, (int) floor(((int) $strength - 10) / 2));
+    if ($damage === 0) {
+      return NULL;
+    }
+    $application = $this->encounterActionExecutor->applyDamageBatch(
+      $encounter_id,
+      $actor_id,
+      [$target_id => ['bludgeoning' => $damage]],
+      'brutal-bully:' . $actor_id
+    );
+    $result = $application['target_results'][0]['mutations'][0]['damage_results'][0]
+      ?? [];
+    return [
+      'damage' => $damage,
+      'damage_type' => 'bludgeoning',
+      'damage_result' => $result,
+    ];
+  }
+
+  /**
+   * Apply Crushing Grab's Strength bludgeoning damage after shared Grapple.
+   *
+   * @return array<string, mixed>|null
+   */
+  protected function applyCrushingGrabDamage(
+    int $encounter_id,
+    string $actor_id,
+    string $target_id,
+    string $degree
+  ): ?array {
+    if (!in_array($degree, ['success', 'critical_success'], TRUE)) {
+      return NULL;
+    }
+    $encounter = $this->encounterStore->loadEncounter($encounter_id);
+    $actor = $encounter
+      ? $this->findEncounterParticipantByEntityId($encounter, $actor_id)
+      : NULL;
+    $target = $encounter
+      ? $this->findEncounterParticipantByEntityId($encounter, $target_id)
+      : NULL;
+    if (!is_array($actor) || !is_array($target)) {
+      return NULL;
+    }
+    $entity_ref = json_decode((string) ($actor['entity_ref'] ?? '{}'), TRUE);
+    if (!is_array($entity_ref)
+      || !isset($entity_ref['features']['featEffects']['feat_overrides']['crushing-grab'])) {
+      return NULL;
+    }
+    $strength = (int) (
+      $entity_ref['abilities']['strength']
+      ?? $entity_ref['strength']
+      ?? 10
+    );
+    $damage = max(0, (int) floor(($strength - 10) / 2));
+    if ($damage === 0) {
+      return NULL;
+    }
+    $application = $this->encounterActionExecutor->applyDamageBatch(
+      $encounter_id,
+      $actor_id,
+      [$target_id => ['bludgeoning' => $damage]],
+      'crushing-grab'
+    );
+    $result = $application['target_results'][0]['mutations'][0]['damage_results'][0]
+      ?? [];
+    return ['damage' => $damage, 'damage_result' => $result];
   }
 
   /**
@@ -3671,6 +4723,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
             'r' => (int) ($final_hex['r'] ?? $target_hex['r']),
           ],
           'distance_ft' => (int) ($forced['actual_feet'] ?? 0),
+          'stopped_by_obstacle' => (int) ($forced['actual_feet'] ?? 0) < max(0, $push_ft),
         ];
       }
     }
@@ -3678,7 +4731,53 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     return [
       'to_hex' => $direction_hex,
       'distance_ft' => 5,
+      'stopped_by_obstacle' => FALSE,
     ];
+  }
+
+  /**
+   * Check Shove size eligibility from canonical participant data.
+   */
+  protected function isShoveSizeAllowed(
+    array $actor_participant,
+    array $target_participant,
+    int $maximum_size_delta = 0
+  ): bool {
+    $size_order = ['tiny' => 0, 'small' => 1, 'medium' => 2, 'large' => 3, 'huge' => 4, 'gargantuan' => 5];
+    $actor_size = strtolower((string) (
+      $actor_participant['size']
+      ?? $this->decodeParticipantEntityRef($actor_participant)['size']
+      ?? 'medium'
+    ));
+    $target_size = strtolower((string) (
+      $target_participant['size']
+      ?? $this->decodeParticipantEntityRef($target_participant)['size']
+      ?? 'medium'
+    ));
+    $actor_rank = $size_order[$actor_size] ?? 2;
+    $target_rank = $size_order[$target_size] ?? 2;
+    return $target_rank <= $actor_rank + max(0, $maximum_size_delta);
+  }
+
+  /**
+   * Resolve Powerful Shove collision damage from the canonical Strength score.
+   */
+  protected function resolveShoveCollisionDamage(array $actor_participant): int {
+    $entity_ref = $this->decodeParticipantEntityRef($actor_participant);
+    $score = $entity_ref['abilities']['strength'] ?? NULL;
+    if (is_numeric($score)) {
+      return max(0, (int) floor((((int) $score) - 10) / 2));
+    }
+    $modifier = $entity_ref['strength_modifier'] ?? $entity_ref['ability_modifiers']['strength'] ?? 0;
+    return max(0, (int) $modifier);
+  }
+
+  /**
+   * Decode encounter participant entity data without a fallback state shape.
+   */
+  protected function decodeParticipantEntityRef(array $participant): array {
+    $entity_ref = json_decode((string) ($participant['entity_ref'] ?? '{}'), TRUE);
+    return is_array($entity_ref) ? $entity_ref : [];
   }
 
   /**
@@ -3711,17 +4810,14 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     }
 
     $damage = 6;
-    $damage_result = $this->hpManager->applyDamage(
-      $target_participant_id,
-      $damage,
-      'fire',
-      [
-        'type' => 'terrain_hazard',
-        'terrain' => 'lava',
-        'source_actor' => $source_actor_id,
-      ],
-      $encounter_id
+    $damage_application = $this->encounterActionExecutor->applyDamageBatch(
+      $encounter_id,
+      $source_actor_id,
+      [$target_id => ['fire' => $damage]],
+      'terrain_hazard:lava'
     );
+    $damage_result = $damage_application['target_results'][0]['mutations'][0]['damage_results'][0]
+      ?? [];
     $applied = max(0, (int) ($damage_result['hp_damage'] ?? $damage_result['final_damage'] ?? 0));
     $hp_after = max(0, (int) ($damage_result['new_hp'] ?? ($hp_before - $applied)));
     $damage_packet = $this->unifiedDamageEngine->buildDamageApplicationPacket(

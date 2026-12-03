@@ -32,6 +32,11 @@ class EncounterActionExecutor {
   protected ?InstitutionMembershipService $institutionMembershipService;
   protected ActionTargetingService $actionTargetingService;
   protected LoggerInterface $logger;
+  protected ReactionWindowService $reactionWindow;
+  protected ?AreaResolverService $areaResolver;
+  protected ?AoeTargetSelectionService $aoeTargetSelection;
+  protected ?EffectApplicationService $effectApplication;
+  protected ?EffectAreaTargetResolverService $effectAreaTargetResolver;
 
   public function __construct(
     CombatEncounterStore $encounter_store,
@@ -55,7 +60,12 @@ class EncounterActionExecutor {
     ?RelationshipsActorIdentityResolverService $relationships_actor_identity_resolver_service = NULL,
     ?InstitutionMembershipService $institution_membership_service = NULL,
     ?SpellEffectResolverService $spell_effect_resolver = NULL,
-    ?SpellFeatActionDataValidatorService $rules_data_validator = NULL
+    ?SpellFeatActionDataValidatorService $rules_data_validator = NULL,
+    ?ReactionWindowService $reaction_window = NULL,
+    ?AreaResolverService $area_resolver = NULL,
+    ?AoeTargetSelectionService $aoe_target_selection = NULL,
+    ?EffectApplicationService $effect_application = NULL,
+    ?EffectAreaTargetResolverService $effect_area_target_resolver = NULL
   ) {
     $this->encounterStore = $encounter_store;
     $this->combatEngine = $combat_engine;
@@ -76,6 +86,11 @@ class EncounterActionExecutor {
     $this->institutionMembershipService = $institution_membership_service;
     $this->spellEffectResolver = $spell_effect_resolver;
     $this->rulesDataValidator = $rules_data_validator;
+    $this->reactionWindow = $reaction_window ?? new ReactionWindowService();
+    $this->areaResolver = $area_resolver;
+    $this->aoeTargetSelection = $aoe_target_selection;
+    $this->effectApplication = $effect_application;
+    $this->effectAreaTargetResolver = $effect_area_target_resolver;
     $this->actionTargetingService = $action_targeting_service ?? new ActionTargetingService();
     $this->unifiedDamageEngine = $unified_damage_engine ?? new UnifiedDamageEngine(
       $encounter_store,
@@ -85,6 +100,356 @@ class EncounterActionExecutor {
     $this->unifiedMovementEngine = $unified_movement_engine ?? new UnifiedMovementEngine(
       $combat_resolution_contract_service
     );
+  }
+
+  /**
+   * Apply grouped compound/action damage through the canonical effect path.
+   *
+   * @param array<string, array<string, int>> $damage_by_target
+   *
+   * @return array<string, mixed>
+   */
+  public function applyDamageBatch(
+    int $encounter_id,
+    string $source_entity_ref,
+    array $damage_by_target,
+    string $action_id
+  ): array {
+    if ($this->effectApplication === NULL) {
+      throw new \RuntimeException(
+        'Damage batching requires the canonical effect application service.'
+      );
+    }
+    $encounter = $this->encounterStore->loadEncounter($encounter_id);
+    if (!is_array($encounter)) {
+      throw new \RuntimeException(
+        "Encounter {$encounter_id} is unavailable for damage batching."
+      );
+    }
+    $source = $this->findEncounterParticipantByEntityId(
+      $encounter,
+      $source_entity_ref
+    );
+    if (!is_array($source)) {
+      throw new \RuntimeException(
+        "Damage batch source '{$source_entity_ref}' is unavailable."
+      );
+    }
+    $targets = [];
+    foreach ($damage_by_target as $target_ref => $by_type) {
+      $target = $this->findEncounterParticipantByEntityId(
+        $encounter,
+        (string) $target_ref
+      );
+      if (!is_array($target)) {
+        throw new \RuntimeException(
+          "Damage batch target '{$target_ref}' is unavailable."
+        );
+      }
+      $components = [];
+      foreach ($by_type as $damage_type => $amount) {
+        if ((int) $amount <= 0) {
+          continue;
+        }
+        $components[] = [
+          'amount' => (int) $amount,
+          'damage_type' => (string) $damage_type,
+        ];
+      }
+      if ($components === []) {
+        continue;
+      }
+      $targets[] = [
+        'target' => [
+          'scope' => 'participant',
+          'id' => (string) $target_ref,
+          'entity_ref' => (string) $target_ref,
+          'participant_id' => (int) $target['id'],
+        ],
+        'mutations' => [[
+          'kind' => 'damage',
+          'delivery' => 'attack',
+          'components' => $components,
+          'source' => [
+            'action_id' => $action_id,
+            'attacker' => (int) $source['id'],
+          ],
+        ]],
+      ];
+    }
+    if ($targets === []) {
+      return [
+        'target_results' => [],
+        'damage_packets' => [],
+        'state_effect_packets' => [],
+      ];
+    }
+    return $this->effectApplication->apply([
+      'contract_version' => 'effect-batch-v1',
+      'action_id' => $action_id,
+      'source' => [
+        'scope' => 'participant',
+        'id' => $source_entity_ref,
+        'entity_ref' => $source_entity_ref,
+        'participant_id' => (int) $source['id'],
+      ],
+      'targets' => $targets,
+    ], [
+      'encounter_id' => $encounter_id,
+      'action_id' => $action_id,
+      'source' => [
+        'scope' => 'participant',
+        'id' => $source_entity_ref,
+        'participant_id' => (int) $source['id'],
+      ],
+    ]);
+  }
+
+  /**
+   * Apply arbitrary resolved mutations through one participant batch.
+   *
+   * @param array<int, array{target:string,mutations:array<int,array<string,mixed>>}> $targets
+   *
+   * @return array<string, mixed>
+   */
+  public function applyParticipantMutationBatch(
+    int $encounter_id,
+    string $source_entity_ref,
+    array $targets,
+    string $action_id
+  ): array {
+    if ($this->effectApplication === NULL) {
+      throw new \RuntimeException(
+        'Effect batching requires the canonical effect application service.'
+      );
+    }
+    $encounter = $this->encounterStore->loadEncounter($encounter_id);
+    if (!is_array($encounter)) {
+      throw new \RuntimeException(
+        "Encounter {$encounter_id} is unavailable for effect batching."
+      );
+    }
+    $source = $this->findEncounterParticipantByEntityId(
+      $encounter,
+      $source_entity_ref
+    );
+    if (!is_array($source)) {
+      throw new \RuntimeException(
+        "Effect batch source '{$source_entity_ref}' is unavailable."
+      );
+    }
+    $resolved_targets = [];
+    foreach ($targets as $target_spec) {
+      $target_ref = (string) ($target_spec['target'] ?? '');
+      $target = $this->findEncounterParticipantByEntityId(
+        $encounter,
+        $target_ref
+      );
+      if (!is_array($target)) {
+        throw new \RuntimeException(
+          "Effect batch target '{$target_ref}' is unavailable."
+        );
+      }
+      $resolved_targets[] = [
+        'target' => [
+          'scope' => 'participant',
+          'id' => $target_ref,
+          'entity_ref' => $target_ref,
+          'participant_id' => (int) $target['id'],
+        ],
+        'mutations' => (array) ($target_spec['mutations'] ?? []),
+      ];
+    }
+    return $this->effectApplication->apply([
+      'contract_version' => 'effect-batch-v1',
+      'action_id' => $action_id,
+      'source' => [
+        'scope' => 'participant',
+        'id' => $source_entity_ref,
+        'entity_ref' => $source_entity_ref,
+        'participant_id' => (int) $source['id'],
+      ],
+      'targets' => $resolved_targets,
+    ], [
+      'encounter_id' => $encounter_id,
+      'action_id' => $action_id,
+      'source' => [
+        'scope' => 'participant',
+        'id' => $source_entity_ref,
+        'participant_id' => (int) $source['id'],
+      ],
+    ]);
+  }
+
+  /**
+   * Resolve a feat area through the canonical AOE + spell effect consumers.
+   *
+   * @param array<string, mixed> $params
+   *
+   * @return array<string, mixed>
+   */
+  public function processAreaFeat(
+    int $encounter_id,
+    string $actor_id,
+    array $params,
+    array &$game_state,
+    array $dungeon_data = []
+  ): array {
+    if (!$this->spellEffectResolver) {
+      throw new \RuntimeException('Canonical spell/area effect resolver is unavailable.');
+    }
+    $encounter = $this->encounterStore->loadEncounter($encounter_id);
+    $actor = $encounter
+      ? $this->findEncounterParticipantByEntityId($encounter, $actor_id)
+      : NULL;
+    if (!is_array($actor) || !is_array($encounter)) {
+      throw new \RuntimeException('Area feat actor or encounter is unavailable.');
+    }
+    $template = $this->normalizeAreaTemplate($params, $params);
+    if ($template === NULL) {
+      throw new \RuntimeException('Area feat requires an area template.');
+    }
+    $refs = $this->resolveAreaTargetRefs($encounter, $actor, [], $template);
+    $selection = $this->resolveInteractiveAoeTargets(
+      $encounter,
+      $actor,
+      $refs,
+      $template,
+      $params,
+      $game_state,
+      $dungeon_data
+    );
+    if (!empty($selection['awaiting_target_selection'])) {
+      return $selection;
+    }
+    $refs = (array) (
+      $selection['target_set'] ?? $selection['target_refs'] ?? []
+    );
+    $entity_ref = json_decode((string) ($actor['entity_ref'] ?? '{}'), TRUE);
+    $entity_ref = is_array($entity_ref) ? $entity_ref : [];
+    $level = max(1, (int) (
+      $params['character_level']
+      ?? $entity_ref['level']
+      ?? $entity_ref['character_level']
+      ?? 1
+    ));
+    $formula = (string) ($params['damage_formula'] ?? '');
+    if ($formula === 'level_d6') {
+      $formula = $level . 'd6';
+    }
+    $damage_type = strtolower(trim((string) (
+      $params['damage_type']
+      ?? $entity_ref['rage_state']['dragon_damage_type']
+      ?? 'fire'
+    )));
+    $damage = $formula !== '' && $formula !== '0' ? [[
+      'formula' => $formula,
+      'type' => $damage_type,
+    ]] : [];
+    $spell = [
+      'id' => (string) ($params['feat_id'] ?? 'area-feat'),
+      'name' => (string) ($params['feat_name'] ?? 'Area Feat'),
+      'rank' => $level,
+      'damage' => $damage,
+      'save_type' => (string) ($params['save_type'] ?? 'basic_reflex'),
+      'conditions_caused' => is_array($params['conditions_caused'] ?? NULL)
+        ? $params['conditions_caused']
+        : [],
+      'effects' => [
+        'outcomes' => is_array($params['outcomes'] ?? NULL)
+          ? $params['outcomes']
+          : [],
+        'mutations' => is_array($params['mutations'] ?? NULL)
+          ? $params['mutations']
+          : [],
+      ],
+    ];
+    $spell_dc = (int) (
+      $params['class_dc']
+      ?? $entity_ref['class_dc']
+      ?? 10
+    );
+    $resolution = $this->spellEffectResolver->resolve(
+      $encounter_id,
+      $actor_id,
+      $refs,
+      $spell,
+      $level,
+      $spell_dc,
+      0,
+      (int) ($params['action_cost'] ?? 2),
+      NULL
+    );
+    $resolution['target_refs'] = $refs;
+    $resolution['area_template'] = $template;
+    $resolution['feat_id'] = (string) ($params['feat_id'] ?? '');
+    return $resolution;
+  }
+
+  /**
+   * Resolve a target-scoped save/damage feat through the shared spell effect
+   * consumer.
+   *
+   * @param array<string, mixed> $params
+   *
+   * @return array<string, mixed>
+   */
+  public function processTargetedSaveFeat(
+    int $encounter_id,
+    string $actor_id,
+    string $target_id,
+    array $params,
+    array &$game_state
+  ): array {
+    if (!$this->spellEffectResolver) {
+      throw new \RuntimeException('Canonical save/damage effect resolver is unavailable.');
+    }
+    $encounter = $this->encounterStore->loadEncounter($encounter_id);
+    $actor = $encounter
+      ? $this->findEncounterParticipantByEntityId($encounter, $actor_id)
+      : NULL;
+    $target = $encounter
+      ? $this->findEncounterParticipantByEntityId($encounter, $target_id)
+      : NULL;
+    if (!is_array($actor) || !is_array($target)) {
+      throw new \RuntimeException('Targeted feat actor or target is unavailable.');
+    }
+    $entity_ref = json_decode((string) ($actor['entity_ref'] ?? '{}'), TRUE);
+    $entity_ref = is_array($entity_ref) ? $entity_ref : [];
+    $formula = (string) ($params['resolved_damage_formula'] ?? $params['damage_formula'] ?? '');
+    if ($formula === '') {
+      throw new \RuntimeException('Targeted save feat requires a resolved damage formula.');
+    }
+    $level = max(1, (int) (
+      $params['character_level']
+      ?? $entity_ref['level']
+      ?? 1
+    ));
+    $spell = [
+      'id' => (string) ($params['feat_id'] ?? 'targeted-save-feat'),
+      'name' => (string) ($params['feat_name'] ?? 'Targeted Save Feat'),
+      'rank' => $level,
+      'damage' => [[
+        'formula' => $formula,
+        'type' => (string) ($params['damage_type'] ?? 'physical'),
+      ]],
+      'save_type' => (string) ($params['save_type'] ?? 'basic_fortitude'),
+      'effects' => ['outcomes' => (array) ($params['outcomes'] ?? [])],
+    ];
+    $resolution = $this->spellEffectResolver->resolve(
+      $encounter_id,
+      $actor_id,
+      [$target_id],
+      $spell,
+      $level,
+      (int) ($params['class_dc'] ?? $entity_ref['class_dc'] ?? 10),
+      0,
+      (int) ($params['action_cost'] ?? 1),
+      NULL
+    );
+    $resolution['feat_id'] = (string) ($params['feat_id'] ?? '');
+    $resolution['target_id'] = $target_id;
+    return $resolution;
   }
 
   public function processTalk(
@@ -329,6 +694,19 @@ class EncounterActionExecutor {
       if (!empty($weapon['error'])) {
         return ['error' => $weapon['error']];
       }
+      $restricted_pools_before = (array) ($game_state['turn']['restricted_action_pools'] ?? []);
+      $used_restricted_action = FALSE;
+      if ((int) ($game_state['turn']['actions_remaining'] ?? 0) <= 0) {
+        if (!TurnActionPoolService::consumeRestricted(
+          $game_state['turn'],
+          'strike',
+          1
+        )) {
+          return ['error' => 'No ordinary or Strike-restricted action remains.', 'mutations' => []];
+        }
+        $weapon['defer_action_cost'] = TRUE;
+        $used_restricted_action = TRUE;
+      }
 
       if (!empty($params['skip_map'])) {
         $weapon['skip_map'] = TRUE;
@@ -341,7 +719,45 @@ class EncounterActionExecutor {
         $encounter_id,
         $dungeon_data
       );
-
+      if (!empty($attack_result['error']) && $used_restricted_action) {
+        $game_state['turn']['restricted_action_pools'] = $restricted_pools_before;
+        return ['error' => (string) $attack_result['error'], 'mutations' => []];
+      }
+      if (in_array($attack_result['degree'] ?? '', ['failure', 'critical_failure'], TRUE)
+        && empty($params['skip_post_reaction_window'])) {
+        $post_strike_window = $this->reactionWindow->detectAndOpen(
+          $game_state,
+          $encounter_id,
+          (int) ($attacker_participant['id'] ?? 0),
+          [
+            'type' => 'strike',
+            'attack_type' => (string) ($weapon['type'] ?? 'melee'),
+            'traits' => ['attack'],
+            'actor_id' => (int) ($attacker_participant['id'] ?? 0),
+            'actor_entity_id' => (string) $actor_id,
+            'target_id' => (int) ($target_participant['id'] ?? 0),
+            'target_entity_id' => (string) $target_id,
+            'degree' => (string) ($attack_result['degree'] ?? ''),
+            'attack_result' => $attack_result,
+            'resume' => NULL,
+            'dungeon_data' => $dungeon_data,
+          ],
+          $campaign_id
+        );
+        if ($post_strike_window !== NULL) {
+          return [
+            'strike' => TRUE,
+            'awaiting_reaction' => TRUE,
+            'reaction_window_id' => (string) $post_strike_window['window_id'],
+            'target_id' => $target_id,
+            'degree' => 'critical_failure',
+            'roll' => $attack_result['roll'] ?? NULL,
+            'total' => $attack_result['total'] ?? NULL,
+            'damage' => 0,
+            'mutations' => [],
+          ];
+        }
+      }
       $updated_encounter = $this->encounterStore->loadEncounter($encounter_id) ?: $encounter;
       $game_state['initiative_order'] = $updated_encounter['participants'] ?? ($game_state['initiative_order'] ?? []);
       $updated_target = $this->findEncounterParticipantByEntityId($updated_encounter, $target_id) ?? $target_participant;
@@ -364,8 +780,64 @@ class EncounterActionExecutor {
         is_array($updated_target) ? $updated_target : []
       );
       $damage_packet = is_array($strike_damage['damage_packet'] ?? NULL) ? $strike_damage['damage_packet'] : NULL;
+      $game_state['turn']['attacked_target_ids'] = array_values(array_unique(array_merge(
+        array_map('strval', (array) ($game_state['turn']['attacked_target_ids'] ?? [])),
+        [(string) $target_id]
+      )));
+      $game_state['turn']['last_strike_successful'] = in_array(
+        $attack_result['degree'] ?? '',
+        ['success', 'critical_success'],
+        TRUE
+      );
       if (!empty($strike_damage['mutations']) && is_array($strike_damage['mutations'])) {
         $mutations = array_merge($mutations, $strike_damage['mutations']);
+      }
+      if ((in_array(
+          $attack_result['degree'] ?? '',
+          ['success', 'critical_success'],
+          TRUE
+        ) || !empty($updated_target['is_defeated']))
+        && empty($params['skip_post_reaction_window'])) {
+        $cleave_window = $this->reactionWindow->detectAndOpen(
+          $game_state,
+          $encounter_id,
+          (int) ($attacker_participant['id'] ?? 0),
+          [
+            'type' => 'strike',
+            'traits' => ['attack'],
+            'actor_id' => (int) ($attacker_participant['id'] ?? 0),
+            'actor_entity_id' => (string) $actor_id,
+            'target_id' => (int) ($target_participant['id'] ?? 0),
+            'target_entity_id' => (string) $target_id,
+            'degree' => (string) ($attack_result['degree'] ?? ''),
+            'target_defeated' => !empty($updated_target['is_defeated']),
+            'damage' => (int) (
+              $strike_damage['damage_packet']['amount']
+              ?? $attack_result['damage_dealt']
+              ?? 0
+            ),
+            'damage_type' => (string) ($weapon['damage_type'] ?? 'physical'),
+            'enemy_in_reach' => TRUE,
+            'actor_traits' => (array) ((
+              json_decode((string) ($attacker_participant['entity_ref'] ?? '{}'), TRUE)
+              ?: []
+            )['traits'] ?? []),
+            'resume' => NULL,
+          ],
+          $campaign_id
+        );
+        if ($cleave_window !== NULL) {
+          return [
+            'strike' => TRUE,
+            'awaiting_reaction' => TRUE,
+            'reaction_window_id' => (string) $cleave_window['window_id'],
+            'target_id' => $target_id,
+            'degree' => $attack_result['degree'] ?? NULL,
+            'damage' => $attack_result['damage_dealt'] ?? 0,
+            'damage_type' => $weapon['damage_type'] ?? 'physical',
+            'mutations' => $mutations,
+          ];
+        }
       }
       $disposition_change = $this->applyClassifiedDispositionMutation(
         $campaign_id,
@@ -386,6 +858,9 @@ class EncounterActionExecutor {
               'total' => $attack_result['total'] ?? NULL,
               'degree' => $attack_result['degree'] ?? NULL,
               'damage' => $attack_result['damage_dealt'] ?? NULL,
+              'damage_roll' => is_array($attack_result['damage_roll'] ?? NULL)
+                ? $attack_result['damage_roll']
+                : NULL,
             ],
           ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: ''),
           'requires_attack_roll' => TRUE,
@@ -459,6 +934,7 @@ class EncounterActionExecutor {
       $actor_participant = $encounter_for_actor ? $this->findEncounterParticipantByEntityId($encounter_for_actor, $actor_id) : NULL;
 
       if ($actor_participant) {
+        $movement_scope['participant'] = $actor_participant;
         $speed = $this->movementResolver->getCreatureSpeed($actor_participant, $movement_type);
         if ($speed <= 0) {
           return ['error' => "No {$movement_type} speed.", 'mutations' => []];
@@ -468,7 +944,9 @@ class EncounterActionExecutor {
         }
 
         $action_cost = max(1, min(3, (int) ($params['action_cost'] ?? 1)));
-        $max_distance = $speed * $action_cost;
+        $max_distance = !empty($params['speed_multiplier'])
+          ? (int) ($speed * (int) $params['speed_multiplier'])
+          : $speed * $action_cost;
 
         $from_q = (int) ($actor_participant['position_q'] ?? 0);
         $from_r = (int) ($actor_participant['position_r'] ?? 0);
@@ -872,7 +1350,91 @@ class EncounterActionExecutor {
     $spell_level = (int) ($spell_contract['rank'] ?? $spell_contract['level'] ?? $spell_level);
     $is_cantrip = !empty($spell_contract['is_cantrip']) || strtolower((string) ($spell_contract['spell_type'] ?? '')) === 'cantrip';
     $is_focus_spell = strtolower((string) ($spell_contract['spell_type'] ?? '')) === 'focus';
+    $is_witch_hex = in_array(
+      'hex',
+      array_map(
+        'strtolower',
+        array_map('strval', (array) ($spell_contract['traits'] ?? []))
+      ),
+      TRUE
+    );
     $requires_attack_roll = !empty($spell_contract['requires_attack_roll']);
+    $is_bard_composition = in_array(
+      'composition',
+      array_map(
+        'strtolower',
+        array_map('strval', (array) ($spell_contract['traits'] ?? []))
+      ),
+      TRUE
+    );
+    if ($is_bard_composition
+      && strtolower((string) (
+        $canonical_state['basicInfo']['class']
+        ?? $canonical_state['class']
+        ?? ''
+      )) === 'bard'
+      && $has_canonical_sheet) {
+      try {
+        $composition = $this->characterStateService->castBardComposition(
+          $canonical_character_id,
+          (string) $spell_id,
+          (int) ($game_state['round'] ?? 0),
+          $is_cantrip,
+          $campaign_id > 0 ? $campaign_id : NULL,
+          $canonical_instance_id
+        );
+        $canonical_state = $composition['state'];
+        $sync_canonical_spellcasting_projection(
+          $encounter_id,
+          $actor_id,
+          $campaign_id,
+          $dungeon_data,
+          $canonical_state
+        );
+      }
+      catch (\RuntimeException $exception) {
+        return [
+          'cast' => FALSE,
+          'error' => $exception->getMessage(),
+          'mutations' => [],
+          'narration' => NULL,
+        ];
+      }
+    }
+    if ($is_witch_hex
+      && strtolower((string) (
+        $canonical_state['basicInfo']['class']
+        ?? $canonical_state['class']
+        ?? ''
+      )) === 'witch'
+      && $has_canonical_sheet) {
+      try {
+        $hex = $this->characterStateService->castWitchHex(
+          $canonical_character_id,
+          (string) $spell_id,
+          (int) ($game_state['round'] ?? 0),
+          !empty($params['is_hex_cantrip']),
+          $campaign_id > 0 ? $campaign_id : NULL,
+          $canonical_instance_id
+        );
+        $canonical_state = $hex['state'];
+        $sync_canonical_spellcasting_projection(
+          $encounter_id,
+          $actor_id,
+          $campaign_id,
+          $dungeon_data,
+          $canonical_state
+        );
+      }
+      catch (\RuntimeException $exception) {
+        return [
+          'cast' => FALSE,
+          'error' => $exception->getMessage(),
+          'mutations' => [],
+          'narration' => NULL,
+        ];
+      }
+    }
 
     $enc_cs = $this->encounterStore->loadEncounter($encounter_id);
     $ptcp_cs = $enc_cs ? $this->findEncounterParticipantByEntityId($enc_cs, $actor_id) : NULL;
@@ -882,6 +1444,45 @@ class EncounterActionExecutor {
         '@encounter' => (string) $encounter_id,
       ]);
       return ['cast' => FALSE, 'error' => 'Caster not found.', 'mutations' => [], 'narration' => NULL];
+    }
+    $area_template = $this->normalizeAreaTemplate(
+      $params,
+      $spell_contract
+    );
+    if ($area_template !== NULL) {
+      $target_refs = $this->resolveAreaTargetRefs(
+        $enc_cs ?: [],
+        $ptcp_cs,
+        $target_refs,
+        $area_template
+      );
+      $selection_params = $params + [
+        'spell_id' => $spell_id,
+        'target_selection_policy' =>
+          $spell_contract['target_selection_policy'] ?? NULL,
+        'target_selection_mode' =>
+          $spell_contract['target_selection_mode'] ?? 'automatic',
+      ];
+      $selection = $this->resolveInteractiveAoeTargets(
+        $enc_cs ?: [],
+        $ptcp_cs,
+        $target_refs,
+        $area_template,
+        $selection_params,
+        $game_state,
+        $dungeon_data
+      );
+      if (!empty($selection['awaiting_target_selection'])) {
+        return $selection + [
+          'spell' => $spell_name,
+          'narration' => NULL,
+        ];
+      }
+      $target_refs = (array) $selection['target_refs'];
+      if (is_array($selection['target_set'] ?? NULL)) {
+        $params['selected_target_set'] = $selection['target_set'];
+      }
+      $params['selected_targets'] = $target_refs;
     }
     $target_participant = NULL;
     if ($target_id !== NULL) {
@@ -1050,14 +1651,131 @@ class EncounterActionExecutor {
     }
     $attack_result = NULL;
     if ($requires_attack_roll) {
-      $d20_cs = $this->numberGenerationService->rollPathfinderDie(20);
-      $total_cs = $d20_cs + $spell_attack_mod;
-      $target_ac_cs = (int) ($params['target_ac'] ?? 15);
-      $attack_result = [
-        'roll' => $d20_cs,
-        'total' => $total_cs,
-        'degree' => $this->combatCalculator->calculateDegreeOfSuccess($total_cs, $target_ac_cs, $d20_cs),
-      ];
+      if (is_array($params['spell_attack_result_override'] ?? NULL)) {
+        $attack_result = $params['spell_attack_result_override'];
+      }
+      else {
+        $d20_cs = $this->numberGenerationService->rollPathfinderDie(20);
+        $total_cs = $d20_cs + $spell_attack_mod;
+        $target_ac_cs = (int) ($params['target_ac'] ?? 15);
+        $attack_result = [
+          'roll' => $d20_cs,
+          'bonus' => $spell_attack_mod,
+          'total' => $total_cs,
+          'target_ac' => $target_ac_cs,
+          'degree' => $this->combatCalculator->calculateDegreeOfSuccess($total_cs, $target_ac_cs, $d20_cs),
+        ];
+      }
+      if (($attack_result['degree'] ?? '') === 'critical_failure'
+        && empty($params['skip_spell_reaction_window'])
+        && $target_participant !== NULL) {
+        $spell_attack_packet = $this->combatResolutionContractService
+          ->buildSpellAttackResultPacket(
+            $encounter_id,
+            (string) $actor_id,
+            (string) $target_id,
+            (string) $spell_id,
+            $attack_result,
+            []
+          );
+        $reaction_window = $this->reactionWindow->detectAndOpen(
+          $game_state,
+          $encounter_id,
+          (int) ($ptcp_cs['id'] ?? 0),
+          [
+            'type' => 'spell_attack',
+            'traits' => ['attack', 'spell_attack'],
+            'actor_id' => (int) ($ptcp_cs['id'] ?? 0),
+            'actor_entity_id' => (string) $actor_id,
+            'target_id' => (int) ($target_participant['id'] ?? 0),
+            'target_entity_id' => (string) $target_id,
+            'degree' => (string) ($attack_result['degree'] ?? ''),
+            'roll' => (int) ($attack_result['roll'] ?? 0),
+            'modifier' => (int) (
+              ($attack_result['attack_bonus'] ?? 0)
+              + ($attack_result['map_penalty'] ?? 0)
+            ),
+            'spell_id' => $spell_id,
+            'spell_name' => $spell_name,
+            'successful_hit_payload' => [],
+            'spell_attack_result' => $spell_attack_packet,
+            'dungeon_data' => $dungeon_data,
+            'resume' => [
+              'type' => 'cast_spell',
+              'actor_id' => (string) $actor_id,
+              'target_id' => $target_id,
+              'params' => $params + [
+                'skip_reaction_window' => TRUE,
+                'skip_spell_reaction_window' => TRUE,
+                'spell_attack_result_override' => $attack_result,
+              ],
+            ],
+          ],
+          $campaign_id
+        );
+        if ($reaction_window !== NULL) {
+          return [
+            'cast' => TRUE,
+            'awaiting_reaction' => TRUE,
+            'reaction_window_id' => (string) $reaction_window['window_id'],
+            'target_id' => $target_id,
+            'spell' => $spell_name,
+            'attack_result' => $attack_result,
+            'spell_attack_result' => $spell_attack_packet,
+            'mutations' => [],
+            'narration' => NULL,
+          ];
+        }
+      }
+    }
+
+    $spell_reflected = !empty($params['reflected_spell_attack']);
+    $effect_target_refs = $spell_reflected ? [(string) $actor_id] : $target_refs;
+    $effect_target_participant = $spell_reflected ? $ptcp_cs : $target_participant;
+    $effect_source_actor_id = $spell_reflected
+      ? (string) ($params['reflection_reactor_id'] ?? $actor_id)
+      : (string) $actor_id;
+    $save_type = strtolower((string) (
+      $spell_contract['save_type'] ?? $spell_contract['save'] ?? ''
+    ));
+    if (!$spell_reflected
+      && $save_type !== ''
+      && empty($params['skip_spell_save_reaction_window'])
+      && $target_participant !== NULL) {
+      $save_window = $this->reactionWindow->detectAndOpen(
+        $game_state,
+        $encounter_id,
+        (int) ($ptcp_cs['id'] ?? 0),
+        [
+          'type' => 'spell_save',
+          'traits' => ['spell', 'save'],
+          'actor_id' => (int) ($ptcp_cs['id'] ?? 0),
+          'actor_entity_id' => (string) $actor_id,
+          'target_id' => (int) ($target_participant['id'] ?? 0),
+          'target_entity_id' => (string) $target_id,
+          'save_type' => str_replace('basic_', '', $save_type),
+          'spell_id' => $spell_id,
+          'resume' => [
+            'type' => 'cast_spell',
+            'actor_id' => (string) $actor_id,
+            'target_id' => $target_id,
+            'params' => $params + [
+              'skip_spell_save_reaction_window' => TRUE,
+            ],
+          ],
+        ],
+        $campaign_id
+      );
+      if ($save_window !== NULL) {
+        return [
+          'cast' => FALSE,
+          'awaiting_reaction' => TRUE,
+          'reaction_window_id' => (string) $save_window['window_id'],
+          'spell' => $spell_name,
+          'mutations' => [],
+          'narration' => NULL,
+        ];
+      }
     }
 
     $should_trigger_negative_spell_disposition = $target_id !== NULL
@@ -1074,14 +1792,18 @@ class EncounterActionExecutor {
       if ($target_id !== NULL && trim($target_id) !== '') {
         $effect_resolution = $this->resolveCanonicalSpellEffects(
           $encounter_id,
-          $actor_id,
-          $target_refs,
+          $effect_source_actor_id,
+          $effect_target_refs,
           $spell_id,
           (string) $spell_name,
           max(1, $effective_level),
           (int) ($params['action_cost'] ?? 1),
-          $target_participant,
-          $spellcasting_ability_modifier
+          $effect_target_participant,
+          $spellcasting_ability_modifier,
+          $spell_reflected
+            ? ['degree' => 'success']
+            : (is_array($params['spell_attack_result_override'] ?? NULL) ? $params['spell_attack_result_override'] : NULL),
+          (array) ($params['selected_target_set'] ?? [])
         );
         if (!empty($effect_resolution['error'])) {
           return ['cast' => FALSE, 'error' => (string) $effect_resolution['error'], 'mutations' => [], 'narration' => NULL];
@@ -1116,7 +1838,8 @@ class EncounterActionExecutor {
       }
       return [
         'cast' => TRUE,
-        'target_id' => $target_id,
+        'target_id' => $spell_reflected ? $effect_target_refs[0] : $target_id,
+        'spell_reflected' => $spell_reflected,
         'spell' => $spell_name,
         'is_cantrip' => TRUE,
         'effective_level' => $effective_level,
@@ -1211,14 +1934,18 @@ class EncounterActionExecutor {
       if ($target_id !== NULL && trim($target_id) !== '') {
         $damage_resolution = $this->resolveCanonicalSpellEffects(
           $encounter_id,
-          $actor_id,
-          $target_refs,
+          $effect_source_actor_id,
+          $effect_target_refs,
           (string) $spell_id,
           (string) $spell_name,
           max(1, $cast_at_level > 0 ? $cast_at_level : $spell_level),
           (int) ($params['action_cost'] ?? 1),
-          $target_participant,
-          $spellcasting_ability_modifier
+          $effect_target_participant,
+          $spellcasting_ability_modifier,
+          $spell_reflected
+            ? ['degree' => 'success']
+            : (is_array($params['spell_attack_result_override'] ?? NULL) ? $params['spell_attack_result_override'] : NULL),
+          (array) ($params['selected_target_set'] ?? [])
         );
         if (!empty($damage_resolution['error'])) {
           return [
@@ -1256,7 +1983,8 @@ class EncounterActionExecutor {
           $target_id,
           $params
         ),
-        'target_id' => $target_id,
+        'target_id' => $spell_reflected ? $effect_target_refs[0] : $target_id,
+        'spell_reflected' => $spell_reflected,
         'spell' => $spell_name,
         'is_focus_spell' => TRUE,
         'focus_points_remaining' => max(0, (int) ($focus_remaining ?? 0)),
@@ -1308,13 +2036,20 @@ class EncounterActionExecutor {
       return ['cast' => FALSE, 'error' => "No level-{$slot_level} spell slots remaining.", 'mutations' => [], 'narration' => NULL];
     }
 
+    $use_divine_font = !empty($params['use_divine_font'])
+      && strtolower((string) (
+        $canonical_state['basicInfo']['class']
+        ?? $canonical_state['class']
+        ?? ''
+      )) === 'cleric'
+      && in_array(strtolower((string) $spell_id), ['heal', 'harm'], TRUE);
     $casting_type = strtolower((string) (
       $canonical_state['casting_type']
       ?? $canonical_state['spells']['casting_type']
       ?? $edata_cs['casting_type']
       ?? 'spontaneous'
     ));
-    if ($casting_type === 'prepared') {
+    if ($casting_type === 'prepared' && !$use_divine_font) {
       $prepared_cs = $canonical_state['prepared_spells'][$slot_key]
         ?? $canonical_state['state']['prepared_spells'][$slot_key]
         ?? $canonical_state['spells']['prepared_spells'][$slot_key]
@@ -1327,8 +2062,39 @@ class EncounterActionExecutor {
 
     $slots_remaining = NULL;
     $canonical_consumed = FALSE;
+    if ($use_divine_font && $has_canonical_sheet) {
+      try {
+        $font = $this->characterStateService->castDivineFontSpell(
+          $canonical_character_id,
+          (string) $spell_id,
+          $slot_level,
+          $campaign_id > 0 ? $campaign_id : NULL,
+          $canonical_instance_id
+        );
+        $canonical_state = is_array($font['state'] ?? NULL)
+          ? $font['state']
+          : $canonical_state;
+        $sync_canonical_spellcasting_projection(
+          $encounter_id,
+          $actor_id,
+          $campaign_id,
+          $dungeon_data,
+          $canonical_state
+        );
+        $canonical_consumed = TRUE;
+        $slots_remaining = (int) ($font['remaining'] ?? 0);
+      }
+      catch (\InvalidArgumentException|\RuntimeException $exception) {
+        return [
+          'cast' => FALSE,
+          'error' => $exception->getMessage(),
+          'mutations' => [],
+          'narration' => NULL,
+        ];
+      }
+    }
 
-    if ($has_canonical_sheet) {
+    if ($has_canonical_sheet && !$canonical_consumed) {
       try {
         $consume_result = $this->characterStateService->castSpell(
           $canonical_character_id,
@@ -1374,14 +2140,18 @@ class EncounterActionExecutor {
     if ($target_id !== NULL && trim($target_id) !== '') {
       $damage_resolution = $this->resolveCanonicalSpellEffects(
         $encounter_id,
-        $actor_id,
-        $target_refs,
+        $effect_source_actor_id,
+        $effect_target_refs,
         (string) $spell_id,
         (string) $spell_name,
         (int) $slot_level,
         (int) ($params['action_cost'] ?? 1),
         NULL,
-        $spellcasting_ability_modifier
+        $spellcasting_ability_modifier,
+        $spell_reflected
+          ? ['degree' => 'success']
+          : (is_array($params['spell_attack_result_override'] ?? NULL) ? $params['spell_attack_result_override'] : NULL),
+        (array) ($params['selected_target_set'] ?? [])
       );
       if (!empty($damage_resolution['error'])) {
         return [
@@ -1467,7 +2237,8 @@ class EncounterActionExecutor {
         $target_id,
         $params
       ),
-      'target_id' => $target_id,
+      'target_id' => $spell_reflected ? $effect_target_refs[0] : $target_id,
+      'spell_reflected' => $spell_reflected,
       'spell' => $spell_name,
       'spell_level' => $spell_level,
       'cast_at_level' => $slot_level,
@@ -1540,7 +2311,9 @@ class EncounterActionExecutor {
     int $cast_rank,
     int $action_cost,
     ?array $target_participant_hint = NULL,
-    ?int $spellcasting_ability_modifier = NULL
+    ?int $spellcasting_ability_modifier = NULL,
+    ?array $attack_result_override = NULL,
+    array $selected_target_set = []
   ): array {
     if ($this->spellEffectResolver === NULL) {
       return ['error' => 'Canonical spell effect resolver is unavailable.'];
@@ -1563,13 +2336,14 @@ class EncounterActionExecutor {
       $resolution = $this->spellEffectResolver->resolve(
         $encounter_id,
         $source_actor_id,
-        $target_refs,
+        $selected_target_set !== [] ? $selected_target_set : $target_refs,
         $spell,
         $cast_rank,
         $spell_dc,
         $spell_attack_modifier,
         $action_cost,
-        $spellcasting_ability_modifier
+        $spellcasting_ability_modifier,
+        $attack_result_override
       );
     }
     catch (\InvalidArgumentException $exception) {
@@ -1689,6 +2463,284 @@ class EncounterActionExecutor {
     }
 
     return $value;
+  }
+
+  /**
+   * Normalize a spell/feat AOE declaration into one shared template contract.
+   */
+  protected function normalizeAreaTemplate(array $params, array $contract): ?array {
+    if (is_array($params['area_template'] ?? NULL)) {
+      $template = $params['area_template'];
+    }
+    elseif (is_array($contract['area'] ?? NULL)) {
+      $template = $contract['area'];
+    }
+    else {
+      $raw = trim((string) ($params['area'] ?? $contract['area'] ?? ''));
+      if ($raw === '') {
+        return NULL;
+      }
+      preg_match_all(
+        '/(\\d+)\\s*(?:-|\\s)?foot\\s+(burst|cone|emanation|line)/i',
+        $raw,
+        $matches,
+        PREG_SET_ORDER
+      );
+      if ($matches === []) {
+        throw new \RuntimeException("Unsupported area template '{$raw}'.");
+      }
+      $selected_shape = strtolower(trim((string) (
+        $params['area_shape'] ?? $params['shape'] ?? ''
+      )));
+      $match = count($matches) === 1
+        ? $matches[0]
+        : NULL;
+      if ($match === NULL && $selected_shape !== '') {
+        foreach ($matches as $candidate) {
+          if (strtolower((string) $candidate[2]) === $selected_shape) {
+            $match = $candidate;
+            break;
+          }
+        }
+      }
+      if (!is_array($match)) {
+        throw new \RuntimeException(
+          "Area template '{$raw}' requires an area_shape selection."
+        );
+      }
+      $template = [
+        'shape' => strtolower($match[2]),
+        'size_ft' => (int) $match[1],
+      ];
+    }
+    $shape = strtolower(trim((string) ($template['shape'] ?? $template['type'] ?? '')));
+    if (!in_array($shape, ['burst', 'cone', 'emanation', 'line'], TRUE)) {
+      throw new \RuntimeException("Unsupported area template shape '{$shape}'.");
+    }
+    $size_ft = max(0, (int) ($template['size_ft'] ?? $template['radius_feet'] ?? $template['length_feet'] ?? 0));
+    if ($size_ft <= 0) {
+      throw new \RuntimeException('Area template size must be positive.');
+    }
+    return [
+      'shape' => $shape,
+      'size_ft' => $size_ft,
+      'direction' => trim((string) ($params['direction'] ?? $template['direction'] ?? '')),
+      'origin_hex' => is_array($params['origin_hex'] ?? NULL)
+        ? $params['origin_hex']
+        : (is_array($template['origin_hex'] ?? NULL) ? $template['origin_hex'] : NULL),
+      'include_origin' => !empty($params['include_origin'] ?? $template['include_origin'] ?? FALSE),
+      'target_filter' => strtolower(trim((string) ($params['target_filter'] ?? $template['target_filter'] ?? 'all'))),
+    ];
+  }
+
+  /**
+   * Open, confirm, or bypass an authoritative interactive AoE selection.
+   *
+   * @param array<string, mixed> $encounter
+   * @param array<string, mixed> $actor
+   * @param array<int, string> $target_refs
+   * @param array<string, mixed> $template
+   * @param array<string, mixed> $params
+   * @param array<string, mixed> $game_state
+   *
+   * @return array<string, mixed>
+   */
+  protected function resolveInteractiveAoeTargets(
+    array $encounter,
+    array $actor,
+    array $target_refs,
+    array $template,
+    array $params,
+    array &$game_state,
+    array $dungeon_data = []
+  ): array {
+    $selection_policy = is_array($params['target_selection_policy'] ?? NULL)
+      ? $params['target_selection_policy']
+      : [];
+    $selection_mode = strtolower(trim((string) (
+      $selection_policy['mode']
+      ?? $params['target_selection_mode']
+      ?? 'automatic'
+    )));
+    $selection_policy['mode'] = $selection_mode;
+    if ($selection_mode === 'automatic') {
+      if ($this->effectAreaTargetResolver === NULL) {
+        throw new \RuntimeException(
+          'Canonical mixed-scope area target resolver is unavailable.'
+        );
+      }
+      $target_set = $this->effectAreaTargetResolver->resolve(
+        $encounter,
+        $dungeon_data,
+        $actor,
+        $template,
+        $selection_policy
+      );
+      return [
+        'target_refs' => array_map(
+          static fn(array $target): string => (string) $target['id'],
+          $target_set
+        ),
+        'target_set' => $target_set,
+      ];
+    }
+    if ($this->aoeTargetSelection === NULL) {
+      throw new \RuntimeException(
+        'Interactive AoE target selection service is unavailable.'
+      );
+    }
+    $actor_id = (string) (
+      $actor['entity_id'] ?? $actor['entity_ref'] ?? $actor['id'] ?? ''
+    );
+    $action_id = (string) (
+      $params['spell_id']
+      ?? $params['feat_id']
+      ?? $params['action_id']
+      ?? 'area-action'
+    );
+    $selection_id = trim((string) (
+      $params['target_selection_id']
+      ?? ('aoe-' . $action_id . '-' . $actor_id . '-' . sha1(json_encode(
+        $template,
+        JSON_UNESCAPED_SLASHES
+      )))
+    ));
+    $confirmation = is_array($params['target_selection'] ?? NULL)
+      ? $params['target_selection']
+      : [];
+    if ($confirmation === []) {
+      if ($this->effectAreaTargetResolver === NULL) {
+        throw new \RuntimeException(
+          'Interactive AoE selection requires the mixed-scope area resolver.'
+        );
+      }
+      $candidate_targets = $this->effectAreaTargetResolver->resolve(
+          $encounter,
+          $dungeon_data,
+          $actor,
+          $template,
+          $selection_policy
+        );
+      $session = $this->aoeTargetSelection->open($game_state, [
+        'selection_id' => $selection_id,
+        'action_id' => $action_id,
+        'status' => 'awaiting_target_selection',
+        'revision' => (int) (
+          $params['target_selection_revision'] ?? 1
+        ),
+        'area' => $template,
+        'selection_policy' => $selection_policy,
+        'candidate_targets' => $candidate_targets,
+        'actor_id' => $actor_id,
+        'encounter_id' => (int) ($encounter['id'] ?? 0),
+      ]);
+      return [
+        'awaiting_target_selection' => TRUE,
+        'selection' => $session,
+        'cast' => FALSE,
+        'mutations' => [],
+        'events' => [],
+      ];
+    }
+    $confirmation['selection_id'] = (string) (
+      $confirmation['selection_id'] ?? $selection_id
+    );
+    $confirmation['actor_id'] = (string) (
+      $confirmation['actor_id'] ?? $actor_id
+    );
+    $confirmation['current_candidates'] =
+      $this->effectAreaTargetResolver->resolve(
+        $encounter,
+        $dungeon_data,
+        $actor,
+        $template,
+        $selection_policy
+      );
+    $selected = $this->aoeTargetSelection->confirm(
+      $game_state,
+      $confirmation
+    );
+    return [
+      'target_refs' => array_values(array_map(
+        static fn(array $target): string => (string) $target['id'],
+        $selected
+      )),
+      'target_set' => $selected,
+    ];
+  }
+
+  /**
+   * Resolve one normalized template into canonical participant refs.
+   *
+   * @return array<int, string>
+   */
+  protected function resolveAreaTargetRefs(
+    array $encounter,
+    array $actor,
+    array $explicit_refs,
+    array $template
+  ): array {
+    if (!$this->areaResolver) {
+      throw new \RuntimeException('Canonical area resolver is unavailable.');
+    }
+    $participants = (array) ($encounter['participants'] ?? []);
+    $origin = is_array($template['origin_hex'] ?? NULL)
+      ? $template['origin_hex']
+      : [
+          'q' => (int) ($actor['position_q'] ?? 0),
+          'r' => (int) ($actor['position_r'] ?? 0),
+        ];
+    $size_hexes = max(1, (int) ceil((int) $template['size_ft'] / 5));
+    $ids = match ((string) $template['shape']) {
+      'burst' => $this->areaResolver->resolveBurst(
+        (int) $origin['q'],
+        (int) $origin['r'],
+        $size_hexes,
+        $participants
+      ),
+      'cone' => $this->areaResolver->resolveCone(
+        $origin,
+        (string) $template['direction'],
+        $size_hexes,
+        $participants
+      ),
+      'emanation' => $this->areaResolver->resolveEmanation(
+        $origin,
+        $size_hexes,
+        $participants,
+        !empty($template['include_origin'])
+      ),
+      'line' => $this->areaResolver->resolveLine(
+        $origin,
+        (string) $template['direction'],
+        $size_hexes,
+        $participants
+      ),
+    };
+    if ($ids === []) {
+      throw new \RuntimeException('Area template selected no participants.');
+    }
+    $target_filter = (string) ($template['target_filter'] ?? 'all');
+    $actor_team = strtolower((string) ($actor['team'] ?? ''));
+    $refs = [];
+    foreach ($participants as $participant) {
+      if (!is_array($participant) || !in_array((int) ($participant['id'] ?? 0), $ids, TRUE)) {
+        continue;
+      }
+      $team = strtolower((string) ($participant['team'] ?? ''));
+      if ($target_filter === 'enemies' && $team === $actor_team) {
+        continue;
+      }
+      if ($target_filter === 'allies' && $team !== $actor_team) {
+        continue;
+      }
+      $refs[] = (string) (
+        $participant['entity_id']
+        ?? $participant['entity_ref']
+        ?? $participant['id']
+      );
+    }
+    return array_values(array_unique(array_filter($refs)));
   }
 
   /**

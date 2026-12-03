@@ -25,6 +25,20 @@ use Drupal\Tests\UnitTestCase;
  */
 class StorylineDraftPatchTest extends UnitTestCase {
 
+  /**
+   * Existing portrait URLs remain valid during draft edits.
+   */
+  public function testDraftOperationsAcceptExistingActorPortrait(): void {
+    [$service] = $this->fixture(static function (array $draft): array {
+      $draft['payload']['objects']['actors']['generation_specs'][0]['portrait_url'] = '/files/actor.png';
+      return $draft;
+    });
+    $plan = $service->planDraftOperations('draft-1', 12, [$this->patch(['display_name' => 'Rikka'])]);
+    $actor = $plan['payload']['objects']['actors']['generation_specs'][0];
+    $this->assertSame('/files/actor.png', $actor['portrait_url']);
+    $this->assertSame('Rikka', $actor['display_name']);
+  }
+
   public function testAppendingSavedRelationshipUpdatesItsDirectedPairWithoutDroppingFields(): void {
     [$service, $draft] = $this->fixture();
     $append = ['type' => 'append', 'path' => '/objects/actors/relationships', 'value' => [
@@ -174,11 +188,65 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame('village-square', $contact['relationship_state']['runtime_materialization']['canonical_location_id']);
   }
 
+  public function testDependencyPinCanBeDraftedAndProjected(): void {
+    [$service] = $this->fixture();
+    $manager = $this->createMock(StorylineManagerService::class);
+    $manager->method('resolveAuthoredRoomDungeonBindings')->willReturn(['rooms' => []]);
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'storylineManager'))->setValue($service, $manager);
+    $dependency = ['template_id' => 'base-story', 'publication_id' => str_repeat('a', 64)];
+    $plan = $service->planDraftOperations('draft-1', 12, [
+      ['type' => 'append', 'path' => '/dependencies', 'value' => $dependency],
+    ]);
+    $this->assertSame([$dependency], $plan['payload']['dependencies']);
+    $definition = (new \ReflectionMethod($service, 'buildTemplateDefinitionFromDraftPayload'))->invoke($service, $plan['payload']);
+    $this->assertSame([$dependency], $definition['metadata']['storyline_dependencies']);
+  }
+
+  public function testDependencyValidationExposesUnavailableCompositionAndInvalidPins(): void {
+    [$service] = $this->fixture();
+    $manager = $this->createMock(StorylineManagerService::class);
+    $manager->method('resolveTemplateDependencies')->willReturnCallback(static function (string $id): array {
+      if ($id === 'invalid') {
+        throw new \OutOfBoundsException('storyline_publication_not_found:base');
+      }
+      return [];
+    });
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'storylineManager'))->setValue($service, $manager);
+    $validate = new \ReflectionMethod($service, 'dependencyValidationStage');
+    $this->assertNull($validate->invoke($service, ['template_id' => 'standalone']));
+    $definition = ['template_id' => 'draft', 'metadata' => ['storyline_dependencies' => [
+      ['template_id' => 'base', 'publication_id' => str_repeat('a', 64)],
+    ]]];
+    $this->assertStringContainsString('pinned object composition', $validate->invoke($service, $definition)['errors'][0]);
+    $definition['template_id'] = 'invalid';
+    $this->assertStringContainsString('storyline_publication_not_found:base', $validate->invoke($service, $definition)['errors'][0]);
+  }
+
+  public function testDependencyEditsSurviveCanonicalTemplateRoundTrip(): void {
+    [$service, $draft] = $this->fixture();
+    $manager = $this->createMock(StorylineManagerService::class);
+    $manager->method('resolveAuthoredRoomDungeonBindings')->willReturn(['rooms' => []]);
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'storylineManager'))->setValue($service, $manager);
+    $mirror = $this->createMock(ActorDefinitionMirror::class);
+    $mirror->method('libraryRow')->willReturn(NULL);
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'actorMirror'))->setValue($service, $mirror);
+    $payload = $draft['payload'];
+    $dependency = ['template_id' => 'base-story', 'publication_id' => str_repeat('a', 64)];
+    $payload['dependencies'] = [$dependency];
+    $build = new \ReflectionMethod($service, 'buildTemplateDefinitionFromDraftPayload');
+    $payload['canonical_template'] = $build->invoke($service, $payload);
+    $payload['dependencies'] = [];
+    $updated = $build->invoke($service, $payload);
+    $this->assertSame([], $updated['metadata']['storyline_dependencies']);
+    $this->assertSame([$dependency], $payload['canonical_template']['metadata']['storyline_dependencies']);
+  }
+
   /**
    * Importing canonical quests must not invent objective rows.
    */
   public function testCanonicalImportDoesNotInventObjectiveRows(): void {
     [$service, $draft] = $this->fixture();
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'actorMirror'))->setValue($service, $this->createMock(ActorDefinitionMirror::class));
     $manager = $this->createMock(StorylineManagerService::class);
     $manager->method('resolveAuthoredRoomDungeonBindings')->willReturn(['rooms' => []]);
     (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'storylineManager'))->setValue($service, $manager);
@@ -411,6 +479,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
   public function testStoryBriefCollectsWhatTheStoryNeedsFromASite(): void {
     [$service] = $this->fixture();
     $payload = [
+      'storyline_id' => 'clan-blight',
       'title' => 'The Clan\'s Blight',
       'premise' => 'A clan must leave its home.',
       'process_flow' => [
@@ -429,7 +498,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     ];
     $statement = new class([
       ['draft_id' => 'd1', 'status' => 'editing', 'revision' => 3, 'draft_payload' => json_encode($payload)],
-      ['draft_id' => 'd2', 'status' => 'editing', 'revision' => 1, 'draft_payload' => json_encode(['title' => 'Unrelated'])],
+      ['draft_id' => 'd2', 'status' => 'editing', 'revision' => 1, 'draft_payload' => json_encode(['storyline_id' => 'unrelated', 'title' => 'Unrelated'])],
     ]) {
 
       public function __construct(private array $rows) {}
@@ -440,7 +509,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
 
     };
     $select = $this->createMock(\Drupal\Core\Database\Query\SelectInterface::class);
-    foreach (['fields', 'orderBy'] as $method) {
+    foreach (['fields', 'condition', 'orderBy'] as $method) {
       $select->method($method)->willReturnSelf();
     }
     $select->method('execute')->willReturn($statement);
@@ -540,6 +609,26 @@ class StorylineDraftPatchTest extends UnitTestCase {
     [$service] = $this->fixture();
     $this->expectException(StorylineDraftValidationException::class);
     $service->planDraftOperations('draft-1', 12, [$this->patch(['invented_field' => 'value'])]);
+  }
+
+  public function testDungeonGenerationSpecSupportsOptionalSites(): void {
+    [$service] = $this->fixture(static function (array $draft): array {
+      $draft['payload']['objects']['dungeons']['generation_specs'] = [[
+        'dungeon_id' => 'optional-site',
+        'chapter_id' => 'chapter-one',
+        'purpose' => 'Optional exploration site.',
+      ]];
+      return $draft;
+    });
+
+    $plan = $service->planDraftOperations('draft-1', 12, [[
+      'type' => 'patch',
+      'path' => '/objects/dungeons/generation_specs',
+      'match' => ['field' => 'dungeon_id', 'value' => 'optional-site'],
+      'value' => ['optional' => TRUE],
+    ]]);
+
+    $this->assertTrue($plan['payload']['objects']['dungeons']['generation_specs'][0]['optional']);
   }
 
   /**
@@ -1017,54 +1106,21 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame(1, $state['counts']['choices']);
   }
 
-  /**
-   * Story text about a cast member is carried to its sheet; a build change is not.
-   */
-  public function testCastStoryTextIsCarriedToTheSheetOnSave(): void {
-    $applied = [];
-    $characters = $this->createMock(CharacterCreationGmService::class);
-    $characters->method('getDraft')->willReturn(['revision' => 4, 'payload' => ['name' => 'Rilla']]);
-    $characters->method('applyDraftUpdates')->willReturnCallback(static function (int $id, int $revision, array $updates) use (&$applied): array {
-      $applied[] = [$id, $revision, $updates];
-      return ['draft' => ['revision' => $revision + 1]];
-    });
-    $service = new StorylineAuthoringDraftService(
-      $this->createMock(Connection::class),
-      $this->createMock(StorylineManagerService::class),
-      $this->createMock(AccountProxyInterface::class),
-      $this->createMock(UuidInterface::class),
-      $this->createMock(TimeInterface::class),
-      NULL, NULL, NULL, NULL, NULL,
-      $characters,
-    );
-    $row = static function (string $id, array $changes = []): array {
-      $actor = ['actor_id' => $id, 'display_name' => 'Rilla', 'role' => 'scout', 'motivation' => 'Find the cure.', 'attitude' => 'friendly',
-        'knowledge' => 'The trails.', 'class' => 'ranger', 'ancestry' => 'goblin', 'level' => 1, 'character_id' => 70, 'character_sheet_revision' => 4];
-      $actor['character_sheet_spec_hash'] = StorylineAuthoringDraftService::actorSpecHash($actor);
-      return $changes + $actor;
-    };
-    $payload = static fn(array $actors): array => ['objects' => ['actors' => ['generation_specs' => $actors]]];
-    $carry = new \ReflectionMethod($service, 'carryCastNarrativeToSheets');
-    $carry->setAccessible(TRUE);
-
-    $after = $carry->invoke($service, $payload([$row('rilla'), $row('vurn')]), $payload([
-      $row('rilla', ['motivation' => 'Beat her brother to the cure.', 'alignment' => 'CG']),
-      $row('vurn', ['class' => 'wizard']),
-    ]))['objects']['actors']['generation_specs'];
-
-    $this->assertCount(1, $applied);
-    $this->assertSame(70, $applied[0][0]);
-    $this->assertSame("Beat her brother to the cure.\nThe trails.", $applied[0][2]['backstory']);
-    $this->assertSame('CG', $applied[0][2]['alignment']);
-    $this->assertArrayNotHasKey('name', $applied[0][2]);
-    $this->assertSame(5, $after[0]['character_sheet_revision']);
-    $this->assertSame(StorylineAuthoringDraftService::actorSpecHash($after[0]), $after[0]['character_sheet_spec_hash']);
-    // A different class is a different build: its sheet stays outdated.
-    $this->assertNotSame(StorylineAuthoringDraftService::actorSpecHash($after[1]), $after[1]['character_sheet_spec_hash']);
+  public function testStorylineNarrativeDoesNotChangeTheActorSheetHash(): void {
+    $actor = ['actor_id' => 'scout', 'role' => 'guide', 'knowledge' => 'Old rumor', 'class' => 'ranger'];
+    $original = StorylineAuthoringDraftService::actorSpecHash($actor);
+    $actor['role'] = 'witness';
+    $actor['knowledge'] = 'New rumor';
+    $this->assertSame($original, StorylineAuthoringDraftService::actorSpecHash($actor));
+    $actor['class'] = 'wizard';
+    $this->assertNotSame($original, StorylineAuthoringDraftService::actorSpecHash($actor));
   }
 
   public function testEldricAliasIsConsolidatedWithoutChangingCanonicalSource(): void {
     [$service] = $this->fixture();
+    $mirror = $this->createMock(ActorDefinitionMirror::class);
+    $mirror->expects($this->once())->method('libraryRow')->with('tavern_keeper')->willReturn(NULL);
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'actorMirror'))->setValue($service, $mirror);
     $payload = [
       'entry_actor_id' => 'tavern_keeper',
       'entry_broker_id' => 'tavern_keeper',
@@ -1113,6 +1169,105 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame('Introduce promising adventurers.', $actor['motivation']);
     $this->assertSame('npc_tavern_keeper', $normalized['objects']['actors']['relationships'][0]['source_actor_id']);
     $this->assertSame('tavern_keeper', $normalized['canonical_template']['contacts'][0]['entity_id']);
+  }
+
+  /**
+   * Distinct library actors retain their identities and linked sheets.
+   */
+  public function testExistingLegacyActorIsNotReplacedByAlias(): void {
+    [$service] = $this->fixture();
+    $mirror = $this->createMock(ActorDefinitionMirror::class);
+    $mirror->expects($this->once())->method('libraryRow')->with('tavern_keeper')
+      ->willReturn(['id' => 5605, 'uuid' => 'actor-uuid', 'version' => 8]);
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'actorMirror'))->setValue($service, $mirror);
+    $payload = [
+      'entry_actor_id' => 'tavern_keeper',
+      'objects' => [
+        'actors' => [
+          'generation_specs' => [
+            [
+              'actor_id' => 'tavern_keeper',
+              'character_id' => 5605,
+              'contact_id' => 'broker',
+              'display_name' => 'Eldric',
+              'role' => 'broker',
+            ],
+            [
+              'actor_id' => 'npc_tavern_keeper',
+              'character_id' => 5608,
+              'contact_id' => 'keeper',
+              'display_name' => 'Eldric',
+              'role' => 'npc',
+            ],
+          ],
+        ],
+      ],
+    ];
+    $normalized = (new \ReflectionMethod($service, 'normalizeStorylineActorAliases'))->invoke($service, $payload);
+    $this->assertSame('tavern_keeper', $normalized['entry_actor_id']);
+    $this->assertSame(['tavern_keeper', 'npc_tavern_keeper'], array_column($normalized['objects']['actors']['generation_specs'], 'actor_id'));
+    $this->assertSame([5605, 5608], array_column($normalized['objects']['actors']['generation_specs'], 'character_id'));
+  }
+
+  /**
+   * Alias normalization fails if the actor library is unavailable.
+   */
+  public function testActorAliasNormalizationRequiresLibrary(): void {
+    [$service] = $this->fixture();
+    $this->expectException(\LogicException::class);
+    $this->expectExceptionMessage('storyline_actor_alias_library_unavailable');
+    (new \ReflectionMethod($service, 'normalizeStorylineActorAliases'))->invoke($service, []);
+  }
+
+  /**
+   * An incomplete linked item cannot disappear in a rounded hierarchy score.
+   */
+  public function testHierarchyDoesNotRoundIncompleteItemToFullCompletion(): void {
+    [$service] = $this->fixture();
+    $items = array_fill(0, 199, ['item_id' => 'item', 'purpose' => 'story']);
+    $items[] = ['item_id' => 'unfinished'];
+    $hierarchy = (new \ReflectionMethod($service, 'draftHierarchyStatus'))->invoke($service, [
+      'payload' => ['objects' => ['items' => ['generation_specs' => $items]]],
+    ]);
+
+    $this->assertSame(99, $hierarchy['group_completion_percent']['items']);
+    $this->assertSame(99, $hierarchy['completion_percent']);
+  }
+
+  public function testActorStageUsesValidatedChildCompletion(): void {
+    $statement = $this->createMock(StatementInterface::class);
+    $statement->method('fetchCol')->willReturn(['scout']);
+    $select = $this->createMock(SelectInterface::class);
+    $select->method('fields')->willReturnSelf();
+    $select->method('condition')->willReturnSelf();
+    $select->method('execute')->willReturn($statement);
+    $database = $this->createMock(Connection::class);
+    $database->method('select')->willReturn($select);
+    $service = new StorylineAuthoringDraftService(
+      $database,
+      $this->createMock(StorylineManagerService::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $this->createMock(TimeInterface::class),
+    );
+    $actor = [
+      'contact_id' => 'scout', 'actor_id' => 'scout',
+      'role' => 'scout', 'display_name' => 'Original Scout',
+      'character_id' => 77,
+    ];
+    $actor['character_sheet_spec_hash'] = StorylineAuthoringDraftService::actorSpecHash($actor);
+    $draft = ['payload' => ['objects' => ['actors' => ['generation_specs' => [$actor]]]]];
+    foreach ([88 => 97, 100 => 100] as $child_completion => $expected) {
+      $state = $service->summarizeDraftState($draft, ['hierarchy' => [
+        'valid' => $child_completion === 100,
+        'completion_percent' => $child_completion,
+        'group_completion_percent' => ['actors' => $child_completion],
+      ]]);
+      $stage = array_column($state['stages'], NULL, 'stage')[4];
+      $this->assertSame($expected, $stage['completion_percent']);
+      $this->assertSame($child_completion === 100, $stage['complete']);
+      $this->assertSame($child_completion === 100 ? 4 : 3, $stage['complete_checks']);
+    }
   }
 
   public function testDraftProjectionRefreshesLinkedActorSheetAncestry(): void {
@@ -1165,6 +1320,40 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame(StorylineAuthoringDraftService::actorSpecHash($actor), $actor['character_sheet_spec_hash']);
   }
 
+  public function testCreatureSheetProjectionOmitsUnsetOptionalTraits(): void {
+    $characters = $this->createMock(CharacterCreationGmService::class);
+    $characters->method('getDraft')->with(77)->willReturn([
+      'revision' => 1,
+      'payload' => [
+        'name' => 'Drain Swarm', 'class' => 'creature',
+        'ancestry' => '', 'alignment' => '', 'level' => 2,
+        'portrait_url' => '/files/swarm.png',
+      ],
+    ]);
+    $service = new StorylineAuthoringDraftService(
+      $this->createMock(Connection::class),
+      $this->createMock(StorylineManagerService::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $this->createMock(TimeInterface::class),
+      NULL, NULL, NULL, NULL, NULL, $characters,
+    );
+    $actor = [
+      'contact_id' => 'swarm', 'actor_id' => 'swarm', 'role' => 'creature',
+      'display_name' => 'Drain Swarm', 'character_id' => 77,
+      'ancestry' => 'old-trait', 'alignment' => 'N',
+    ];
+    $method = new \ReflectionMethod($service, 'projectLinkedActorSheet');
+    $method->invokeArgs($service, [&$actor]);
+
+    $this->assertArrayNotHasKey('alignment', $actor);
+    $this->assertArrayNotHasKey('ancestry', $actor);
+    $this->assertSame('creature', $actor['class']);
+    $schema = json_decode(file_get_contents(__DIR__ . '/../../../../config/schemas/storyline_authoring_draft.schema.json'), TRUE);
+    $validator = new \Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator();
+    $this->assertSame([], $validator->validate($schema['$defs']['actor'], $actor));
+  }
+
   public function testDraftProjectionAdoptsCanonicalSheetWhenTemplateLinkIsMissing(): void {
     $characters = $this->createMock(CharacterCreationGmService::class);
     $characters->method('getDraft')->with(5841)->willReturn([
@@ -1212,6 +1401,43 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame(5841, $actor['character_id']);
     $this->assertSame(7, $actor['character_sheet_revision']);
     $this->assertSame('goblin', $actor['ancestry']);
+  }
+
+  public function testCreaturePlaceAffiliationsDoNotRequireInventedPersonalTies(): void {
+    $service = new StorylineAuthoringDraftService(
+      $this->createMock(Connection::class),
+      $this->createMock(StorylineManagerService::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $this->createMock(TimeInterface::class),
+    );
+    $warnings = new \ReflectionMethod(StorylineAuthoringDraftService::class, 'actorTieWarnings');
+    $place = ['institution_id' => 'natural-place', 'domain' => 'place', 'name' => 'Natural Place'];
+    $actor = static fn(string $id, string $role, array $affiliations): array => [
+      'actor_id' => $id,
+      'display_name' => ucfirst($id),
+      'role' => $role,
+      'affiliations' => $affiliations,
+    ];
+    $affiliation = [['institution_id' => 'natural-place', 'standing' => 'member']];
+    $payload = ['objects' => [
+      'institutions' => [$place],
+      'actors' => ['generation_specs' => [
+        $actor('swarm-one', 'creature', $affiliation),
+        $actor('swarm-two', 'creature', $affiliation),
+      ]],
+    ]];
+    $this->assertSame([], $warnings->invoke($service, $payload));
+
+    $payload['objects']['actors']['generation_specs'][] = $actor('scout', 'contact', $affiliation);
+    $payload['objects']['actors']['generation_specs'][] = $actor('untied', 'creature', []);
+    $result = implode(' ', $warnings->invoke($service, $payload));
+    $this->assertStringContainsString('Scout, Untied', $result);
+    $this->assertStringNotContainsString('Swarm-one', $result);
+    $payload['objects']['actors']['relationships'] = [['source_actor_id' => 'scout', 'target_actor_id' => 'untied']];
+    $result = implode(' ', $warnings->invoke($service, $payload));
+    $this->assertStringNotContainsString('no relationship', $result);
+    $this->assertStringContainsString('no institution', $result);
   }
 
   /**

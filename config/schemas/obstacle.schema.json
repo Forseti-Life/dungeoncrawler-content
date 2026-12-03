@@ -45,6 +45,21 @@
       "type": "boolean",
       "description": "Whether multiple instances can share a hex."
     },
+    "footprint": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["q", "r"],
+        "properties": {
+          "q": {"type": "integer", "minimum": -1000, "maximum": 1000},
+          "r": {"type": "integer", "minimum": -1000, "maximum": 1000}
+        }
+      }
+    },
     "movement": {
       "type": "object",
       "required": ["passable", "blocks_movement", "cost_multiplier"],

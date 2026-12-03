@@ -339,4 +339,2192 @@
     }
   };
 
+  Drupal.behaviors.dcCharacterProgression = {
+    attach: function (context) {
+      once('dc-character-progression', '[data-dc-character-progression]', context).forEach(function (root) {
+        var characterId = parseInt(root.getAttribute('data-character-id') || '0', 10);
+        var status = root.querySelector('[data-dc-progression-status]');
+        var summary = root.querySelector('[data-dc-progression-summary]');
+        var overview = root.querySelector('[data-dc-progression-overview]');
+        var levels = root.querySelector('[data-dc-progression-levels]');
+        var steps = root.querySelector('[data-dc-progression-steps]');
+        var auto = root.querySelector('[data-dc-progression-auto]');
+        var choicesRoot = root.querySelector('[data-dc-progression-choices]');
+        var start = root.querySelector('[data-dc-level-up]');
+        var message = root.querySelector('[data-dc-progression-message]');
+        var settings = (drupalSettings && drupalSettings.dungeoncrawlerCharacterSheet) || {};
+        var csrfToken = settings.csrfToken || '';
+        var abilities = ['strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'charisma'];
+        var targetLevel = 0;
+        function setMessage(text, kind) {
+          message.textContent = text || '';
+          message.style.color = kind === 'error' ? 'var(--dc-danger, #ef4444)' : 'var(--dc-muted, #94a3b8)';
+        }
+
+        function setBusy(control, busy, waitingText) {
+          if (!(control instanceof HTMLButtonElement)) return;
+          control.disabled = busy;
+          control.setAttribute('aria-busy', busy ? 'true' : 'false');
+          if (busy) {
+            control.dataset.originalText = control.textContent;
+            control.textContent = waitingText || 'Waiting on server…';
+          }
+          else if (control.dataset.originalText) {
+            control.textContent = control.dataset.originalText;
+            delete control.dataset.originalText;
+          }
+        }
+
+        function text(value) {
+          return String(value || '').replace(/\s+/g, ' ').trim();
+        }
+
+        function normalizeDependencyText(value) {
+          return text(value)
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, ' ')
+            .trim();
+        }
+
+        function buildFeatRelations(feats) {
+          var catalog = (feats || []).filter(function (feat) {
+            return feat && feat.id;
+          });
+          var relations = {};
+          catalog.forEach(function (feat) {
+            var prerequisite = normalizeDependencyText(
+              feat.prerequisites
+            );
+            var dependencies = catalog.filter(function (candidate) {
+              if (candidate.id === feat.id) return false;
+              var candidateId = normalizeDependencyText(candidate.id);
+              var candidateName = normalizeDependencyText(
+                candidate.name || candidate.id
+              );
+              return (candidateId && prerequisite.includes(candidateId))
+                || (candidateName && prerequisite.includes(candidateName));
+            });
+            relations[feat.id] = {
+              dependencies: dependencies,
+              unlocks: [],
+              depth: 0,
+            };
+          });
+          catalog.forEach(function (feat) {
+            (relations[feat.id].dependencies || []).forEach(
+              function (dependency) {
+                if (relations[dependency.id]) {
+                  relations[dependency.id].unlocks.push(feat);
+                }
+              }
+            );
+          });
+          function depth(feat, visited) {
+            var relation = relations[feat.id];
+            if (!relation) return 0;
+            if (visited.indexOf(feat.id) !== -1) return 0;
+            var dependencies = relation.dependencies || [];
+            if (!dependencies.length) return 0;
+            var nextVisited = visited.concat([feat.id]);
+            relation.depth = 1 + Math.max.apply(
+              null,
+              dependencies.map(function (dependency) {
+                return depth(dependency, nextVisited);
+              })
+            );
+            return relation.depth;
+          }
+          catalog.forEach(function (feat) {
+            depth(feat, []);
+          });
+          return relations;
+        }
+
+        function groupFeatCards(
+          availableRoot,
+          unavailableRoot,
+          relations
+        ) {
+          var cards = Array.from(
+            availableRoot.querySelectorAll(':scope > [data-feat-id]')
+          ).concat(Array.from(
+            unavailableRoot.querySelectorAll(':scope > [data-feat-id]')
+          ));
+          var cardsById = {};
+          cards.forEach(function (card) {
+            cardsById[card.dataset.featId] = card;
+          });
+          Object.keys(relations)
+            .map(function (id) {
+              return {
+                id: id,
+                relation: relations[id],
+              };
+            })
+            .sort(function (left, right) {
+              return Number(left.relation.depth || 0) -
+                Number(right.relation.depth || 0);
+            })
+            .forEach(function (entry) {
+              var childCard = cardsById[entry.id];
+              var dependency = entry.relation.dependencies?.[0];
+              var parentCard = dependency
+                ? cardsById[dependency.id]
+                : null;
+              if (!childCard || !parentCard) return;
+              var group = parentCard.querySelector(
+                ':scope > .dc-sheet__progression-skill-tree'
+              ) || parentCard.querySelector(
+                ':scope > .dc-sheet__progression-tree-children'
+              );
+              if (!group) {
+                group = document.createElement('div');
+                group.className =
+                  'dc-sheet__progression-tree-children';
+                parentCard.appendChild(group);
+              }
+              group.querySelectorAll(
+                '.dc-sheet__progression-skill-tree-node'
+              ).forEach(function (node) {
+                node.remove();
+              });
+              childCard.classList.add(
+                'dc-sheet__progression-option--nested'
+              );
+              group.appendChild(childCard);
+            });
+
+          availableRoot.querySelectorAll(
+            ':scope > [data-feat-id]'
+          ).forEach(function (rootCard) {
+            rootCard.classList.toggle(
+              'dc-sheet__progression-option--context-root',
+              Boolean(rootCard.querySelector(
+                ':scope > .dc-sheet__progression-tree-children'
+              ))
+            );
+          });
+          cards.forEach(function (card) {
+            if (card.parentElement !== unavailableRoot) return;
+            var actionableDescendant = card.querySelector(
+              '[data-option-choose="1"]:not([disabled])'
+            );
+            if (actionableDescendant) {
+              availableRoot.appendChild(card);
+            }
+          });
+        }
+
+        function collectFeatTree(feat, relations, visited) {
+          var relation = relations[feat.id] || {};
+          var members = [];
+          (relation.unlocks || []).forEach(function (child) {
+            if ((visited || []).indexOf(child.id) !== -1) return;
+            members.push(child);
+            members = members.concat(collectFeatTree(
+              child,
+              relations,
+              (visited || []).concat([feat.id, child.id])
+            ));
+          });
+          return members.filter(function (member, index, all) {
+            return all.findIndex(function (candidate) {
+              return candidate.id === member.id;
+            }) === index;
+          });
+        }
+
+        function optionCard(options) {
+          var card = document.createElement('article');
+          card.className = 'dc-sheet__progression-option';
+          card.classList.toggle(
+            'dc-sheet__progression-option--tree-root',
+            options.treeRoot === true
+          );
+          card.classList.toggle(
+            'dc-sheet__progression-option--solo',
+            options.solo === true
+          );
+          card.classList.toggle(
+            'dc-sheet__progression-option--tree-child',
+            Number(options.treeDepth || 0) > 0
+          );
+          card.dataset.treeDepth = String(options.treeDepth || 0);
+          var title = document.createElement('h4');
+          title.textContent = text(options.name || options.id || 'Option');
+          var description = document.createElement('p');
+          description.className = 'dc-sheet__progression-option-description';
+          description.textContent = text(
+            options.description || 'No additional description available.'
+          );
+          description.hidden = true;
+          description.id =
+            'dc-progression-description-' +
+            Math.random().toString(36).slice(2);
+          var expand = document.createElement('button');
+          expand.type = 'button';
+          expand.className =
+            'dc-btn dc-btn-secondary btn-sm ' +
+            'dc-sheet__progression-option-expand';
+          expand.textContent = 'Expand description';
+          expand.setAttribute('aria-expanded', 'false');
+          expand.setAttribute('aria-controls', description.id);
+          expand.addEventListener('click', function () {
+            var expanded = expand.getAttribute('aria-expanded') === 'true';
+            expand.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+            expand.textContent = expanded
+              ? 'Expand description'
+              : 'Collapse description';
+            description.hidden = expanded;
+          });
+          var meta = document.createElement('div');
+          meta.className = 'dc-sheet__progression-option-meta';
+          meta.textContent = text(options.meta);
+          var reasons = document.createElement('ul');
+          reasons.className =
+            'dc-sheet__progression-option-reasons';
+          (options.reasons || []).forEach(function (reason) {
+            var item = document.createElement('li');
+            item.textContent = text(reason);
+            reasons.appendChild(item);
+          });
+          var tree = document.createElement('div');
+          tree.className = 'dc-sheet__progression-option-tree';
+          if (options.treeRoot) {
+            var starts = document.createElement('button');
+            starts.type = 'button';
+            starts.className =
+              'dc-sheet__progression-tree-label ' +
+              'dc-sheet__progression-tree-label--root ' +
+              'dc-sheet__progression-tree-start-button';
+            var treeMembers = options.treeMembers || [];
+            starts.textContent = treeMembers.length
+              ? 'Starts a skill tree · View ' +
+                treeMembers.length + ' linked option' +
+                (treeMembers.length === 1 ? '' : 's')
+              : 'Starts a skill tree · Expand';
+            starts.setAttribute('aria-expanded', 'false');
+            tree.appendChild(starts);
+          }
+          if (options.solo) {
+            var solo = document.createElement('span');
+            solo.className =
+              'dc-sheet__progression-tree-label ' +
+              'dc-sheet__progression-tree-label--solo';
+            solo.textContent = 'Solo Skill';
+            tree.appendChild(solo);
+          }
+          if ((options.blockedBy || []).length) {
+            var blocked = document.createElement('span');
+            blocked.className =
+              'dc-sheet__progression-tree-label ' +
+              'dc-sheet__progression-tree-label--blocked';
+            blocked.textContent =
+              'Blocked by: ' + options.blockedBy.join(', ');
+            tree.appendChild(blocked);
+          }
+          if ((options.unlocks || []).length) {
+            var unlocks = document.createElement('span');
+            unlocks.className =
+              'dc-sheet__progression-tree-label ' +
+              'dc-sheet__progression-tree-label--unlocks';
+            unlocks.textContent =
+              'Unlocks: ' + options.unlocks.join(', ');
+            tree.appendChild(unlocks);
+          }
+          var button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'dc-btn dc-btn-primary btn-sm';
+          button.textContent = text(
+            options.buttonLabel || ('Choose ' + title.textContent)
+          );
+          button.disabled = options.disabled === true;
+          button.dataset.optionChoose = '1';
+          button.addEventListener('click', function (event) {
+            if (button.disabled) return;
+            var optionList = card.closest(
+              '.dc-sheet__progression-options'
+            );
+            if (optionList) {
+              optionList.querySelectorAll(
+                '.dc-sheet__progression-option--selected'
+              ).forEach(function (selected) {
+                selected.classList.remove(
+                  'dc-sheet__progression-option--selected'
+                );
+              });
+            }
+            card.classList.add(
+              'dc-sheet__progression-option--selected'
+            );
+            button.textContent =
+              'Selected: ' + (options.name || options.id || 'option');
+            if (options.onChoose) options.onChoose(event);
+          });
+          card.appendChild(title);
+          if (options.meta) card.appendChild(meta);
+          if (tree.childElementCount) card.appendChild(tree);
+          if (options.treeRoot) {
+            var treePanel = document.createElement('div');
+            treePanel.className =
+              'dc-sheet__progression-skill-tree';
+            treePanel.hidden = true;
+            treePanel.id =
+              'dc-progression-skill-tree-' +
+              Math.random().toString(36).slice(2);
+            starts.setAttribute('aria-controls', treePanel.id);
+            starts.addEventListener('click', function () {
+              var expanded =
+                starts.getAttribute('aria-expanded') === 'true';
+              starts.setAttribute(
+                'aria-expanded',
+                expanded ? 'false' : 'true'
+              );
+              treePanel.hidden = expanded;
+              if (expanded) {
+                starts.textContent = options.treeMembers.length
+                  ? 'Starts a skill tree · View ' +
+                    options.treeMembers.length + ' linked option' +
+                    (options.treeMembers.length === 1 ? '' : 's')
+                  : 'Starts a skill tree · Expand';
+              }
+              else {
+                starts.textContent = 'Starts a skill tree · Collapse';
+              }
+            });
+            (options.treeMembers || []).forEach(function (member) {
+              var memberRow = document.createElement('div');
+              memberRow.className =
+                'dc-sheet__progression-skill-tree-node';
+              var memberName = document.createElement('strong');
+              memberName.textContent =
+                member.name || member.id || 'Linked option';
+              var memberMeta = document.createElement('span');
+              var memberReasons = Array.isArray(member.reasons)
+                ? member.reasons
+                : [];
+              memberMeta.textContent = [
+                member.level !== undefined
+                  ? 'Level ' + member.level
+                  : '',
+                member.reasons
+                  ? 'Unavailable'
+                  : 'Available',
+                member.prerequisites && member.prerequisites !== 'none'
+                  ? 'Requires: ' + member.prerequisites
+                  : '',
+              ].filter(Boolean).join(' · ');
+              var memberReason = document.createElement('p');
+              memberReason.className =
+                'dc-sheet__progression-skill-tree-reason';
+              memberReason.textContent = memberReasons.join(' ');
+              memberRow.appendChild(memberName);
+              memberRow.appendChild(memberMeta);
+              if (memberReasons.length) {
+                memberRow.appendChild(memberReason);
+              }
+              treePanel.appendChild(memberRow);
+            });
+            if (!(options.treeMembers || []).length) {
+              var emptyTree = document.createElement('p');
+              emptyTree.className =
+                'dc-sheet__progression-skill-tree-empty';
+              emptyTree.textContent =
+                'No linked options are available in the current target-level catalog.';
+              treePanel.appendChild(emptyTree);
+            }
+            card.appendChild(treePanel);
+          }
+          if ((options.reasons || []).length) card.appendChild(reasons);
+          card.appendChild(description);
+          card.appendChild(expand);
+          card.appendChild(button);
+          if (options.featId) {
+            card.dataset.featId = options.featId;
+          }
+          return card;
+        }
+
+        async function request(path, method, body) {
+          var headers = { Accept: 'application/json', 'Content-Type': 'application/json' };
+          if (method !== 'GET' && csrfToken) {
+            headers['X-CSRF-Token'] = csrfToken;
+          }
+          var response = await fetch(path, {
+            method: method,
+            headers: headers,
+            credentials: 'same-origin',
+            body: body === undefined ? undefined : JSON.stringify(body)
+          });
+          var payload = await response.json().catch(function () { return {}; });
+          if (!response.ok || payload.success === false) {
+            throw new Error(payload.error || payload.message || ('Request failed (' + response.status + ').'));
+          }
+          return payload;
+        }
+
+        function makeChoice(choice) {
+          var wrapper = document.createElement('div');
+          wrapper.className = 'dc-sheet__progression-choice';
+          wrapper.dataset.choiceType = choice.type || '';
+          wrapper.id = 'dc-progression-step-' + (
+            choice.branch_field || choice.slot_type || choice.type
+          ).replace(/[^a-z0-9_-]/gi, '-');
+          var heading = document.createElement('strong');
+          heading.textContent = choice.label || choice.type;
+          wrapper.appendChild(heading);
+
+          if (choice.type === 'ability_boosts') {
+            abilities.forEach(function (ability) {
+              var label = document.createElement('label');
+              var input = document.createElement('input');
+              input.type = 'checkbox';
+              input.value = ability;
+              label.appendChild(input);
+              label.appendChild(document.createTextNode(' ' + ability));
+              wrapper.appendChild(label);
+            });
+            var count = parseInt(choice.count || 4, 10);
+            var apply = document.createElement('button');
+            apply.type = 'button';
+            apply.className = 'dc-btn dc-btn-primary btn-sm';
+            apply.textContent = 'Apply ' + count + ' boosts';
+            apply.addEventListener('click', async function () {
+              var selected = Array.prototype.slice.call(wrapper.querySelectorAll('input:checked')).map(function (input) { return input.value; });
+              if (selected.length !== count) {
+                setMessage('Choose exactly ' + count + ' different abilities.', 'error');
+                return;
+              }
+              setBusy(apply, true, 'Waiting on server for ability boosts…');
+              await submit('/api/character/' + characterId + '/level-up/ability-boosts', { abilities: selected }, 'Ability boosts applied.');
+              setBusy(apply, false);
+            });
+            wrapper.appendChild(apply);
+          }
+          else if (choice.type === 'skill_increase') {
+            var skillSelect = document.createElement('select');
+            skillSelect.dataset.progressionControl = 'skill-increase';
+            skillSelect.hidden = true;
+            var skillDetail = document.createElement('div');
+            var skillCards = document.createElement('div');
+            skillCards.className = 'dc-sheet__progression-options';
+            var skillApply = document.createElement('button');
+            skillApply.type = 'button';
+            skillApply.className = 'dc-btn dc-btn-primary btn-sm';
+            skillApply.textContent = 'Apply skill increase';
+            skillApply.disabled = true;
+            request('/api/character/' + characterId + '/level-up/skills', 'GET')
+              .then(function (payload) {
+                skillSelect.textContent = '';
+                (payload.skills || []).forEach(function (skill) {
+                  var option = document.createElement('option');
+                  option.value = skill.id || '';
+                  option.textContent = (skill.name || skill.id) + ': ' +
+                    (skill.current_rank || 'untrained') +
+                    (skill.next_rank ? ' -> ' + skill.next_rank : '') +
+                    (!skill.eligible && skill.reasons && skill.reasons.length
+                      ? ' (' + skill.reasons[0] + ')'
+                      : '');
+                  option.disabled = skill.eligible === false;
+                  skillSelect.appendChild(option);
+                  var reason = (skill.reasons || []).join(' ');
+                  skillCards.appendChild(optionCard({
+                    name: skill.name || skill.id,
+                    meta: (skill.current_rank || 'untrained') +
+                      (skill.next_rank ? ' → ' + skill.next_rank : ''),
+                    description: reason || (
+                      'Increase ' + (skill.name || skill.id) +
+                      ' from ' + (skill.current_rank || 'untrained') +
+                      ' to ' + (skill.next_rank || 'the next rank') + '.'
+                    ),
+                    buttonLabel: 'Choose ' + (skill.name || skill.id),
+                    disabled: skill.eligible === false,
+                    onChoose: function () {
+                      skillSelect.value = skill.id;
+                      skillSelect.dispatchEvent(new Event('change'));
+                      setBusy(skillApply, true, 'Waiting on server for skill increase…');
+                      submit(
+                        '/api/character/' + characterId +
+                        '/level-up/skill-increase',
+                        { skill: skill.id },
+                        'Skill increase applied.'
+                      ).finally(function () {
+                        setBusy(skillApply, false);
+                      });
+                    }
+                  }));
+                });
+                var firstEligible = Array.prototype.slice.call(
+                  skillSelect.options
+                ).find(function (option) { return !option.disabled; });
+                if (firstEligible) {
+                  skillSelect.value = firstEligible.value;
+                  skillApply.disabled = false;
+                  skillSelect.dispatchEvent(new Event('change'));
+                }
+                else {
+                  skillApply.disabled = true;
+                  setMessage('No skill increase is legal at this level.', 'error');
+                }
+              })
+              .catch(function (error) {
+                setMessage(error.message, 'error');
+              });
+            skillSelect.addEventListener('change', function () {
+              var selected = (skillSelect.options[skillSelect.selectedIndex] || {});
+              skillDetail.textContent = selected.value
+                ? 'The server will validate and apply the next proficiency rank.'
+                : '';
+            });
+            skillApply.addEventListener('click', function () {
+              setBusy(skillApply, true, 'Waiting on server for skill increase…');
+              submit('/api/character/' + characterId + '/level-up/skill-increase', { skill: skillSelect.value }, 'Skill increase applied.')
+                .finally(function () { setBusy(skillApply, false); });
+            });
+            wrapper.appendChild(skillSelect);
+            wrapper.appendChild(skillDetail);
+            wrapper.appendChild(skillCards);
+            wrapper.appendChild(skillApply);
+            skillApply.hidden = true;
+          }
+          else if (choice.type === 'feat_choice') {
+            var featSelect = document.createElement('select');
+            featSelect.dataset.progressionControl = 'feat-choice';
+            featSelect.dataset.slotType = choice.slot_type || '';
+            featSelect.hidden = true;
+            var loading = document.createElement('option');
+            loading.textContent = 'Loading eligible feats…';
+            featSelect.appendChild(loading);
+            var featDetail = document.createElement('div');
+            featDetail.className = 'dc-sheet__progression-feat-detail';
+            var featParamsRoot = document.createElement('div');
+            featParamsRoot.className = 'dc-sheet__progression-feat-params';
+            var featCards = document.createElement('div');
+            featCards.className = 'dc-sheet__progression-options';
+            var unavailableSection =
+              document.createElement('section');
+            unavailableSection.className =
+              'dc-sheet__progression-unavailable';
+            var unavailableToggle = document.createElement('button');
+            unavailableToggle.type = 'button';
+            unavailableToggle.className =
+              'dc-btn dc-btn-secondary ' +
+              'dc-sheet__progression-unavailable-toggle';
+            unavailableToggle.setAttribute('aria-expanded', 'false');
+            var unavailableCards = document.createElement('div');
+            unavailableCards.className =
+              'dc-sheet__progression-options ' +
+              'dc-sheet__progression-unavailable-options';
+            unavailableCards.hidden = true;
+            unavailableSection.hidden = true;
+            unavailableToggle.addEventListener('click', function () {
+              var expanded =
+                unavailableToggle.getAttribute('aria-expanded') === 'true';
+              unavailableToggle.setAttribute(
+                'aria-expanded',
+                expanded ? 'false' : 'true'
+              );
+              unavailableCards.hidden = expanded;
+              unavailableToggle.textContent =
+                (expanded ? 'Expand Unavailable' : 'Collapse Unavailable') +
+                ' (' + unavailableCards.childElementCount + ')';
+            });
+            unavailableSection.appendChild(unavailableToggle);
+            unavailableSection.appendChild(unavailableCards);
+            var featApply = document.createElement('button');
+            featApply.type = 'button';
+            featApply.className = 'dc-btn dc-btn-primary btn-sm';
+            featApply.textContent = 'Apply feat';
+            featApply.disabled = true;
+            var featsById = {};
+            function collectSelectedFeatParams() {
+              var featParams = {};
+              var complete = true;
+              Array.prototype.slice.call(
+                featParamsRoot.querySelectorAll('[data-param-name]')
+              ).forEach(function (optionGroup) {
+                var name = optionGroup.dataset.paramName;
+                var values = Array.from(
+                  optionGroup.querySelectorAll(
+                    'button[aria-pressed="true"]'
+                  )
+                ).map(function (button) {
+                  return button.dataset.optionValue;
+                });
+                var minimum = parseInt(
+                  optionGroup.dataset.min || '1',
+                  10
+                );
+                var maximum = parseInt(
+                  optionGroup.dataset.max || '1',
+                  10
+                );
+                featParams[name] =
+                  optionGroup.dataset.multiple === '1'
+                    ? values
+                    : (values[0] || '');
+                if (values.length < minimum || values.length > maximum) {
+                  complete = false;
+                }
+              });
+              return { params: featParams, complete: complete };
+            }
+            function applySelectedFeat(featParams) {
+              setBusy(
+                featApply,
+                true,
+                'Waiting on server for feat validation…'
+              );
+              return submit(
+                '/api/character/' + characterId + '/level-up/feat',
+                {
+                  slot_type: choice.slot_type,
+                  feat_id: featSelect.value,
+                  feat_params: featParams
+                },
+                'Feat applied.'
+              ).finally(function () {
+                setBusy(featApply, false);
+              });
+            }
+            function renderFeatSchema() {
+              var feat = featsById[featSelect.value] || {};
+              featParamsRoot.textContent = '';
+              featDetail.textContent = '';
+              if (feat.benefit) {
+                featDetail.textContent = feat.benefit;
+              }
+              (feat.ui_schema || []).forEach(function (schema) {
+                var controlLabel = document.createElement('label');
+                controlLabel.textContent = schema.label || schema.name || 'Selection';
+                var optionGroup = document.createElement('div');
+                optionGroup.className =
+                  'dc-sheet__progression-param-options';
+                optionGroup.dataset.paramName = schema.name || '';
+                optionGroup.dataset.multiple =
+                  schema.type === 'multi_select' ? '1' : '0';
+                optionGroup.dataset.min = String(schema.min || 1);
+                optionGroup.dataset.max = String(schema.max || 1);
+                (schema.options || []).forEach(function (item) {
+                  var optionButton = document.createElement('button');
+                  optionButton.type = 'button';
+                  optionButton.className =
+                    'dc-btn dc-btn-secondary ' +
+                    'dc-sheet__progression-param-button';
+                  optionButton.dataset.optionValue = item.id || '';
+                  optionButton.textContent = item.name || item.id || '';
+                  optionButton.setAttribute('aria-pressed', 'false');
+                  optionButton.addEventListener('click', function () {
+                    var multiple = optionGroup.dataset.multiple === '1';
+                    if (!multiple) {
+                      Array.from(optionGroup.querySelectorAll('button'))
+                        .forEach(function (button) {
+                          button.setAttribute('aria-pressed', 'false');
+                        });
+                    }
+                    var selected = optionButton.getAttribute(
+                      'aria-pressed'
+                    ) === 'true';
+                    if (multiple && selected) {
+                      optionButton.setAttribute('aria-pressed', 'false');
+                    }
+                    else {
+                      var max = parseInt(
+                        optionGroup.dataset.max || '1',
+                        10
+                      );
+                      var selectedCount = optionGroup.querySelectorAll(
+                        'button[aria-pressed="true"]'
+                      ).length;
+                      if (!multiple || selectedCount < max) {
+                        optionButton.setAttribute('aria-pressed', 'true');
+                      }
+                      else {
+                        setMessage(
+                          'Choose no more than ' + max +
+                          ' options for this decision.',
+                          'error'
+                        );
+                      }
+                    }
+                    var required = collectSelectedFeatParams();
+                    var exactSelection = Array.from(
+                      featParamsRoot.querySelectorAll(
+                        '[data-param-name]'
+                      )
+                    ).every(function (group) {
+                      return parseInt(group.dataset.min || '1', 10)
+                        === parseInt(group.dataset.max || '1', 10);
+                    });
+                    if (required.complete && exactSelection) {
+                      applySelectedFeat(required.params);
+                    }
+                  });
+                  optionGroup.appendChild(optionButton);
+                });
+                controlLabel.appendChild(optionGroup);
+                featParamsRoot.appendChild(controlLabel);
+              });
+              var hasVariableSelection = Array.from(
+                featParamsRoot.querySelectorAll('[data-param-name]')
+              ).some(function (group) {
+                return parseInt(group.dataset.min || '1', 10)
+                  !== parseInt(group.dataset.max || '1', 10);
+              });
+              featApply.hidden = !hasVariableSelection;
+              featApply.textContent = 'Finish selection';
+            }
+            request('/api/character/' + characterId + '/level-up/feats?slot_type=' + encodeURIComponent(choice.slot_type), 'GET')
+              .then(function (payload) {
+                featSelect.textContent = '';
+                var unavailableFeats = (payload.excluded || [])
+                  .filter(function (feat) {
+                    return !feat.level
+                      || Number(feat.level) <= targetLevel;
+                  });
+                var allFeats = (payload.feats || [])
+                  .concat(payload.excluded || []);
+                var relations = buildFeatRelations(allFeats);
+                (payload.feats || []).slice().sort(
+                  function (left, right) {
+                    return Number(
+                      relations[left.id]?.depth || 0
+                    ) - Number(
+                      relations[right.id]?.depth || 0
+                    );
+                  }
+                ).forEach(function (feat) {
+                  featsById[feat.id || ''] = feat;
+                  var option = document.createElement('option');
+                  option.value = feat.id || '';
+                  option.textContent = feat.name || feat.id;
+                  featSelect.appendChild(option);
+                  var traits = (feat.traits || []).join(', ');
+                  var relation = relations[feat.id] || {};
+                  featCards.appendChild(optionCard({
+                    featId: feat.id,
+                    name: feat.name || feat.id,
+                    meta: [
+                      feat.level !== undefined ? 'Level ' + feat.level : '',
+                      traits
+                    ].filter(Boolean).join(' · '),
+                    description: [
+                      feat.prerequisites && feat.prerequisites !== 'none'
+                        ? 'Prerequisites: ' + feat.prerequisites
+                        : '',
+                      feat.benefit || feat.description || ''
+                    ].filter(Boolean).join(' '),
+                    treeRoot: (relation.dependencies || []).length === 0
+                      && (relation.unlocks || []).length > 0,
+                    solo: (relation.dependencies || []).length === 0
+                      && (relation.unlocks || []).length === 0,
+                    treeDepth: relation.depth || 0,
+                    treeMembers: collectFeatTree(
+                      feat,
+                      relations,
+                      []
+                    ),
+                    blockedBy: [],
+                    unlocks: (relation.unlocks || []).map(
+                      function (child) {
+                        return child.name || child.id;
+                      }
+                    ),
+                    buttonLabel: 'Choose ' + (feat.name || feat.id),
+                    onChoose: function () {
+                      featSelect.value = feat.id || '';
+                      renderFeatSchema();
+                      if (!featSelect.value) {
+                        setMessage('That feat could not be selected.', 'error');
+                        return;
+                      }
+                      var selectedFeat = featsById[feat.id] || {};
+                      if ((selectedFeat.ui_schema || []).length === 0) {
+                        setBusy(
+                          featApply,
+                          true,
+                          'Waiting on server for feat validation…'
+                        );
+                        submit(
+                          '/api/character/' + characterId +
+                          '/level-up/feat',
+                          {
+                            slot_type: choice.slot_type,
+                            feat_id: feat.id,
+                            feat_params: {}
+                          },
+                          'Feat applied.'
+                        ).finally(function () {
+                          setBusy(featApply, false);
+                        });
+                      }
+                      else {
+                        featDetail.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'center'
+                        });
+                      }
+                    }
+                  }));
+                });
+                unavailableFeats.slice().sort(
+                  function (left, right) {
+                    return Number(
+                      relations[left.id]?.depth || 0
+                    ) - Number(
+                      relations[right.id]?.depth || 0
+                    );
+                  }
+                ).forEach(function (feat) {
+                  var traits = (feat.traits || []).join(', ');
+                  var relation = relations[feat.id] || {};
+                  unavailableCards.appendChild(optionCard({
+                    featId: feat.id,
+                    name: feat.name || feat.id,
+                    meta: [
+                      feat.level !== undefined && feat.level !== null
+                        ? 'Level ' + feat.level
+                        : '',
+                      traits,
+                      'Not currently available'
+                    ].filter(Boolean).join(' · '),
+                    description: [
+                      feat.prerequisites && feat.prerequisites !== 'none'
+                        ? 'Prerequisites: ' + feat.prerequisites
+                        : '',
+                      feat.benefit || ''
+                    ].filter(Boolean).join(' '),
+                    reasons: feat.reasons || [],
+                    treeRoot: (relation.dependencies || []).length === 0
+                      && (relation.unlocks || []).length > 0,
+                    solo: (relation.dependencies || []).length === 0
+                      && (relation.unlocks || []).length === 0,
+                    treeDepth: relation.depth || 0,
+                    treeMembers: collectFeatTree(
+                      feat,
+                      relations,
+                      []
+                    ),
+                    blockedBy: (relation.dependencies || []).map(
+                      function (dependency) {
+                        return dependency.name || dependency.id;
+                      }
+                    ),
+                    unlocks: (relation.unlocks || []).map(
+                      function (child) {
+                        return child.name || child.id;
+                      }
+                    ),
+                    buttonLabel: 'Unavailable: ' + (feat.name || feat.id),
+                    disabled: true
+                  }));
+                });
+                var unavailableCount =
+                  unavailableCards.childElementCount;
+                groupFeatCards(
+                  featCards,
+                  unavailableCards,
+                  relations
+                );
+                unavailableCount =
+                  unavailableCards.childElementCount;
+                unavailableSection.hidden = unavailableCount === 0;
+                unavailableToggle.textContent =
+                  'Expand Unavailable (' + unavailableCount + ')';
+                featApply.disabled = featSelect.options.length === 0;
+                if (featSelect.options.length === 0) {
+                  setMessage('No eligible ' + choice.slot_type + ' feats are available.', 'error');
+                }
+                else {
+                  renderFeatSchema();
+                }
+              })
+              .catch(function (error) { setMessage(error.message, 'error'); });
+            featSelect.addEventListener('change', renderFeatSchema);
+            featApply.addEventListener('click', function () {
+              var selected = collectSelectedFeatParams();
+              if (!selected.complete) {
+                setMessage('Complete every feat selection before applying it.', 'error');
+                return;
+              }
+              applySelectedFeat(selected.params);
+            });
+            wrapper.appendChild(featSelect);
+            wrapper.appendChild(featDetail);
+            wrapper.appendChild(featParamsRoot);
+            wrapper.appendChild(featCards);
+            wrapper.appendChild(unavailableSection);
+            wrapper.appendChild(featApply);
+          }
+          else if (choice.type === 'branch_choice') {
+            var branchSelect = document.createElement('select');
+            branchSelect.dataset.progressionControl = 'branch-choice';
+            branchSelect.dataset.branchField = choice.branch_field || '';
+            branchSelect.hidden = true;
+            (choice.options || []).forEach(function (branch) {
+              var option = document.createElement('option');
+              option.value = branch;
+              option.textContent = String(branch)
+                .replace(/-/g, ' ')
+                .replace(/\b\w/g, function (letter) {
+                  return letter.toUpperCase();
+                });
+              branchSelect.appendChild(option);
+            });
+            var permanence = document.createElement('div');
+            permanence.textContent = 'This class path choice is permanent unless a rule explicitly says otherwise.';
+            permanence.className = 'dc-sheet__progression-note';
+            var branchCards = document.createElement('div');
+            branchCards.className = 'dc-sheet__progression-options';
+            (choice.options || []).forEach(function (branch) {
+              var detail = (choice.option_details || {})[branch] || {};
+              branchCards.appendChild(optionCard({
+                name: detail.name || branch,
+                description: detail.description ||
+                  'Select this option for ' + (choice.label || 'this step') + '.',
+                buttonLabel: 'Choose ' + (detail.name || branch),
+                onChoose: function () {
+                  branchSelect.value = branch;
+                  setBusy(
+                    branchApply,
+                    true,
+                    'Waiting on server for class choice…'
+                  );
+                  submit(
+                    '/api/character/' + characterId +
+                    '/level-up/branch-choice',
+                    {
+                      branch_field: choice.branch_field,
+                      choice: branch
+                    },
+                    'Class choice applied.'
+                  ).finally(function () {
+                    setBusy(branchApply, false);
+                  });
+                }
+              }));
+            });
+            var branchApply = document.createElement('button');
+            branchApply.type = 'button';
+            branchApply.className = 'dc-btn dc-btn-primary btn-sm';
+            branchApply.textContent = 'Apply ' + (choice.label || 'class choice');
+            branchApply.disabled = branchSelect.options.length === 0;
+            branchApply.addEventListener('click', function () {
+              setBusy(branchApply, true, 'Waiting on server for class choice…');
+              submit('/api/character/' + characterId + '/level-up/branch-choice', {
+                branch_field: choice.branch_field,
+                choice: branchSelect.value
+              }, 'Class choice applied.').finally(function () {
+                setBusy(branchApply, false);
+              });
+            });
+            wrapper.appendChild(branchSelect);
+            wrapper.appendChild(branchCards);
+            wrapper.appendChild(permanence);
+            wrapper.appendChild(branchApply);
+            branchApply.hidden = true;
+          }
+          return wrapper;
+        }
+
+        function pickedChoiceName(choice) {
+          if (choice.type === 'feat_choice') {
+            return choice.choice?.feat_name ||
+              choice.choice?.feat_id || 'complete';
+          }
+          if (choice.type === 'skill_increase') {
+            return choice.choice?.skill
+              ? choice.choice.skill + ': ' +
+                (choice.choice.previousRank || '') + ' → ' +
+                (choice.choice.newRank || '')
+              : 'complete';
+          }
+          if (choice.type === 'ability_boosts') {
+            return (choice.choices || []).join(', ') || 'complete';
+          }
+          return choice.choice || 'complete';
+        }
+
+        function buildCompletedChoiceCard(choice) {
+          var pickedCard = document.createElement('article');
+          pickedCard.className =
+            'dc-sheet__progression-completed-card';
+          var label = document.createElement('strong');
+          label.textContent = choice.label || choice.type;
+          var picked = document.createElement('span');
+          picked.textContent = 'Picked: ' + pickedChoiceName(choice);
+          pickedCard.appendChild(label);
+          pickedCard.appendChild(picked);
+          return pickedCard;
+        }
+
+        function buildLevelSection(batch, active, currentLevel) {
+          var level = Number(batch.level || 0);
+          var choices = Array.isArray(batch.choices)
+            ? batch.choices
+            : [];
+          var completedCount = choices.filter(function (choice) {
+            return choice.resolved;
+          }).length;
+          var details = document.createElement('details');
+          details.className =
+            'dc-sheet__progression-level';
+          if (active) {
+            details.classList.add(
+              'dc-sheet__progression-level--active'
+            );
+            details.open = true;
+          }
+          var summaryElement = document.createElement('summary');
+          summaryElement.className =
+            'dc-sheet__progression-level-summary';
+          var title = document.createElement('strong');
+          title.textContent = 'Level ' + level;
+          var state = document.createElement('span');
+          state.textContent = completedCount === choices.length
+            && choices.length > 0
+            ? 'Complete · ' + completedCount + '/' + choices.length + ' picked'
+            : 'In progress · ' + completedCount + '/' + choices.length +
+              ' picked';
+          summaryElement.appendChild(title);
+          summaryElement.appendChild(state);
+          details.appendChild(summaryElement);
+          var body = document.createElement('div');
+          body.className = 'dc-sheet__progression-level-body';
+          choices.forEach(function (choice) {
+            if (choice.resolved) {
+              body.appendChild(buildCompletedChoiceCard(choice));
+            }
+            else if (active) {
+              body.appendChild(makeChoice(choice));
+            }
+          });
+          if (!choices.length) {
+            var empty = document.createElement('p');
+            empty.textContent =
+              'No interactive choices were recorded for this level.';
+            body.appendChild(empty);
+          }
+          var resetTarget = active
+            ? Number(currentLevel || 1)
+            : Math.max(1, level - 1);
+          if (level > 1 || active) {
+            var resetActions = document.createElement('div');
+            resetActions.className =
+              'dc-sheet__progression-level-reset';
+            var resetDescription = document.createElement('p');
+            resetDescription.textContent = active
+              ? 'Cancel this unfinished level-up and keep level ' +
+                resetTarget + '.'
+              : 'Reset to level ' + resetTarget +
+                '. Later feat, skill, class, spell, and automatic ' +
+                'level changes will be removed.';
+            var resetButton = document.createElement('button');
+            resetButton.type = 'button';
+            resetButton.className =
+              'dc-btn dc-btn-secondary btn-sm';
+            resetButton.textContent = active
+              ? 'Cancel draft / keep level ' + resetTarget
+              : 'Reset to level ' + resetTarget;
+            resetButton.addEventListener('click', function () {
+              if (!window.confirm(
+                resetButton.textContent + '? This cannot be undone.'
+              )) {
+                return;
+              }
+              setBusy(
+                resetButton,
+                true,
+                'Waiting on server for progression reset…'
+              );
+              submit(
+                '/api/character/' + characterId +
+                '/level-up/reset-to-level',
+                { target_level: resetTarget },
+                active
+                  ? 'Level-up draft cancelled.'
+                  : 'Progression reset to level ' + resetTarget + '.'
+              ).finally(function () {
+                setBusy(resetButton, false);
+              });
+            });
+            resetActions.appendChild(resetDescription);
+            resetActions.appendChild(resetButton);
+            body.appendChild(resetActions);
+          }
+          details.appendChild(body);
+          return details;
+        }
+
+        function render(payload) {
+          targetLevel = Number(payload.transitionTo || payload.currentLevel || 0);
+          var available = Boolean(payload.levelUpAvailable);
+          var completedHistory = Array.isArray(
+            payload.completedChoices
+          ) ? payload.completedChoices : [];
+          var latestCompletedHistory = completedHistory.length
+            ? completedHistory[completedHistory.length - 1]
+            : null;
+          var currentLevelCompleted = Boolean(
+            latestCompletedHistory
+            && Number(latestCompletedHistory.level || 0)
+              === Number(payload.currentLevel || 0)
+          );
+          status.textContent = payload.inProgress
+            ? 'Level-up in progress'
+            : (
+                currentLevelCompleted
+                  ? 'Completed'
+                  : (available ? 'Level-up available' : 'Progressing')
+              );
+          status.style.color = currentLevelCompleted
+            ? 'var(--dc-success, #22c55e)'
+            : (
+                available || payload.inProgress
+                  ? 'var(--dc-warning, #f59e0b)'
+                  : 'var(--dc-muted, #94a3b8)'
+              );
+          summary.textContent = 'Level ' + payload.currentLevel + ' · ' + payload.experiencePoints + ' XP · ' +
+            (payload.currentLevel >= payload.maxLevel ? 'Maximum level reached' : payload.xpToNextLevel + ' XP to the next level');
+          auto.textContent = (payload.autoApplied || []).length
+            ? 'Automatically granted: ' + payload.autoApplied.join(', ')
+            : '';
+          overview.textContent = '';
+          steps.textContent = '';
+          choicesRoot.textContent = '';
+          var plan = payload.activePlan || {};
+          var completedBatches = Array.isArray(
+            payload.completedChoices
+          ) ? payload.completedChoices : [];
+          var latestCompleted = completedBatches.length
+            ? completedBatches[completedBatches.length - 1]
+            : null;
+          var allChoices = (payload.pendingChoices || []).length
+            ? payload.pendingChoices
+            : (
+                latestCompleted
+                && Number(latestCompleted.level || 0)
+                  === Number(plan.target_level || payload.currentLevel || 0)
+                ? (latestCompleted.choices || [])
+                : []
+              );
+          var unresolved = allChoices.filter(function (choice) {
+            return !choice.resolved;
+          });
+          var overviewItems = [
+            plan.class_id
+              ? 'Target class ' + text(plan.class_id)
+                  .replace(/\b\w/g, function (letter) {
+                    return letter.toUpperCase();
+                  })
+              : '',
+            (payload.transitionTo || plan.target_level)
+              ? 'Target level ' + (
+                  payload.transitionTo || plan.target_level
+                )
+              : '',
+            payload.hpGranted
+              ? '+' + payload.hpGranted + ' maximum HP'
+              : '',
+            allChoices.length
+              ? allChoices.length + ' decision' +
+                (allChoices.length === 1 ? '' : 's')
+              : '',
+          ];
+          var targetLevel = Number(
+            payload.transitionTo
+            || plan.target_level
+            || payload.currentLevel
+            || 0
+          );
+          var levelBatches = [];
+          completedBatches.forEach(function (batch) {
+            if (Number(batch.level || 0) <= Number(
+          payload.currentLevel || 0
+            )) {
+          levelBatches.push({
+            level: Number(batch.level || 0),
+            choices: Array.isArray(batch.choices)
+              ? batch.choices
+              : [],
+            active: false,
+          });
+            }
+          });
+          if ((payload.pendingChoices || []).length) {
+            var activeLevelIndex = levelBatches.findIndex(
+          function (batch) {
+            return batch.level === targetLevel;
+          }
+            );
+            var activeBatch = {
+          level: targetLevel,
+          choices: payload.pendingChoices || [],
+          active: true,
+            };
+            if (activeLevelIndex >= 0) {
+          levelBatches[activeLevelIndex] = activeBatch;
+            }
+            else {
+          levelBatches.push(activeBatch);
+            }
+          }
+          levelBatches.sort(function (left, right) {
+            return left.level - right.level;
+          });
+          levels.textContent = '';
+          levelBatches.forEach(function (batch) {
+            levels.appendChild(buildLevelSection(
+          batch,
+          batch.active,
+          payload.currentLevel
+            ));
+          });
+          steps.hidden = true;
+          choicesRoot.hidden = true;
+          var gains = plan.spellcasting_deltas && plan.spellcasting_deltas.gained_slots
+            ? Object.keys(plan.spellcasting_deltas.gained_slots).map(
+                function (rank) {
+                  return '+' +
+                    plan.spellcasting_deltas.gained_slots[rank] +
+                    ' ' + rank + '-rank slot';
+                }
+              )
+            : [];
+          overviewItems = overviewItems.concat(gains);
+          overviewItems.filter(Boolean).forEach(function (item) {
+            var chip = document.createElement('span');
+            chip.className = 'dc-sheet__progression-overview-item';
+            chip.textContent = item;
+            overview.appendChild(chip);
+          });
+          allChoices.forEach(function (choice, index) {
+            var step = document.createElement('button');
+            step.type = 'button';
+            step.className = 'dc-sheet__progression-step';
+            step.classList.toggle(
+              'dc-sheet__progression-step--complete',
+              choice.resolved === true
+            );
+            var picked = '';
+            if (choice.resolved) {
+              if (choice.type === 'feat_choice') {
+                picked = choice.choice?.feat_name ||
+                  choice.choice?.feat_id || '';
+              }
+              else if (choice.type === 'branch_choice') {
+                picked = choice.choice || '';
+              }
+              else if (choice.type === 'skill_increase') {
+                picked = choice.choice?.skill
+                  ? (choice.choice.skill + ': ' +
+                    (choice.choice.previousRank || '') + ' → ' +
+                    (choice.choice.newRank || ''))
+                  : '';
+              }
+              else if (choice.type === 'ability_boosts') {
+                picked = (choice.choices || []).join(', ');
+              }
+            }
+            step.textContent = (index + 1) + '. ' +
+              (choice.label || choice.type) + ' — ' +
+              (choice.resolved
+                ? ('Picked: ' + (picked || 'complete'))
+                : 'Not picked');
+            step.disabled = choice.resolved === true;
+            step.addEventListener('click', function () {
+              var id = 'dc-progression-step-' + (
+                choice.branch_field || choice.slot_type || choice.type
+              ).replace(/[^a-z0-9_-]/gi, '-');
+              var target = document.getElementById(id);
+              if (target) {
+                target.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'start'
+                });
+                target.querySelector('button')?.focus();
+              }
+            });
+            steps.appendChild(step);
+            if (index < allChoices.length - 1) {
+              var connector = document.createElement('span');
+              connector.className = 'dc-sheet__progression-step-connector';
+              connector.setAttribute('aria-hidden', 'true');
+              steps.appendChild(connector);
+            }
+          });
+          start.hidden = !payload.canTrigger;
+        }
+
+        async function load() {
+          setMessage('', '');
+          try {
+            render(await request('/api/character/' + characterId + '/level-up/status', 'GET'));
+          }
+          catch (error) {
+            status.textContent = 'Progression unavailable';
+            setMessage(error.message, 'error');
+          }
+        }
+
+        async function submit(path, body, success) {
+          setMessage('Applying progression choice…', '');
+          try {
+            var payload = await request(path, 'POST', body);
+            render(payload);
+            setMessage(success, '');
+          }
+          catch (error) {
+            setMessage(error.message, 'error');
+          }
+        }
+
+        start.addEventListener('click', function () {
+          submit('/api/character/' + characterId + '/level-up', {}, 'Level-up plan ready. Resolve the choices above.');
+        });
+        load();
+      });
+    }
+  };
+
+  Drupal.behaviors.dcSpellManagement = {
+    attach: function (context) {
+      once('dc-spell-management', '[data-dc-spell-management]', context).forEach(function (root) {
+        var characterId = parseInt(root.getAttribute('data-character-id') || '0', 10);
+        var summary = root.querySelector('[data-dc-spell-management-summary]');
+        var controls = root.querySelector('[data-dc-spell-management-controls]');
+        var message = root.querySelector('[data-dc-spell-management-message]');
+        var settings = (drupalSettings && drupalSettings.dungeoncrawlerCharacterSheet) || {};
+        var csrfToken = settings.csrfToken || '';
+
+        async function request(method, body) {
+          var headers = { Accept: 'application/json', 'Content-Type': 'application/json' };
+          if (method !== 'GET' && csrfToken) {
+            headers['X-CSRF-Token'] = csrfToken;
+          }
+          var response = await fetch(
+            '/api/character/' + characterId + '/spell-management',
+            {
+              method: method,
+              headers: headers,
+              credentials: 'same-origin',
+              body: body === undefined ? undefined : JSON.stringify(body)
+            }
+          );
+          var payload = await response.json().catch(function () { return {}; });
+          if (!response.ok || payload.success === false) {
+            throw new Error(payload.error || payload.message || 'Spell management failed.');
+          }
+          return payload;
+        }
+
+        function flatten(ranked) {
+          var ids = [];
+          Object.keys(ranked || {}).forEach(function (rank) {
+            (ranked[rank] || []).forEach(function (id) {
+              if (ids.indexOf(String(id)) === -1) ids.push(String(id));
+            });
+          });
+          return ids;
+        }
+
+        function render(state) {
+          controls.textContent = '';
+          if (!state.casting) {
+            summary.textContent = state.message || 'This character does not cast spells.';
+            return;
+          }
+          var knownIds = flatten(state.known);
+          var preparedIds = flatten(state.prepared);
+          var signatureIds = flatten(state.signature);
+          summary.textContent =
+            String(state.casting_type || '').replace(/_/g, ' ') +
+            ' ' + String(state.tradition || '').replace(/_/g, ' ') +
+            ' spellcasting. Known: ' + knownIds.length +
+            '; prepared: ' + preparedIds.length +
+            '; signature: ' + signatureIds.length +
+            '; focus: ' + (state.focus || []).length + '.';
+
+          if (!(state.operations || []).length) return;
+          if (String(state.casting_type || '') === 'prepared'
+            && (state.operations || []).includes('prepare')
+            && (state.operations || []).includes('unprepare')) {
+            var staticSpellList = root.closest(
+              '[data-dc-spell-known-block]'
+            )?.querySelector('[data-dc-static-spell-list]');
+            if (staticSpellList) staticSpellList.hidden = true;
+            var toggleGrid = document.createElement('div');
+            toggleGrid.className =
+              'dc-sheet__spell-card-grid ' +
+              'dc-sheet__spell-preparation-grid';
+            var knownSet = {};
+            knownIds.forEach(function (id) {
+              knownSet[String(id)] = true;
+            });
+            var preparedSet = {};
+            preparedIds.forEach(function (id) {
+              preparedSet[String(id)] = true;
+            });
+            (state.catalog || []).filter(function (spell) {
+              return Boolean(knownSet[String(spell.id || '')]);
+            }).forEach(function (spell) {
+              var spellId = String(spell.id || '');
+              var prepared = Boolean(preparedSet[spellId]);
+              var card = document.createElement('article');
+              card.className =
+                'dc-sheet__spell-choice-card' +
+                (prepared
+                  ? ' dc-sheet__spell-choice-card--prepared'
+                  : '');
+              var name = document.createElement('strong');
+              name.textContent = spell.name || spellId;
+              var meta = document.createElement('span');
+              meta.className = 'dc-sheet__spell-choice-meta';
+              meta.textContent =
+                'Rank ' + Number(spell.level ?? spell.rank ?? 0) +
+                ' · ' + (prepared ? 'Prepared' : 'Not prepared');
+              var description = document.createElement('details');
+              var descriptionSummary =
+                document.createElement('summary');
+              descriptionSummary.textContent =
+                'Expand description';
+              var descriptionText = document.createElement('p');
+              descriptionText.textContent =
+                spell.description || 'No description available.';
+              description.appendChild(descriptionSummary);
+              description.appendChild(descriptionText);
+              var toggle = document.createElement('button');
+              toggle.type = 'button';
+              toggle.className = prepared
+                ? 'dc-btn dc-btn-secondary btn-sm'
+                : 'dc-btn dc-btn-primary btn-sm';
+              toggle.dataset.spellId = spellId;
+              toggle.textContent = prepared
+                ? 'Unprepare'
+                : 'Prepare';
+              toggle.addEventListener('click', async function () {
+                toggle.disabled = true;
+                message.textContent =
+                  'Waiting on server for preparation update…';
+                try {
+                  var next = await request('POST', {
+                    operation: prepared
+                      ? 'unprepare'
+                      : 'prepare',
+                    spell_id: spellId,
+                    rank: Number(spell.level ?? spell.rank ?? 0),
+                  });
+                  render(next);
+                  message.textContent =
+                    next.message || 'Preparation updated.';
+                }
+                catch (error) {
+                  message.textContent = error.message;
+                  toggle.disabled = false;
+                }
+              });
+              card.appendChild(name);
+              card.appendChild(meta);
+              card.appendChild(description);
+              card.appendChild(toggle);
+              toggleGrid.appendChild(card);
+            });
+            if (!toggleGrid.childElementCount) {
+              var noKnown = document.createElement('p');
+              noKnown.textContent =
+                'No known spells are available to prepare.';
+              toggleGrid.appendChild(noKnown);
+            }
+            controls.appendChild(toggleGrid);
+
+            var unknownSection = document.createElement(
+              'details'
+            );
+            unknownSection.className =
+              'dc-sheet__unknown-spells';
+            var unknownSummary = document.createElement(
+              'summary'
+            );
+            unknownSummary.textContent = 'Unknown Spells';
+            var unknownGrid = document.createElement('div');
+            unknownGrid.className =
+              'dc-sheet__spell-card-grid';
+            var unknownSpells = (state.catalog || []).filter(
+              function (spell) {
+                return !knownSet[String(spell.id || '')];
+              }
+            );
+            unknownSummary.textContent =
+              'Unknown Spells (' + unknownSpells.length + ')';
+            unknownSpells.forEach(function (spell) {
+              var spellId = String(spell.id || '');
+              var card = document.createElement('article');
+              card.className =
+                'dc-sheet__spell-choice-card ' +
+                'dc-sheet__spell-choice-card--unknown';
+              var name = document.createElement('strong');
+              name.textContent = spell.name || spellId;
+              var meta = document.createElement('span');
+              meta.className = 'dc-sheet__spell-choice-meta';
+              meta.textContent =
+                'Rank ' +
+                Number(spell.level ?? spell.rank ?? 0) +
+                ' · Unknown';
+              var description = document.createElement('details');
+              var descriptionSummary =
+                document.createElement('summary');
+              descriptionSummary.textContent =
+                'Expand description';
+              var descriptionText = document.createElement('p');
+              descriptionText.textContent =
+                spell.description || 'No description available.';
+              description.appendChild(descriptionSummary);
+              description.appendChild(descriptionText);
+              var learn = document.createElement('button');
+              learn.type = 'button';
+              learn.className =
+                'dc-btn dc-btn-primary btn-sm';
+              learn.textContent = 'Learn';
+              learn.addEventListener('click', async function () {
+                learn.disabled = true;
+                message.textContent =
+                  'Waiting on server to learn ' +
+                  (spell.name || spellId) + '…';
+                try {
+                  var next = await request('POST', {
+                    operation: 'learn',
+                    spell_id: spellId,
+                    rank: Number(spell.level ?? spell.rank ?? 0),
+                  });
+                  render(next);
+                  message.textContent =
+                    (spell.name || spellId) + ' learned.';
+                }
+                catch (error) {
+                  message.textContent = error.message;
+                  learn.disabled = false;
+                }
+              });
+              card.appendChild(name);
+              card.appendChild(meta);
+              card.appendChild(description);
+              card.appendChild(learn);
+              unknownGrid.appendChild(card);
+            });
+            if (!unknownSpells.length) {
+              var allKnown = document.createElement('p');
+              allKnown.textContent =
+                'All currently available spells are known.';
+              unknownGrid.appendChild(allKnown);
+            }
+            unknownSection.appendChild(unknownSummary);
+            unknownSection.appendChild(unknownGrid);
+            controls.appendChild(unknownSection);
+            return;
+          }
+          var operationBlock = document.createElement('div');
+          operationBlock.className =
+            'dc-sheet__spell-operation-blocks';
+          var operation = String(state.operations[0] || '');
+          var pendingOldSpell = '';
+          (state.operations || []).forEach(function (operationId) {
+            var button = document.createElement('button');
+            button.type = 'button';
+            button.className =
+              'dc-btn dc-btn-secondary btn-sm';
+            button.dataset.spellManagementControl = 'operation';
+            button.dataset.operation = operationId;
+            button.textContent = operationId.charAt(0).toUpperCase() +
+              operationId.slice(1).replace(/_/g, ' ');
+            button.setAttribute(
+              'aria-pressed',
+              operationId === operation ? 'true' : 'false'
+            );
+            button.addEventListener('click', function () {
+              operation = operationId;
+              pendingOldSpell = '';
+              operationBlock.querySelectorAll(
+                '[data-spell-management-control="operation"]'
+              ).forEach(function (candidate) {
+                candidate.setAttribute(
+                  'aria-pressed',
+                  candidate === button ? 'true' : 'false'
+                );
+              });
+              renderCards();
+            });
+            operationBlock.appendChild(button);
+          });
+          var oldSpellBlock = document.createElement('div');
+          oldSpellBlock.className =
+            'dc-sheet__spell-card-grid';
+          var spellCards = document.createElement('div');
+          spellCards.className =
+            'dc-sheet__spell-card-grid';
+
+          function allowedIds() {
+            if (operation === 'swap'
+              || operation === 'signature') {
+              return knownIds;
+            }
+            if (operation === 'unprepare') {
+              return preparedIds;
+            }
+            if (operation === 'prepare') {
+              return knownIds;
+            }
+            return (state.catalog || []).map(function (spell) {
+              return String(spell.id || '');
+            }).filter(function (id) {
+              return knownIds.indexOf(id) === -1;
+            });
+          }
+
+          async function applySpell(spell) {
+            if (operation === 'swap' && !pendingOldSpell) {
+              pendingOldSpell = String(spell.id || '');
+              renderCards();
+              message.textContent =
+                'Replacing ' + (spell.name || spell.id) +
+                '. Choose the new spell.';
+              return;
+            }
+            var cardButton = Array.from(
+              spellCards.querySelectorAll(
+                '[data-spell-id="' + spell.id + '"]'
+              )
+            ).find(function (button) {
+              return button instanceof HTMLButtonElement;
+            });
+            if (cardButton) cardButton.disabled = true;
+            message.textContent =
+              'Waiting on server for spell ' + operation + '…';
+            try {
+              var payload = {
+                operation: operation,
+                spell_id: String(spell.id || ''),
+                rank: Number(spell.level ?? spell.rank ?? 0)
+              };
+              if (operation === 'swap') {
+                payload.old_spell_id = pendingOldSpell;
+              }
+              var next = await request('POST', payload);
+              render(next);
+              message.textContent = next.message || 'Spell state updated.';
+            }
+            catch (error) {
+              message.textContent = error.message;
+              if (cardButton) cardButton.disabled = false;
+            }
+          }
+
+          function buildSpellCard(spell) {
+            var card = document.createElement('article');
+            card.className =
+              'dc-sheet__spell-choice-card';
+            var title = document.createElement('strong');
+            title.textContent = spell.name || spell.id;
+            var meta = document.createElement('span');
+            meta.className = 'dc-sheet__spell-choice-meta';
+            meta.textContent = [
+              'Rank ' + Number(spell.level ?? spell.rank ?? 0),
+              (spell.traits || []).join(', '),
+            ].filter(Boolean).join(' · ');
+            var description = document.createElement('details');
+            var summaryElement = document.createElement('summary');
+            summaryElement.textContent = 'Expand description';
+            var descriptionText = document.createElement('p');
+            descriptionText.textContent =
+              spell.description || 'No description available.';
+            description.appendChild(summaryElement);
+            description.appendChild(descriptionText);
+            var button = document.createElement('button');
+            button.type = 'button';
+            button.className =
+              'dc-btn dc-btn-primary btn-sm';
+            button.dataset.spellId = spell.id || '';
+            button.dataset.spellManagementControl = 'spell';
+            button.textContent = operation === 'swap'
+              && !pendingOldSpell
+              ? 'Replace ' + (spell.name || spell.id)
+              : operation.charAt(0).toUpperCase() +
+                operation.slice(1) + ' ' +
+                (spell.name || spell.id);
+            button.addEventListener('click', function () {
+              applySpell(spell);
+            });
+            card.appendChild(title);
+            card.appendChild(meta);
+            card.appendChild(description);
+            card.appendChild(button);
+            return card;
+          }
+
+          function renderCards() {
+            oldSpellBlock.textContent = '';
+            spellCards.textContent = '';
+            var candidates = (state.catalog || []).filter(
+              function (spell) {
+                var id = String(spell.id || '');
+                if (operation === 'swap'
+                  && pendingOldSpell
+                  && id === pendingOldSpell) {
+                  return false;
+                }
+                return allowedIds().indexOf(id) !== -1;
+              }
+            );
+            if (operation === 'swap' && !pendingOldSpell) {
+              var prompt = document.createElement('p');
+              prompt.className =
+                'dc-sheet__spell-operation-prompt';
+              prompt.textContent =
+                'Choose the known spell to replace.';
+              oldSpellBlock.appendChild(prompt);
+            }
+            candidates.forEach(function (spell) {
+              spellCards.appendChild(buildSpellCard(spell));
+            });
+            if (!candidates.length) {
+              var empty = document.createElement('p');
+              empty.className =
+                'dc-sheet__spell-operation-prompt';
+              empty.textContent =
+                'No legal spells are available for this operation.';
+              spellCards.appendChild(empty);
+            }
+          }
+
+          controls.appendChild(operationBlock);
+          controls.appendChild(oldSpellBlock);
+          controls.appendChild(spellCards);
+          renderCards();
+        }
+
+        request('GET').then(render).catch(function (error) {
+          summary.textContent = 'Spell management unavailable';
+          message.textContent = error.message;
+        });
+      });
+    }
+  };
+
+  Drupal.behaviors.dcCharacterSheetCards = {
+    attach: function (context) {
+      once(
+        'dc-character-sheet-card-trees',
+        '[data-dc-sheet-feat]',
+        context
+      ).forEach(function () {});
+
+      once(
+        'dc-character-sheet-card-tree-roots',
+        '.dc-character-sheet',
+        context
+      ).forEach(function (root) {
+        var normalize = function (value) {
+          return String(value || '')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, ' ')
+            .trim();
+        };
+        var cards = Array.from(root.querySelectorAll(
+          '[data-dc-sheet-feat]'
+        ));
+        var relationships = cards.map(function (card) {
+          var prerequisite = normalize(
+            card.dataset.featPrerequisites
+          );
+          var dependencies = cards.filter(function (candidate) {
+            if (candidate === card) return false;
+            var id = normalize(candidate.dataset.featId);
+            var name = normalize(candidate.dataset.featName);
+            return (id && prerequisite.includes(id))
+              || (name && prerequisite.includes(name));
+          });
+          return {
+            card: card,
+            dependencies: dependencies,
+            unlocks: [],
+          };
+        });
+        relationships.forEach(function (relationship) {
+          relationship.dependencies.forEach(function (dependency) {
+            var parent = relationships.find(function (candidate) {
+              return candidate.card === dependency;
+            });
+            if (parent) parent.unlocks.push(relationship.card);
+          });
+        });
+
+        relationships.forEach(function (relationship) {
+          if (
+            relationship.card.querySelector(
+              '[data-dc-sheet-tree-label]'
+            )
+          ) {
+            return;
+          }
+          var labels = document.createElement('div');
+          labels.className =
+            'dc-sheet__progression-option-tree';
+          labels.dataset.dcSheetTreeLabel = 'true';
+          if (!relationship.dependencies.length
+            && relationship.unlocks.length) {
+            var expand = document.createElement('button');
+            expand.type = 'button';
+            expand.className =
+              'dc-sheet__progression-tree-label ' +
+              'dc-sheet__progression-tree-label--root ' +
+              'dc-sheet__progression-tree-start-button';
+            expand.textContent =
+              'Starts a skill tree · View ' +
+              relationship.unlocks.length + ' linked option' +
+              (relationship.unlocks.length === 1 ? '' : 's');
+            expand.setAttribute('aria-expanded', 'false');
+            var tree = document.createElement('div');
+            tree.className =
+              'dc-sheet__progression-skill-tree';
+            tree.hidden = true;
+            expand.addEventListener('click', function () {
+              var expanded =
+                expand.getAttribute('aria-expanded') === 'true';
+              expand.setAttribute(
+                'aria-expanded',
+                expanded ? 'false' : 'true'
+              );
+              tree.hidden = expanded;
+              expand.textContent = expanded
+                ? 'Starts a skill tree · View ' +
+                  relationship.unlocks.length + ' linked option' +
+                  (relationship.unlocks.length === 1 ? '' : 's')
+                : 'Starts a skill tree · Collapse';
+            });
+            labels.appendChild(expand);
+            relationship.card.appendChild(labels);
+            relationship.card.appendChild(tree);
+            relationship.treePanel = tree;
+          }
+          else if (!relationship.dependencies.length) {
+            var solo = document.createElement('span');
+            solo.className =
+              'dc-sheet__progression-tree-label ' +
+              'dc-sheet__progression-tree-label--solo';
+            solo.textContent = 'Solo Skill';
+            labels.appendChild(solo);
+            relationship.card.appendChild(labels);
+          }
+          else {
+            var requires = document.createElement('span');
+            requires.className =
+              'dc-sheet__progression-tree-label ' +
+              'dc-sheet__progression-tree-label--blocked';
+            requires.textContent = 'Requires: ' +
+              relationship.dependencies.map(function (dependency) {
+                return dependency.dataset.featName;
+              }).join(', ');
+            labels.appendChild(requires);
+            relationship.card.appendChild(labels);
+          }
+        });
+        relationships
+          .slice()
+          .sort(function (left, right) {
+            return left.dependencies.length -
+              right.dependencies.length;
+          })
+          .forEach(function (relationship) {
+            if (!relationship.dependencies.length) return;
+            var parent = relationships.find(function (candidate) {
+              return candidate.card === relationship.dependencies[0];
+            });
+            if (!parent) return;
+            if (!parent.treePanel) {
+              var expand = document.createElement('button');
+              expand.type = 'button';
+              expand.className =
+                'dc-sheet__progression-tree-start-button ' +
+                'dc-sheet__progression-tree-label ' +
+                'dc-sheet__progression-tree-label--unlocks';
+              expand.textContent =
+                'View linked options';
+              expand.setAttribute('aria-expanded', 'false');
+              var nestedTree = document.createElement('div');
+              nestedTree.className =
+                'dc-sheet__progression-skill-tree';
+              nestedTree.hidden = true;
+              expand.addEventListener('click', function () {
+                var expanded =
+                  expand.getAttribute('aria-expanded') === 'true';
+                expand.setAttribute(
+                  'aria-expanded',
+                  expanded ? 'false' : 'true'
+                );
+                nestedTree.hidden = expanded;
+                expand.textContent = expanded
+                  ? 'View linked options'
+                  : 'Hide linked options';
+              });
+              parent.card.appendChild(expand);
+              parent.card.appendChild(nestedTree);
+              parent.treePanel = nestedTree;
+            }
+            parent.treePanel.appendChild(relationship.card);
+            relationship.card.classList.add(
+              'dc-sheet__progression-option--nested'
+            );
+          });
+      });
+
+      once(
+        'dc-character-sheet-expand-description',
+        '.dc-sheet__expandable-description summary',
+        context
+      ).forEach(function (summary) {
+        summary.addEventListener('click', function () {
+          var details = summary.closest('details');
+          summary.textContent = details && details.open
+            ? 'Expand description'
+            : 'Collapse description';
+        });
+      });
+    }
+  };
+
+  Drupal.behaviors.dcPsychologyRadar = {
+    attach: function (context) {
+      once(
+        'dc-psychology-radar',
+        '[data-dc-psychology-radar]',
+        context
+      ).forEach(function (root) {
+        var dimensions = [];
+        try {
+          dimensions = JSON.parse(
+            root.getAttribute('data-dimensions') || '[]'
+          );
+        }
+        catch (error) {
+          root.textContent =
+            'Psychology dimensions could not be rendered.';
+          return;
+        }
+        if (!dimensions.length) return;
+
+        var namespace = 'http://www.w3.org/2000/svg';
+        var size = 520;
+        var center = size / 2;
+        var radius = 165;
+        var colors = [
+          '#60a5fa',
+          '#34d399',
+          '#f59e0b',
+          '#f472b6',
+          '#a78bfa',
+        ];
+        var endpointPair = function (axis) {
+          var parts = String(axis || '').trim().split(/\s+/);
+          if (parts.length < 2) {
+            return { zero: '', hundred: '' };
+          }
+          return {
+            zero: parts[1],
+            hundred: parts[0],
+          };
+        };
+        var svg = document.createElementNS(namespace, 'svg');
+        svg.setAttribute('viewBox', '0 0 ' + size + ' ' + size);
+        svg.setAttribute(
+          'aria-label',
+          dimensions.map(function (dimension) {
+            return dimension.axis + ' ' + dimension.score +
+              ' out of 100';
+          }).join(', ')
+        );
+        svg.setAttribute('role', 'img');
+        var point = function (index, scale) {
+          var angle = -Math.PI / 2
+            + ((Math.PI * 2 * index) / dimensions.length);
+          return [
+            center + Math.cos(angle) * radius * scale,
+            center + Math.sin(angle) * radius * scale,
+          ];
+        };
+        var points = function (scale) {
+          return dimensions.map(function (_, index) {
+            return point(index, scale).map(function (value) {
+              return value.toFixed(2);
+            }).join(',');
+          }).join(' ');
+        };
+
+        [0.2, 0.4, 0.6, 0.8, 1].forEach(function (scale) {
+          var ring = document.createElementNS(
+            namespace,
+            'polygon'
+          );
+          ring.setAttribute('points', points(scale));
+          ring.setAttribute(
+            'class',
+            'dc-sheet__psychology-radar-ring'
+          );
+          svg.appendChild(ring);
+        });
+
+        dimensions.forEach(function (_, index) {
+          var endpoint = point(index, 1);
+          var spoke = document.createElementNS(
+            namespace,
+            'line'
+          );
+          spoke.setAttribute('x1', String(center));
+          spoke.setAttribute('y1', String(center));
+          spoke.setAttribute('x2', String(endpoint[0]));
+          spoke.setAttribute('y2', String(endpoint[1]));
+          spoke.setAttribute(
+            'class',
+            'dc-sheet__psychology-radar-spoke'
+          );
+          spoke.setAttribute(
+            'stroke',
+            colors[index % colors.length]
+          );
+          svg.appendChild(spoke);
+        });
+
+        var dataPoints = dimensions.map(function (dimension, index) {
+          var score = Math.max(
+            0,
+            Math.min(100, Number(dimension.score || 0))
+          );
+          return point(index, score / 100).map(function (value) {
+            return value.toFixed(2);
+          }).join(',');
+        }).join(' ');
+        var area = document.createElementNS(
+          namespace,
+          'polygon'
+        );
+        area.setAttribute('points', dataPoints);
+        area.setAttribute(
+          'class',
+          'dc-sheet__psychology-radar-area'
+        );
+        svg.appendChild(area);
+
+        dimensions.forEach(function (dimension, index) {
+          var score = Math.max(
+            0,
+            Math.min(100, Number(dimension.score || 0))
+          );
+          var endpoints = endpointPair(dimension.axis);
+          var valuePoint = point(index, score / 100);
+          var circle = document.createElementNS(
+            namespace,
+            'circle'
+          );
+          circle.setAttribute('cx', String(valuePoint[0]));
+          circle.setAttribute('cy', String(valuePoint[1]));
+          circle.setAttribute('r', '5');
+          circle.setAttribute(
+            'class',
+            'dc-sheet__psychology-radar-point'
+          );
+          circle.setAttribute(
+            'fill',
+            colors[index % colors.length]
+          );
+          circle.style.stroke =
+            colors[index % colors.length];
+          var title = document.createElementNS(
+            namespace,
+            'title'
+          );
+          title.textContent = dimension.axis + ': ' +
+            score + '/100; 0 = ' + endpoints.zero +
+            ', 100 = ' + endpoints.hundred;
+          circle.appendChild(title);
+          svg.appendChild(circle);
+
+          var value = document.createElementNS(
+            namespace,
+            'text'
+          );
+          value.setAttribute('x', String(valuePoint[0]));
+          value.setAttribute('y', String(valuePoint[1] - 10));
+          value.setAttribute('text-anchor', 'middle');
+          value.setAttribute(
+            'class',
+            'dc-sheet__psychology-radar-value'
+          );
+          value.setAttribute(
+            'fill',
+            colors[index % colors.length]
+          );
+          value.textContent = String(score);
+          svg.appendChild(value);
+
+        });
+
+        var zero = document.createElementNS(
+          namespace,
+          'text'
+        );
+        zero.setAttribute('x', String(center));
+        zero.setAttribute('y', String(center + 5));
+        zero.setAttribute('text-anchor', 'middle');
+        zero.setAttribute(
+          'class',
+          'dc-sheet__psychology-radar-zero'
+        );
+        zero.textContent = '0';
+        svg.appendChild(zero);
+
+        root.appendChild(svg);
+        var legend = root.nextElementSibling;
+        if (
+          legend
+          && legend.classList.contains(
+            'dc-sheet__psychology-radar-legend'
+          )
+        ) {
+          Array.from(legend.querySelectorAll(
+            '[data-psychology-axis]'
+          )).forEach(function (item, index) {
+            var score = Math.max(
+              0,
+              Math.min(
+                100,
+                Number(item.dataset.psychologyScore || 0)
+              )
+            );
+            var endpoints = endpointPair(
+              item.dataset.psychologyAxis
+            );
+            item.style.borderColor =
+              colors[index % colors.length];
+            item.dataset.axisIndex = String(index);
+            var details = document.createElement('details');
+            var summary = document.createElement('summary');
+            summary.textContent = 'Explain scale';
+            var description = document.createElement('p');
+            description.textContent =
+              '0 = ' + endpoints.zero + '; 100 = ' +
+              endpoints.hundred + '. Current: ' + score +
+              '/100 toward ' + (
+                score >= 50 ? endpoints.hundred : endpoints.zero
+              ) + '.';
+            details.appendChild(summary);
+            details.appendChild(description);
+            var target = item.querySelector(
+              '[data-psychology-dimension-description]'
+            );
+            if (target) target.appendChild(details);
+          });
+          root.appendChild(legend);
+        }
+      });
+    }
+  };
+
 })(typeof Drupal !== 'undefined' ? Drupal : undefined, typeof once !== 'undefined' ? once : undefined);

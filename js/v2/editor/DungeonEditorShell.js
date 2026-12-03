@@ -29,7 +29,7 @@
  */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261129-terrain-texture-wire-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261202-building-footprints-2';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
 import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-terrain-texture-wire-1';
 import {
@@ -46,7 +46,7 @@ import {
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
 } from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
-import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261129-terrain-texture-wire-1';
+import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261202-district-room-list-3';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -190,6 +190,11 @@ export class DungeonEditorShell {
     this._windowUp = (event) => this._onDragEnd(event);
     this._keydown = (event) => this._onKeydown(event);
     this._linkMove = (event) => this._onLinkPointerMove(event);
+    this._pan = null;
+    this._panMove = (event) => this._onMapPanMove(event);
+    this._panEnd = (event) => this._onMapPanEnd(event);
+    this._panStart = (event) => this._onMapPanStart(event);
+    this._fullscreenChange = () => this._syncFullscreen();
     /** Kind, direction and state for the next link; only kind stays explicit. */
     this._lastLinkChoice = {
       direction: 'bidirectional',
@@ -230,11 +235,17 @@ export class DungeonEditorShell {
   }
 
   destroy() {
+    this._stopLoadProgress();
     window.removeEventListener('pointermove', this._windowMove);
     window.removeEventListener('pointerup', this._windowUp);
     window.removeEventListener('pointercancel', this._windowUp);
     document.removeEventListener('keydown', this._keydown);
     window.removeEventListener('pointermove', this._linkMove);
+    window.removeEventListener('pointermove', this._panMove);
+    window.removeEventListener('pointerup', this._panEnd, true);
+    window.removeEventListener('pointercancel', this._panEnd, true);
+    this._dom.canvasContainer?.removeEventListener('pointerdown', this._panStart, true);
+    document.removeEventListener('fullscreenchange', this._fullscreenChange);
     if (this._resizeObserver) {
       this._resizeObserver.disconnect();
       this._resizeObserver = null;
@@ -259,7 +270,7 @@ export class DungeonEditorShell {
   /**
    * Re-reads the draft's read model from the server and re-renders.
    */
-  async refresh() {
+  async refresh({ loadToken = null } = {}) {
     if (!this.draft?.draft_id) {
       const dungeonId = String(this.draft?.dungeon_id || this.model?.dungeon_id || '');
       if (dungeonId && this.urls.open) {
@@ -272,7 +283,11 @@ export class DungeonEditorShell {
       return;
     }
     const url = this._draftUrl('describe');
-    const response = await this._getJson(url);
+    const response = await this._getJson(url, loadToken);
+    if (loadToken) {
+      this._stopLoadProgress();
+      await this._showRenderingProgress(response.data);
+    }
     this._setModel(response.data);
     if (this._gmRefreshPromise) {
       await this._gmRefreshPromise;
@@ -291,18 +306,16 @@ export class DungeonEditorShell {
     if (!this.model || this._busy) {
       return null;
     }
-    if (!this.draft?.draft_id && !await this._ensureMutableDraft()) {
-      return null;
-    }
-    const command = {
-      command_id: crypto.randomUUID(),
-      expected_revision: this.model.revision,
-      type,
-      payload,
-      issued_at: new Date().toISOString(),
-    };
     this._setBusy(true);
     try {
+      if (!await this._ensureMutableDraft()) return null;
+      const command = {
+        command_id: crypto.randomUUID(),
+        expected_revision: this.model.revision,
+        type,
+        payload,
+        issued_at: new Date().toISOString(),
+      };
       const response = await this._postJson(this._draftUrl('command'), command);
       const result = response.data;
       if (type === 'undo') {
@@ -356,17 +369,21 @@ export class DungeonEditorShell {
   }
 
   async refreshPublicationReadiness() {
-    if (!this.draft?.draft_id || !this.urls.publishReadiness) {
+    if (!this.draft?.draft_id || this.draft.status !== 'active' || !this.urls.publishReadiness) {
       this.publicationReadiness = null;
       this._renderPublicationReadiness();
       return null;
     }
+    const draftId = this.draft.draft_id;
+    const revision = this.model?.revision;
     try {
       const response = await this._getJson(this._draftUrl('publishReadiness'));
+      if (this.draft?.draft_id !== draftId || this.draft?.status !== 'active' || this.model?.revision !== revision) return null;
       this.publicationReadiness = response.data;
       this._renderPublicationReadiness();
       return response.data;
     } catch (err) {
+      if (this.draft?.draft_id !== draftId || this.draft?.status !== 'active' || this.model?.revision !== revision) return null;
       this.publicationReadiness = null;
       this._renderPublicationReadiness(err);
       return null;
@@ -406,6 +423,7 @@ export class DungeonEditorShell {
         this._dom.publishedVersion.hidden = false;
       }
       this._setStatus(`Published dungeon version ${result.version} (${result.published_version_id}).`, 'info');
+      await this._loadDungeonHistory(result.dungeon_id);
       return result;
     } catch (err) {
       this._showError(err, 'Publish rejected');
@@ -437,8 +455,12 @@ export class DungeonEditorShell {
       placeVersionField: q('[data-dungeon-editor-place-version-field]'),
       placePromote: q('[data-dungeon-editor-place-promote]'),
       placeImageBtn: q('[data-dungeon-editor-action="place-image"]'),
+      description: q('[data-dungeon-editor-description]'),
+      editDescription: q('[data-dungeon-editor-action="edit-description"]'),
       revision: q('[data-dungeon-editor-revision]'),
       dungeonSelect: q('[data-dungeon-editor-dungeon-select]'),
+      historySelect: q('[data-dungeon-editor-history-select]'),
+      historyBtn: q('[data-dungeon-editor-action="load-history"]'),
       loadBtn: q('[data-dungeon-editor-action="load-dungeon"]'),
       newBtn: q('[data-dungeon-editor-action="new-dungeon"]'),
       recenterBtn: q('[data-dungeon-editor-action="recenter"]'),
@@ -452,6 +474,8 @@ export class DungeonEditorShell {
       authorDrawer: q('[data-dungeon-editor-author-drawer]'),
       authorDrawerToggle: q('[data-dungeon-editor-action="toggle-author-drawer"]'),
       canvasContainer: q('[data-dungeon-editor-canvas]'),
+      mapView: q('[data-dungeon-editor-map-view]'),
+      fullscreenButton: q('[data-dungeon-editor-viewport="fullscreen"]'),
       roomList: q('[data-dungeon-editor-room-list]'),
       roomListEmpty: q('[data-dungeon-editor-room-list-empty]'),
       generatePrompt: q('[data-dungeon-editor-generation-prompt]'),
@@ -461,6 +485,7 @@ export class DungeonEditorShell {
       generateBtn: q('[data-dungeon-editor-action="generate-dungeon-layout"]'),
       placementList: q('[data-dungeon-editor-placement-list]'),
       placementEmpty: q('[data-dungeon-editor-placement-empty]'),
+      contentsList: q('[data-dungeon-editor-contents-list]'),
       inspectorBody: q('[data-dungeon-editor-inspector-body]'),
       linkList: q('[data-dungeon-editor-link-list]'),
       linkEmpty: q('[data-dungeon-editor-link-empty]'),
@@ -498,9 +523,67 @@ export class DungeonEditorShell {
     this.container.querySelectorAll('[data-dungeon-editor-viewport]').forEach((button) => {
       button.addEventListener('click', () => this._runViewportAction(button.dataset.dungeonEditorViewport));
     });
+    this._dom.canvasContainer?.addEventListener('pointerdown', this._panStart, true);
+    document.addEventListener('fullscreenchange', this._fullscreenChange);
+    this._syncFullscreen();
+  }
+
+  _onMapPanStart(event) {
+    if (event.button !== 2 || !this.hexCanvas) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this._pan = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+    this._dom.canvasContainer.setAttribute('data-panning', 'true');
+    window.addEventListener('pointermove', this._panMove);
+    window.addEventListener('pointerup', this._panEnd, true);
+    window.addEventListener('pointercancel', this._panEnd, true);
+  }
+
+  _onMapPanMove(event) {
+    if (!this._pan || event.pointerId !== this._pan.pointerId) return;
+    this.hexCanvas.panBy(event.clientX - this._pan.x, event.clientY - this._pan.y);
+    this._pan.x = event.clientX;
+    this._pan.y = event.clientY;
+  }
+
+  _onMapPanEnd(event) {
+    if (!this._pan || event.pointerId !== this._pan.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this._pan = null;
+    this._dom.canvasContainer.removeAttribute('data-panning');
+    window.removeEventListener('pointermove', this._panMove);
+    window.removeEventListener('pointerup', this._panEnd, true);
+    window.removeEventListener('pointercancel', this._panEnd, true);
+  }
+
+  async _toggleFullscreen() {
+    try {
+      if (document.fullscreenElement === this._dom.mapView) {
+        await document.exitFullscreen();
+      } else if (this._dom.mapView?.requestFullscreen) {
+        await this._dom.mapView.requestFullscreen();
+      } else {
+        this._setStatus('Fullscreen is not supported by this browser.', 'warning');
+      }
+    } catch (error) {
+      this._setStatus(`Unable to change fullscreen mode: ${error.message}`, 'error');
+    }
+  }
+
+  _syncFullscreen() {
+    const button = this._dom.fullscreenButton;
+    if (!button) return;
+    const active = document.fullscreenElement === this._dom.mapView;
+    button.textContent = active ? 'Exit fullscreen' : 'Fullscreen';
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    window.requestAnimationFrame(() => this.hexCanvas?.resizeToContainer());
   }
 
   _runViewportAction(action) {
+    if (action === 'fullscreen') {
+      return this._toggleFullscreen();
+    }
     if (!this.hexCanvas) {
       return;
     }
@@ -516,6 +599,7 @@ export class DungeonEditorShell {
 
   _bindHeaderEvents() {
     this._dom.placeImageBtn?.addEventListener('click', () => this._refreshPlaceImage(true));
+    this._dom.editDescription?.addEventListener('click', () => this._openAuthoringStage(1, 'description'));
     this._dom.placeImageTrigger?.addEventListener('click', () => {
       if (this._dom.placeImage?.src) {
         window.open(this._dom.placeImage.src, '_blank', 'noopener');
@@ -531,6 +615,7 @@ export class DungeonEditorShell {
     });
     this._dom.placePromote?.addEventListener('click', () => this._promotePlaceImage());
     this._dom.dungeonSelect?.addEventListener('change', () => this._syncDungeonLoadState());
+    this._dom.historyBtn?.addEventListener('click', () => this._loadHistorySelection());
     this._dom.loadBtn?.addEventListener('click', () => {
       const id = this._dom.dungeonSelect?.value || '';
       if (!id) {
@@ -1017,6 +1102,7 @@ export class DungeonEditorShell {
       showHexIndicators: false,
     });
     this.hexCanvas.init();
+    this.hexCanvas.setPanEnabled(false);
     this.bus.on('canvas:hex-clicked', ({ q, r, button, clientX, clientY }) => this._handleHexClick(q, r, button, clientX, clientY));
     this.bus.on('canvas:port-clicked', (port) => this._handlePortClick(port));
     this.bus.on('canvas:port-released', (port) => {
@@ -1047,6 +1133,7 @@ export class DungeonEditorShell {
   }
 
   _handleHexClick(q, r, button = 0, clientX = null, clientY = null) {
+    if (button !== 0 || this._pan) return;
     if (this._linking) {
       if (this._linking.to || !this._linkToHex(Number(q), Number(r))) {
         this._cancelLinking('Linking cancelled.');
@@ -1171,46 +1258,89 @@ export class DungeonEditorShell {
   // Draft lifecycle
   // ---------------------------------------------------------------------------
 
-  async _createOrLoadDraft(dungeonId, draftId = null) {
+  async _createOrLoadDraft(dungeonId, draftId = null, publishedVersionId = null) {
     if (this._busy) {
       return;
     }
     this._setBusy(true);
     this._setLoadState(draftId ? 'Loading dungeon draft…' : dungeonId ? `Loading dungeon ${dungeonId}…` : 'Creating dungeon draft…', 'loading');
     this._setStatus(draftId ? 'Loading dungeon draft...' : dungeonId ? `Loading ${dungeonId}...` : 'Creating a new dungeon draft...', 'info');
+    const loadToken = this.urls.loadProgress ? crypto.randomUUID() : null;
+    if (loadToken) this._startLoadProgress(loadToken);
     try {
       const response = draftId
-        ? await this._getJson(this.urls.draft.replace('{draft_id}', encodeURIComponent(draftId)))
+        ? await this._getJson(this.urls.draft.replace('{draft_id}', encodeURIComponent(draftId)), loadToken)
         : dungeonId
-          ? await this._getJson(String(this.urls.open || '').replace('{dungeon_id}', encodeURIComponent(dungeonId)))
-          : await this._postJson(this.urls.create, {});
+          ? await this._getJson(`${String(this.urls.open || '').replace('{dungeon_id}', encodeURIComponent(dungeonId))}${publishedVersionId ? `?published=1&version_id=${encodeURIComponent(publishedVersionId)}` : ''}`, loadToken)
+          : await this._postJson(this.urls.create, {}, loadToken);
       this.draft = response.data;
       this._history = [];
       this._redoStack = [];
       if (this.draft?.draft_id) {
-        await this.refresh();
+        await this.refresh({ loadToken });
       }
       else {
+        this._stopLoadProgress();
+        await this._showRenderingProgress(this.draft?.model);
         this._setModel(this.draft?.model || null);
       }
+      this._setLoadState('Loading dungeon image…', 'loading');
       await this._refreshPlaceImage();
       this._setStatus(
-        `${this.model.name} - revision ${this.model.revision}, ${this.model.placements.length} placement(s).`,
+        this.draft?.status === 'published'
+          ? `${this.model.name} - published read-only; edit to start a draft. ${this.model.placements.length} placement(s).`
+          : `${this.model.name} - draft revision ${this.model.revision}, ${this.model.placements.length} placement(s).`,
         'info',
       );
+      await this._loadDungeonHistory(this.model.dungeon_id);
       this._setLoadState('Dungeon ready.', 'ready');
     } catch (err) {
       this._setLoadState('Dungeon load failed.', 'error');
       this._showError(err, draftId ? 'Could not load dungeon draft' : dungeonId ? `Could not load ${dungeonId}` : 'Could not create draft');
       this._syncDungeonLoadState();
     } finally {
+      this._stopLoadProgress();
       this._setBusy(false);
     }
   }
 
+  async _loadDungeonHistory(dungeonId) {
+    if (!this._dom.historySelect || !dungeonId || !this.urls.open) return;
+    const select = this._dom.historySelect;
+    select.replaceChildren(new Option('Current dungeon', ''));
+    try {
+      const url = String(this.urls.open).replace('{dungeon_id}', encodeURIComponent(dungeonId));
+      const response = await this._getJson(`${url}?history=1`);
+      (response?.data?.items || []).forEach((item) => {
+        select.appendChild(new Option(item.label, `${item.kind}:${item.id}`));
+      });
+    } catch (error) {
+      this._showError(error, 'Dungeon history unavailable');
+    }
+  }
+
+  async _loadHistorySelection() {
+    const selected = String(this._dom.historySelect?.value || '');
+    const separator = selected.indexOf(':');
+    const dungeonId = String(this.draft?.dungeon_id || this.model?.dungeon_id || '');
+    if (!dungeonId) {
+      this._setStatus('Load a dungeon first.', 'error');
+      return;
+    }
+    if (separator < 1) return this._createOrLoadDraft(dungeonId);
+    const kind = selected.slice(0, separator);
+    const id = selected.slice(separator + 1);
+    if (kind === 'draft') return this._createOrLoadDraft(dungeonId, id);
+    if (kind === 'published_version') return this._createOrLoadDraft(dungeonId, null, id);
+    this._setStatus('The selected dungeon history entry is invalid.', 'error');
+  }
+
   async _ensureMutableDraft() {
-    if (this.draft?.draft_id) {
+    if (this.draft?.draft_id && this.draft.status === 'active') {
       return this.draft;
+    }
+    if (this.draft?.draft_id && this.draft.status !== 'published') {
+      throw new Error('Only active or published dungeon drafts can be edited.');
     }
     const dungeonId = String(this.draft?.dungeon_id || this.model?.dungeon_id || '');
     if (!dungeonId) {
@@ -1219,36 +1349,132 @@ export class DungeonEditorShell {
     }
     const response = await this._postJson(this.urls.create, { dungeon_id: dungeonId });
     this.draft = response.data;
+    this._history = [];
+    this._redoStack = [];
     await this.refresh();
     this._setStatus('Started an editable draft from the published dungeon.', 'info');
+    await this._loadDungeonHistory(dungeonId);
     return this.draft;
   }
 
-  _setLoadState(text, state = 'loading') {
+  _setLoadState(text, state = 'loading', work = null) {
     const container = this.container?.querySelector('[data-dungeon-editor-load-state]');
     const label = this.container?.querySelector('[data-dungeon-editor-load-label]');
+    const progress = this.container?.querySelector('[data-dungeon-editor-load-progress]');
     if (label) label.textContent = text;
     if (container) container.dataset.loadState = state;
+    if (progress) {
+      if (work && Number.isFinite(work.total) && work.total > 0) {
+        progress.max = work.total;
+        progress.value = Math.max(0, Math.min(work.completed, work.total));
+        progress.setAttribute('aria-valuetext', `${progress.value.toLocaleString()} of ${work.total.toLocaleString()} hexes`);
+      } else {
+        progress.removeAttribute('value');
+        progress.removeAttribute('aria-valuetext');
+      }
+    }
+  }
+
+  _startLoadProgress(token) {
+    this._stopLoadProgress();
+    const run = { active: true, controller: new AbortController(), timer: null };
+    this._loadProgressRun = run;
+    const poll = async () => {
+      try {
+        const baseUrl = String(this.urls.loadProgress);
+        const url = `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}load_progress_token=${encodeURIComponent(token)}`;
+        const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal: run.controller.signal });
+        if (!response.ok) throw new Error(`Progress request failed with status ${response.status}.`);
+        const progress = (await response.json()).data;
+        if (!run.active) return;
+        if (progress && progress.phase !== 'preparing') {
+          if (!['validating', 'mapping'].includes(progress.phase)
+            || !Number.isInteger(progress.completed) || !Number.isInteger(progress.total)
+            || progress.completed < 0 || progress.completed > progress.total
+            || !Number.isInteger(progress.rooms) || progress.rooms < 0) {
+            throw new Error('Invalid dungeon load progress response.');
+          }
+          const action = progress.phase === 'validating' ? 'Validating' : 'Mapping';
+          const percent = progress.total > 0 ? ` (${Math.floor((progress.completed / progress.total) * 100)}%)` : '';
+          this._setLoadState(
+            `${action} ${progress.completed.toLocaleString()} of ${progress.total.toLocaleString()} hexes${percent} across ${progress.rooms.toLocaleString()} rooms…`,
+            'loading',
+            progress,
+          );
+        }
+      } catch (error) {
+        if (!run.active || error.name === 'AbortError') return;
+        console.warn('[DungeonEditorShell] Load progress unavailable:', error);
+        this._setLoadState('Waiting on the server to prepare the dungeon; progress is unavailable.', 'loading');
+      }
+      if (run.active) run.timer = setTimeout(poll, 350);
+    };
+    run.timer = setTimeout(poll, 100);
+  }
+
+  _stopLoadProgress() {
+    const run = this._loadProgressRun;
+    if (!run) return;
+    run.active = false;
+    clearTimeout(run.timer);
+    run.controller.abort();
+    this._loadProgressRun = null;
+  }
+
+  async _showRenderingProgress(model) {
+    const placements = Array.isArray(model?.placements) ? model.placements : [];
+    const hexes = placements.reduce((sum, placement) => sum + (placement.room?.hexes?.length || 0), 0);
+    this._setLoadState(`Rendering ${hexes.toLocaleString()} hexes across ${placements.length.toLocaleString()} rooms…`, 'loading');
+    await new Promise((resolve) => {
+      const timeout = setTimeout(resolve, 120);
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        clearTimeout(timeout);
+        resolve();
+      }));
+    });
   }
 
   async _refreshPlaceImage(generate = false) {
     const button = this._dom.placeImageBtn;
     const status = this._dom.placeStatus;
-    if (!this.draft?.draft_id || !this.urls.placeImage) return;
-    if (button) {
-      button.disabled = generate;
-      if (generate) button.textContent = 'Waiting on image provider…';
+    if (generate && this._busy) {
+      if (status) status.textContent = 'Wait for the current dungeon operation to finish.';
+      return;
+    }
+    if (generate) {
+      this._setBusy(true);
+      if (button) button.textContent = 'Preparing image request…';
+    } else {
+      if (this._dom.placeImageTrigger) this._dom.placeImageTrigger.hidden = true;
+      if (this._dom.placePlaceholder) this._dom.placePlaceholder.hidden = false;
+      this._renderPlaceImageVersions([]);
+      if (status) status.textContent = 'Loading dungeon image…';
     }
     try {
-      const url = this.urls.placeImage.replace('{draft_id}', encodeURIComponent(this.draft.draft_id));
+      const dungeonId = String(this.draft?.dungeon_id || this.draft?.dungeon?.dungeon_id || this.model?.dungeon_id || '');
+      if (!dungeonId) throw new Error('Load a dungeon before requesting an image.');
+      if (generate && !this.draft?.draft_id) {
+        if (status) status.textContent = 'Creating an editable dungeon draft for image generation…';
+        if (!await this._ensureMutableDraft()) throw new Error('Unable to create an editable dungeon draft.');
+      }
+      const template = this.draft?.draft_id ? this.urls.placeImage : this.urls.objectImage;
+      if (!template) throw new Error('The dungeon image endpoint is unavailable.');
+      const url = this.draft?.draft_id
+        ? template.replace('{draft_id}', encodeURIComponent(this.draft.draft_id))
+        : template.replace('{kind}', 'dungeon').replace('{object_id}', encodeURIComponent(dungeonId));
+      if (generate) {
+        if (button) button.textContent = 'Waiting on image provider…';
+        if (status) status.textContent = 'Waiting on the image provider to generate the dungeon overview…';
+      }
       const response = generate
         ? await this._postJson(url, {})
         : await this._getJson(url);
       const previewUrl = String(response?.data?.preview_url || '');
+      if (generate && !previewUrl) throw new Error('The image provider returned no preview URL.');
       this._renderPlaceImageVersions(response?.data?.versions || [], previewUrl);
       if (previewUrl && this._dom.placeImage) {
         this._dom.placeImage.src = previewUrl;
-        this._dom.placeImageTrigger.hidden = false;
+        if (this._dom.placeImageTrigger) this._dom.placeImageTrigger.hidden = false;
         if (this._dom.placePlaceholder) this._dom.placePlaceholder.hidden = true;
         if (status) status.textContent = generate ? 'Dungeon image generated and saved.' : 'Current dungeon image.';
         if (button) button.textContent = 'Regenerate image';
@@ -1260,8 +1486,9 @@ export class DungeonEditorShell {
       }
     } catch (error) {
       if (status) status.textContent = `Dungeon image failed: ${error.message}`;
+      if (button) button.textContent = 'Generate / Regenerate image';
     } finally {
-      if (button) button.disabled = false;
+      if (generate) this._setBusy(false);
     }
   }
 
@@ -1294,15 +1521,19 @@ export class DungeonEditorShell {
     const imageUuid = this._dom.placeVersion?.selectedOptions?.[0]?.dataset?.imageUuid;
     const template = String(this.urls.objectImage || '');
     const dungeonId = String(this.draft?.dungeon?.dungeon_id || this.model?.dungeon_id || '');
-    if (!imageUuid || !template || !dungeonId) return;
-    const response = await this._postJson(
-      template.replace('{kind}', 'dungeon').replace('{object_id}', encodeURIComponent(dungeonId)),
-      { action: 'promote', image_uuid: imageUuid },
-    );
-    const url = String(response?.data?.preview_url || '');
-    this._renderPlaceImageVersions(response?.data?.versions || [], url);
-    if (url && this._dom.placeImage) this._dom.placeImage.src = url;
-    if (this._dom.placeStatus) this._dom.placeStatus.textContent = 'Selected dungeon image is now current as a new version.';
+    try {
+      if (!imageUuid || !template || !dungeonId) throw new Error('Select an image version and load a dungeon first.');
+      const response = await this._postJson(
+        template.replace('{kind}', 'dungeon').replace('{object_id}', encodeURIComponent(dungeonId)),
+        { action: 'promote', image_uuid: imageUuid },
+      );
+      const url = String(response?.data?.preview_url || '');
+      this._renderPlaceImageVersions(response?.data?.versions || [], url);
+      if (url && this._dom.placeImage) this._dom.placeImage.src = url;
+      if (this._dom.placeStatus) this._dom.placeStatus.textContent = 'Selected dungeon image is now current as a new version.';
+    } catch (error) {
+      if (this._dom.placeStatus) this._dom.placeStatus.textContent = `Dungeon image promotion failed: ${error.message}`;
+    }
   }
 
   _dungeonOption(dungeonId) {
@@ -1355,6 +1586,7 @@ export class DungeonEditorShell {
     this._fitMapToView();
     this._renderMetadataForm();
     this._renderPlacementList();
+    this._renderContentsList();
     this._renderLinkList();
     this._renderRegionList();
     this._renderInspector();
@@ -1367,6 +1599,12 @@ export class DungeonEditorShell {
   }
 
   _renderMetadataForm() {
+    if (this._dom.description) {
+      this._dom.description.textContent = this.model
+        ? String(this.model.description || '').trim() || 'No description yet.'
+        : 'Load a dungeon to see its description.';
+    }
+    if (this._dom.editDescription) this._dom.editDescription.disabled = !this.model;
     const form = this._dom.metadataForm;
     if (!form) {
       return;
@@ -1375,6 +1613,83 @@ export class DungeonEditorShell {
       const key = field.getAttribute('data-dungeon-editor-meta');
       field.value = this.model ? String(this.model[key] ?? '') : '';
       field.disabled = !this.model;
+    });
+  }
+
+  _openAuthoringStage(stage, field = null) {
+    const selectors = {
+      1: '[data-dungeon-editor-metadata]',
+      2: '[data-dungeon-editor-room-library]',
+      3: '[data-dungeon-editor-links]',
+      4: '[data-dungeon-editor-contents]',
+      5: '[data-dungeon-editor-validation]',
+      6: '[data-dungeon-editor-publication]',
+    };
+    const section = this.container.querySelector(selectors[stage]);
+    if (!section) {
+      this._setStatus('The selected authoring section is unavailable.', 'error');
+      return;
+    }
+    this._setAuthorDrawerOpen(true);
+    section.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const target = field ? section.querySelector(`[data-dungeon-editor-meta="${field}"]`) : section;
+    if (target) {
+      if (!target.hasAttribute('tabindex') && target === section) target.setAttribute('tabindex', '-1');
+      target.focus({ preventScroll: true });
+    }
+  }
+
+  _makeStagesInteractive(status) {
+    const list = this.container.querySelector('[data-editor-status-stages]');
+    if (!list || !status?.stages) return;
+    Array.from(list.children).forEach((row, index) => {
+      const stage = status.stages[index];
+      if (!stage) return;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = row.className;
+      button.style.cursor = 'pointer';
+      if (row.hasAttribute('aria-current')) button.setAttribute('aria-current', row.getAttribute('aria-current'));
+      button.append(...Array.from(row.childNodes));
+      row.className = '';
+      row.removeAttribute('aria-current');
+      button.addEventListener('click', () => this._openAuthoringStage(stage.stage));
+      row.appendChild(button);
+    });
+  }
+
+  _renderContentsList() {
+    const list = this._dom.contentsList;
+    if (!list) return;
+    clearElement(list);
+    const placements = this.model?.placements || [];
+    if (!placements.length) {
+      list.appendChild(makeEl('p', 'room-editor__hint', 'No rooms are placed yet.'));
+      return;
+    }
+    placements.forEach((placement) => {
+      const group = makeEl('div');
+      const roomLink = makeEl('a', 'dungeon-editor__item-link', this._placementName(placement));
+      roomLink.href = this._roomEditorHref(placement.room_id);
+      roomLink.target = '_blank';
+      roomLink.rel = 'noopener';
+      group.appendChild(roomLink);
+      if (!placement.resolved) {
+        group.appendChild(makeEl('p', 'room-editor__hint', 'Pinned room version could not be resolved.'));
+      } else if (!placement.room.contents.length) {
+        group.appendChild(makeEl('p', 'room-editor__hint', 'No objects placed in this room.'));
+      } else {
+        const objects = makeEl('ul');
+        placement.room.contents.forEach((entry) => {
+          const item = makeEl('li');
+          const link = makeEl('a', null, entry.name);
+          link.href = `/dungeoncrawler/canonical-library/${encodeURIComponent(entry.family)}/${encodeURIComponent(entry.definition_id)}`;
+          item.append(link, document.createTextNode(` (${entry.family}${entry.count > 1 ? ` ×${entry.count}` : ''})`));
+          objects.appendChild(item);
+        });
+        group.appendChild(objects);
+      }
+      list.appendChild(group);
     });
   }
 
@@ -2179,6 +2494,8 @@ export class DungeonEditorShell {
     }
     if (err) {
       list.appendChild(makeEl('li', 'room-editor__validation-item room-editor__validation-item--error', `${err.message || 'Readiness unavailable'} (${err.code || 'readiness_unavailable'})`));
+    } else if (!this.draft?.draft_id || this.draft.status === 'published') {
+      list.appendChild(makeEl('li', 'room-editor__validation-item', 'Edit the published dungeon to start a draft before publishing.'));
     } else if (!this.publicationReadiness) {
       list.appendChild(makeEl('li', 'room-editor__validation-item', 'Checking publication readiness...'));
     } else if (this.publicationReadiness.ready) {
@@ -2218,12 +2535,18 @@ export class DungeonEditorShell {
    */
   async _refreshGmContext() {
     if (!this._gm || !this.draft?.draft_id || !this.urls.gm) {
+      if (this._gm) {
+        this._gm.context = null;
+        this._gm.manifest = null;
+      }
       this._renderGmContext();
       return;
     }
     const url = `${this._draftUrl('gm')}?profile=${encodeURIComponent(this._gmProfile())}`;
+    const draftId = this.draft.draft_id;
     try {
       const result = await this._getJson(url);
+      if (this.draft?.draft_id !== draftId) return;
       this._gm.context = result?.data?.context_snapshot || null;
       this._gm.manifest = this._gm.context?.tools || null;
       if (this._gm.restoredDraftId !== this.draft.draft_id) {
@@ -2236,6 +2559,7 @@ export class DungeonEditorShell {
       this._renderGmToolset();
       this._setGmState(`Grounded on revision ${this._gm.context?.draft?.revision ?? '?'}.`);
     } catch (err) {
+      if (this.draft?.draft_id !== draftId) return;
       this._gm.context = null;
       this._gm.manifest = null;
       this._renderGmContext();
@@ -2255,7 +2579,8 @@ export class DungeonEditorShell {
     }
     clearElement(body);
     const context = this._gm?.context;
-    renderEditorDraftStatus(this._dom.gmStatus, context?.current_state ?? this.draft?.authoring_status ?? null, {
+    const status = context?.current_state ?? this.draft?.authoring_status ?? null;
+    renderEditorDraftStatus(this._dom.gmStatus, status, {
       onRevalidate: async (kind, id) => {
         if (kind !== 'room') {
           return null;
@@ -2279,6 +2604,7 @@ export class DungeonEditorShell {
         return result;
       },
     });
+    this._makeStagesInteractive(status);
     if (!context) {
       body.appendChild(makeEl('p', 'room-editor__hint', 'No grounded context loaded.'));
       return;
@@ -2597,11 +2923,12 @@ export class DungeonEditorShell {
 
   _setBusy(busy) {
     this._busy = busy;
-    [this._dom.loadBtn, this._dom.newBtn, this._dom.dungeonSelect, this._dom.publishButton, this._dom.publishShortcutButton, this._dom.generateBtn].forEach((el) => {
+    [this._dom.loadBtn, this._dom.newBtn, this._dom.dungeonSelect, this._dom.historyBtn, this._dom.historySelect, this._dom.publishButton, this._dom.publishShortcutButton, this._dom.generateBtn].forEach((el) => {
       if (el) {
         el.disabled = busy;
       }
     });
+    if (this._dom.placeImageBtn) this._dom.placeImageBtn.disabled = busy || !this.model;
     if (this._dom.generateBtn) {
       this._dom.generateBtn.textContent = busy && this._waitingOnGenerator ? 'Waiting on generator (LLM)…' : 'Generate dungeon plan';
     }
@@ -2637,8 +2964,8 @@ export class DungeonEditorShell {
     }
   }
 
-  async _getJson(url) {
-    const res = await fetch(url, {
+  async _getJson(url, loadToken = null) {
+    const res = await fetch(this._loadUrl(url, loadToken), {
       method: 'GET',
       headers: { Accept: 'application/json' },
       credentials: 'same-origin',
@@ -2646,8 +2973,8 @@ export class DungeonEditorShell {
     return this._parseResponse(res);
   }
 
-  async _postJson(url, body) {
-    const res = await fetch(url, {
+  async _postJson(url, body, loadToken = null) {
+    const res = await fetch(this._loadUrl(url, loadToken), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -2658,6 +2985,11 @@ export class DungeonEditorShell {
       body: JSON.stringify(body || {}),
     });
     return this._parseResponse(res);
+  }
+
+  _loadUrl(url, token) {
+    if (!token) return url;
+    return `${url}${url.includes('?') ? '&' : '?'}load_token=${encodeURIComponent(token)}`;
   }
 
   async _parseResponse(res) {

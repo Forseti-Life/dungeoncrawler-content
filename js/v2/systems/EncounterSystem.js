@@ -8,6 +8,7 @@
 import { getActionRailCost } from '../utils/action-utils.js';
 import { ACTION_SELECTION_HANDLERS, isRestActivityActionKey } from '../contracts/action-rail-contract.js';
 import { normalizeAuthoritativeStateActorRef } from '../utils/authoritative-state-utils.js';
+import { describeResolutionOutcome } from '../utils/action-result-utils.js';
 
 export class EncounterSystem {
   constructor(shell, bus) {
@@ -1114,6 +1115,7 @@ export class EncounterSystem {
         this._resolveActionDamageFromResult(result),
         spellTargetRef,
         result?.result?.summary || '',
+        result,
       );
       this._appendChatLine('System', castSummary, 'system');
       if (typeof result.narration === 'string' && result.narration.trim()) {
@@ -1168,6 +1170,7 @@ export class EncounterSystem {
           this._resolveActionDamageFromResult(data),
           spellTargetRef,
           '',
+          data,
         ),
         'system',
       );
@@ -1811,7 +1814,14 @@ export class EncounterSystem {
     return Number.isFinite(damage) && damage > 0 ? Math.floor(damage) : null;
   }
 
-  _buildSpellCastSummary(actorLabel, spellName, damage = null, targetRef = '', preferredSummary = '') {
+  _buildSpellCastSummary(
+    actorLabel,
+    spellName,
+    damage = null,
+    targetRef = '',
+    preferredSummary = '',
+    resolutionPayload = null
+  ) {
     const preferred = String(preferredSummary || '').trim();
     if (preferred) {
       return preferred;
@@ -1821,6 +1831,10 @@ export class EncounterSystem {
     const spell = String(spellName || 'spell').trim() || 'spell';
     const target = String(targetRef || '').trim();
     const base = target ? `${actor} casts ${spell} at ${target}.` : `${actor} casts ${spell}.`;
+    const outcome = describeResolutionOutcome(resolutionPayload);
+    if (outcome) {
+      return `${base} ${outcome}`;
+    }
     if (!Number.isFinite(Number(damage)) || Number(damage) <= 0) {
       return base;
     }

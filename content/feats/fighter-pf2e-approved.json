@@ -1,0 +1,2400 @@
+{
+  "records": [
+    {
+      "content_type": "feat",
+      "content_id": "aggressive-block",
+      "name": "Aggressive Block",
+      "level": 2,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "free-action",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "aggressive-block",
+        "feat_id": "aggressive-block",
+        "content_id": "aggressive-block",
+        "name": "Aggressive Block",
+        "level": 2,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "free-action"
+        ],
+        "prerequisites": "Shield Block; Trigger: opponent same size or smaller triggers Shield Block",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shield-block-followup",
+          "forced-movement",
+          "condition"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "assisting-shot",
+      "name": "Assisting Shot",
+      "level": 2,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "press",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "assisting-shot",
+        "feat_id": "assisting-shot",
+        "content_id": "assisting-shot",
+        "name": "Assisting Shot",
+        "level": 2,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "press"
+        ],
+        "prerequisites": "ranged weapon",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "temporary-target-attack-bonus"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "brutish-shove",
+      "name": "Brutish Shove",
+      "level": 2,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "press",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "brutish-shove",
+        "feat_id": "brutish-shove",
+        "content_id": "brutish-shove",
+        "name": "Brutish Shove",
+        "level": 2,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "press"
+        ],
+        "prerequisites": "two-handed melee weapon",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "shared-shove-route",
+          "flat-footed-condition"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "combat-grab",
+      "name": "Combat Grab",
+      "level": 2,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "press",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "combat-grab",
+        "feat_id": "combat-grab",
+        "content_id": "combat-grab",
+        "name": "Combat Grab",
+        "level": 2,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "press"
+        ],
+        "prerequisites": "one hand free, target in reach",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "grabbed-condition"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "dueling-parry",
+      "name": "Dueling Parry",
+      "level": 2,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "dueling-parry",
+        "feat_id": "dueling-parry",
+        "content_id": "dueling-parry",
+        "name": "Dueling Parry",
+        "level": 2,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action"
+        ],
+        "prerequisites": "one-handed melee weapon + free hand",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "active-defense-state",
+          "shared-ac-consumer"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "intimidating-strike",
+      "name": "Intimidating Strike",
+      "level": 2,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "2-actions",
+        "emotion",
+        "fear",
+        "mental",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "intimidating-strike",
+        "feat_id": "intimidating-strike",
+        "content_id": "intimidating-strike",
+        "name": "Intimidating Strike",
+        "level": 2,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "2-actions",
+          "emotion",
+          "fear",
+          "mental"
+        ],
+        "prerequisites": "melee weapon",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "frightened-condition"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "lunge",
+      "name": "Lunge",
+      "level": 2,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "lunge",
+        "feat_id": "lunge",
+        "content_id": "lunge",
+        "name": "Lunge",
+        "level": 2,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action"
+        ],
+        "prerequisites": "melee weapon",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "shared-reach-resolver"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "double-shot",
+      "name": "Double Shot",
+      "level": 4,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "2-actions",
+        "flourish",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "double-shot",
+        "feat_id": "double-shot",
+        "content_id": "double-shot",
+        "name": "Double Shot",
+        "level": 4,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "2-actions",
+          "flourish"
+        ],
+        "prerequisites": "ranged reload 0 weapon",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-compound-strike",
+          "shared-map",
+          "separate-targets"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "dual-handed-assault",
+      "name": "Dual-Handed Assault",
+      "level": 4,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "dual-handed-assault",
+        "feat_id": "dual-handed-assault",
+        "content_id": "dual-handed-assault",
+        "name": "Dual-Handed Assault",
+        "level": 4,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action"
+        ],
+        "prerequisites": "one-handed melee + free hand",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "die-step",
+          "two-hand-trait"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "knockdown",
+      "name": "Knockdown",
+      "level": 4,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "2-actions",
+        "flourish",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "knockdown",
+        "feat_id": "knockdown",
+        "content_id": "knockdown",
+        "name": "Knockdown",
+        "level": 4,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "2-actions",
+          "flourish"
+        ],
+        "prerequisites": "trained Athletics; melee weapon",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "shared-trip-route"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "powerful-shove",
+      "name": "Powerful Shove",
+      "level": 4,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "powerful-shove",
+        "feat_id": "powerful-shove",
+        "content_id": "powerful-shove",
+        "name": "Powerful Shove",
+        "level": 4,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "Aggressive Block or Brutish Shove",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-shove-override",
+          "size-delta",
+          "collision-damage"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "quick-reversal",
+      "name": "Quick Reversal",
+      "level": 4,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "flourish",
+        "press",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "quick-reversal",
+        "feat_id": "quick-reversal",
+        "content_id": "quick-reversal",
+        "name": "Quick Reversal",
+        "level": 4,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "flourish",
+          "press"
+        ],
+        "prerequisites": "flanked by ≥2 enemies",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-compound-strike",
+          "shared-map"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "shielded-stride",
+      "name": "Shielded Stride",
+      "level": 4,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "shielded-stride",
+        "feat_id": "shielded-stride",
+        "content_id": "shielded-stride",
+        "name": "Shielded Stride",
+        "level": 4,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "none",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-stride-route",
+          "movement-reaction-suppression"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "twin-parry",
+      "name": "Twin Parry",
+      "level": 4,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "1-action",
+        "pf2e",
+        "ranger"
+      ],
+      "schema_data": {
+        "id": "twin-parry",
+        "feat_id": "twin-parry",
+        "content_id": "twin-parry",
+        "name": "Twin Parry",
+        "level": 4,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action"
+        ],
+        "prerequisites": "two melee weapons",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "active-defense-state",
+          "shared-ac-consumer",
+          "conditional-parry-bonus"
+        ],
+        "classes": [
+          "fighter",
+          "ranger"
+        ],
+        "class_levels": {
+          "fighter": 4,
+          "ranger": 4
+        }
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "advanced-weapon-training",
+      "name": "Advanced Weapon Training",
+      "level": 6,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "advanced-weapon-training",
+        "feat_id": "advanced-weapon-training",
+        "content_id": "advanced-weapon-training",
+        "name": "Advanced Weapon Training",
+        "level": 6,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "none",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "selection-grant",
+          "shared-proficiency-resolver"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "advantageous-assault",
+      "name": "Advantageous Assault",
+      "level": 6,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "press",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "advantageous-assault",
+        "feat_id": "advantageous-assault",
+        "content_id": "advantageous-assault",
+        "name": "Advantageous Assault",
+        "level": 6,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "press"
+        ],
+        "prerequisites": "none",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "circumstance-damage",
+          "failure-die-count"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "disarming-stance",
+      "name": "Disarming Stance",
+      "level": 6,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "stance",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "disarming-stance",
+        "feat_id": "disarming-stance",
+        "content_id": "disarming-stance",
+        "name": "Disarming Stance",
+        "level": 6,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "stance"
+        ],
+        "prerequisites": "trained Athletics; one-handed + free hand",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-stance-runtime",
+          "disarm-modifiers"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "furious-focus",
+      "name": "Furious Focus",
+      "level": 6,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "furious-focus",
+        "feat_id": "furious-focus",
+        "content_id": "furious-focus",
+        "name": "Furious Focus",
+        "level": 6,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "Power Attack",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "power-attack-override",
+          "shared-map"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "guardian-s-deflection",
+      "name": "Guardian's Deflection",
+      "level": 6,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "reaction",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "guardian-s-deflection",
+        "feat_id": "guardian-s-deflection",
+        "content_id": "guardian-s-deflection",
+        "name": "Guardian's Deflection",
+        "level": 6,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "reaction"
+        ],
+        "prerequisites": "Trigger: ally in reach hit by attack where +2 would make crit→hit or hit→miss; one-handed + free hand",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-reaction-trigger",
+          "defense-bonus"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "reflexive-shield",
+      "name": "Reflexive Shield",
+      "level": 6,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "reflexive-shield",
+        "feat_id": "reflexive-shield",
+        "content_id": "reflexive-shield",
+        "name": "Reflexive Shield",
+        "level": 6,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "none",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "raised-shield-state",
+          "shield-block-reflex"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "revealing-stab",
+      "name": "Revealing Stab",
+      "level": 6,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "2-actions",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "revealing-stab",
+        "feat_id": "revealing-stab",
+        "content_id": "revealing-stab",
+        "name": "Revealing Stab",
+        "level": 6,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "2-actions"
+        ],
+        "prerequisites": "piercing melee weapon",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "concealment-state",
+          "lodged-state"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "shatter-defenses",
+      "name": "Shatter Defenses",
+      "level": 6,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "press",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "shatter-defenses",
+        "feat_id": "shatter-defenses",
+        "content_id": "shatter-defenses",
+        "name": "Shatter Defenses",
+        "level": 6,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "press"
+        ],
+        "prerequisites": "frightened creature in reach",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "flat-footed-condition"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "shield-warden",
+      "name": "Shield Warden",
+      "level": 6,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "pf2e",
+        "champion"
+      ],
+      "schema_data": {
+        "id": "shield-warden",
+        "feat_id": "shield-warden",
+        "content_id": "shield-warden",
+        "name": "Shield Warden",
+        "level": 6,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "Shield Block",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shield-block",
+          "adjacent-ally-target"
+        ],
+        "classes": [
+          "champion",
+          "fighter"
+        ],
+        "class_levels": {
+          "champion": 6,
+          "fighter": 6
+        }
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "triple-shot",
+      "name": "Triple Shot",
+      "level": 6,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "triple-shot",
+        "feat_id": "triple-shot",
+        "content_id": "triple-shot",
+        "name": "Triple Shot",
+        "level": 6,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "Double Shot",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "double-shot-override",
+          "shared-compound-strike"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "blind-fight",
+      "name": "Blind-Fight",
+      "level": 8,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "blind-fight",
+        "feat_id": "blind-fight",
+        "content_id": "blind-fight",
+        "name": "Blind-Fight",
+        "level": 8,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "master Perception",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-concealment-consumer",
+          "hidden-flat-check"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "dueling-riposte",
+      "name": "Dueling Riposte",
+      "level": 8,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "reaction",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "dueling-riposte",
+        "feat_id": "dueling-riposte",
+        "content_id": "dueling-riposte",
+        "name": "Dueling Riposte",
+        "level": 8,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "reaction"
+        ],
+        "prerequisites": "Dueling Parry; Trigger: creature in reach critically fails vs you; benefiting from Dueling Parry",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-reaction-trigger",
+          "strike-or-disarm"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "felling-strike",
+      "name": "Felling Strike",
+      "level": 8,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "2-actions",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "felling-strike",
+        "feat_id": "felling-strike",
+        "content_id": "felling-strike",
+        "name": "Felling Strike",
+        "level": 8,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "2-actions"
+        ],
+        "prerequisites": "none",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "airborne-state",
+          "flight-state"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "incredible-aim",
+      "name": "Incredible Aim",
+      "level": 8,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "2-actions",
+        "concentrate",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "incredible-aim",
+        "feat_id": "incredible-aim",
+        "content_id": "incredible-aim",
+        "name": "Incredible Aim",
+        "level": 8,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "2-actions",
+          "concentrate"
+        ],
+        "prerequisites": "none",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "circumstance-attack-bonus",
+          "ignore-concealed"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "mobile-shot-stance",
+      "name": "Mobile Shot Stance",
+      "level": 8,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "stance",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "mobile-shot-stance",
+        "feat_id": "mobile-shot-stance",
+        "content_id": "mobile-shot-stance",
+        "name": "Mobile Shot Stance",
+        "level": 8,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "stance"
+        ],
+        "prerequisites": "none",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-stance-runtime",
+          "reaction-trigger-policy"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "positioning-assault",
+      "name": "Positioning Assault",
+      "level": 8,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "2-actions",
+        "flourish",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "positioning-assault",
+        "feat_id": "positioning-assault",
+        "content_id": "positioning-assault",
+        "name": "Positioning Assault",
+        "level": 8,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "2-actions",
+          "flourish"
+        ],
+        "prerequisites": "two-handed melee, target in reach",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "shared-shove-route"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "quick-shield-block",
+      "name": "Quick Shield Block",
+      "level": 8,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "pf2e",
+        "champion"
+      ],
+      "schema_data": {
+        "id": "quick-shield-block",
+        "feat_id": "quick-shield-block",
+        "content_id": "quick-shield-block",
+        "name": "Quick Shield Block",
+        "level": 8,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "Shield Block",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "reaction-economy",
+          "restricted-shield-block"
+        ],
+        "classes": [
+          "champion",
+          "fighter"
+        ],
+        "class_levels": {
+          "champion": 8,
+          "fighter": 8
+        }
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "agile-grace",
+      "name": "Agile Grace",
+      "level": 10,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "agile-grace",
+        "feat_id": "agile-grace",
+        "content_id": "agile-grace",
+        "name": "Agile Grace",
+        "level": 10,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "none",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-map",
+          "agile-weapon-override"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "certain-strike",
+      "name": "Certain Strike",
+      "level": 10,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "press",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "certain-strike",
+        "feat_id": "certain-strike",
+        "content_id": "certain-strike",
+        "name": "Certain Strike",
+        "level": 10,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "press"
+        ],
+        "prerequisites": "none",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "fixed-addend-failure-damage"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "combat-reflexes",
+      "name": "Combat Reflexes",
+      "level": 10,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "combat-reflexes",
+        "feat_id": "combat-reflexes",
+        "content_id": "combat-reflexes",
+        "name": "Combat Reflexes",
+        "level": 10,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "none",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "reaction-economy",
+          "restricted-attack-of-opportunity"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "debilitating-shot",
+      "name": "Debilitating Shot",
+      "level": 10,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "2-actions",
+        "flourish",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "debilitating-shot",
+        "feat_id": "debilitating-shot",
+        "content_id": "debilitating-shot",
+        "name": "Debilitating Shot",
+        "level": 10,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "2-actions",
+          "flourish"
+        ],
+        "prerequisites": "ranged weapon",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "slowed-condition"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "disarming-twist",
+      "name": "Disarming Twist",
+      "level": 10,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "press",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "disarming-twist",
+        "feat_id": "disarming-twist",
+        "content_id": "disarming-twist",
+        "name": "Disarming Twist",
+        "level": 10,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "press"
+        ],
+        "prerequisites": "trained Athletics; one-handed + free hand",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "shared-disarm-route",
+          "flat-footed-condition"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "disruptive-stance",
+      "name": "Disruptive Stance",
+      "level": 10,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "stance",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "disruptive-stance",
+        "feat_id": "disruptive-stance",
+        "content_id": "disruptive-stance",
+        "name": "Disruptive Stance",
+        "level": 10,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "stance"
+        ],
+        "prerequisites": "none",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-stance-runtime",
+          "attack-of-opportunity"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "fearsome-brute",
+      "name": "Fearsome Brute",
+      "level": 10,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "fearsome-brute",
+        "feat_id": "fearsome-brute",
+        "content_id": "fearsome-brute",
+        "name": "Fearsome Brute",
+        "level": 10,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "none",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-damage-modifier",
+          "frightened-condition"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "improved-knockdown",
+      "name": "Improved Knockdown",
+      "level": 10,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "improved-knockdown",
+        "feat_id": "improved-knockdown",
+        "content_id": "improved-knockdown",
+        "name": "Improved Knockdown",
+        "level": 10,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "Knockdown",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-knockdown-override",
+          "shared-trip-route"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "mirror-shield",
+      "name": "Mirror Shield",
+      "level": 10,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "reaction",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "mirror-shield",
+        "feat_id": "mirror-shield",
+        "content_id": "mirror-shield",
+        "name": "Mirror Shield",
+        "level": 10,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "reaction"
+        ],
+        "prerequisites": "Trigger: opponent crit fails spell attack vs your AC; shield raised",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "reaction-window",
+          "spell-reflection"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "twin-riposte",
+      "name": "Twin Riposte",
+      "level": 10,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "reaction",
+        "pf2e",
+        "ranger"
+      ],
+      "schema_data": {
+        "id": "twin-riposte",
+        "feat_id": "twin-riposte",
+        "content_id": "twin-riposte",
+        "name": "Twin Riposte",
+        "level": 10,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "reaction"
+        ],
+        "prerequisites": "Twin Parry; Trigger: creature in reach critically fails vs you; benefiting from Twin Parry",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-reaction-trigger",
+          "strike-or-disarm"
+        ],
+        "classes": [
+          "fighter",
+          "ranger"
+        ],
+        "class_levels": {
+          "fighter": 10,
+          "ranger": 10
+        }
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "brutal-finish",
+      "name": "Brutal Finish",
+      "level": 12,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "press",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "brutal-finish",
+        "feat_id": "brutal-finish",
+        "content_id": "brutal-finish",
+        "name": "Brutal Finish",
+        "level": 12,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "press"
+        ],
+        "prerequisites": "two-handed melee weapon",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "extra-weapon-dice",
+          "one-die-failure-damage",
+          "turn-end"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "dueling-dance",
+      "name": "Dueling Dance",
+      "level": 12,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "stance",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "dueling-dance",
+        "feat_id": "dueling-dance",
+        "content_id": "dueling-dance",
+        "name": "Dueling Dance",
+        "level": 12,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "stance"
+        ],
+        "prerequisites": "Dueling Parry; one-handed + free hand",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-stance-runtime",
+          "dueling-parry-reuse"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "flinging-shove",
+      "name": "Flinging Shove",
+      "level": 12,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "flinging-shove",
+        "feat_id": "flinging-shove",
+        "content_id": "flinging-shove",
+        "name": "Flinging Shove",
+        "level": 12,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "Aggressive Block or Brutish Shove",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-shove-override",
+          "forced-movement-distance"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "improved-dueling-riposte",
+      "name": "Improved Dueling Riposte",
+      "level": 12,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "improved-dueling-riposte",
+        "feat_id": "improved-dueling-riposte",
+        "content_id": "improved-dueling-riposte",
+        "name": "Improved Dueling Riposte",
+        "level": 12,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "Dueling Riposte",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "dueling-riposte-reuse",
+          "restricted-extra-reaction"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "incredible-ricochet",
+      "name": "Incredible Ricochet",
+      "level": 12,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "concentrate",
+        "press",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "incredible-ricochet",
+        "feat_id": "incredible-ricochet",
+        "content_id": "incredible-ricochet",
+        "name": "Incredible Ricochet",
+        "level": 12,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "concentrate",
+          "press"
+        ],
+        "prerequisites": "Incredible Aim",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "prior-target-check",
+          "ignore-concealed-cover"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "lunging-stance",
+      "name": "Lunging Stance",
+      "level": 12,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "stance",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "lunging-stance",
+        "feat_id": "lunging-stance",
+        "content_id": "lunging-stance",
+        "name": "Lunging Stance",
+        "level": 12,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "stance"
+        ],
+        "prerequisites": "Attack of Opportunity + Lunge; melee weapon",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-stance-runtime",
+          "lunge-reach-reuse"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "paragon-s-guard",
+      "name": "Paragon's Guard",
+      "level": 12,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "stance",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "paragon-s-guard",
+        "feat_id": "paragon-s-guard",
+        "content_id": "paragon-s-guard",
+        "name": "Paragon's Guard",
+        "level": 12,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "stance"
+        ],
+        "prerequisites": "shield",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-stance-runtime",
+          "raised-shield-state"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "spring-attack",
+      "name": "Spring Attack",
+      "level": 12,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "press",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "spring-attack",
+        "feat_id": "spring-attack",
+        "content_id": "spring-attack",
+        "name": "Spring Attack",
+        "level": 12,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "press"
+        ],
+        "prerequisites": "adjacent to enemy",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-movement-strike-route"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "desperate-finisher",
+      "name": "Desperate Finisher",
+      "level": 14,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "reaction",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "desperate-finisher",
+        "feat_id": "desperate-finisher",
+        "content_id": "desperate-finisher",
+        "name": "Desperate Finisher",
+        "level": 14,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "reaction"
+        ],
+        "prerequisites": "Trigger: last action of your turn completed; can use press action",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "reaction-economy",
+          "canonical-press-route"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "determination",
+      "name": "Determination",
+      "level": 14,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "concentrate;-frequency-once/day",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "determination",
+        "feat_id": "determination",
+        "content_id": "determination",
+        "name": "Determination",
+        "level": 14,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "concentrate; frequency once/day"
+        ],
+        "prerequisites": "none",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "condition-lifecycle",
+          "daily-resource"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "guiding-finish",
+      "name": "Guiding Finish",
+      "level": 14,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "press",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "guiding-finish",
+        "feat_id": "guiding-finish",
+        "content_id": "guiding-finish",
+        "name": "Guiding Finish",
+        "level": 14,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "press"
+        ],
+        "prerequisites": "one-handed + free hand",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-strike-route",
+          "shared-shove-route",
+          "forced-movement"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "guiding-riposte",
+      "name": "Guiding Riposte",
+      "level": 14,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "guiding-riposte",
+        "feat_id": "guiding-riposte",
+        "content_id": "guiding-riposte",
+        "name": "Guiding Riposte",
+        "level": 14,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "Dueling Riposte",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-reaction-result",
+          "post-reaction-movement"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "improved-twin-riposte",
+      "name": "Improved Twin Riposte",
+      "level": 14,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "pf2e",
+        "ranger"
+      ],
+      "schema_data": {
+        "id": "improved-twin-riposte",
+        "feat_id": "improved-twin-riposte",
+        "content_id": "improved-twin-riposte",
+        "name": "Improved Twin Riposte",
+        "level": 14,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "Twin Riposte",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "twin-riposte-reuse",
+          "restricted-extra-reaction"
+        ],
+        "classes": [
+          "fighter",
+          "ranger"
+        ],
+        "class_levels": {
+          "fighter": 14,
+          "ranger": 16
+        }
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "stance-savant",
+      "name": "Stance Savant",
+      "level": 14,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "free-action",
+        "pf2e",
+        "monk"
+      ],
+      "schema_data": {
+        "id": "stance-savant",
+        "feat_id": "stance-savant",
+        "content_id": "stance-savant",
+        "name": "Stance Savant",
+        "level": 14,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "free-action"
+        ],
+        "prerequisites": "Trigger: roll initiative",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-stance-runtime",
+          "initiative-trigger"
+        ],
+        "classes": [
+          "fighter",
+          "monk"
+        ],
+        "class_levels": {
+          "fighter": 14,
+          "monk": 12
+        }
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "two-weapon-flurry",
+      "name": "Two-Weapon Flurry",
+      "level": 14,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "flourish",
+        "press",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "two-weapon-flurry",
+        "feat_id": "two-weapon-flurry",
+        "content_id": "two-weapon-flurry",
+        "name": "Two-Weapon Flurry",
+        "level": 14,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "flourish",
+          "press"
+        ],
+        "prerequisites": "two weapons",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-compound-strike",
+          "explicit-two-weapons"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "graceful-poise",
+      "name": "Graceful Poise",
+      "level": 16,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "stance",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "graceful-poise",
+        "feat_id": "graceful-poise",
+        "content_id": "graceful-poise",
+        "name": "Graceful Poise",
+        "level": 16,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "stance"
+        ],
+        "prerequisites": "Double Slice; one-handed + free hand",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-stance-runtime",
+          "double-slice-map-override"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "improved-reflexive-shield",
+      "name": "Improved Reflexive Shield",
+      "level": 16,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "improved-reflexive-shield",
+        "feat_id": "improved-reflexive-shield",
+        "content_id": "improved-reflexive-shield",
+        "name": "Improved Reflexive Shield",
+        "level": 16,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "Reflexive Shield",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "reflexive-shield-reuse",
+          "adjacent-allies"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "multishot-stance",
+      "name": "Multishot Stance",
+      "level": 16,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "stance",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "multishot-stance",
+        "feat_id": "multishot-stance",
+        "content_id": "multishot-stance",
+        "name": "Multishot Stance",
+        "level": 16,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "stance"
+        ],
+        "prerequisites": "Triple Shot; ranged reload 0",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-stance-runtime",
+          "multi-strike-penalty"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "twinned-defense",
+      "name": "Twinned Defense",
+      "level": 16,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "1-action",
+        "stance",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "twinned-defense",
+        "feat_id": "twinned-defense",
+        "content_id": "twinned-defense",
+        "name": "Twinned Defense",
+        "level": 16,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "1-action",
+          "stance"
+        ],
+        "prerequisites": "Twin Parry; two melee weapons",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-stance-runtime",
+          "twin-parry-reuse"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "impossible-volley",
+      "name": "Impossible Volley",
+      "level": 18,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "3-actions",
+        "flourish",
+        "open",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "impossible-volley",
+        "feat_id": "impossible-volley",
+        "content_id": "impossible-volley",
+        "name": "Impossible Volley",
+        "level": 18,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter",
+          "3-actions",
+          "flourish",
+          "open"
+        ],
+        "prerequisites": "Triple Shot; volley ranged weapon reload 0",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-compound-strike",
+          "single-damage-roll",
+          "shared-map-after-all"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "savage-critical",
+      "name": "Savage Critical",
+      "level": 18,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "savage-critical",
+        "feat_id": "savage-critical",
+        "content_id": "savage-critical",
+        "name": "Savage Critical",
+        "level": 18,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "none",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared-critical-promotion"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "boundless-reprisals",
+      "name": "Boundless Reprisals",
+      "level": 20,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "boundless-reprisals",
+        "feat_id": "boundless-reprisals",
+        "content_id": "boundless-reprisals",
+        "name": "Boundless Reprisals",
+        "level": 20,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "none",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "reaction-economy",
+          "enemy-turn-scope"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    },
+    {
+      "content_type": "feat",
+      "content_id": "weapon-supremacy",
+      "name": "Weapon Supremacy",
+      "level": 20,
+      "rarity": "common",
+      "tags": [
+        "fighter",
+        "fighter",
+        "pf2e"
+      ],
+      "schema_data": {
+        "id": "weapon-supremacy",
+        "feat_id": "weapon-supremacy",
+        "content_id": "weapon-supremacy",
+        "name": "Weapon Supremacy",
+        "level": 20,
+        "type": "class",
+        "class": "fighter",
+        "class_id": "fighter",
+        "traits": [
+          "Fighter"
+        ],
+        "prerequisites": "none",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#fighter-class-feats",
+        "implementation_status": "implemented",
+        "effects": [
+          "scoped-action-pool",
+          "strike-only-extra-action"
+        ]
+      },
+      "source_file": "feats/fighter-pf2e-approved.json",
+      "version": "fighter-pf2e-approved-v1"
+    }
+  ]
+}

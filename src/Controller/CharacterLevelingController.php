@@ -149,6 +149,137 @@ class CharacterLevelingController extends ControllerBase {
     }
   }
 
+  /**
+   * List current and legal rank transitions for a pending skill increase.
+   */
+  public function getSkillIncreaseOptions(string $character_id): JsonResponse {
+    if (!$this->hasCharacterAccess($character_id)) {
+      return new JsonResponse([
+        'success' => FALSE,
+        'error' => 'Access denied',
+      ], 403);
+    }
+    try {
+      $skills = $this->levelingService->getSkillIncreaseOptions(
+        $character_id
+      );
+      return new JsonResponse([
+        'success' => TRUE,
+        'skills' => $skills,
+      ]);
+    }
+    catch (\InvalidArgumentException $exception) {
+      return $this->errorResponse($exception);
+    }
+  }
+
+  /**
+   * Get the character's server-approved spell-management workspace.
+   */
+  public function getSpellManagementState(
+    string $character_id
+  ): JsonResponse {
+    if (!$this->hasCharacterAccess($character_id)) {
+      return new JsonResponse([
+        'success' => FALSE,
+        'error' => 'Access denied',
+      ], 403);
+    }
+    try {
+      return new JsonResponse(
+        $this->levelingService->getSpellManagementState($character_id)
+      );
+    }
+    catch (\InvalidArgumentException $exception) {
+      return $this->errorResponse($exception);
+    }
+    catch (\RuntimeException $exception) {
+      return new JsonResponse([
+        'success' => FALSE,
+        'error' => $exception->getMessage(),
+      ], 503);
+    }
+  }
+
+  /**
+   * Apply a learn, swap, prepare, unprepare, or signature operation.
+   */
+  public function submitSpellManagement(
+    string $character_id,
+    Request $request
+  ): JsonResponse {
+    if (!$this->hasCharacterAccess($character_id)) {
+      return new JsonResponse([
+        'success' => FALSE,
+        'error' => 'Access denied',
+      ], 403);
+    }
+
+    $payload = json_decode((string) $request->getContent(), TRUE);
+    if (!is_array($payload)) {
+      return new JsonResponse([
+        'success' => FALSE,
+        'error' => 'Invalid JSON payload',
+      ], 400);
+    }
+    try {
+      return new JsonResponse(
+        $this->levelingService->submitSpellManagement(
+          $character_id,
+          $payload
+        )
+      );
+    }
+    catch (\InvalidArgumentException $exception) {
+      return $this->errorResponse($exception);
+    }
+    catch (\RuntimeException $exception) {
+      return new JsonResponse([
+        'success' => FALSE,
+        'error' => $exception->getMessage(),
+      ], 422);
+    }
+  }
+
+  /**
+   * Player-authorized progression rollback to a prior level.
+   */
+  public function resetToLevel(
+    string $character_id,
+    Request $request
+  ): JsonResponse {
+    if (!$this->hasCharacterAccess($character_id)) {
+      return new JsonResponse([
+        'success' => FALSE,
+        'error' => 'Access denied',
+      ], 403);
+    }
+    $payload = json_decode((string) $request->getContent(), TRUE);
+    if (!is_array($payload) || !isset($payload['target_level'])) {
+      return new JsonResponse([
+        'success' => FALSE,
+        'error' => 'Missing required field: target_level',
+      ], 400);
+    }
+    try {
+      return new JsonResponse(
+        $this->levelingService->resetProgressionToLevel(
+          $character_id,
+          (int) $payload['target_level']
+        )
+      );
+    }
+    catch (\InvalidArgumentException $exception) {
+      return $this->errorResponse($exception);
+    }
+    catch (\RuntimeException $exception) {
+      return new JsonResponse([
+        'success' => FALSE,
+        'error' => $exception->getMessage(),
+      ], 409);
+    }
+  }
+
   // ── POST /api/character/{id}/level-up/feat ────────────────────────────────
 
   /**
@@ -191,6 +322,32 @@ class CharacterLevelingController extends ControllerBase {
     }
   }
 
+  /**
+   * Resolve one class branch choice, such as Champion Divine Ally.
+   */
+  public function submitBranchChoice(string $character_id, Request $request): JsonResponse {
+    if (!$this->hasCharacterAccess($character_id)) {
+      return new JsonResponse(['success' => FALSE, 'error' => 'Access denied'], 403);
+    }
+    $payload = json_decode((string) $request->getContent(), TRUE);
+    if (!is_array($payload)) {
+      return new JsonResponse(['success' => FALSE, 'error' => 'Invalid JSON payload'], 400);
+    }
+    try {
+      return new JsonResponse($this->levelingService->submitBranchChoice(
+        $character_id,
+        (string) ($payload['branch_field'] ?? ''),
+        (string) ($payload['choice'] ?? '')
+      ));
+    }
+    catch (\InvalidArgumentException $exception) {
+      return new JsonResponse([
+        'success' => FALSE,
+        'error' => $exception->getMessage(),
+      ], $exception->getCode() >= 400 ? $exception->getCode() : 400);
+    }
+  }
+
   // ── GET /api/character/{id}/level-up/feats ────────────────────────────────
 
   /**
@@ -213,12 +370,14 @@ class CharacterLevelingController extends ControllerBase {
     }
 
     try {
-      $feats = $this->levelingService->getEligibleFeats($character_id, $slot_type);
+      $report = $this->levelingService->getFeatEligibilityReport($character_id, $slot_type);
       return new JsonResponse([
         'success'   => TRUE,
         'slot_type' => $slot_type,
-        'feats'     => $feats,
-        'count'     => count($feats),
+        'feats'     => $report['eligible'],
+        'count'     => count($report['eligible']),
+        'excluded'  => $report['excluded'],
+        'excluded_count' => count($report['excluded']),
       ]);
     }
     catch (\InvalidArgumentException $e) {

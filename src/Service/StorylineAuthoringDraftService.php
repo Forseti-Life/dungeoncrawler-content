@@ -29,6 +29,7 @@ class StorylineAuthoringDraftService {
     'authored_room_dungeon_bindings',
     'actor_character_sheets',
     'dungeon_room_validation',
+    'storyline_dependencies',
   ];
   public const ACTOR_SHEET_LINK_FIELDS = ['character_id', 'character_sheet_revision', 'character_sheet_spec_hash'];
   private const STAGE_FIX_ROUTES = [
@@ -48,6 +49,7 @@ class StorylineAuthoringDraftService {
     'authored_questline_edges' => 'draft_operation',
     'actor_character_sheets' => 'actor_sheet_build',
     'dungeon_room_validation' => 'dungeon_editor',
+    'storyline_dependencies' => 'draft_operation',
   ];
   /**
    * Findings whose fix differs from the rest of their stage.
@@ -135,6 +137,7 @@ class StorylineAuthoringDraftService {
     protected ?EditorWarningReview $warningReview = NULL,
     protected ?ActorDefinitionMirror $actorMirror = NULL,
     protected ?StateInterface $state = NULL,
+    protected ?ObjectImageValidationService $imageValidation = NULL,
   ) {}
 
   /**
@@ -425,7 +428,7 @@ class StorylineAuthoringDraftService {
         'Optional paths have three forms; pick by what differs. Different ways to reach the same goal are approaches of one task: give the task a goal_text and one choice per way, each with an approach naming the objectives it uses; finishing any one finishes the task. Different directions for the story are choices that lead to different tasks; routes may rejoin, and a task several routes lead to opens when any one of them succeeds. Something that can happen at any time is one storyline-wide choice. There is no optional objective: every objective row is a required step of its task, so never mark one required false; make it an approach or its own task. A task without choices leads to the next task in the list, so list order is story order. Only success opens what follows: a failed or superseded task opens nothing, so a story that must continue after a failure needs a choice that says where it goes (a storyline-wide choice with when {subject_type: task, measure: failed}).',
         'An outcome that can happen at any point in the story (the clan is destroyed or scattered, a patron dies, the escort fails) is one storyline-wide choice: a branch choice with no source_task_id, authored once, never a copy on each task. When the state can be measured, give its trigger a when: {subject_type: institution, subject_id: <institution_id>, measure: members_lost, at_least: <share from above 0 to 1; 1 is all, 0.5 is half>} for a group whose members are dead or have fled the room; {subject_type: actor, subject_id: <actor_id>, measure: dead, fled or lost}; {subject_type: task, subject_id: <task_id>, measure: completed, failed or superseded}. The engine then resolves the choice on its own when the state comes true; without when the narrator decides from the condition text. Its target_task_id and target_scene_id name the follow-up (report back to the quest giver); the quests of that scene are offered when it fires. To close the quests the story has moved past, give the choice a storyline effect with target_type storyline, target_id storyline and operation redirect (every other open quest closes as superseded: no reward, no penalty), or lock or resolve on single tasks.',
         'Institutions come before the cast. A group the story is about is a row in /objects/institutions with its domain, name, description, purpose in this story, seat (a room or site of this storyline), leader (a cast member), parent and stances toward the other institutions. There are five domains: state (a nation or realm, with its law and military), place (a settlement, district or region), kin (a culture, tribe, clan, house or family), organization (a faction, guild, order, school, company or covert group) and faith. Finer grain is nesting, not more domains: give an institution the parent_institution_id of the one it is part of, to any depth (household in clan in tribe in culture; team in department in company; squad in company in army in nation). The order is fixed: a state may sit only inside a state; a place inside a place or state; kin inside kin, a place or a state; an organization or faith inside anything. Institutions with the same parent are peers. Before defining one, look for it with find_existing_institutions and reuse its exact domain and name when it exists: the same domain and name is the same institution everywhere. Its institution_id is derived from the domain and name; never write one by hand, reference a new row with $draft_ref.',
-        'Every cast member is tied to the cast when it is added or bound, in the same operations: an affiliation to each institution of this storyline it is tied to, by institution_id, with standing leader, exile or ally where it is not a plain member (define the institution in /objects/institutions first when the story has none that fits). Tie a cast member to its innermost institution only: membership is inherited upward, so a member of a household is already a member of its clan, and one /objects/actors/relationships row for each cast member it has a personal tie to, with the attitude and a bond such as spouse, parent, child, sibling, rival, mentor or serves. Every cast member also gets its alignment (LG, NG, CG, LN, N, CN, LE, NE or CE) in the same row; it makes the actor a member of the alignment institutions Lawful or Chaotic, Good or Evil, and Neutral, which are never added to /objects/institutions. Ancestry and class are not affiliations; they come from the sheet. Infer the obvious ties from the roles and the story; do not ask the author for them.',
+        'Tie cast members to institutions they belong to, by institution_id, with standing leader, exile or ally where it is not a plain member (define the institution in /objects/institutions first when the story has none that fits). Tie a cast member to its innermost institution only: membership is inherited upward. Record actual personal ties in /objects/actors/relationships with an attitude and bond such as spouse, parent, child, sibling, rival, mentor or serves. A creature tied to a place need not have an invented personal relationship. Give applicable actors their alignment (LG, NG, CG, LN, N, CN, LE, NE or CE); it makes the actor a member of the alignment institutions Lawful or Chaotic, Good or Evil, and Neutral, which are never added to /objects/institutions. Ancestry and class are not affiliations; they come from the sheet. Do not invent personal ties.',
         'For new append rows, omit generated identity fields and let the authority allocate collision-free, draft-scoped IDs.',
         'Give related new rows internal batch keys and link them with $draft_ref values; never ask the author to supply keys or IDs.',
         'Keep existing IDs when renaming or editing content; only rebind references when the author requests that change.',
@@ -463,6 +466,7 @@ class StorylineAuthoringDraftService {
     $schema = self::loadAuthoringSchema();
     $definitions = is_array($schema['$defs'] ?? NULL) ? $schema['$defs'] : [];
     $collections = [
+      '/dependencies' => 'storyline_dependency',
       '/process_flow/journal_entries' => 'journal_entry',
       '/process_flow/tasks' => 'task',
       '/process_flow/branch_choices' => 'branch_choice',
@@ -737,6 +741,9 @@ class StorylineAuthoringDraftService {
       $payload['entry_introduction_path'] = (string) ($entry_point['introduction_path'] ?? 'direct');
       $payload['entry_location_id'] = (string) ($entry_point['primary_location_id'] ?? '');
       $payload['ending'] = (string) ($identity['ending'] ?? '');
+      if (array_key_exists('storyline_dependencies', (array) ($template_data['metadata'] ?? []))) {
+        $payload['dependencies'] = $template_data['metadata']['storyline_dependencies'];
+      }
       $payload['canonical_template'] = $template_data;
       $payload = $this->hydrateDraftRowsFromCanonicalTemplate($payload, $template_data);
     }
@@ -1261,6 +1268,10 @@ class StorylineAuthoringDraftService {
       'findings' => array_merge($scene_findings, $binding_findings),
     ];
     $stages = is_array($validation['stages'] ?? NULL) ? $validation['stages'] : [];
+    $dependency_stage = $this->dependencyValidationStage($definition);
+    if ($dependency_stage !== NULL) {
+      $stages['storyline_dependencies'] = $dependency_stage;
+    }
     $choice_findings = $this->authoredChoiceFindings($draft['payload'] ?? []);
     if ($choice_findings !== []) {
       $progression = is_array($stages['questline_progression'] ?? NULL) ? $stages['questline_progression'] : [];
@@ -1347,6 +1358,22 @@ class StorylineAuthoringDraftService {
       'hierarchy' => $hierarchy,
       'definition' => $definition,
     ];
+  }
+
+  private function dependencyValidationStage(array $definition): ?array {
+    if (!is_array($definition['metadata'] ?? NULL)
+      || !array_key_exists('storyline_dependencies', $definition['metadata'])
+      || $definition['metadata']['storyline_dependencies'] === []) {
+      return NULL;
+    }
+    try {
+      $this->storylineManager->resolveTemplateDependencies((string) $definition['template_id'], $definition);
+      $error = 'Storyline dependency publication is not available until pinned object composition is implemented.';
+    }
+    catch (\InvalidArgumentException | \UnexpectedValueException | \OutOfBoundsException $exception) {
+      $error = 'Storyline dependency could not be resolved: ' . $exception->getMessage();
+    }
+    return ['valid' => FALSE, 'errors' => [$error]];
   }
 
   /**
@@ -1554,7 +1581,7 @@ class StorylineAuthoringDraftService {
    * Where the actor stands, which scene it appears in and which institutions
    * it belongs to are the story's business, not the sheet's.
    */
-  public const ACTOR_SHEET_SOURCE_FIELDS = ['actor_id', 'display_name', 'role', 'motivation', 'attitude', 'knowledge', 'class', 'ancestry', 'level', 'alignment'];
+  public const ACTOR_SHEET_SOURCE_FIELDS = ['actor_id', 'class', 'ancestry', 'level', 'alignment'];
 
   /**
    * The part of an actor row its character sheet is built from.
@@ -1670,19 +1697,14 @@ class StorylineAuthoringDraftService {
   }
 
   /**
-   * Which storylines name each dungeon and each room, in one pass.
+   * Which current storyline drafts and publications name each place.
    *
    * @return array{dungeons: array<string, array<int, array{draft_id: string, title: string, status: string}>>, rooms: array<string, array<int, array{draft_id: string, title: string, status: string}>>}
+   *   Place IDs mapped to the current story versions that use them.
    */
   public function placeUsageIndex(): array {
-    $rows = $this->database->select(self::TABLE, 'd')
-      ->fields('d', ['draft_id', 'status', 'draft_payload'])
-      ->orderBy('updated_at', 'DESC')
-      ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC);
     $index = ['dungeons' => [], 'rooms' => []];
-    foreach ($rows as $row) {
-      $payload = json_decode((string) $row['draft_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+    foreach ($this->currentStorylineVersions() as ['row' => $row, 'payload' => $payload]) {
       $story = [
         'draft_id' => (string) $row['draft_id'],
         'title' => trim((string) ($payload['title'] ?? '')),
@@ -1704,6 +1726,61 @@ class StorylineAuthoringDraftService {
   }
 
   /**
+   * Selects current story versions, optionally preferring editing versions.
+   */
+  private function currentStorylineVersions(bool $prefer_editing = FALSE): array {
+    $rows = $this->database->select(self::TABLE, 'd')
+      ->fields('d', ['id', 'draft_id', 'status', 'revision', 'published_template_id', 'draft_payload'])
+      ->condition('status', ['editing', 'published'], 'IN')
+      ->orderBy('updated_at', 'DESC')
+      ->orderBy('id', 'DESC')
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    $selected = [];
+    $publication_drafts = [];
+    foreach ($rows as $row) {
+      $payload = json_decode((string) $row['draft_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+      $status = (string) $row['status'];
+      $storyline_id = $this->sanitizeIdentifier((string) ($payload['storyline_id'] ?? ''));
+      if ($storyline_id === '') {
+        throw new \UnexpectedValueException('storyline_place_usage_identity_missing:' . $row['draft_id']);
+      }
+      if ($status === 'published') {
+        $template_id = trim((string) ($row['published_template_id'] ?? ''));
+        if ($template_id === '' || $template_id !== $storyline_id) {
+          throw new \UnexpectedValueException('storyline_place_usage_publication_identity_invalid:' . $row['draft_id']);
+        }
+        if (!array_key_exists($template_id, $publication_drafts)) {
+          $template = $this->storylineManager->getTemplate($template_id);
+          $current_draft = trim((string) ($template['template_data']['metadata']['authorship']['draft_id'] ?? ''));
+          if ($current_draft === '') {
+            throw new \UnexpectedValueException('storyline_place_usage_current_publication_missing:' . $template_id);
+          }
+          $publication_drafts[$template_id] = $current_draft;
+        }
+        if ($publication_drafts[$template_id] !== (string) $row['draft_id']) {
+          continue;
+        }
+      }
+      if (!isset($selected[$storyline_id][$status])) {
+        $selected[$storyline_id][$status] = ['row' => $row, 'payload' => $payload];
+      }
+    }
+
+    $current = [];
+    foreach ($selected as $versions) {
+      if ($prefer_editing) {
+        $current[] = $versions['editing'] ?? $versions['published'];
+        continue;
+      }
+      foreach ($versions as $version) {
+        $current[] = $version;
+      }
+    }
+    return $current;
+  }
+
+  /**
    * The story brief without a permission check.
    *
    * For the Dungeon and Room editors, which derive status and findings from
@@ -1713,14 +1790,8 @@ class StorylineAuthoringDraftService {
     if (!in_array($kind, ['dungeon', 'room'], TRUE) || trim($id) === '') {
       throw new \InvalidArgumentException('storyline_story_brief_subject_invalid:' . $kind . ':' . $id);
     }
-    $rows = $this->database->select(self::TABLE, 'd')
-      ->fields('d', ['draft_id', 'status', 'revision', 'draft_payload'])
-      ->orderBy('updated_at', 'DESC')
-      ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC);
     $storylines = [];
-    foreach ($rows as $row) {
-      $payload = json_decode((string) $row['draft_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+    foreach ($this->currentStorylineVersions(TRUE) as ['row' => $row, 'payload' => $payload]) {
       $list = static fn(mixed $value): array => array_values(array_filter((array) $value, 'is_array'));
       $rooms = $list($payload['objects']['rooms']['generation_specs'] ?? []);
       $subject_rooms = array_values(array_filter(
@@ -2128,7 +2199,9 @@ class StorylineAuthoringDraftService {
       if ($memberships === [] && array_filter((array) ($member['affiliations'] ?? []), 'is_array') === []) {
         $no_affiliation[] = $name;
       }
-      if (!isset($related[(string) ($member['actor_id'] ?? '')])) {
+      $creature_with_place = strtolower(trim((string) ($member['role'] ?? ''))) === 'creature'
+        && in_array('place', array_column($memberships, 'domain'), TRUE);
+      if (!$creature_with_place && !isset($related[(string) ($member['actor_id'] ?? '')])) {
         $no_relationship[] = $name;
       }
     }
@@ -2292,6 +2365,9 @@ class StorylineAuthoringDraftService {
     $groups = [];
     $dungeons = [];
     foreach (array_filter((array) ($objects['dungeons']['generation_specs'] ?? []), 'is_array') as $spec) {
+      if (!empty($spec['optional'])) {
+        continue;
+      }
       $id = trim((string) ($spec['dungeon_id'] ?? ''));
       if ($id === '') {
         continue;
@@ -2320,8 +2396,11 @@ class StorylineAuthoringDraftService {
       if ($id === '') {
         continue;
       }
+      if (isset($rooms[$id])) {
+        continue;
+      }
       $status = $this->roomHierarchyStatus($id);
-      $rooms[] = $status;
+      $rooms[$id] = $status;
       $groups['rooms'][] = (int) $status['completion_percent'];
       if (($status['valid'] ?? FALSE) !== TRUE) {
         $findings[] = [
@@ -2369,16 +2448,16 @@ class StorylineAuthoringDraftService {
     foreach ($groups as $group => $percentages) {
       $group_percentages[$group] = $percentages === []
         ? 0
-        : (int) round(array_sum($percentages) / count($percentages));
+        : EditorDraftStatusProjection::averageCompletionPercent($percentages);
     }
     return [
       'completion_percent' => $group_percentages === []
         ? 0
-        : (int) round(array_sum($group_percentages) / count($group_percentages)),
+        : EditorDraftStatusProjection::averageCompletionPercent(array_values($group_percentages)),
       'group_completion_percent' => $group_percentages,
       'valid' => $findings === [],
       'dungeons' => $dungeons,
-      'rooms' => $rooms,
+      'rooms' => array_values($rooms),
       'actors' => $actors,
       'findings' => $findings,
     ];
@@ -2390,41 +2469,12 @@ class StorylineAuthoringDraftService {
       $this->currentUser,
       $this->uuid,
       $this->definitions ?? throw new \LogicException('storyline_room_validation_definitions_unavailable'),
+      NULL,
+      NULL,
+      isset($this->warningReview) ? $this->warningReview : NULL,
+      $this->imageValidation,
     );
-    $draft_id = $this->database->select('dungeoncrawler_content_room_editor_drafts', 'd')
-      ->fields('d', ['draft_id'])
-      ->condition('room_id', $room_id)
-      ->condition('status', 'active')
-      ->orderBy('updated_at', 'DESC')
-      ->range(0, 1)
-      ->execute()
-      ->fetchField();
-    if (is_string($draft_id) && $draft_id !== '') {
-      $draft = $room_editor->getDraft($draft_id);
-      $validation = $room_editor->validateAggregate($draft['room'], 'publication');
-      $validation['profile'] = 'publication';
-      return $room_editor->summarizeDraftState($draft, $validation)
-        + ['room_id' => $room_id, 'valid' => $validation['is_valid']];
-    }
-    $room = $room_editor->publishedRoom($room_id);
-    if ($room === NULL) {
-      return [
-        'room_id' => $room_id,
-        'valid' => FALSE,
-        'completion_percent' => 0,
-        'canonical_valid' => FALSE,
-        'error_count' => 1,
-      ];
-    }
-    $validation = $room_editor->validatePublishedPayload($room, 'publication');
-    $validation['profile'] = 'publication';
-    return $room_editor->summarizeDraftState([
-      'draft_id' => 'published-' . $room_id,
-      'revision' => 0,
-      'status' => 'published',
-      'published_version_id' => 'published',
-      'room' => $room,
-    ], $validation) + ['room_id' => $room_id, 'valid' => $validation['is_valid']];
+    return $room_editor->validationStatus($room_id, 'publication');
   }
 
   private function dungeonHierarchyStatus(string $dungeon_id): array {
@@ -2439,68 +2489,11 @@ class StorylineAuthoringDraftService {
       $this->definitions,
       NULL,
       NULL,
-      NULL,
+      $this,
       isset($this->warningReview) ? $this->warningReview : NULL,
+      $this->imageValidation,
     );
-    $draft_id = $this->database->select('dungeoncrawler_content_dungeon_editor_drafts', 'd')
-      ->fields('d', ['draft_id'])
-      ->condition('dungeon_id', $dungeon_id)
-      ->condition('status', 'active')
-      ->orderBy('updated_at', 'DESC')
-      ->range(0, 1)
-      ->execute()
-      ->fetchField();
-    if (is_string($draft_id) && $draft_id !== '') {
-      $draft = $dungeon_editor->getDraft($draft_id);
-    }
-    else {
-      $row = $this->database->select('dungeoncrawler_content_dungeons', 'd')
-        ->fields('d', ['published_version_id'])
-        ->condition('dungeon_id', $dungeon_id)
-        ->execute()
-        ->fetchAssoc();
-      $version_id = is_array($row) ? (string) ($row['published_version_id'] ?? '') : '';
-      $payload = $version_id === ''
-        ? FALSE
-        : $this->database->select('dungeoncrawler_content_dungeon_versions', 'v')
-          ->fields('v', ['dungeon_payload'])
-          ->condition('version_id', $version_id)
-          ->execute()
-          ->fetchField();
-      if (!is_string($payload) || $payload === '') {
-        return [
-          'dungeon_id' => $dungeon_id,
-          'valid' => FALSE,
-          'completion_percent' => 0,
-          'canonical_valid' => FALSE,
-          'error_count' => 1,
-        ];
-      }
-      $draft = [
-        'draft_id' => 'published-' . $dungeon_id,
-        'dungeon_id' => $dungeon_id,
-        'revision' => 0,
-        'status' => 'published',
-        'published_version_id' => $version_id,
-        'dungeon' => json_decode($payload, TRUE, 512, JSON_THROW_ON_ERROR),
-      ];
-    }
-    try {
-      $validation = $dungeon_editor->validateAggregate($draft, 'publication');
-      $validation['profile'] = 'publication';
-      return $dungeon_editor->summarizeDraftState($draft, $validation)
-        + ['dungeon_id' => $dungeon_id, 'valid' => $validation['is_valid']];
-    }
-    catch (\DomainException $exception) {
-      return [
-        'dungeon_id' => $dungeon_id,
-        'valid' => FALSE,
-        'completion_percent' => 0,
-        'canonical_valid' => FALSE,
-        'error_count' => 1,
-        'message' => $exception->getMessage(),
-      ];
-    }
+    return $dungeon_editor->validationStatus($dungeon_id, 'publication');
   }
 
   private function actorHierarchyStatus(array $spec): array {
@@ -2667,6 +2660,9 @@ class StorylineAuthoringDraftService {
         'validation',
         sprintf('%d errors, %d warnings', (int) ($validation['error_count'] ?? 0), (int) ($validation['warning_count'] ?? 0)),
       );
+      $hierarchy = is_array($validation['hierarchy'] ?? NULL)
+        ? $validation['hierarchy']
+        : $this->draftHierarchyStatus($draft);
       $stage_rows = [
         1 => [
           trim((string) ($payload['storyline_id'] ?? '')) !== '',
@@ -2758,9 +2754,6 @@ class StorylineAuthoringDraftService {
       }
       $completed = count(array_filter($checklist, static fn(array $item): bool => $item['complete']));
       $completion_percent = EditorDraftStatusProjection::authoringCompletionPercent($stages, 8);
-      $hierarchy = is_array($validation['hierarchy'] ?? NULL)
-        ? $validation['hierarchy']
-        : $this->draftHierarchyStatus($draft);
       $completion_percent = EditorDraftStatusProjection::cappedByChildCompletion(
         $completion_percent,
         (int) ($hierarchy['completion_percent'] ?? 0),
@@ -2868,13 +2861,6 @@ class StorylineAuthoringDraftService {
     $updated_at = $this->time->getRequestTime();
     $next_revision = $current_revision + 1;
     $transaction = $this->database->startTransaction();
-    try {
-      $payload = $this->carryCastNarrativeToSheets($draft['payload'] ?? [], $payload);
-    }
-    catch (\Throwable $exception) {
-      $transaction->rollBack();
-      throw $exception;
-    }
     $payload_json = $this->encodePayload($payload);
     $payload_hash = hash('sha256', $payload_json);
     $affected = $this->database->update(self::TABLE)
@@ -2911,65 +2897,6 @@ class StorylineAuthoringDraftService {
     $saved = $this->getDraft($draft_id);
     $saved['current_state'] = $this->summarizeDraftStatus($draft_id);
     return $saved;
-  }
-
-  /** What a storyline says about a cast member that its sheet repeats. */
-  private const ACTOR_SHEET_NARRATIVE_FIELDS = ['display_name', 'role', 'motivation', 'attitude', 'knowledge', 'alignment'];
-
-  /**
-   * Carries a cast member's story text onto its character sheet.
-   *
-   * A sheet repeats what the storyline says about the actor: its name,
-   * concept, personality, backstory and alignment. When only those change,
-   * the sheet is updated in the same save and stays current, instead of
-   * being left outdated for a rebuild. A change to class, ancestry or level
-   * is a different build and still needs one.
-   *
-   * @return array<string, mixed>
-   *   The payload, with each carried row's sheet revision and source hash.
-   */
-  private function carryCastNarrativeToSheets(array $previous_payload, array $payload): array {
-    $previous = array_column(array_filter((array) ($previous_payload['objects']['actors']['generation_specs'] ?? []), 'is_array'), NULL, 'actor_id');
-    foreach ((array) ($payload['objects']['actors']['generation_specs'] ?? []) as $index => $actor) {
-      $before = is_array($actor) ? ($previous[(string) ($actor['actor_id'] ?? '')] ?? NULL) : NULL;
-      $character_id = is_array($actor) ? (int) ($actor['character_id'] ?? 0) : 0;
-      if ($before === NULL || $character_id <= 0 || (int) ($before['character_id'] ?? 0) !== $character_id
-        // Its sheet was current before this save, and is not after it.
-        || ($before['character_sheet_spec_hash'] ?? NULL) !== self::actorSpecHash($before)
-        || ($actor['character_sheet_spec_hash'] ?? NULL) === self::actorSpecHash($actor)) {
-        continue;
-      }
-      $changed = [];
-      foreach (self::ACTOR_SHEET_SOURCE_FIELDS as $field) {
-        if (($actor[$field] ?? NULL) !== ($before[$field] ?? NULL)) {
-          $changed[] = $field;
-        }
-      }
-      if ($changed === [] || array_diff($changed, self::ACTOR_SHEET_NARRATIVE_FIELDS) !== []) {
-        continue;
-      }
-      if ($this->characters === NULL) {
-        throw new \LogicException('storyline_draft_character_service_unavailable: a cast member with a character sheet cannot be changed without the character service.');
-      }
-      // The same text a sheet build writes.
-      $updates = [
-        'name' => (string) ($actor['display_name'] ?? ''),
-        'concept' => (string) ($actor['role'] ?? '') . ': ' . (string) ($actor['motivation'] ?? ''),
-        'personality' => (string) ($actor['attitude'] ?? ''),
-        'backstory' => (string) ($actor['motivation'] ?? '') . "\n" . (string) ($actor['knowledge'] ?? ''),
-      ];
-      if (trim((string) ($actor['alignment'] ?? '')) !== '') {
-        $updates['alignment'] = (string) $actor['alignment'];
-      }
-      $sheet = $this->characters->getDraft($character_id);
-      $updates = array_filter($updates, static fn(string $value, string $field): bool => (string) ($sheet['payload'][$field] ?? '') !== $value, ARRAY_FILTER_USE_BOTH);
-      $revision = $updates === []
-        ? (int) $sheet['revision']
-        : (int) $this->characters->applyDraftUpdates($character_id, (int) $sheet['revision'], $updates)['draft']['revision'];
-      $payload['objects']['actors']['generation_specs'][$index]['character_sheet_revision'] = $revision;
-      $payload['objects']['actors']['generation_specs'][$index]['character_sheet_spec_hash'] = self::actorSpecHash($payload['objects']['actors']['generation_specs'][$index]);
-    }
-    return $payload;
   }
 
   /**
@@ -4269,6 +4196,7 @@ class StorylineAuthoringDraftService {
       'draft_id' => $draft_id,
       'draft_revision' => $current_revision,
       'template_id' => $published_template_id,
+      'publication_id' => (string) $template['publication_id'],
       'draft_payload_hash' => (string) ($draft['payload_hash'] ?? ''),
       'canonical_template_hash' => hash('sha256', $this->encodePayload(
         is_array($template['template_data'] ?? NULL) ? $template['template_data'] : $definition
@@ -4607,6 +4535,7 @@ class StorylineAuthoringDraftService {
       ))),
       'goal' => trim((string) ($payload['premise'] ?? $payload['description'] ?? $title)),
       'metadata' => [
+        ...(array_key_exists('dependencies', $payload) ? ['storyline_dependencies' => $payload['dependencies']] : []),
         'goal' => trim((string) ($payload['premise'] ?? $payload['description'] ?? $title)),
         'generated_outline' => [
           'entry_point' => [
@@ -4844,14 +4773,14 @@ class StorylineAuthoringDraftService {
     $canonical_template = $payload['canonical_template'] ?? NULL;
     $has_canonical_template = array_key_exists('canonical_template', $payload);
     unset($payload['canonical_template']);
-    $payload = $this->replaceStorylineActorAliases($payload);
+    $aliases = $this->storylineActorAliases();
+    $payload = $this->replaceStorylineActorAliases($payload, $aliases);
     if (!isset($payload['entry_broker_id']) || !isset($payload['entry_introduction_path'])) {
       $entry = is_array($canonical_template['metadata']['generated_outline']['entry_point'] ?? NULL)
         ? $canonical_template['metadata']['generated_outline']['entry_point']
         : [];
-      $payload['entry_broker_id'] = $this->canonicalStorylineActorId(
-        (string) ($payload['entry_broker_id'] ?? $entry['broker_id'] ?? ''),
-      );
+      $broker_id = (string) ($payload['entry_broker_id'] ?? $entry['broker_id'] ?? '');
+      $payload['entry_broker_id'] = $aliases[$broker_id] ?? $broker_id;
       $payload['entry_introduction_path'] = (string) (
         $payload['entry_introduction_path']
         ?? $entry['introduction_path']
@@ -4932,32 +4861,47 @@ class StorylineAuthoringDraftService {
     return $payload;
   }
 
-  private function replaceStorylineActorAliases(mixed $value): mixed {
+  private function replaceStorylineActorAliases(mixed $value, array $aliases): mixed {
     if (is_array($value)) {
       foreach ($value as $key => $child) {
-        $value[$key] = $this->replaceStorylineActorAliases($child);
+        $value[$key] = $this->replaceStorylineActorAliases($child, $aliases);
       }
       return $value;
     }
     if (!is_string($value)) {
       return $value;
     }
-    return (string) preg_replace(
-      '/(?<![a-z0-9_-])tavern_keeper(?![a-z0-9_-])/i',
-      'npc_tavern_keeper',
-      $value,
-    );
+    foreach ($aliases as $source => $target) {
+      $value = (string) preg_replace(
+        '/(?<![a-z0-9_-])' . preg_quote($source, '/') . '(?![a-z0-9_-])/i',
+        $target,
+        $value,
+      );
+    }
+    return $value;
   }
 
-  private function canonicalStorylineActorId(string $actor_id): string {
-    return self::ACTOR_ID_ALIASES[$actor_id] ?? $actor_id;
+  /**
+   * Never alias away a distinct actor that exists in the actor library.
+   */
+  private function storylineActorAliases(): array {
+    if (!isset($this->actorMirror)) {
+      throw new \LogicException('storyline_actor_alias_library_unavailable: Actor identity normalization requires the actor library.');
+    }
+    $aliases = self::ACTOR_ID_ALIASES;
+    foreach ($aliases as $source => $_) {
+      if ($this->actorMirror->libraryRow($source) !== NULL) {
+        unset($aliases[$source]);
+      }
+    }
+    return $aliases;
   }
 
   /**
    * Apply editable draft fields back onto an existing canonical template.
    */
   private function applyDraftEditsToCanonicalTemplate(array $payload, array $template): array {
-    $template = $this->replaceStorylineActorAliases($template);
+    $template = $this->replaceStorylineActorAliases($template, $this->storylineActorAliases());
     $original_template_id = $this->sanitizeIdentifier((string) ($template['template_id'] ?? ''));
     $template['template_id'] = $this->sanitizeIdentifier((string) ($payload['storyline_id'] ?? $template['template_id'] ?? ''));
     if ($template['template_id'] === '') {
@@ -4973,6 +4917,9 @@ class StorylineAuthoringDraftService {
     $template['source'] = trim((string) ($template['source'] ?? 'user_authored')) ?: 'user_authored';
     if (!is_array($template['metadata'] ?? NULL)) {
       $template['metadata'] = [];
+    }
+    if (array_key_exists('dependencies', $payload)) {
+      $template['metadata']['storyline_dependencies'] = $payload['dependencies'];
     }
     if ($original_template_id !== '' && $original_template_id !== $template['template_id']) {
       $template['metadata']['source_template_id'] = trim((string) ($template['metadata']['source_template_id'] ?? '')) ?: $original_template_id;
@@ -5855,6 +5802,11 @@ class StorylineAuthoringDraftService {
     $actor['display_name'] = (string) ($sheet['payload']['name'] ?? $actor['display_name'] ?? '');
     foreach (['class', 'ancestry', 'level', 'alignment'] as $field) {
       if (array_key_exists($field, (array) ($sheet['payload'] ?? []))) {
+        // Native creature sheets can leave these optional traits unset.
+        if ($field !== 'level' && is_string($sheet['payload'][$field]) && trim($sheet['payload'][$field]) === '') {
+          unset($actor[$field]);
+          continue;
+        }
         $actor[$field] = $sheet['payload'][$field];
       }
     }

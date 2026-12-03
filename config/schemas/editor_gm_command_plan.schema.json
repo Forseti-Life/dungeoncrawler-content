@@ -48,6 +48,7 @@
             "set_dungeon_metadata",
             "place_room",
             "move_room_placement",
+            "move_room_placements",
             "rotate_room_placement",
             "remove_room_placement",
             "retarget_room_placement",

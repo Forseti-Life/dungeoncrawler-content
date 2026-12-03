@@ -39,10 +39,13 @@ class QuestValidatorService {
    *   The database connection.
    * @param \Drupal\Core\Logger\LoggerChannelFactoryInterface $logger_factory
    *   The logger factory.
+   * @param \Drupal\dungeoncrawler_content\Service\CanonicalQuestTemplateService $canonicalQuestTemplates
+   *   The authority for current canonical quest rows.
    */
   public function __construct(
     Connection $database,
     LoggerChannelFactoryInterface $logger_factory,
+    protected CanonicalQuestTemplateService $canonicalQuestTemplates,
     protected ?InstitutionMembershipService $institutionMembership = NULL,
     protected ?InstitutionLibraryService $institutionLibrary = NULL
   ) {
@@ -59,6 +62,11 @@ class QuestValidatorService {
    *   Quest ID.
    * @param int $character_id
    *   Character ID.
+   * @param array|null $quest_source_pin
+   *   Captured quest source; callers must verify publication and quarantine.
+   * @param array|null $institution_sources
+   *   Captured institution roots and sources. Required for pinned reputation
+   *   prerequisites; callers must verify publication and quarantine.
    *
    * @return array
    *   [
@@ -69,8 +77,13 @@ class QuestValidatorService {
   public function validatePrerequisites(
     int $campaign_id,
     string $quest_id,
-    int $character_id
+    int $character_id,
+    ?array $quest_source_pin = NULL,
+    ?array $institution_sources = NULL
   ): array {
+    if ($quest_source_pin === NULL && $institution_sources !== NULL) {
+      throw new \InvalidArgumentException('storyline_quest_institution_sources_require_quest_pin');
+    }
     try {
       // Load quest
       $quest = $this->loadQuest($campaign_id, $quest_id);
@@ -78,20 +91,35 @@ class QuestValidatorService {
         return ['valid' => FALSE, 'missing' => ['quest_not_found']];
       }
 
-      // Load template for prerequisites
-      $template = $this->loadTemplate($quest['source_template_id']);
-      if (empty($template)) {
-        return ['valid' => FALSE, 'missing' => ['template_not_found']];
+      if ($quest_source_pin !== NULL) {
+        $template_id = $quest['source_template_id'] ?? NULL;
+        $version = $quest['template_version'] ?? NULL;
+        if (!is_string($template_id) || $template_id === '' || trim($template_id) !== $template_id
+          || !is_string($version) || $version === '' || trim($version) !== $version) {
+          throw new \UnexpectedValueException('storyline_quest_prerequisite_source_missing');
+        }
+        $template = CanonicalQuestTemplateService::requireStorylineQuestSourcePin($template_id, $quest_source_pin);
+        if (($template['version'] ?? NULL) !== $version) {
+          throw new \UnexpectedValueException('storyline_quest_prerequisite_version_mismatch:' . $template_id);
+        }
+        $prerequisites = CanonicalQuestTemplateService::storylineQuestPrerequisites($template_id, $quest_source_pin);
       }
+      else {
+        // Semantic versions select current rows, not immutable source pins.
+        $version = trim((string) ($quest['template_version'] ?? ''));
+        $template = $this->canonicalQuestTemplates->requireCanonicalQuestTemplateRow(
+          (string) ($quest['source_template_id'] ?? ''),
+          $version !== '' ? $version : NULL
+        );
 
-      $raw_prerequisites = trim((string) ($template['prerequisites'] ?? ''));
-      if ($raw_prerequisites === '') {
-        return ['valid' => TRUE, 'missing' => []];
-      }
-
-      $prerequisites = json_decode($raw_prerequisites, TRUE);
-      if (!is_array($prerequisites)) {
-        return ['valid' => FALSE, 'missing' => ['invalid_prerequisites_payload']];
+        $raw_prerequisites = trim((string) ($template['prerequisites'] ?? ''));
+        if ($raw_prerequisites === '') {
+          return ['valid' => TRUE, 'missing' => []];
+        }
+        $prerequisites = json_decode($raw_prerequisites, TRUE);
+        if (!is_array($prerequisites)) {
+          return ['valid' => FALSE, 'missing' => ['invalid_prerequisites_payload']];
+        }
       }
       if ($prerequisites === []) {
         return ['valid' => TRUE, 'missing' => []];
@@ -136,7 +164,9 @@ class QuestValidatorService {
         $reputation_missing = $this->checkReputationRequirements(
           $campaign_id,
           $character_id,
-          is_array($prerequisites['reputation']) ? $prerequisites['reputation'] : []
+          is_array($prerequisites['reputation']) ? $prerequisites['reputation'] : [],
+          $quest_source_pin !== NULL,
+          $institution_sources
         );
         $missing = array_merge($missing, $reputation_missing);
       }
@@ -157,6 +187,9 @@ class QuestValidatorService {
       ];
     }
     catch (\Exception $e) {
+      if ($quest_source_pin !== NULL) {
+        throw $e;
+      }
       $this->logger->error('Prerequisite validation failed: @error', ['@error' => $e->getMessage()]);
       return ['valid' => FALSE, 'missing' => ['validation_error: ' . $e->getMessage()]];
     }
@@ -230,6 +263,10 @@ class QuestValidatorService {
    *   Character ID.
    * @param array $reputation_requirements
    *   Reputation requirements.
+   * @param bool $pinned
+   *   Whether the quest source is pinned.
+   * @param array|null $institution_sources
+   *   Captured institution roots and sources.
    *
    * @return array
    *   Missing reputation.
@@ -237,12 +274,17 @@ class QuestValidatorService {
   protected function checkReputationRequirements(
     int $campaign_id,
     int $character_id,
-    array $reputation_requirements
+    array $reputation_requirements,
+    bool $pinned,
+    ?array $institution_sources,
   ): array {
     // Reputation is the character's standing with an institution: the
     // actor-held institution sentiment the institution framework stores.
-    if ($this->institutionMembership === NULL || $this->institutionLibrary === NULL) {
+    if ($this->institutionMembership === NULL || (!$pinned && $this->institutionLibrary === NULL)) {
       throw new \RuntimeException('Quest reputation prerequisites require the institution membership and library services.');
+    }
+    if ($pinned && $institution_sources === NULL) {
+      throw new \UnexpectedValueException('storyline_quest_institution_sources_missing');
     }
     if (!array_is_list($reputation_requirements) || $reputation_requirements === []) {
       return ['invalid_reputation_prerequisite'];
@@ -261,7 +303,9 @@ class QuestValidatorService {
       if (!is_array($requirement) || !is_string($requirement['institution'] ?? NULL) || !is_int($requirement['minimum'] ?? NULL)) {
         return ['invalid_reputation_prerequisite'];
       }
-      $record = $this->institutionLibrary->loadByReference($requirement['institution']);
+      $record = $pinned
+        ? InstitutionLibraryService::requireStorylineInstitutionReference($requirement['institution'], $institution_sources)
+        : $this->institutionLibrary->loadByReference($requirement['institution']);
       if ($record === NULL) {
         return [sprintf('Reputation prerequisite names "%s", which is not in the institution library.', $requirement['institution'])];
       }
@@ -359,29 +403,6 @@ class QuestValidatorService {
   }
 
   /**
-   * Load quest template.
-   *
-   * @param string $template_id
-   *   Template ID.
-   *
-   * @return array|null
-   *   Template data or NULL.
-   */
-  protected function loadTemplate(string $template_id): ?array {
-    if (empty($template_id)) {
-      return NULL;
-    }
-
-    $result = $this->database->select('dc_canonical_quests', 't')
-      ->fields('t')
-      ->condition('template_id', $template_id)
-      ->execute()
-      ->fetchAssoc();
-
-    return $result ?: NULL;
-  }
-
-  /**
    * Load character.
    *
    * @param int $character_id
@@ -399,6 +420,84 @@ class QuestValidatorService {
       ->fetchAssoc();
 
     return $result ?: NULL;
+  }
+
+  /**
+   * Describes prerequisite references using the runtime normalization rules.
+   *
+   * Completed quest IDs refer to campaign quest instances, not templates.
+   * These references are not ownership claims or immutable object pins.
+   */
+  public function describePrerequisiteReferences(array $prerequisites): array {
+    $references = [];
+    if (!empty($prerequisites['completed_quests'])) {
+      $input = $prerequisites['completed_quests'];
+      foreach (is_array($input) ? $input : [$input] as $entry) {
+        if (!is_scalar($entry) && $entry !== NULL) {
+          throw new \UnexpectedValueException('quest_prerequisite_completed_quests_invalid');
+        }
+      }
+      $quest_ids = $this->normalizeStringList($input);
+      if ($quest_ids === []) {
+        throw new \UnexpectedValueException('quest_prerequisite_completed_quests_invalid');
+      }
+      foreach ($quest_ids as $id) {
+        $references[] = ['kind' => 'campaign_quest', 'value' => $id];
+      }
+    }
+    if (!empty($prerequisites['reputation'])) {
+      $requirements = $prerequisites['reputation'];
+      if (!is_array($requirements) || !array_is_list($requirements)) {
+        throw new \UnexpectedValueException('quest_prerequisite_reputation_invalid');
+      }
+      foreach ($requirements as $requirement) {
+        if (!is_array($requirement) || !is_string($requirement['institution'] ?? NULL)
+          || trim($requirement['institution']) === '' || !is_int($requirement['minimum'] ?? NULL)) {
+          throw new \UnexpectedValueException('quest_prerequisite_reputation_invalid');
+        }
+        $references[] = ['kind' => 'institution', 'value' => trim($requirement['institution'])];
+      }
+    }
+    if (!empty($prerequisites['items'])) {
+      if (!is_array($prerequisites['items'])) {
+        throw new \UnexpectedValueException('quest_prerequisite_items_invalid');
+      }
+      $input = $prerequisites['items'];
+      if (!array_is_list($input) && !isset($input['item_id'])) {
+        foreach ($input as $quantity) {
+          if (!is_scalar($quantity) && $quantity !== NULL) {
+            throw new \UnexpectedValueException('quest_prerequisite_items_invalid');
+          }
+        }
+      }
+      else {
+        foreach (array_is_list($input) ? $input : [$input] as $entry) {
+          if (is_array($entry)) {
+            foreach (['item_id', 'id', 'quantity'] as $field) {
+              if (isset($entry[$field]) && !is_scalar($entry[$field])) {
+                throw new \UnexpectedValueException('quest_prerequisite_items_invalid');
+              }
+            }
+          }
+          elseif (!is_scalar($entry) && $entry !== NULL) {
+            throw new \UnexpectedValueException('quest_prerequisite_items_invalid');
+          }
+        }
+      }
+      $items = $this->normalizeItemRequirements($input);
+      if ($items === []) {
+        throw new \UnexpectedValueException('quest_prerequisite_items_invalid');
+      }
+      foreach ($items as $item) {
+        $references[] = ['kind' => 'inventory_item', 'value' => $item['item_id']];
+      }
+    }
+    foreach (array_keys($prerequisites) as $key) {
+      if (!in_array($key, ['level_min', 'level_max', 'completed_quests', 'reputation', 'items'], TRUE)) {
+        $references[] = ['kind' => 'uninterpreted_field', 'value' => (string) $key];
+      }
+    }
+    return $references;
   }
 
   /**

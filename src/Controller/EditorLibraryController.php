@@ -176,11 +176,18 @@ final class EditorLibraryController extends ControllerBase {
     ] + $row;
   }
 
+  /**
+   * Builds links to the working draft and published storyline review.
+   */
   private function storyLinks(array $stories): array {
     return array_map(static fn(array $story): array => [
       'title' => $story['title'] !== '' ? $story['title'] : 'Untitled storyline',
       'status' => $story['status'],
-      'url' => Url::fromRoute('dungeoncrawler_content.gm_storyline_scene_review', [], ['query' => ['draft_id' => $story['draft_id']]])->toString(),
+      'url' => Url::fromRoute(
+        $story['status'] === 'editing' ? 'dungeoncrawler_content.gm_storyline_builder' : 'dungeoncrawler_content.gm_storyline_scene_review',
+        [],
+        ['query' => ['draft_id' => $story['draft_id']]],
+      )->toString(),
     ], $stories);
   }
 

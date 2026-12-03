@@ -14,7 +14,7 @@
     "category": {"type": "string", "minLength": 1, "maxLength": 100},
     "description": {"type": "string", "maxLength": 2000},
     "tags": {"type": "array", "maxItems": 50, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"}},
-    "footprint": {"type": "array", "minItems": 1, "maxItems": 25, "uniqueItems": true, "items": {"$ref": "#/$defs/coordinate"}},
+    "footprint": {"type": "array", "minItems": 1, "maxItems": 500, "uniqueItems": true, "items": {"$ref": "#/$defs/coordinate"}},
     "visual": {
       "type": "object",
       "additionalProperties": false,

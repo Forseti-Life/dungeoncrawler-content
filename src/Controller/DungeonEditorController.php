@@ -5,6 +5,7 @@ namespace Drupal\dungeoncrawler_content\Controller;
 use Drupal\Core\Access\CsrfRequestHeaderAccessCheck;
 use Drupal\Core\Access\CsrfTokenGenerator;
 use Drupal\Core\Controller\ControllerBase;
+use Drupal\Core\Cache\CacheBackendInterface;
 use Drupal\Core\Url;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorFindingsInterface;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
@@ -25,6 +26,7 @@ class DungeonEditorController extends ControllerBase {
   public function __construct(
     protected DungeonEditorService $dungeonEditor,
     protected CsrfTokenGenerator $csrfToken,
+    protected CacheBackendInterface $loadProgressCache,
   ) {}
 
   /**
@@ -34,6 +36,7 @@ class DungeonEditorController extends ControllerBase {
     return new static(
       $container->get('dungeoncrawler_content.dungeon_editor'),
       $container->get('csrf_token'),
+      $container->get('cache.default'),
     );
   }
 
@@ -84,6 +87,7 @@ class DungeonEditorController extends ControllerBase {
                 'open' => str_replace('placeholder-dungeon', '{dungeon_id}', Url::fromRoute('dungeoncrawler_content.dungeon_editor_open', ['dungeon_id' => 'placeholder-dungeon'])->toString()),
                 'draft' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_draft_get'),
                 'describe' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_draft_describe'),
+                'loadProgress' => Url::fromRoute('dungeoncrawler_content.dungeon_editor_rooms')->toString(),
                 'rooms' => Url::fromRoute('dungeoncrawler_content.dungeon_editor_rooms')->toString(),
                 'command' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_draft_command'),
                 'simulate' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_draft_simulate'),
@@ -118,6 +122,7 @@ class DungeonEditorController extends ControllerBase {
     }
 
     try {
+      $this->enableLoadProgress($request);
       $body = $this->decodeBody($request);
       $dungeon_id = array_key_exists('dungeon_id', $body) && $body['dungeon_id'] !== NULL
         ? (string) $body['dungeon_id']
@@ -129,9 +134,27 @@ class DungeonEditorController extends ControllerBase {
     }
   }
 
-  public function openDungeon(string $dungeon_id): JsonResponse {
+  /**
+   * Opens a dungeon, reports its current status, or lists version history.
+   */
+  public function openDungeon(string $dungeon_id, Request $request): JsonResponse {
     try {
-      return new JsonResponse(['data' => $this->dungeonEditor->openDungeon($dungeon_id)]);
+      if ($request->query->get('status') === '1') {
+        $response = new JsonResponse(['data' => $this->dungeonEditor->validationStatus($dungeon_id)]);
+        $response->headers->set('Cache-Control', 'private, no-store');
+        return $response;
+      }
+      $this->enableLoadProgress($request);
+      if ($request->query->get('history') === '1') {
+        return new JsonResponse(['data' => $this->dungeonEditor->history($dungeon_id)]);
+      }
+      $expected_version = trim((string) $request->query->get('version_id', ''));
+      $dungeon = $this->dungeonEditor->openDungeon(
+        $dungeon_id,
+        $request->query->get('published') === '1',
+        $expected_version !== '' ? $expected_version : NULL,
+      );
+      return new JsonResponse(['data' => $dungeon]);
     }
     catch (\Throwable $exception) {
       return $this->errorResponse($exception);
@@ -141,8 +164,9 @@ class DungeonEditorController extends ControllerBase {
   /**
    * Returns one draft with its validation result.
    */
-  public function getDraft(string $draft_id): JsonResponse {
+  public function getDraft(string $draft_id, Request $request): JsonResponse {
     try {
+      $this->enableLoadProgress($request);
       $this->dungeonEditor->syncPublishedRoomPins($draft_id);
       return new JsonResponse(['data' => $this->dungeonEditor->getDraft($draft_id)]);
     }
@@ -154,14 +178,47 @@ class DungeonEditorController extends ControllerBase {
   /**
    * Returns the resolved read model of one draft.
    */
-  public function describe(string $draft_id): JsonResponse {
+  public function describe(string $draft_id, Request $request): JsonResponse {
     try {
+      $this->enableLoadProgress($request);
       $this->dungeonEditor->syncPublishedRoomPins($draft_id);
       return new JsonResponse(['data' => $this->dungeonEditor->describe($draft_id)]);
     }
     catch (\Throwable $exception) {
       return $this->errorResponse($exception);
     }
+  }
+
+  /**
+   * Returns progress only for the current user's requested load.
+   */
+  private function loadProgress(string $token): JsonResponse {
+    if (!preg_match('/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/D', $token)) {
+      throw new \InvalidArgumentException('load_token_invalid');
+    }
+    $item = $this->loadProgressCache->get($this->loadProgressKey($token));
+    $response = new JsonResponse(['data' => $item ? $item->data : NULL]);
+    $response->headers->set('Cache-Control', 'private, no-store');
+    return $response;
+  }
+
+  private function enableLoadProgress(Request $request): void {
+    $token = $request->query->get('load_token');
+    if ($token === NULL) {
+      return;
+    }
+    if (!is_string($token) || !preg_match('/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/D', $token)) {
+      throw new \InvalidArgumentException('load_token_invalid');
+    }
+    $key = $this->loadProgressKey($token);
+    $this->loadProgressCache->set($key, ['phase' => 'preparing', 'completed' => 0, 'total' => NULL, 'rooms' => NULL], time() + 300);
+    $this->dungeonEditor->setLoadProgressCallback(function (array $progress) use ($key): void {
+      $this->loadProgressCache->set($key, $progress, time() + 300);
+    });
+  }
+
+  private function loadProgressKey(string $token): string {
+    return 'dungeon_editor_load:' . (int) $this->currentUser()->id() . ':' . $token;
   }
 
   /**
@@ -255,8 +312,15 @@ class DungeonEditorController extends ControllerBase {
   /**
    * Returns the published room library for the author drawer.
    */
-  public function rooms(): JsonResponse {
+  public function rooms(Request $request): JsonResponse {
     try {
+      $token = $request->query->get('load_progress_token');
+      if ($token !== NULL) {
+        if (!is_string($token)) {
+          throw new \InvalidArgumentException('load_token_invalid');
+        }
+        return $this->loadProgress($token);
+      }
       return new JsonResponse(['data' => $this->dungeonEditor->roomLibrary()]);
     }
     catch (\Throwable $exception) {
@@ -317,7 +381,11 @@ class DungeonEditorController extends ControllerBase {
       $exception instanceof \InvalidArgumentException => 400,
       $exception instanceof \OutOfBoundsException => 404,
       $exception instanceof \UnexpectedValueException => 403,
-      in_array($code, ['revision_conflict', 'idempotency_conflict', 'base_version_conflict', 'connector_identity_conflict', 'publication_blocked_by_active_campaign'], TRUE) => 409,
+      in_array($code, [
+        'revision_conflict', 'idempotency_conflict', 'base_version_conflict',
+        'connector_identity_conflict', 'publication_blocked_by_active_campaign',
+        'dungeon_draft_creation_in_progress', 'published_dungeon_version_changed',
+      ], TRUE) => 409,
       $exception instanceof \DomainException => 422,
       default => 500,
     };

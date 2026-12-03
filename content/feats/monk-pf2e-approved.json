@@ -1,0 +1,2002 @@
+{
+    "records": [
+        {
+            "content_type": "feat",
+            "content_id": "crane-stance",
+            "name": "Crane Stance",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "1-action",
+                "stance"
+            ],
+            "schema_data": {
+                "id": "crane-stance",
+                "feat_id": "crane-stance",
+                "content_id": "crane-stance",
+                "name": "Crane Stance",
+                "level": 1,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "1-action",
+                    "stance"
+                ],
+                "prerequisites": "unarmored",
+                "benefit": "+1 circumstance AC; only crane wing attacks (1d6 B, agile/finesse/nonlethal/unarmed). High/Long Jump DC \u20135; Leap +5 ft horizontal or +2 ft vertical.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "dragon-stance",
+            "name": "Dragon Stance",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "1-action",
+                "stance"
+            ],
+            "schema_data": {
+                "id": "dragon-stance",
+                "feat_id": "dragon-stance",
+                "content_id": "dragon-stance",
+                "name": "Dragon Stance",
+                "level": 1,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "1-action",
+                    "stance"
+                ],
+                "prerequisites": "unarmored",
+                "benefit": "Dragon tail attacks (1d10 B, backswing/nonlethal/unarmed). Ignore first square of difficult terrain while Striding.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "ki-rush",
+            "name": "Ki Rush",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "ki-rush",
+                "feat_id": "ki-rush",
+                "content_id": "ki-rush",
+                "name": "Ki Rush",
+                "level": 1,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Gain ki rush ki spell + 1 Focus Point.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "ki-strike",
+            "name": "Ki Strike",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "ki-strike",
+                "feat_id": "ki-strike",
+                "content_id": "ki-strike",
+                "name": "Ki Strike",
+                "level": 1,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Gain ki strike ki spell + 1 Focus Point.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "monastic-weaponry",
+            "name": "Monastic Weaponry",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "monastic-weaponry",
+                "feat_id": "monastic-weaponry",
+                "content_id": "monastic-weaponry",
+                "name": "Monastic Weaponry",
+                "level": 1,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Gain access to uncommon monk-trait weapons; trained in them; proficiency tracks unarmed proficiency. Can use monk weapons with monk feats requiring unarmed.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "mountain-stance",
+            "name": "Mountain Stance",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "1-action",
+                "stance"
+            ],
+            "schema_data": {
+                "id": "mountain-stance",
+                "feat_id": "mountain-stance",
+                "content_id": "mountain-stance",
+                "name": "Mountain Stance",
+                "level": 1,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "1-action",
+                    "stance"
+                ],
+                "prerequisites": "unarmored + touching ground",
+                "benefit": "Only falling stone attacks (1d8 B, forceful/nonlethal/unarmed). +4 item bonus to AC; +2 circumstance vs Shove/Trip; Dex modifier cap to AC = +0; all Speeds \u20135 ft. Item AC bonus stacks with armor potency runes (explorer's clothing, mage armor, bracers of armor).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "tiger-stance",
+            "name": "Tiger Stance",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "1-action",
+                "stance"
+            ],
+            "schema_data": {
+                "id": "tiger-stance",
+                "feat_id": "tiger-stance",
+                "content_id": "tiger-stance",
+                "name": "Tiger Stance",
+                "level": 1,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "1-action",
+                    "stance"
+                ],
+                "prerequisites": "unarmored",
+                "benefit": "Tiger claw attacks (1d8 S, agile/finesse/nonlethal/unarmed). Crit hit \u2192 1d4 persistent bleed. If Speed \u2265 20 ft, can Step 10 ft.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "wolf-stance",
+            "name": "Wolf Stance",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "1-action",
+                "stance"
+            ],
+            "schema_data": {
+                "id": "wolf-stance",
+                "feat_id": "wolf-stance",
+                "content_id": "wolf-stance",
+                "name": "Wolf Stance",
+                "level": 1,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "1-action",
+                    "stance"
+                ],
+                "prerequisites": "unarmored",
+                "benefit": "Wolf jaw attacks (1d8 P, agile/backstabber/finesse/nonlethal/unarmed). While flanking, wolf jaw gains trip trait.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "brawling-focus",
+            "name": "Brawling Focus",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "brawling-focus",
+                "feat_id": "brawling-focus",
+                "content_id": "brawling-focus",
+                "name": "Brawling Focus",
+                "level": 2,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Critical specialization for unarmed brawling-group attacks and brawling-group weapons. With Monastic Weaponry, also monk weapons.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "crushing-grab",
+            "name": "Crushing Grab",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "crushing-grab",
+                "feat_id": "crushing-grab",
+                "content_id": "crushing-grab",
+                "name": "Crushing Grab",
+                "level": 2,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "On successful Grapple, deal bludgeoning damage = STR modifier (can be nonlethal).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "dancing-leaf",
+            "name": "Dancing Leaf",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "dancing-leaf",
+                "feat_id": "dancing-leaf",
+                "content_id": "dancing-leaf",
+                "name": "Dancing Leaf",
+                "level": 2,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Leap/Jump distance +5 ft. Don't count wall-adjacent falling distance for fall damage.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "elemental-fist",
+            "name": "Elemental Fist",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "elemental-fist",
+                "feat_id": "elemental-fist",
+                "content_id": "elemental-fist",
+                "name": "Elemental Fist",
+                "level": 2,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "Ki Strike",
+                "benefit": "Ki strike can deal electricity/bludgeoning(earth)/fire/cold damage with associated elemental traits.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "stunning-fist",
+            "name": "Stunning Fist",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "stunning-fist",
+                "feat_id": "stunning-fist",
+                "content_id": "stunning-fist",
+                "name": "Stunning Fist",
+                "level": 2,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "Flurry of Blows",
+                "benefit": "When both Flurry Strikes target same creature, on hit + damage: Fortitude vs class DC or stunned 1 (stunned 3 on crit fail). Incapacitation effect.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "deflect-arrow",
+            "name": "Deflect Arrow",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "reaction"
+            ],
+            "schema_data": {
+                "id": "deflect-arrow",
+                "feat_id": "deflect-arrow",
+                "content_id": "deflect-arrow",
+                "name": "Deflect Arrow",
+                "level": 4,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "reaction"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: targeted by physical ranged attack; Req: aware, not flat-footed, hand free) \u2014 +4 circumstance to AC; if attack misses, arrow is deflected.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "flurry-of-maneuvers",
+            "name": "Flurry of Maneuvers",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "flurry-of-maneuvers",
+                "feat_id": "flurry-of-maneuvers",
+                "content_id": "flurry-of-maneuvers",
+                "name": "Flurry of Maneuvers",
+                "level": 4,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "expert Athletics",
+                "benefit": "Flurry of Blows attacks can each be Grapple, Shove, or Trip.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "flying-kick",
+            "name": "Flying Kick",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "2-actions"
+            ],
+            "schema_data": {
+                "id": "flying-kick",
+                "feat_id": "flying-kick",
+                "content_id": "flying-kick",
+                "name": "Flying Kick",
+                "level": 4,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "2-actions"
+                ],
+                "prerequisites": "none",
+                "benefit": "Leap/High Jump/Long Jump; at end if adjacent to foe, immediately Strike unarmed. Fall after strike; no fall damage if fall \u2264 jump height.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "guarded-movement",
+            "name": "Guarded Movement",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "guarded-movement",
+                "feat_id": "guarded-movement",
+                "content_id": "guarded-movement",
+                "name": "Guarded Movement",
+                "level": 4,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "+4 circumstance to AC against reactions triggered by your movement.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "stand-still",
+            "name": "Stand Still",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "reaction"
+            ],
+            "schema_data": {
+                "id": "stand-still",
+                "feat_id": "stand-still",
+                "content_id": "stand-still",
+                "name": "Stand Still",
+                "level": 4,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "reaction"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: creature in reach uses a move action or leaves square during move) \u2014 Melee Strike; crit hit on move action = disrupt the action.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "wholeness-of-body",
+            "name": "Wholeness of Body",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "wholeness-of-body",
+                "feat_id": "wholeness-of-body",
+                "content_id": "wholeness-of-body",
+                "name": "Wholeness of Body",
+                "level": 4,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "ki spells",
+                "benefit": "Gain wholeness of body ki spell + 1 Focus Point.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "abundant-step",
+            "name": "Abundant Step",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "abundant-step",
+                "feat_id": "abundant-step",
+                "content_id": "abundant-step",
+                "name": "Abundant Step",
+                "level": 6,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "incredible movement + ki spells",
+                "benefit": "Gain abundant step ki spell (short-range teleport) + 1 Focus Point.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "crane-flutter",
+            "name": "Crane Flutter",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "reaction"
+            ],
+            "schema_data": {
+                "id": "crane-flutter",
+                "feat_id": "crane-flutter",
+                "content_id": "crane-flutter",
+                "name": "Crane Flutter",
+                "level": 6,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "reaction"
+                ],
+                "prerequisites": "Crane Stance; Trigger: targeted by melee attack you can see; Req: in Crane Stance",
+                "benefit": "AC bonus from Crane Stance = +3 vs triggering attack; if attack misses, immediately Strike with crane wing at \u20132 penalty (regardless of reach).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "dragon-roar",
+            "name": "Dragon Roar",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "1-action",
+                "auditory",
+                "emotion",
+                "fear",
+                "mental"
+            ],
+            "schema_data": {
+                "id": "dragon-roar",
+                "feat_id": "dragon-roar",
+                "content_id": "dragon-roar",
+                "name": "Dragon Roar",
+                "level": 6,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "1-action",
+                    "auditory",
+                    "emotion",
+                    "fear",
+                    "mental"
+                ],
+                "prerequisites": "Dragon Stance; Req: in Dragon Stance",
+                "benefit": "Enemies within 15-ft emanation: Will vs Intimidation DC or frightened 1 (2 on crit fail); creatures frightened by roar can't reduce frightened below 1 while adjacent. First hit vs frightened after roar: +4 circumstance damage. Recharge 1d4 rounds; immunity 1 min.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "ki-blast",
+            "name": "Ki Blast",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "ki-blast",
+                "feat_id": "ki-blast",
+                "content_id": "ki-blast",
+                "name": "Ki Blast",
+                "level": 6,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "ki spells",
+                "benefit": "Gain ki blast ki spell (force cone) + 1 Focus Point.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "mountain-stronghold",
+            "name": "Mountain Stronghold",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "1-action"
+            ],
+            "schema_data": {
+                "id": "mountain-stronghold",
+                "feat_id": "mountain-stronghold",
+                "content_id": "mountain-stronghold",
+                "name": "Mountain Stronghold",
+                "level": 6,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "1-action"
+                ],
+                "prerequisites": "Mountain Stance; Req: in Mountain Stance",
+                "benefit": "+2 circumstance AC until next turn; also raises Dex modifier cap to AC to +1.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "tiger-slash",
+            "name": "Tiger Slash",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "2-actions"
+            ],
+            "schema_data": {
+                "id": "tiger-slash",
+                "feat_id": "tiger-slash",
+                "content_id": "tiger-slash",
+                "name": "Tiger Slash",
+                "level": 6,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "2-actions"
+                ],
+                "prerequisites": "Tiger Stance; Req: in Tiger Stance",
+                "benefit": "Tiger claw Strike with +2 extra weapon dice (+3 at 14th); pushes target 5 ft as Shove. Crit success + damage: add STR modifier to persistent bleed.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "water-step",
+            "name": "Water Step",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "water-step",
+                "feat_id": "water-step",
+                "content_id": "water-step",
+                "name": "Water Step",
+                "level": 6,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Can Stride across liquid or unsupported surfaces during movement only; fall if ending movement on unsupported surface.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "whirling-throw",
+            "name": "Whirling Throw",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "1-action"
+            ],
+            "schema_data": {
+                "id": "whirling-throw",
+                "feat_id": "whirling-throw",
+                "content_id": "whirling-throw",
+                "name": "Whirling Throw",
+                "level": 6,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "1-action"
+                ],
+                "prerequisites": "creature grabbed/restrained",
+                "benefit": "Throw grabbed creature up to 10 ft + 5 ft \u00d7 STR modifier; damage = STR modifier + 1d6 per 10 ft thrown. Athletics vs Fortitude DC; crit success = prone; crit fail = no longer grabbed.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "wolf-drag",
+            "name": "Wolf Drag",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "2-actions"
+            ],
+            "schema_data": {
+                "id": "wolf-drag",
+                "feat_id": "wolf-drag",
+                "content_id": "wolf-drag",
+                "name": "Wolf Drag",
+                "level": 6,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "2-actions"
+                ],
+                "prerequisites": "Wolf Stance; Req: in Wolf Stance",
+                "benefit": "Wolf jaw Strike with fatal d12 trait; on success, target falls prone.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "arrow-snatching",
+            "name": "Arrow Snatching",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "arrow-snatching",
+                "feat_id": "arrow-snatching",
+                "content_id": "arrow-snatching",
+                "name": "Arrow Snatching",
+                "level": 8,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "Deflect Arrow",
+                "benefit": "When Deflect Arrow succeeds (arrow deflected), can immediately make ranged Strike with the projectile using same range + hit effects.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "ironblood-stance",
+            "name": "Ironblood Stance",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "1-action",
+                "stance"
+            ],
+            "schema_data": {
+                "id": "ironblood-stance",
+                "feat_id": "ironblood-stance",
+                "content_id": "ironblood-stance",
+                "name": "Ironblood Stance",
+                "level": 8,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "1-action",
+                    "stance"
+                ],
+                "prerequisites": "unarmored",
+                "benefit": "Iron sweep attacks (1d8 B, nonlethal/parry/sweep/unarmed). Gain resistance 2 to all damage (scales: 3 at 12th, 4 at 16th, 5 at 20th).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "mixed-maneuver",
+            "name": "Mixed Maneuver",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "2-actions"
+            ],
+            "schema_data": {
+                "id": "mixed-maneuver",
+                "feat_id": "mixed-maneuver",
+                "content_id": "mixed-maneuver",
+                "name": "Mixed Maneuver",
+                "level": 8,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "2-actions"
+                ],
+                "prerequisites": "master Athletics",
+                "benefit": "Choose two of Grapple/Shove/Trip; attempt both vs same or different creatures; MAP doesn't increase until after both.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "tangled-forest-stance",
+            "name": "Tangled Forest Stance",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "1-action",
+                "stance"
+            ],
+            "schema_data": {
+                "id": "tangled-forest-stance",
+                "feat_id": "tangled-forest-stance",
+                "content_id": "tangled-forest-stance",
+                "name": "Tangled Forest Stance",
+                "level": 8,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "1-action",
+                    "stance"
+                ],
+                "prerequisites": "unarmored",
+                "benefit": "Lashing branch attacks (1d8 S, agile/finesse/nonlethal/unarmed). Enemies in reach who try to move away must succeed Reflex/Acrobatics/Athletics vs class DC or be immobilized for that action.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "wall-run",
+            "name": "Wall Run",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "1-action"
+            ],
+            "schema_data": {
+                "id": "wall-run",
+                "feat_id": "wall-run",
+                "content_id": "wall-run",
+                "name": "Wall Run",
+                "level": 8,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "1-action"
+                ],
+                "prerequisites": "none",
+                "benefit": "Stride up full Speed including vertical surfaces; fall if ending off ground before your next action.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "wild-winds-initiate",
+            "name": "Wild Winds Initiate",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "wild-winds-initiate",
+                "feat_id": "wild-winds-initiate",
+                "content_id": "wild-winds-initiate",
+                "name": "Wild Winds Initiate",
+                "level": 8,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "ki spells",
+                "benefit": "Gain wild winds stance ki spell + 1 Focus Point. Wind crash Strikes from the stance are not ki spells.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "knockback-strike",
+            "name": "Knockback Strike",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "2-actions",
+                "concentrate"
+            ],
+            "schema_data": {
+                "id": "knockback-strike",
+                "feat_id": "knockback-strike",
+                "content_id": "knockback-strike",
+                "name": "Knockback Strike",
+                "level": 10,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "2-actions",
+                    "concentrate"
+                ],
+                "prerequisites": "none",
+                "benefit": "Unarmed Strike; on hit, attempt Athletics Shove vs target; uses same MAP as Strike, doesn't add to MAP.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "sleeper-hold",
+            "name": "Sleeper Hold",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "1-action",
+                "incapacitation"
+            ],
+            "schema_data": {
+                "id": "sleeper-hold",
+                "feat_id": "sleeper-hold",
+                "content_id": "sleeper-hold",
+                "name": "Sleeper Hold",
+                "level": 10,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "1-action",
+                    "incapacitation"
+                ],
+                "prerequisites": "creature grabbed/restrained",
+                "benefit": "Athletics Grapple with alternate effects: crit success = unconscious 1 min (stays standing, doesn't drop held items); success = clumsy 1 until end of next turn.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "wind-jump",
+            "name": "Wind Jump",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "wind-jump",
+                "feat_id": "wind-jump",
+                "content_id": "wind-jump",
+                "name": "Wind Jump",
+                "level": 10,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "ki spells",
+                "benefit": "Gain wind jump ki spell + 1 Focus Point.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "winding-flow",
+            "name": "Winding Flow",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "1-action; frequency once/round"
+            ],
+            "schema_data": {
+                "id": "winding-flow",
+                "feat_id": "winding-flow",
+                "content_id": "winding-flow",
+                "name": "Winding Flow",
+                "level": 10,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "1-action; frequency once/round"
+                ],
+                "prerequisites": "none",
+                "benefit": "Use any two of: Stand, Step, Stride (in any order, no repeats).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "diamond-soul",
+            "name": "Diamond Soul",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "diamond-soul",
+                "feat_id": "diamond-soul",
+                "content_id": "diamond-soul",
+                "name": "Diamond Soul",
+                "level": 12,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "+1 status bonus to saving throws against magic.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "disrupt-ki",
+            "name": "Disrupt Ki",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "2-actions",
+                "negative"
+            ],
+            "schema_data": {
+                "id": "disrupt-ki",
+                "feat_id": "disrupt-ki",
+                "content_id": "disrupt-ki",
+                "name": "Disrupt Ki",
+                "level": 12,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "2-actions",
+                    "negative"
+                ],
+                "prerequisites": "none",
+                "benefit": "Unarmed Strike; on damage to living creature: 2d6 persistent negative damage + enfeebled 1 until persistent damage ends (3d6 at 18th level).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "improved-knockback",
+            "name": "Improved Knockback",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "improved-knockback",
+                "feat_id": "improved-knockback",
+                "content_id": "improved-knockback",
+                "name": "Improved Knockback",
+                "level": 12,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "master Athletics",
+                "benefit": "Shove success/crit distances each increase by 5 ft. Creature hitting obstacle takes bludgeoning = 6 + STR modifier (8 + STR with legendary Athletics).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "meditative-focus",
+            "name": "Meditative Focus",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "meditative-focus",
+                "feat_id": "meditative-focus",
+                "content_id": "meditative-focus",
+                "name": "Meditative Focus",
+                "level": 12,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "ki spells",
+                "benefit": "If spent \u22652 Focus Points before Refocusing, recover 2 FP instead of 1.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "stance-savant",
+            "name": "Stance Savant",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "free-action"
+            ],
+            "schema_data": {
+                "id": "stance-savant",
+                "feat_id": "stance-savant",
+                "content_id": "stance-savant",
+                "name": "Stance Savant",
+                "level": 12,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "free-action"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: roll initiative) \u2014 Immediately use a stance action.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "ironblood-surge",
+            "name": "Ironblood Surge",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "1-action"
+            ],
+            "schema_data": {
+                "id": "ironblood-surge",
+                "feat_id": "ironblood-surge",
+                "content_id": "ironblood-surge",
+                "name": "Ironblood Surge",
+                "level": 14,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "1-action"
+                ],
+                "prerequisites": "Ironblood Stance; Req: in Ironblood Stance",
+                "benefit": "Gain iron sweep's parry bonus (+1 circumstance AC until next turn); Ironblood resistance = STR modifier for same duration.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "mountain-quake",
+            "name": "Mountain Quake",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "1-action"
+            ],
+            "schema_data": {
+                "id": "mountain-quake",
+                "feat_id": "mountain-quake",
+                "content_id": "mountain-quake",
+                "name": "Mountain Quake",
+                "level": 14,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "1-action"
+                ],
+                "prerequisites": "Mountain Stronghold; Req: in Mountain Stance",
+                "benefit": "Creatures on ground in 20-ft emanation take STR modifier damage (basic Fortitude vs class DC); fail = prone. Recharge 1d4 rounds. Raises Dex modifier cap to AC to +2.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "tangled-forest-rake",
+            "name": "Tangled Forest Rake",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "1-action"
+            ],
+            "schema_data": {
+                "id": "tangled-forest-rake",
+                "feat_id": "tangled-forest-rake",
+                "content_id": "tangled-forest-rake",
+                "name": "Tangled Forest Rake",
+                "level": 14,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "1-action"
+                ],
+                "prerequisites": "Tangled Forest Stance; Req: in stance",
+                "benefit": "Lashing branch Strike; on hit: force target to move 5 ft into space within reach.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "timeless-body",
+            "name": "Timeless Body",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "timeless-body",
+                "feat_id": "timeless-body",
+                "content_id": "timeless-body",
+                "name": "Timeless Body",
+                "level": 14,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Cease aging; +2 status vs poison/disease saves; resistance to poison damage = half level.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "tongue-of-sun-and-moon",
+            "name": "Tongue of Sun and Moon",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "tongue-of-sun-and-moon",
+                "feat_id": "tongue-of-sun-and-moon",
+                "content_id": "tongue-of-sun-and-moon",
+                "name": "Tongue of Sun and Moon",
+                "level": 14,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Understand and speak all spoken languages.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "wild-winds-gust",
+            "name": "Wild Winds Gust",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "2-actions",
+                "air",
+                "concentrate",
+                "evocation",
+                "manipulate"
+            ],
+            "schema_data": {
+                "id": "wild-winds-gust",
+                "feat_id": "wild-winds-gust",
+                "content_id": "wild-winds-gust",
+                "name": "Wild Winds Gust",
+                "level": 14,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "2-actions",
+                    "air",
+                    "concentrate",
+                    "evocation",
+                    "manipulate"
+                ],
+                "prerequisites": "Wild Winds Initiate; Req: in Wild Winds Stance",
+                "benefit": "Make wind crash Strike vs each creature in 30-ft cone or 60-ft line; MAP increases after all attacks.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "enlightened-presence",
+            "name": "Enlightened Presence",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "aura",
+                "emotion",
+                "mental"
+            ],
+            "schema_data": {
+                "id": "enlightened-presence",
+                "feat_id": "enlightened-presence",
+                "content_id": "enlightened-presence",
+                "name": "Enlightened Presence",
+                "level": 16,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "aura",
+                    "emotion",
+                    "mental"
+                ],
+                "prerequisites": "none",
+                "benefit": "You and allies within 15 ft gain +2 status to Will saves vs mental effects.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "master-of-many-styles",
+            "name": "Master of Many Styles",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "free-action"
+            ],
+            "schema_data": {
+                "id": "master-of-many-styles",
+                "feat_id": "master-of-many-styles",
+                "content_id": "master-of-many-styles",
+                "name": "Master of Many Styles",
+                "level": 16,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "free-action"
+                ],
+                "prerequisites": "Stance Savant; Trigger: turn begins",
+                "benefit": "Use a stance action.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "quivering-palm",
+            "name": "Quivering Palm",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "quivering-palm",
+                "feat_id": "quivering-palm",
+                "content_id": "quivering-palm",
+                "name": "Quivering Palm",
+                "level": 16,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "ki spells",
+                "benefit": "Gain quivering palm ki spell + 1 Focus Point.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "shattering-strike",
+            "name": "Shattering Strike",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "2-actions"
+            ],
+            "schema_data": {
+                "id": "shattering-strike",
+                "feat_id": "shattering-strike",
+                "content_id": "shattering-strike",
+                "name": "Shattering Strike",
+                "level": 16,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "2-actions"
+                ],
+                "prerequisites": "none",
+                "benefit": "Unarmed Strike that bypasses target's resistances; treats Hardness as half.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "diamond-fists",
+            "name": "Diamond Fists",
+            "level": 18,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "diamond-fists",
+                "feat_id": "diamond-fists",
+                "content_id": "diamond-fists",
+                "name": "Diamond Fists",
+                "level": 18,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Unarmed attacks gain forceful trait; those already forceful increase damage dice by one step.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "empty-body",
+            "name": "Empty Body",
+            "level": 18,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "empty-body",
+                "feat_id": "empty-body",
+                "content_id": "empty-body",
+                "name": "Empty Body",
+                "level": 18,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "ki spells",
+                "benefit": "Gain empty body ki spell (ethereal form) + 1 Focus Point.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "meditative-wellspring",
+            "name": "Meditative Wellspring",
+            "level": 18,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "meditative-wellspring",
+                "feat_id": "meditative-wellspring",
+                "content_id": "meditative-wellspring",
+                "name": "Meditative Wellspring",
+                "level": 18,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "Meditative Focus",
+                "benefit": "If spent \u22653 FP before Refocusing, recover 3 FP instead of 1.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "swift-river",
+            "name": "Swift River",
+            "level": 18,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "free-action"
+            ],
+            "schema_data": {
+                "id": "swift-river",
+                "feat_id": "swift-river",
+                "content_id": "swift-river",
+                "name": "Swift River",
+                "level": 18,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "free-action"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: your turn ends and you have speed penalty, immobilized, or slowed) \u2014 End one speed penalty, immobilized, or slowed condition.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "enduring-quickness",
+            "name": "Enduring Quickness",
+            "level": 20,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "enduring-quickness",
+                "feat_id": "enduring-quickness",
+                "content_id": "enduring-quickness",
+                "name": "Enduring Quickness",
+                "level": 20,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Permanently quickened; extra action can Stride, Leap, or provide one action for High/Long Jump.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "fuse-stance",
+            "name": "Fuse Stance",
+            "level": 20,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "fuse-stance",
+                "feat_id": "fuse-stance",
+                "content_id": "fuse-stance",
+                "name": "Fuse Stance",
+                "level": 20,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [],
+                "prerequisites": "\u22652 stances",
+                "benefit": "Combine two stances into a custom fused stance; entering it grants all effects of both stances simultaneously.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "impossible-technique",
+            "name": "Impossible Technique",
+            "level": 20,
+            "rarity": "common",
+            "tags": [
+                "monk",
+                "pf2e",
+                "reaction",
+                "fortune"
+            ],
+            "schema_data": {
+                "id": "impossible-technique",
+                "feat_id": "impossible-technique",
+                "content_id": "impossible-technique",
+                "name": "Impossible Technique",
+                "level": 20,
+                "type": "class",
+                "class": "monk",
+                "class_id": "monk",
+                "traits": [
+                    "reaction",
+                    "fortune"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: enemy's attack hits you or you fail a save; Req: not armored or fatigued) \u2014 Attack roll: enemy rerolls, use lower; Save failure: you reroll, use higher.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#monk-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-monk-runtime"
+                ]
+            },
+            "source_file": "feats/monk-pf2e-approved.json",
+            "version": "monk-pf2e-approved-v1"
+        }
+    ]
+}

@@ -1,0 +1,1578 @@
+{
+    "records": [
+        {
+            "content_type": "feat",
+            "content_id": "deity-s-domain",
+            "name": "Deity's Domain",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "deity-s-domain",
+                "feat_id": "deity-s-domain",
+                "content_id": "deity-s-domain",
+                "name": "Deity's Domain",
+                "level": 1,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Choose one of deity's domains; gain its initial domain spell as devotion spell.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "ranged-reprisal",
+            "name": "Ranged Reprisal",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "ranged-reprisal",
+                "feat_id": "ranged-reprisal",
+                "content_id": "ranged-reprisal",
+                "name": "Ranged Reprisal",
+                "level": 1,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "paladin",
+                "benefit": "Retributive Strike can be made with ranged weapon; can Step to reach a foe just outside melee reach before Striking.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "unimpeded-step",
+            "name": "Unimpeded Step",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "unimpeded-step",
+                "feat_id": "unimpeded-step",
+                "content_id": "unimpeded-step",
+                "name": "Unimpeded Step",
+                "level": 1,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "liberator",
+                "benefit": "Ally's movement from Liberating Step ignores difficult terrain, narrow surfaces, and uneven ground.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "weight-of-guilt",
+            "name": "Weight of Guilt",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "weight-of-guilt",
+                "feat_id": "weight-of-guilt",
+                "content_id": "weight-of-guilt",
+                "name": "Weight of Guilt",
+                "level": 1,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "redeemer",
+                "benefit": "Glimpse of Redemption can impose stupefied 2 instead of enfeebled 2.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "divine-grace",
+            "name": "Divine Grace",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e",
+                "reaction"
+            ],
+            "schema_data": {
+                "id": "divine-grace",
+                "feat_id": "divine-grace",
+                "content_id": "divine-grace",
+                "name": "Divine Grace",
+                "level": 2,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [
+                    "reaction"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: attempt a save against a spell before rolling) \u2014 +2 circumstance bonus to the save.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "dragonslayer-oath",
+            "name": "Dragonslayer Oath",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "dragonslayer-oath",
+                "feat_id": "dragonslayer-oath",
+                "content_id": "dragonslayer-oath",
+                "name": "Dragonslayer Oath",
+                "level": 2,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "tenets of good; oath",
+                "benefit": "Add \"must slay evil dragons\" tenet; Reactions vs evil dragons: +4 or +6 damage (Retributive), resistance 7+level (Glimpse), +4 and double Step (Liberating).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "fiendsbane-oath",
+            "name": "Fiendsbane Oath",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "fiendsbane-oath",
+                "feat_id": "fiendsbane-oath",
+                "content_id": "fiendsbane-oath",
+                "name": "Fiendsbane Oath",
+                "level": 2,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "tenets of good; oath",
+                "benefit": "Add \"must banish fiends\" tenet; same bonus/resistance as Dragonslayer but vs fiends.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "shining-oath",
+            "name": "Shining Oath",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "shining-oath",
+                "feat_id": "shining-oath",
+                "content_id": "shining-oath",
+                "name": "Shining Oath",
+                "level": 2,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "tenets of good; oath",
+                "benefit": "Add \"must end undead\" tenet; same bonus/resistance as Dragonslayer but vs undead.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "vengeful-oath",
+            "name": "Vengeful Oath",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "vengeful-oath",
+                "feat_id": "vengeful-oath",
+                "content_id": "vengeful-oath",
+                "name": "Vengeful Oath",
+                "level": 2,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "paladin; oath",
+                "benefit": "Add \"must hunt heinous evildoers\" tenet; lay on hands can deal good damage to creatures you witness harming innocents/allies.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "aura-of-courage",
+            "name": "Aura of Courage",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "aura-of-courage",
+                "feat_id": "aura-of-courage",
+                "content_id": "aura-of-courage",
+                "name": "Aura of Courage",
+                "level": 4,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "tenets of good",
+                "benefit": "When frightened, reduce value by 1 immediately; on turn-end frightened reduction, also reduce by 1 for all allies within 15 ft.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "divine-health",
+            "name": "Divine Health",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "divine-health",
+                "feat_id": "divine-health",
+                "content_id": "divine-health",
+                "name": "Divine Health",
+                "level": 4,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "tenets of good",
+                "benefit": "+1 status to disease saves; successes vs disease become critical successes.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "mercy",
+            "name": "Mercy",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e",
+                "1-action",
+                "concentrate",
+                "metamagic"
+            ],
+            "schema_data": {
+                "id": "mercy",
+                "feat_id": "mercy",
+                "content_id": "mercy",
+                "name": "Mercy",
+                "level": 4,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [
+                    "1-action",
+                    "concentrate",
+                    "metamagic"
+                ],
+                "prerequisites": "lay on hands devotion spell",
+                "benefit": "If next action is lay on hands, can also attempt to counteract a fear effect or paralyzed condition on target.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "attack-of-opportunity",
+            "name": "Attack of Opportunity",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e",
+                "reaction"
+            ],
+            "schema_data": {
+                "id": "attack-of-opportunity",
+                "feat_id": "attack-of-opportunity",
+                "content_id": "attack-of-opportunity",
+                "name": "Attack of Opportunity",
+                "level": 6,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [
+                    "reaction"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: creature in reach manipulates/moves/ranged attacks/leaves square) \u2014 Melee Strike; crit hit on manipulate disrupts it; no MAP cost.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-reaction-strike"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "litany-against-wrath",
+            "name": "Litany Against Wrath",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "litany-against-wrath",
+                "feat_id": "litany-against-wrath",
+                "content_id": "litany-against-wrath",
+                "name": "Litany Against Wrath",
+                "level": 6,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "devotion spells, tenets of good",
+                "benefit": "Can cast litany against wrath devotion spell; +1 Focus Point.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "loyal-warhorse",
+            "name": "Loyal Warhorse",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "loyal-warhorse",
+                "feat_id": "loyal-warhorse",
+                "content_id": "loyal-warhorse",
+                "name": "Loyal Warhorse",
+                "level": 6,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "steed ally",
+                "benefit": "Mount becomes mature animal companion; mount will never attack you even if magically compelled.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "shield-warden",
+            "name": "Shield Warden",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "shield-warden",
+                "feat_id": "shield-warden",
+                "content_id": "shield-warden",
+                "name": "Shield Warden",
+                "level": 6,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "shield ally, tenets of good",
+                "benefit": "When shield raised, can use Shield Block for adjacent ally instead of self.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "smite-evil",
+            "name": "Smite Evil",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e",
+                "1-action"
+            ],
+            "schema_data": {
+                "id": "smite-evil",
+                "feat_id": "smite-evil",
+                "content_id": "smite-evil",
+                "name": "Smite Evil",
+                "level": 6,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [
+                    "1-action"
+                ],
+                "prerequisites": "blade ally, tenets of good",
+                "benefit": "Select visible foe; until start of next turn, Strikes with blade ally weapon deal +4 good damage (+6 at master); extends each time foe attacks an ally.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "advanced-deity-s-domain",
+            "name": "Advanced Deity's Domain",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "advanced-deity-s-domain",
+                "feat_id": "advanced-deity-s-domain",
+                "content_id": "advanced-deity-s-domain",
+                "name": "Advanced Deity's Domain",
+                "level": 8,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "Deity's Domain",
+                "benefit": "Gain advanced domain spell from chosen domain as devotion spell; +1 Focus Point.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "greater-mercy",
+            "name": "Greater Mercy",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "greater-mercy",
+                "feat_id": "greater-mercy",
+                "content_id": "greater-mercy",
+                "name": "Greater Mercy",
+                "level": 8,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "Mercy",
+                "benefit": "Mercy can counteract blinded, deafened, sickened, or slowed.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "heal-mount",
+            "name": "Heal Mount",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "heal-mount",
+                "feat_id": "heal-mount",
+                "content_id": "heal-mount",
+                "name": "Heal Mount",
+                "level": 8,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "steed ally + lay on hands",
+                "benefit": "lay on hands heals mount for 10 HP + 10 per heightened level.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "quick-shield-block",
+            "name": "Quick Shield Block",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "quick-shield-block",
+                "feat_id": "quick-shield-block",
+                "content_id": "quick-shield-block",
+                "name": "Quick Shield Block",
+                "level": 8,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "Shield Block",
+                "benefit": "At start of each turn, gain one extra reaction usable only for Shield Block.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "second-ally",
+            "name": "Second Ally",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "second-ally",
+                "feat_id": "second-ally",
+                "content_id": "second-ally",
+                "name": "Second Ally",
+                "level": 8,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "divine ally",
+                "benefit": "Gain a second divine ally type and its benefits.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "sense-evil",
+            "name": "Sense Evil",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "sense-evil",
+                "feat_id": "sense-evil",
+                "content_id": "sense-evil",
+                "name": "Sense Evil",
+                "level": 8,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "tenets of good",
+                "benefit": "Detect powerful/overwhelming evil auras (vague sense, cannot pinpoint); evil creature hiding its aura makes Deception vs Perception DC (success: immune 1 day).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "devoted-focus",
+            "name": "Devoted Focus",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "devoted-focus",
+                "feat_id": "devoted-focus",
+                "content_id": "devoted-focus",
+                "name": "Devoted Focus",
+                "level": 10,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "devotion spells",
+                "benefit": "If spent \u22652 Focus Points since last Refocus, recover 2 on Refocus instead of 1.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "imposing-destrier",
+            "name": "Imposing Destrier",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "imposing-destrier",
+                "feat_id": "imposing-destrier",
+                "content_id": "imposing-destrier",
+                "name": "Imposing Destrier",
+                "level": 10,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "steed ally + Loyal Warhorse",
+                "benefit": "Mount becomes nimble or savage animal companion; can Stride or Strike once per turn without Command an Animal action.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "litany-against-sloth",
+            "name": "Litany Against Sloth",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "litany-against-sloth",
+                "feat_id": "litany-against-sloth",
+                "content_id": "litany-against-sloth",
+                "name": "Litany Against Sloth",
+                "level": 10,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "devotion spells, tenets of good",
+                "benefit": "Can cast litany against sloth devotion spell; +1 Focus Point.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "radiant-blade-spirit",
+            "name": "Radiant Blade Spirit",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "radiant-blade-spirit",
+                "feat_id": "radiant-blade-spirit",
+                "content_id": "radiant-blade-spirit",
+                "name": "Radiant Blade Spirit",
+                "level": 10,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "blade ally",
+                "benefit": "Add flaming and aligned property runes (anarchic/axiomatic/holy/unholy matching cause) to blade ally's selectable property rune options.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "shield-of-reckoning",
+            "name": "Shield of Reckoning",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e",
+                "reaction",
+                "flourish"
+            ],
+            "schema_data": {
+                "id": "shield-of-reckoning",
+                "feat_id": "shield-of-reckoning",
+                "content_id": "shield-of-reckoning",
+                "name": "Shield of Reckoning",
+                "level": 10,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [
+                    "reaction",
+                    "flourish"
+                ],
+                "prerequisites": "champion's reaction + Shield Warden; Trigger: foe's attack against ally triggers both Shield Block and champion's reaction",
+                "benefit": "Use Shield Block for ally AND champion's reaction simultaneously.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "affliction-mercy",
+            "name": "Affliction Mercy",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "affliction-mercy",
+                "feat_id": "affliction-mercy",
+                "content_id": "affliction-mercy",
+                "name": "Affliction Mercy",
+                "level": 12,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "Mercy",
+                "benefit": "Mercy can counteract a curse, disease, or poison.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "aura-of-faith",
+            "name": "Aura of Faith",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "aura-of-faith",
+                "feat_id": "aura-of-faith",
+                "content_id": "aura-of-faith",
+                "name": "Aura of Faith",
+                "level": 12,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "tenets of good",
+                "benefit": "Your Strikes deal +1 good damage vs evil creatures; first hit per round for each good-aligned ally within 15 ft does too.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "blade-of-justice",
+            "name": "Blade of Justice",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e",
+                "2-actions"
+            ],
+            "schema_data": {
+                "id": "blade-of-justice",
+                "feat_id": "blade-of-justice",
+                "content_id": "blade-of-justice",
+                "name": "Blade of Justice",
+                "level": 12,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [
+                    "2-actions"
+                ],
+                "prerequisites": "tenets of good",
+                "benefit": "Strike against foe witnessed harming ally/innocent; +2 weapon damage dice vs evil targets; can convert all physical damage to good; paladin applies Retributive Strike effects.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "champion-s-sacrifice",
+            "name": "Champion's Sacrifice",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "champion-s-sacrifice",
+                "feat_id": "champion-s-sacrifice",
+                "content_id": "champion-s-sacrifice",
+                "name": "Champion's Sacrifice",
+                "level": 12,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "devotion spells",
+                "benefit": "Can cast champion's sacrifice devotion spell; +1 Focus Point.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "divine-wall",
+            "name": "Divine Wall",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "divine-wall",
+                "feat_id": "divine-wall",
+                "content_id": "divine-wall",
+                "name": "Divine Wall",
+                "level": 12,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "wielding shield",
+                "benefit": "All spaces adjacent to you are difficult terrain for enemies.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "lasting-doubt",
+            "name": "Lasting Doubt",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "lasting-doubt",
+                "feat_id": "lasting-doubt",
+                "content_id": "lasting-doubt",
+                "name": "Lasting Doubt",
+                "level": 12,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "redeemer",
+                "benefit": "After Glimpse of Redemption enfeebled 2 expires, foe remains enfeebled 1 for 1 minute. With Weight of Guilt: stupefied 2 \u2192 stupefied 1 for 1 minute (or until spell lost).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "liberating-stride",
+            "name": "Liberating Stride",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "liberating-stride",
+                "feat_id": "liberating-stride",
+                "content_id": "liberating-stride",
+                "name": "Liberating Stride",
+                "level": 12,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "liberator",
+                "benefit": "Instead of Champion Stepping, the triggering ally Strides up to half Speed (even with exalt, only triggering ally).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "anchoring-aura",
+            "name": "Anchoring Aura",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "anchoring-aura",
+                "feat_id": "anchoring-aura",
+                "content_id": "anchoring-aura",
+                "name": "Anchoring Aura",
+                "level": 14,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "Fiendsbane Oath",
+                "benefit": "Aura counteracts teleportation spells from fiends within 15 ft.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "aura-of-life",
+            "name": "Aura of Life",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "aura-of-life",
+                "feat_id": "aura-of-life",
+                "content_id": "aura-of-life",
+                "name": "Aura of Life",
+                "level": 14,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "Shining Oath",
+                "benefit": "You and all allies within 15 ft: resistance 5 to negative energy + +1 status to necromancy saves.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "aura-of-righteousness",
+            "name": "Aura of Righteousness",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "aura-of-righteousness",
+                "feat_id": "aura-of-righteousness",
+                "content_id": "aura-of-righteousness",
+                "name": "Aura of Righteousness",
+                "level": 14,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "tenets of good",
+                "benefit": "You and all allies within 15 ft: evil resistance 5.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "aura-of-vengeance",
+            "name": "Aura of Vengeance",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "aura-of-vengeance",
+                "feat_id": "aura-of-vengeance",
+                "content_id": "aura-of-vengeance",
+                "name": "Aura of Vengeance",
+                "level": 14,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "exalt + Vengeful Oath",
+                "benefit": "Retributive Strike ally reactions take only \u20132 penalty (not \u20135).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "divine-reflexes",
+            "name": "Divine Reflexes",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "divine-reflexes",
+                "feat_id": "divine-reflexes",
+                "content_id": "divine-reflexes",
+                "name": "Divine Reflexes",
+                "level": 14,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "At start of each turn, gain one extra reaction usable only for champion's reaction.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "litany-of-righteousness",
+            "name": "Litany of Righteousness",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "litany-of-righteousness",
+                "feat_id": "litany-of-righteousness",
+                "content_id": "litany-of-righteousness",
+                "name": "Litany of Righteousness",
+                "level": 14,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "tenets of good",
+                "benefit": "Can cast litany of righteousness devotion spell; +1 Focus Point.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "wyrmbane-aura",
+            "name": "Wyrmbane Aura",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "wyrmbane-aura",
+                "feat_id": "wyrmbane-aura",
+                "content_id": "wyrmbane-aura",
+                "name": "Wyrmbane Aura",
+                "level": 14,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "Dragonslayer Oath",
+                "benefit": "You and allies within 15 ft gain CHA resistance to acid/cold/electricity/fire/poison; vs dragon breath: resistance = half level.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "auspicious-mount",
+            "name": "Auspicious Mount",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "auspicious-mount",
+                "feat_id": "auspicious-mount",
+                "content_id": "auspicious-mount",
+                "name": "Auspicious Mount",
+                "level": 16,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "steed ally + Imposing Destrier, tenets of good",
+                "benefit": "Mount gains darkvision, +40 max HP, weakness 10 evil damage; gains wings and fly Speed = its Speed; gains celestial trait.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "instrument-of-zeal",
+            "name": "Instrument of Zeal",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "instrument-of-zeal",
+                "feat_id": "instrument-of-zeal",
+                "content_id": "instrument-of-zeal",
+                "name": "Instrument of Zeal",
+                "level": 16,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "blade ally, tenets of good",
+                "benefit": "On critical hit with Blade of Justice or Retributive Strike: +1 extra damage die; target is slowed 1 on its next turn.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "shield-of-grace",
+            "name": "Shield of Grace",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "shield-of-grace",
+                "feat_id": "shield-of-grace",
+                "content_id": "shield-of-grace",
+                "name": "Shield of Grace",
+                "level": 16,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "Shield Warden",
+                "benefit": "When Shield Block prevents ally damage, remaining post-block damage is split evenly between ally and champion.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "celestial-form",
+            "name": "Celestial Form",
+            "level": 18,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "celestial-form",
+                "feat_id": "celestial-form",
+                "content_id": "celestial-form",
+                "name": "Celestial Form",
+                "level": 18,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "tenets of good",
+                "benefit": "Gain fly Speed = Speed; darkvision; celestial and servitor-type traits; cosmetic celestial appearance.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "ultimate-mercy",
+            "name": "Ultimate Mercy",
+            "level": 18,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "ultimate-mercy",
+                "feat_id": "ultimate-mercy",
+                "content_id": "ultimate-mercy",
+                "name": "Ultimate Mercy",
+                "level": 18,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "Mercy",
+                "benefit": "Mercy + lay on hands can target a creature that died since your last turn; target returns to life at 1 HP, wounded 1. Cannot use if death from disintegrate or death effect.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "celestial-mount",
+            "name": "Celestial Mount",
+            "level": 20,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "celestial-mount",
+                "feat_id": "celestial-mount",
+                "content_id": "celestial-mount",
+                "name": "Celestial Mount",
+                "level": 20,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "steed ally + Auspicious Mount",
+                "benefit": "Mount becomes specialized animal companion; can take auspice specialization (Religion expert; celestial language; +2 INT, +1 WIS).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "radiant-blade-master",
+            "name": "Radiant Blade Master",
+            "level": 20,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "radiant-blade-master",
+                "feat_id": "radiant-blade-master",
+                "content_id": "radiant-blade-master",
+                "name": "Radiant Blade Master",
+                "level": 20,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "blade ally + Radiant Blade Spirit",
+                "benefit": "Add dancing, greater disrupting, and keen to blade ally property rune choices.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "shield-paragon",
+            "name": "Shield Paragon",
+            "level": 20,
+            "rarity": "common",
+            "tags": [
+                "champion",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "shield-paragon",
+                "feat_id": "shield-paragon",
+                "content_id": "shield-paragon",
+                "name": "Shield Paragon",
+                "level": 20,
+                "type": "class",
+                "class": "champion",
+                "class_id": "champion",
+                "traits": [],
+                "prerequisites": "shield ally",
+                "benefit": "Shield always counts as raised (no action needed); doubles HP and BT; if destroyed, vanishes to deity's realm and returns fully repaired at next daily prep.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#champion-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-champion-runtime"
+                ]
+            },
+            "source_file": "feats/champion-pf2e-approved.json",
+            "version": "champion-pf2e-approved-v1"
+        }
+    ]
+}

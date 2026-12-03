@@ -29,7 +29,13 @@ class TemplateImportService {
   /**
    * Constructor.
    */
-  public function __construct(Connection $database, ModuleExtensionList $module_extension_list, LoggerChannelFactoryInterface $logger_factory) {
+  public function __construct(
+    Connection $database,
+    ModuleExtensionList $module_extension_list,
+    LoggerChannelFactoryInterface $logger_factory,
+    protected readonly StorylineManagerService $storylineManager,
+    protected readonly CanonicalQuestTemplateService $questTemplates,
+  ) {
     $this->database = $database;
     $this->moduleExtensionList = $module_extension_list;
     $this->logger = $logger_factory->get('dungeoncrawler_content');
@@ -499,6 +505,7 @@ class TemplateImportService {
     $required_tables = [
       'dc_canonical_storylines',
       'dc_canonical_quests',
+      CanonicalQuestTemplateService::OWNER_TABLE,
       'dc_canonical_locations',
       'dc_canonical_storyline_quests',
       'dc_canonical_storyline_actors',
@@ -531,24 +538,32 @@ class TemplateImportService {
 
     $transaction = $this->database->startTransaction();
     try {
-      foreach ([
-        'dc_canonical_storyline_quests',
-        'dc_canonical_storyline_actors',
-        'dc_canonical_storyline_locations',
-        'dc_canonical_objective_actor_refs',
-        'dc_canonical_objective_location_refs',
-        'dc_canonical_objective_room_refs',
-        'dc_canonical_objective_dungeon_refs',
-        'dc_canonical_objective_item_refs',
-        'dc_canonical_objective_hazard_refs',
-        'dc_canonical_objective_refs',
-        'dc_canonical_storylines',
-        'dc_canonical_quests',
-        'dc_canonical_locations',
-      ] as $table_name) {
-        $this->database->truncate($table_name)->execute();
+      $storyline_rows = array_map(static fn(object $row): array => (array) $row, $this->database->select('dungeoncrawler_content_storylines', 's')
+        ->fields('s', ['id', 'template_id', 'version', 'name', 'synopsis', 'source', 'template_data'])
+        ->execute()
+        ->fetchAll());
+      $imported_storyline_ids = [];
+      foreach ($storyline_rows as $row) {
+        $id = trim((string) ($row['template_id'] ?? ''));
+        if ($id === '') {
+          continue;
+        }
+        if (isset($imported_storyline_ids[$id])) {
+          throw new \UnexpectedValueException('storyline_import_ambiguous_template:' . $id);
+        }
+        $imported_storyline_ids[$id] = TRUE;
       }
-
+      if ($imported_storyline_ids !== []) {
+        foreach ([
+          'dc_canonical_storyline_quests',
+          'dc_canonical_storyline_actors',
+          'dc_canonical_storyline_locations',
+        ] as $table_name) {
+          $this->database->delete($table_name)
+            ->condition('storyline_template_id', array_keys($imported_storyline_ids), 'IN')
+            ->execute();
+        }
+      }
       // Actor definitions are owned by CanonicalDefinitionService and are
       // never rebuilt here; storyline and objective refs resolve against them.
       $actor_map = \Drupal::service('dungeoncrawler_content.canonical_definitions')->actorDefinitionVersions();
@@ -557,10 +572,6 @@ class TemplateImportService {
       $location_map = [];
       $pending_storyline_location_links = [];
       $pending_storyline_quest_links = [];
-      $storyline_rows = $this->database->select('dungeoncrawler_content_storylines', 's')
-        ->fields('s', ['id', 'template_id', 'version', 'name', 'synopsis', 'source', 'template_data'])
-        ->execute()
-        ->fetchAll(\PDO::FETCH_ASSOC) ?: [];
       foreach ($storyline_rows as $storyline_row) {
         $template_id = trim((string) ($storyline_row['template_id'] ?? ''));
         if ($template_id === '') {
@@ -574,22 +585,17 @@ class TemplateImportService {
         $primary_quest_id = $this->extractPrimaryQuestId($template_data);
         $contract_hash = hash('sha256', json_encode($template_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 
-        $this->database->insert('dc_canonical_storylines')
-          ->fields([
-            'template_id' => $template_id,
-            'version' => $version,
-            'name' => (string) ($storyline_row['name'] ?? $template_id),
-            'synopsis' => (string) ($storyline_row['synopsis'] ?? ''),
-            'source' => (string) ($storyline_row['source'] ?? ''),
-            'entry_point_actor_id' => $entry_actor_id,
-            'entry_point_location_id' => $entry_location_id,
-            'primary_quest_id' => $primary_quest_id,
-            'contract_hash' => $contract_hash,
-            'template_data' => json_encode($template_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-            'created_at' => $now,
-            'updated_at' => $now,
-          ])
-          ->execute();
+        if (($template_data['template_id'] ?? NULL) !== $template_id) {
+          throw new \UnexpectedValueException('storyline_import_identity_mismatch:' . $template_id);
+        }
+        $this->storylineManager->saveImportedTemplate($template_data, $version, [
+          'name' => (string) ($storyline_row['name'] ?? $template_id),
+          'synopsis' => (string) ($storyline_row['synopsis'] ?? ''),
+          'source' => (string) ($storyline_row['source'] ?? ''),
+          'entry_point_actor_id' => $entry_actor_id,
+          'entry_point_location_id' => $entry_location_id,
+          'primary_quest_id' => $primary_quest_id,
+        ]);
         $counts['storylines']++;
 
         $update_fields = [];
@@ -664,10 +670,10 @@ class TemplateImportService {
 
       $registry_type_map = [];
       if ($this->database->schema()->tableExists('dungeoncrawler_content_registry')) {
-        $registry_rows = $this->database->select('dungeoncrawler_content_registry', 'r')
+        $registry_rows = array_map(static fn(object $row): array => (array) $row, $this->database->select('dungeoncrawler_content_registry', 'r')
           ->fields('r', ['content_id', 'content_type'])
           ->execute()
-          ->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+          ->fetchAll());
         foreach ($registry_rows as $registry_row) {
           $content_id = trim((string) ($registry_row['content_id'] ?? ''));
           if ($content_id === '') {
@@ -703,16 +709,21 @@ class TemplateImportService {
         }
       }
 
-      $quest_rows = $this->database->select('dungeoncrawler_content_quest_templates', 'q')
+      $quest_rows = array_map(static fn(object $row): array => (array) $row, $this->database->select('dungeoncrawler_content_quest_templates', 'q')
         ->fields('q', ['id', 'template_id', 'version', 'name', 'description', 'quest_type', 'level_min', 'level_max', 'tags', 'prerequisites', 'estimated_duration_minutes', 'story_impact', 'objectives_schema', 'rewards_schema'])
         ->execute()
-        ->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        ->fetchAll());
+      $imported_quest_versions = [];
       foreach ($quest_rows as $quest_row) {
         $template_id = trim((string) ($quest_row['template_id'] ?? ''));
         if ($template_id === '') {
           continue;
         }
         $version = trim((string) ($quest_row['version'] ?? '1.0.0')) ?: '1.0.0';
+        if (isset($imported_quest_versions[$template_id][$version])) {
+          throw new \UnexpectedValueException('quest_import_ambiguous_template:' . $template_id . ':' . $version);
+        }
+        $imported_quest_versions[$template_id][$version] = TRUE;
         $story_impact = $this->decodeJsonValue($quest_row['story_impact'] ?? NULL);
         $objective_phases = $this->decodeJsonValue($quest_row['objectives_schema'] ?? NULL);
         $refs = $this->normalizeObjectiveRefs(
@@ -727,36 +738,53 @@ class TemplateImportService {
         $entry_location_id = $entry_location_id !== '' ? $entry_location_id : NULL;
         $storyline_template_id = trim((string) ($story_impact['storyline_id'] ?? ''));
         $storyline_template_id = $storyline_template_id !== '' ? $storyline_template_id : NULL;
-        $contract_hash = hash('sha256', json_encode([
+        $serialized_fields = [
+          'tags' => (string) ($quest_row['tags'] ?? '[]'),
+          'prerequisites' => (string) ($quest_row['prerequisites'] ?? '[]'),
+          'objectives_schema' => json_encode($objective_phases, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+          'rewards_schema' => (string) ($quest_row['rewards_schema'] ?? '{}'),
+        ];
+        $decoded_fields = [];
+        foreach ($serialized_fields as $field => $json) {
+          $decoded_fields[$field] = json_decode($json, TRUE, 512, JSON_THROW_ON_ERROR);
+          if (!is_array($decoded_fields[$field])) {
+            throw new \UnexpectedValueException('quest_import_serialized_field_invalid:' . $field);
+          }
+        }
+        $quest_write = $this->questTemplates->saveImportedQuestRecord([
           'template_id' => $template_id,
+          'version' => $version,
+          'name' => (string) ($quest_row['name'] ?? $template_id),
+          'description' => (string) ($quest_row['description'] ?? ''),
+          'quest_type' => (string) ($quest_row['quest_type'] ?? 'module_story'),
+          'level_min' => max(1, (int) ($quest_row['level_min'] ?? 1)),
+          'level_max' => max(1, (int) ($quest_row['level_max'] ?? 20)),
+          'tags' => $decoded_fields['tags'],
+          'prerequisites' => $decoded_fields['prerequisites'],
+          'estimated_duration_minutes' => isset($quest_row['estimated_duration_minutes']) && $quest_row['estimated_duration_minutes'] !== '' ? (int) $quest_row['estimated_duration_minutes'] : NULL,
+          'storyline_template_id' => $storyline_template_id,
+          'entry_point_actor_id' => $entry_actor_id,
+          'entry_point_location_id' => $entry_location_id,
           'objectives_schema' => $objective_phases,
+          'rewards_schema' => $decoded_fields['rewards_schema'],
           'story_impact' => $story_impact,
-        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
-
-        $this->database->insert('dc_canonical_quests')
-          ->fields([
-            'template_id' => $template_id,
-            'version' => $version,
-            'name' => (string) ($quest_row['name'] ?? $template_id),
-            'description' => (string) ($quest_row['description'] ?? ''),
-            'quest_type' => (string) ($quest_row['quest_type'] ?? 'module_story'),
-            'level_min' => max(1, (int) ($quest_row['level_min'] ?? 1)),
-            'level_max' => max(1, (int) ($quest_row['level_max'] ?? 20)),
-            'tags' => (string) ($quest_row['tags'] ?? '[]'),
-            'prerequisites' => (string) ($quest_row['prerequisites'] ?? '[]'),
-            'estimated_duration_minutes' => isset($quest_row['estimated_duration_minutes']) && $quest_row['estimated_duration_minutes'] !== '' ? (int) $quest_row['estimated_duration_minutes'] : NULL,
-            'storyline_template_id' => $storyline_template_id,
-            'entry_point_actor_id' => $entry_actor_id,
-            'entry_point_location_id' => $entry_location_id,
-            'contract_hash' => $contract_hash,
-            'objectives_schema' => json_encode($objective_phases, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-            'rewards_schema' => (string) ($quest_row['rewards_schema'] ?? '{}'),
-            'story_impact' => json_encode($story_impact, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-            'created_at' => $now,
-            'updated_at' => $now,
-          ])
-          ->execute();
+        ], $serialized_fields);
         $counts['quests']++;
+
+        foreach ([
+          'dc_canonical_objective_actor_refs',
+          'dc_canonical_objective_location_refs',
+          'dc_canonical_objective_room_refs',
+          'dc_canonical_objective_dungeon_refs',
+          'dc_canonical_objective_item_refs',
+          'dc_canonical_objective_hazard_refs',
+          'dc_canonical_objective_refs',
+        ] as $table_name) {
+          $this->database->delete($table_name)
+            ->condition('quest_template_id', $template_id)
+            ->condition('quest_version', $version)
+            ->execute();
+        }
 
         $update_fields = [];
         foreach (['storyline_template_id', 'entry_point_actor_id', 'entry_point_location_id', 'contract_hash'] as $field_name) {
@@ -765,7 +793,7 @@ class TemplateImportService {
               'storyline_template_id' => $storyline_template_id,
               'entry_point_actor_id' => $entry_actor_id,
               'entry_point_location_id' => $entry_location_id,
-              'contract_hash' => $contract_hash,
+              'contract_hash' => $quest_write['contract_hash'],
             };
           }
         }
@@ -1009,7 +1037,7 @@ class TemplateImportService {
       }
     }
     catch (\Throwable $throwable) {
-      unset($transaction);
+      $transaction->rollBack();
       throw $throwable;
     }
     unset($transaction);

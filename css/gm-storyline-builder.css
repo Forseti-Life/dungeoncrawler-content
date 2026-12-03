@@ -284,6 +284,19 @@
   pointer-events: auto;
 }
 
+.gm-storyline-step > .character-setup-page__tab {
+  width: 100%;
+}
+
+.gm-storyline-step__links {
+  margin: 0.5rem 0 0;
+  padding-left: 1.5rem;
+}
+
+.gm-storyline-step__links a {
+  overflow-wrap: anywhere;
+}
+
 .character-setup-page__tab-status {
   display: block;
   margin-top: 0.25rem;

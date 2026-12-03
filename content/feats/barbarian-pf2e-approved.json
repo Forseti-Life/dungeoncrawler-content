@@ -1,0 +1,1829 @@
+{
+    "records": [
+        {
+            "content_type": "feat",
+            "content_id": "acute-vision",
+            "name": "Acute Vision",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "acute-vision",
+                "feat_id": "acute-vision",
+                "content_id": "acute-vision",
+                "name": "Acute Vision",
+                "level": 1,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian"
+                ],
+                "prerequisites": "none",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-projection",
+                    "shared-senses"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "moment-of-clarity",
+            "name": "Moment of Clarity",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "concentrate",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "moment-of-clarity",
+                "feat_id": "moment-of-clarity",
+                "content_id": "moment-of-clarity",
+                "name": "Moment of Clarity",
+                "level": 1,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "concentrate",
+                    "rage"
+                ],
+                "prerequisites": "none",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-concentrate-permission"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "raging-intimidation",
+            "name": "Raging Intimidation",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "raging-intimidation",
+                "feat_id": "raging-intimidation",
+                "content_id": "raging-intimidation",
+                "name": "Raging Intimidation",
+                "level": 1,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian"
+                ],
+                "prerequisites": "none",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-concentrate-policy",
+                    "shared-feat-override"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "raging-thrower",
+            "name": "Raging Thrower",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "raging-thrower",
+                "feat_id": "raging-thrower",
+                "content_id": "raging-thrower",
+                "name": "Raging Thrower",
+                "level": 1,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian"
+                ],
+                "prerequisites": "none",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-damage",
+                    "thrown-consumer"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "sudden-charge",
+            "name": "Sudden Charge",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "fighter",
+                "2-actions",
+                "flourish",
+                "open",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "sudden-charge",
+                "feat_id": "sudden-charge",
+                "content_id": "sudden-charge",
+                "name": "Sudden Charge",
+                "level": 1,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "2-actions",
+                    "flourish",
+                    "open"
+                ],
+                "prerequisites": "none",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-movement-strike"
+                ],
+                "classes": [
+                    "barbarian",
+                    "fighter"
+                ],
+                "class_levels": {
+                    "fighter": 1,
+                    "barbarian": 1
+                }
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "acute-scent",
+            "name": "Acute Scent",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "acute-scent",
+                "feat_id": "acute-scent",
+                "content_id": "acute-scent",
+                "name": "Acute Scent",
+                "level": 2,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian"
+                ],
+                "prerequisites": "Acute Vision or darkvision",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-projection",
+                    "shared-senses"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "furious-finish",
+            "name": "Furious Finish",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "furious-finish",
+                "feat_id": "furious-finish",
+                "content_id": "furious-finish",
+                "name": "Furious Finish",
+                "level": 2,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "rage"
+                ],
+                "prerequisites": "none",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "strike-max-dice",
+                    "rage-end"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "no-escape",
+            "name": "No Escape",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "reaction",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "no-escape",
+                "feat_id": "no-escape",
+                "content_id": "no-escape",
+                "name": "No Escape",
+                "level": 2,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "reaction"
+                ],
+                "prerequisites": "Trigger: foe within reach moves away",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "reaction-window",
+                    "shared-movement-consumer"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "second-wind",
+            "name": "Second Wind",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "second-wind",
+                "feat_id": "second-wind",
+                "content_id": "second-wind",
+                "name": "Second Wind",
+                "level": 2,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian"
+                ],
+                "prerequisites": "none",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-cooldown-override",
+                    "fatigue-on-second-rage"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "shake-it-off",
+            "name": "Shake It Off",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "concentrate",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "shake-it-off",
+                "feat_id": "shake-it-off",
+                "content_id": "shake-it-off",
+                "name": "Shake It Off",
+                "level": 2,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "concentrate",
+                    "rage"
+                ],
+                "prerequisites": "none",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-condition-lifecycle",
+                    "save-resolution"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "fast-movement",
+            "name": "Fast Movement",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "fast-movement",
+                "feat_id": "fast-movement",
+                "content_id": "fast-movement",
+                "name": "Fast Movement",
+                "level": 4,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "rage"
+                ],
+                "prerequisites": "none",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-projection",
+                    "shared-speed"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "raging-athlete",
+            "name": "Raging Athlete",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "raging-athlete",
+                "feat_id": "raging-athlete",
+                "content_id": "raging-athlete",
+                "name": "Raging Athlete",
+                "level": 4,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian"
+                ],
+                "prerequisites": "expert Athletics",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-projection",
+                    "shared-movement-speeds"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "swipe",
+            "name": "Swipe",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "fighter",
+                "2-actions",
+                "flourish",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "swipe",
+                "feat_id": "swipe",
+                "content_id": "swipe",
+                "name": "Swipe",
+                "level": 4,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "2-actions",
+                    "flourish"
+                ],
+                "prerequisites": "none",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-compound-strike"
+                ],
+                "classes": [
+                    "barbarian",
+                    "fighter"
+                ],
+                "class_levels": {
+                    "fighter": 4,
+                    "barbarian": 4
+                }
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "wounded-rage",
+            "name": "Wounded Rage",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "reaction",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "wounded-rage",
+                "feat_id": "wounded-rage",
+                "content_id": "wounded-rage",
+                "name": "Wounded Rage",
+                "level": 4,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "reaction"
+                ],
+                "prerequisites": "Trigger: take damage while able to rage",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "reaction-window",
+                    "canonical-rage-entry",
+                    "temp-hp"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "animal-skin",
+            "name": "Animal Skin",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "animal-skin",
+                "feat_id": "animal-skin",
+                "content_id": "animal-skin",
+                "name": "Animal Skin",
+                "level": 6,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian"
+                ],
+                "prerequisites": "animal instinct; morph/primal/transmutation",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-projection",
+                    "armor-class"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "attack-of-opportunity",
+            "name": "Attack of Opportunity",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "reaction",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "attack-of-opportunity",
+                "feat_id": "attack-of-opportunity",
+                "content_id": "attack-of-opportunity",
+                "name": "Attack of Opportunity",
+                "level": 6,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "reaction"
+                ],
+                "prerequisites": "Trigger: creature in reach uses manipulate/move action, ranged attack, or leaves a square",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-reaction-engine",
+                    "shared-strike"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "brutal-bully",
+            "name": "Brutal Bully",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "brutal-bully",
+                "feat_id": "brutal-bully",
+                "content_id": "brutal-bully",
+                "name": "Brutal Bully",
+                "level": 6,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian"
+                ],
+                "prerequisites": "expert Athletics",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-maneuver-damage",
+                    "shared-maneuver-consumer"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "cleave",
+            "name": "Cleave",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "reaction",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "cleave",
+                "feat_id": "cleave",
+                "content_id": "cleave",
+                "name": "Cleave",
+                "level": 6,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "reaction",
+                    "rage"
+                ],
+                "prerequisites": "Trigger: melee Strike kills/KOs a foe; adjacent foe exists",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "self-reaction-window",
+                    "shared-melee-strike"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "dragon-s-rage-breath",
+            "name": "Dragon's Rage Breath",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "2-actions",
+                "concentrate",
+                "evocation",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "dragon-s-rage-breath",
+                "feat_id": "dragon-s-rage-breath",
+                "content_id": "dragon-s-rage-breath",
+                "name": "Dragon's Rage Breath",
+                "level": 6,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "2-actions",
+                    "concentrate",
+                    "evocation",
+                    "rage"
+                ],
+                "prerequisites": "dragon instinct; once since last Rage",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "canonical-area-template",
+                    "shared-save-damage"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "giant-s-stature",
+            "name": "Giant's Stature",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "polymorph",
+                "primal",
+                "rage",
+                "transmutation",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "giant-s-stature",
+                "feat_id": "giant-s-stature",
+                "content_id": "giant-s-stature",
+                "name": "Giant's Stature",
+                "level": 6,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "polymorph",
+                    "primal",
+                    "rage",
+                    "transmutation"
+                ],
+                "prerequisites": "giant instinct; Medium or smaller",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-size-state",
+                    "shared-reach"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "spirits-interference",
+            "name": "Spirits' Interference",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "divine",
+                "necromancy",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "spirits-interference",
+                "feat_id": "spirits-interference",
+                "content_id": "spirits-interference",
+                "name": "Spirits' Interference",
+                "level": 6,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "divine",
+                    "necromancy",
+                    "rage"
+                ],
+                "prerequisites": "spirit instinct",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-ranged-flat-check"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "animal-rage",
+            "name": "Animal Rage",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "concentrate",
+                "polymorph",
+                "primal",
+                "rage",
+                "transmutation",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "animal-rage",
+                "feat_id": "animal-rage",
+                "content_id": "animal-rage",
+                "name": "Animal Rage",
+                "level": 8,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "concentrate",
+                    "polymorph",
+                    "primal",
+                    "rage",
+                    "transmutation"
+                ],
+                "prerequisites": "animal instinct",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-battle-form"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "furious-bully",
+            "name": "Furious Bully",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "furious-bully",
+                "feat_id": "furious-bully",
+                "content_id": "furious-bully",
+                "name": "Furious Bully",
+                "level": 8,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian"
+                ],
+                "prerequisites": "master Athletics, rage",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-athletics-bonus",
+                    "shared-maneuver-consumer"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "renewed-vigor",
+            "name": "Renewed Vigor",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "concentrate",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "renewed-vigor",
+                "feat_id": "renewed-vigor",
+                "content_id": "renewed-vigor",
+                "name": "Renewed Vigor",
+                "level": 8,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "concentrate",
+                    "rage"
+                ],
+                "prerequisites": "none",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-temp-hp-replacement",
+                    "hp-manager"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "share-rage",
+            "name": "Share Rage",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "auditory",
+                "visual",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "share-rage",
+                "feat_id": "share-rage",
+                "content_id": "share-rage",
+                "name": "Share Rage",
+                "level": 8,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "auditory",
+                    "visual"
+                ],
+                "prerequisites": "once since last Rage",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rage-state"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "sudden-leap",
+            "name": "Sudden Leap",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "fighter",
+                "2-actions",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "sudden-leap",
+                "feat_id": "sudden-leap",
+                "content_id": "sudden-leap",
+                "name": "Sudden Leap",
+                "level": 8,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "2-actions"
+                ],
+                "prerequisites": "none",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-movement-strike"
+                ],
+                "classes": [
+                    "barbarian",
+                    "fighter"
+                ],
+                "class_levels": {
+                    "fighter": 8,
+                    "barbarian": 8
+                }
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "thrash",
+            "name": "Thrash",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "thrash",
+                "feat_id": "thrash",
+                "content_id": "thrash",
+                "name": "Thrash",
+                "level": 8,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "rage"
+                ],
+                "prerequisites": "foe grabbed",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "targeted-save-damage"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "come-and-get-me",
+            "name": "Come and Get Me",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "concentrate",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "come-and-get-me",
+                "feat_id": "come-and-get-me",
+                "content_id": "come-and-get-me",
+                "name": "Come and Get Me",
+                "level": 10,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "concentrate",
+                    "rage"
+                ],
+                "prerequisites": "none",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-challenge-state",
+                    "reaction-strike"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "furious-sprint",
+            "name": "Furious Sprint",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "2-actions",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "furious-sprint",
+                "feat_id": "furious-sprint",
+                "content_id": "furious-sprint",
+                "name": "Furious Sprint",
+                "level": 10,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "2-actions",
+                    "rage"
+                ],
+                "prerequisites": "none",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-stride",
+                    "speed-multiplier"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "great-cleave",
+            "name": "Great Cleave",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "great-cleave",
+                "feat_id": "great-cleave",
+                "content_id": "great-cleave",
+                "name": "Great Cleave",
+                "level": 10,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian"
+                ],
+                "prerequisites": "Cleave",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "reaction-chain"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "knockback",
+            "name": "Knockback",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "knockback",
+                "feat_id": "knockback",
+                "content_id": "knockback",
+                "name": "Knockback",
+                "level": 10,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "rage"
+                ],
+                "prerequisites": "last action was successful Strike",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-shove-route",
+                    "prior-strike-state"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "terrifying-howl",
+            "name": "Terrifying Howl",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "auditory",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "terrifying-howl",
+                "feat_id": "terrifying-howl",
+                "content_id": "terrifying-howl",
+                "name": "Terrifying Howl",
+                "level": 10,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "auditory",
+                    "rage"
+                ],
+                "prerequisites": "Intimidating Glare",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "canonical-aoe",
+                    "save-condition"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "dragon-s-rage-wings",
+            "name": "Dragon's Rage Wings",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "morph",
+                "primal",
+                "rage",
+                "transmutation",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "dragon-s-rage-wings",
+                "feat_id": "dragon-s-rage-wings",
+                "content_id": "dragon-s-rage-wings",
+                "name": "Dragon's Rage Wings",
+                "level": 12,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "morph",
+                    "primal",
+                    "rage",
+                    "transmutation"
+                ],
+                "prerequisites": "dragon instinct",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-flight-state",
+                    "movement-resolver"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "furious-grab",
+            "name": "Furious Grab",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "furious-grab",
+                "feat_id": "furious-grab",
+                "content_id": "furious-grab",
+                "name": "Furious Grab",
+                "level": 12,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "rage"
+                ],
+                "prerequisites": "last action was successful Strike + hand free or grapple weapon",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-grapple-route"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "predator-s-pounce",
+            "name": "Predator's Pounce",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "flourish",
+                "open",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "predator-s-pounce",
+                "feat_id": "predator-s-pounce",
+                "content_id": "predator-s-pounce",
+                "name": "Predator's Pounce",
+                "level": 12,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "flourish",
+                    "open",
+                    "rage"
+                ],
+                "prerequisites": "animal instinct; unarmored or light armor",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-movement-strike"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "spirit-s-wrath",
+            "name": "Spirit's Wrath",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "attack",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "spirit-s-wrath",
+                "feat_id": "spirit-s-wrath",
+                "content_id": "spirit-s-wrath",
+                "name": "Spirit's Wrath",
+                "level": 12,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "attack"
+                ],
+                "prerequisites": "spirit instinct",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranged-strike"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "titan-s-stature",
+            "name": "Titan's Stature",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "concentrate",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "titan-s-stature",
+                "feat_id": "titan-s-stature",
+                "content_id": "titan-s-stature",
+                "name": "Titan's Stature",
+                "level": 12,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "concentrate",
+                    "rage"
+                ],
+                "prerequisites": "giant instinct + Giant's Stature",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-size-override"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "awesome-blow",
+            "name": "Awesome Blow",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "awesome-blow",
+                "feat_id": "awesome-blow",
+                "content_id": "awesome-blow",
+                "name": "Awesome Blow",
+                "level": 14,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian"
+                ],
+                "prerequisites": "Knockback; concentrate, rage",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-shove-save"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "giant-s-lunge",
+            "name": "Giant's Lunge",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "concentrate",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "giant-s-lunge",
+                "feat_id": "giant-s-lunge",
+                "content_id": "giant-s-lunge",
+                "name": "Giant's Lunge",
+                "level": 14,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "concentrate",
+                    "rage"
+                ],
+                "prerequisites": "giant instinct",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-reach-override"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "vengeful-strike",
+            "name": "Vengeful Strike",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "reaction",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "vengeful-strike",
+                "feat_id": "vengeful-strike",
+                "content_id": "vengeful-strike",
+                "name": "Vengeful Strike",
+                "level": 14,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "reaction",
+                    "rage"
+                ],
+                "prerequisites": "Come and Get Me; Trigger: creature in reach succeeds/crits against you; under Come and Get Me",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-reaction-strike"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "whirlwind-strike",
+            "name": "Whirlwind Strike",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "fighter",
+                "3-actions",
+                "flourish",
+                "open",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "whirlwind-strike",
+                "feat_id": "whirlwind-strike",
+                "content_id": "whirlwind-strike",
+                "name": "Whirlwind Strike",
+                "level": 14,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "3-actions",
+                    "flourish",
+                    "open"
+                ],
+                "prerequisites": "none",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-compound-strike"
+                ],
+                "classes": [
+                    "barbarian",
+                    "fighter"
+                ],
+                "class_levels": {
+                    "fighter": 14,
+                    "barbarian": 14
+                }
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "collateral-thrash",
+            "name": "Collateral Thrash",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "collateral-thrash",
+                "feat_id": "collateral-thrash",
+                "content_id": "collateral-thrash",
+                "name": "Collateral Thrash",
+                "level": 16,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian"
+                ],
+                "prerequisites": "Thrash",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-adjacent-save-damage"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "dragon-transformation",
+            "name": "Dragon Transformation",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "concentrate",
+                "polymorph",
+                "primal",
+                "rage",
+                "transmutation",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "dragon-transformation",
+                "feat_id": "dragon-transformation",
+                "content_id": "dragon-transformation",
+                "name": "Dragon Transformation",
+                "level": 16,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "concentrate",
+                    "polymorph",
+                    "primal",
+                    "rage",
+                    "transmutation"
+                ],
+                "prerequisites": "dragon instinct + Dragon's Rage Wings",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-battle-form"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "quaking-stomp",
+            "name": "Quaking Stomp",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "1-action",
+                "manipulate",
+                "rage;-frequency-once/10-min",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "quaking-stomp",
+                "feat_id": "quaking-stomp",
+                "content_id": "quaking-stomp",
+                "name": "Quaking Stomp",
+                "level": 16,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "1-action",
+                    "manipulate",
+                    "rage; frequency once/10 min"
+                ],
+                "prerequisites": "none",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-area-save"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "reckless-abandon",
+            "name": "Reckless Abandon",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "free-action",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "reckless-abandon",
+                "feat_id": "reckless-abandon",
+                "content_id": "reckless-abandon",
+                "name": "Reckless Abandon",
+                "level": 16,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "free-action",
+                    "rage"
+                ],
+                "prerequisites": "Trigger: turn begins at \u2264 half HP",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "rage-turn-start-state"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "brutal-critical",
+            "name": "Brutal Critical",
+            "level": 18,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "brutal-critical",
+                "feat_id": "brutal-critical",
+                "content_id": "brutal-critical",
+                "name": "Brutal Critical",
+                "level": 18,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian"
+                ],
+                "prerequisites": "none",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "critical-extra-die",
+                    "persistent-bleed"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "perfect-clarity",
+            "name": "Perfect Clarity",
+            "level": 18,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "reaction",
+                "concentrate",
+                "fortune",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "perfect-clarity",
+                "feat_id": "perfect-clarity",
+                "content_id": "perfect-clarity",
+                "name": "Perfect Clarity",
+                "level": 18,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "reaction",
+                    "concentrate",
+                    "fortune",
+                    "rage"
+                ],
+                "prerequisites": "Trigger: fail or crit fail attack roll or Will save",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-fortune-reroll",
+                    "rage-end"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "vicious-evisceration",
+            "name": "Vicious Evisceration",
+            "level": 18,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "2-actions",
+                "rage",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "vicious-evisceration",
+                "feat_id": "vicious-evisceration",
+                "content_id": "vicious-evisceration",
+                "name": "Vicious Evisceration",
+                "level": 18,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian",
+                    "2-actions",
+                    "rage"
+                ],
+                "prerequisites": "Thrash",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-strike-condition"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "contagious-rage",
+            "name": "Contagious Rage",
+            "level": 20,
+            "rarity": "common",
+            "tags": [
+                "barbarian",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "contagious-rage",
+                "feat_id": "contagious-rage",
+                "content_id": "contagious-rage",
+                "name": "Contagious Rage",
+                "level": 20,
+                "type": "class",
+                "class": "barbarian",
+                "class_id": "barbarian",
+                "traits": [
+                    "Barbarian"
+                ],
+                "prerequisites": "Share Rage; rage, visual",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#barbarian-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rage-extension"
+                ]
+            },
+            "source_file": "feats/barbarian-pf2e-approved.json",
+            "version": "barbarian-pf2e-approved-v1"
+        }
+    ]
+}

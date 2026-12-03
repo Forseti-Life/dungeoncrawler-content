@@ -21,6 +21,13 @@
     "storyline_id": {
       "type": "string"
     },
+    "dependencies": {
+      "type": "array",
+      "description": "Explicit storyline publication pins. Shared-object composition is not yet available for publication.",
+      "items": {
+        "$ref": "#/$defs/storyline_dependency"
+      }
+    },
     "title": {
       "type": "string"
     },
@@ -215,6 +222,15 @@
     }
   },
   "$defs": {
+    "storyline_dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["template_id", "publication_id"],
+      "properties": {
+        "template_id": { "type": "string", "minLength": 1 },
+        "publication_id": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    },
     "string_or_string_array": {
       "oneOf": [
         {
@@ -923,7 +939,7 @@
         },
         "location": {
           "type": "string",
-          "description": "Room or scene ID for explore."
+          "description": "Room or scene ID for explore, or the location context for another objective."
         },
         "wayfinding_hint": {
           "type": "string",
@@ -1031,6 +1047,9 @@
           "type": "string"
         },
         "display_name": {
+          "type": "string"
+        },
+        "portrait_url": {
           "type": "string"
         },
         "motivation": {
@@ -1142,6 +1161,10 @@
         },
         "purpose": {
           "type": "string"
+        },
+        "optional": {
+          "type": "boolean",
+          "description": "Optional sites are retained as story possibilities without blocking validation when they are not built."
         },
         "entrance_room": {
           "type": "string"

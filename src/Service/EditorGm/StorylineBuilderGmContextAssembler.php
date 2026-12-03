@@ -30,6 +30,7 @@ final class StorylineBuilderGmContextAssembler implements EditorGmContextAssembl
     $payload = is_array($draft['payload'] ?? NULL) ? $draft['payload'] : [];
     $validation = $context->validation();
     $status = $context->status();
+    $quest_repairs = $this->remediationPlanner->assessLinkedQuestReferenceRepairs($context, $payload);
 
     return [
       'tool_id' => StorylineBuilderGmSurface::ID,
@@ -54,6 +55,28 @@ final class StorylineBuilderGmContextAssembler implements EditorGmContextAssembl
         'instructions' => 'For an explicit request or selected option to build roster character sheets, execute build_storyline_actor_sheets immediately. Omit actor_ids for the whole roster. Do not ask for classes, draft IDs or confirmation; the tool derives native choices, creates missing drafts and links each actor atomically.',
       ],
       'authoring_workflow' => [
+        'dependency_site_inspection' => [
+          'tool' => 'inspect_storyline_site_pins',
+          'instructions' => 'For a dependency or shared-site question, inspect listed site versions and explain missing connector snapshots, direct actor/item conflicts, and unresolved code-derived actor quests in plain language. Some room publications freeze quest default lists, but this does not pin the quest records. Item quest associations are hints, not quest pins. Site readiness does not establish ownership, create dependencies, or certify a complete storyline manifest. Do not publish a site without an explicit request.',
+        ],
+        'dependency_sharing_inspection' => [
+          'tool' => 'inspect_storyline_sharing',
+          'instructions' => 'For a shared-object question, list draft candidates then compare the relevant drafts. Explain results in plain language as direct references only: they do not prove ownership, include indirect site contents, select published versions, or create a dependency.',
+        ],
+        'dependency_quest_inspection' => [
+          'tool' => 'inspect_storyline_quest_references',
+          'instructions' => 'For quest-related dependency questions, inspect current quest references and explain them in plain language. They are unresolved, not ownership or version pins; ambiguous targets, locations and placeholders must not be guessed. Draft publication can change quest sources.',
+        ],
+        'warning_resolution' => [
+          'refresh_tool' => 'get_storyline_draft_status',
+          'room_validation_tool' => 'revalidate_child_rooms',
+          'site_validation_tool' => 'revalidate_child_dungeons',
+          'room_image_tool' => 'generate_storyline_room_image',
+          'inspect_warning_tool' => 'inspect_storyline_warnings',
+          'warning_decision_tool' => 'decide_storyline_warning',
+          'review_url' => $status['warning_review_url'] ?? NULL,
+          'instructions' => 'Refresh status to inspect current child-object findings. For a missing room image, generate only when the author explicitly requests an image, using the linked room ID and current revision. Explain other findings and use their owning editor or draft tools. Never invent social ties for creatures. Inspect warning IDs first; for a chat request to accept or reopen a warning, ask the author to explicitly include its exact ID and decision. Acceptance does not fix a finding or waive errors.',
+        ],
         'bounded_work' => [
           'plan_tool' => 'plan_storyline_work',
           'apply_tool' => 'apply_storyline_work',
@@ -81,7 +104,8 @@ final class StorylineBuilderGmContextAssembler implements EditorGmContextAssembl
         'branching_contract' => StorylineAuthoringDraftService::branchAuthoringContract(),
         'site_topology_contract' => CanonicalSiteTopologyContract::describe(),
         'room_site_binding_plan' => $context->drafts->planRoomDungeonBindings($context->draftId),
-        'linked_quest_reference_repairs' => $this->remediationPlanner->planLinkedQuestReferenceRepairs($context),
+        'linked_quest_reference_repairs' => $quest_repairs['repairs'],
+        'linked_quest_reference_blockers' => $quest_repairs['blocked'],
         'finalization' => [
           'review_tool' => 'check_storyline_creation_readiness',
           'signoff_tool' => 'publish_storyline_draft',

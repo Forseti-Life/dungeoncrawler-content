@@ -216,6 +216,9 @@ class DungeoncrawlerContentServiceProvider extends ServiceProviderBase {
     'dungeoncrawler_content.reaction_handler' => 'reaction resolution write lane',
     // Unified damage engine: canonical damage application write lane.
     'dungeoncrawler_content.unified_damage_engine' => 'unified damage application write lane',
+    // Polymorphic participant adapter: sole encounter target mutation
+    // dispatcher beneath EffectApplicationService.
+    'dungeoncrawler_content.participant_effect_target_adapter' => 'participant effect mutation adapter',
     // Canonical projection/sync support used inside the combat write lane.
     'dungeoncrawler_content.canonical_projection_service' => 'canonical projection/sync write-lane support',
   ];

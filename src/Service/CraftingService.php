@@ -372,7 +372,7 @@ class CraftingService {
   /**
    * Resolve Alchemist Advanced Alchemy at daily preparations.
    *
-   * Creates (2 × proficiency_rank_bonus) alchemical items at no gold cost.
+   * Creates two infused items per reagent batch at no gold cost.
    * Signature items create 3 copies per batch instead of 2.
    * All items must be in the formula book.
    *
@@ -393,71 +393,78 @@ class CraftingService {
     int    $campaign_id,
     array  $formula_book
   ): array {
-    $rank_values = CharacterManager::PROFICIENCY_RANK_ORDER;
-    $rank_value  = $rank_values[strtolower($crafting_rank)] ?? 0;
-    // Proficiency bonus = rank bonus (2/4/6/8 per rank) + level.
-    $rank_bonus   = $rank_value * 2;
-    $total_free   = max(1, 2 * ($rank_bonus + $character_level));
-
-    $items_created = [];
-    $batches_used  = 0;
-
+    $state = $this->characterStateService->getState(
+      $character_id,
+      $campaign_id
+    );
+    $state['basicInfo']['level'] = $character_level;
+    $state['alchemist_state']['formula_book'] = $formula_book;
+    $runtime = new AlchemistRuntimeService();
+    $state = $runtime->dailyPreparations($state);
+    $batches_total = (int) (
+      $state['alchemist_state']['infused_reagents']
+    );
+    $items = [];
+    $item_definitions = [];
     foreach ($item_selections as $selection) {
-      $item      = $selection['item'] ?? [];
-      $signature = (bool) ($selection['signature'] ?? FALSE);
-      $copies    = $signature ? 3 : 2;
-
-      if (empty($item['id'])) {
-        continue;
-      }
-
-      // Must be in formula book.
-      if (!$this->hasFormula($formula_book, $item['id'])) {
-        $items_created[] = [
-          'item'    => $item,
-          'granted' => FALSE,
-          'error'   => "Formula for '{$item['name']}' not in formula book.",
-        ];
-        continue;
-      }
-
-      // Item level must not exceed character level.
-      if ((int) ($item['level'] ?? 0) > $character_level) {
-        $items_created[] = [
-          'item'    => $item,
-          'granted' => FALSE,
-          'error'   => "Item level exceeds character level.",
-        ];
-        continue;
-      }
-
-      if ($batches_used >= $total_free) {
-        $items_created[] = [
-          'item'    => $item,
-          'granted' => FALSE,
-          'error'   => "No infused reagent batches remaining (used {$total_free}).",
-        ];
-        continue;
-      }
-
-      $grant = $this->inventoryManagement->addItemToInventory(
-        $character_id, 'character', $item, 'carried', $copies, $campaign_id
-      );
-      $batches_used++;
-      $items_created[] = [
-        'item'    => $item,
-        'copies'  => $copies,
-        'granted' => TRUE,
-        'inventory' => $grant,
+      $item = (array) ($selection['item'] ?? []);
+      $items[] = [
+        'id' => (string) ($item['id'] ?? ''),
+        'level' => (int) ($item['level'] ?? 0),
+        'signature' => !empty($selection['signature']),
       ];
+      $item_definitions[] = $item;
     }
+    $state = $runtime->createInfusedItems(
+      $state,
+      $items,
+      'advanced'
+    );
+    $items_created = [];
+    $transaction = $this->database->startTransaction();
+    try {
+      foreach (
+        $state['alchemist_state']['infused_items'] as $index => $created
+      ) {
+        $item = $item_definitions[$index];
+        $copies = (int) $created['quantity'];
+        $grant = $this->inventoryManagement->addItemToInventory(
+          $character_id,
+          'character',
+          $item,
+          'carried',
+          $copies,
+          $campaign_id
+        );
+        $items_created[] = [
+          'item' => $item,
+          'copies' => $copies,
+          'granted' => TRUE,
+          'inventory' => $grant,
+        ];
+      }
+      $this->characterStateService->setState(
+        $character_id,
+        $state,
+        NULL,
+        $campaign_id
+      );
+    }
+    catch (\Exception $e) {
+      $transaction->rollBack();
+      throw $e;
+    }
+    unset($transaction);
+    $batches_used = $batches_total - (int) (
+      $state['alchemist_state']['infused_reagents']
+    );
 
     return [
       'success'          => TRUE,
-      'batches_total'    => $total_free,
+      'batches_total'    => $batches_total,
       'batches_used'     => $batches_used,
       'items_created'    => $items_created,
-      'message'          => "Advanced Alchemy: {$batches_used} of {$total_free} reagent batches used.",
+      'message'          => "Advanced Alchemy: {$batches_used} of {$batches_total} reagent batches used.",
     ];
   }
 
@@ -485,34 +492,32 @@ class CraftingService {
     array  $formula_book,
     int    $character_level
   ): array {
-    if ($reagents_available < 1) {
-      return [
-        'success' => FALSE,
-        'error'   => 'no_reagents',
-        'message' => 'No infused reagents remaining for Quick Alchemy.',
-      ];
-    }
-
-    if (!$this->hasFormula($formula_book, $item['id'] ?? '')) {
-      return [
-        'success' => FALSE,
-        'error'   => 'missing_formula',
-        'message' => "Formula for '{$item['name']}' not in formula book.",
-      ];
-    }
-
-    if ((int) ($item['level'] ?? 0) > $character_level) {
-      return [
-        'success' => FALSE,
-        'error'   => 'item_level_too_high',
-        'message' => "Item level exceeds character level; cannot create via Quick Alchemy.",
-      ];
-    }
+    $state = $this->characterStateService->getState(
+      $character_id,
+      $campaign_id
+    );
+    $state['basicInfo']['level'] = $character_level;
+    $state['alchemist_state']['formula_book'] = $formula_book;
+    $state['alchemist_state']['infused_reagents'] = $reagents_available;
+    $state = (new AlchemistRuntimeService())->createInfusedItems(
+      $state,
+      [[
+        'id' => (string) ($item['id'] ?? ''),
+        'level' => (int) ($item['level'] ?? 0),
+      ]],
+      'quick'
+    );
 
     $transaction = $this->database->startTransaction();
     try {
       $grant = $this->inventoryManagement->addItemToInventory(
         $character_id, 'character', $item, 'carried', 1, $campaign_id
+      );
+      $this->characterStateService->setState(
+        $character_id,
+        $state,
+        NULL,
+        $campaign_id
       );
     }
     catch (\Exception $e) {
@@ -524,7 +529,9 @@ class CraftingService {
     return [
       'success'           => TRUE,
       'item_granted'      => TRUE,
-      'reagents_remaining' => $reagents_available - 1,
+      'reagents_remaining' => (int) (
+        $state['alchemist_state']['infused_reagents']
+      ),
       'item_expiry'       => 'start of alchemist\'s next turn if not used',
       'message'           => "Quick Alchemy: '{$item['name']}' created. 1 reagent spent.",
       'inventory'         => $grant,

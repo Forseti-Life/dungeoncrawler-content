@@ -1,0 +1,66 @@
+{
+  "records": [
+    {
+      "content_type": "feat",
+      "content_id": "raise-a-tome",
+      "name": "Raise a Tome",
+      "level": 1,
+      "schema_data": {
+        "id": "raise-a-tome",
+        "name": "Raise a Tome",
+        "level": 1,
+        "traits": [
+          "Magus"
+        ],
+        "prerequisites": "none",
+        "benefit": "1 action. Requirement: you hold a book. Until the start of your next turn you gain a +2 circumstance bonus to AC and a +1 circumstance bonus to Recall Knowledge checks that identify creatures with a skill the book covers (Arcana for your spellbook). If you have Shield Block, the raised book works as a shield with Hardness 3, 12 Hit Points, and a Broken Threshold of 6.",
+        "class": "magus",
+        "feat_id": "raise-a-tome",
+        "content_id": "raise-a-tome",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[magus]",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "magus",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "arcane-fists",
+      "name": "Arcane Fists",
+      "level": 1,
+      "schema_data": {
+        "id": "arcane-fists",
+        "name": "Arcane Fists",
+        "level": 1,
+        "traits": [
+          "Magus"
+        ],
+        "prerequisites": "none",
+        "benefit": "Your fist deals 1d6 damage instead of 1d4, and you take no penalty for making lethal attacks with unarmed attacks. Your unarmed attacks have the arcane trait and count as magical. At 5th level you gain the critical specialization effects of brawling attacks, using your spell DC.",
+        "class": "magus",
+        "feat_id": "arcane-fists",
+        "content_id": "arcane-fists",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[magus]",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "magus",
+        "pf2e"
+      ]
+    }
+  ]
+}

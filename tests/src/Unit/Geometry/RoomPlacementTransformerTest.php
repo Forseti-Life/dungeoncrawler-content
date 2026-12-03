@@ -3,6 +3,10 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Geometry;
 
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer as T;
+use Drupal\dungeoncrawler_content\Geometry\PlacementRules;
+use Drupal\dungeoncrawler_content\Geometry\DistrictInfillPlanner;
+use Drupal\dungeoncrawler_content\Geometry\DungeonReflowPlanner;
+use Drupal\dungeoncrawler_content\Geometry\HexShapes;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -16,6 +20,274 @@ use Drupal\Tests\UnitTestCase;
  * @group dungeon_editor
  */
 class RoomPlacementTransformerTest extends UnitTestCase {
+
+  public function testDungeonReflowOrdinaryDungeonChangesEnclosure(): void {
+    $rooms = [];
+    foreach ([-20, 20] as $q) {
+      $rooms[] = [
+        'placement_id' => (string) $q,
+        'origin' => ['q' => $q, 'r' => 0],
+        'rotation_steps' => 1,
+        'resolved' => TRUE,
+        'room' => ['hexes' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]]],
+      ];
+    }
+    $compact = DungeonReflowPlanner::plan($rooms, NULL, NULL, 'compact', 3, 10);
+    $expand = DungeonReflowPlanner::plan($rooms, NULL, NULL, 'expand', 3, 10);
+    $this->assertLessThan($compact['layout_hexes_before'], $compact['layout_hexes_after']);
+    $this->assertGreaterThan($expand['layout_hexes_before'], $expand['layout_hexes_after']);
+    foreach ([$compact, $expand] as $plan) {
+      $cells = [];
+      foreach ($plan['moves'] as $move) {
+        $cells[] = array_map(static fn(array $hex): array => T::toLevel($hex, [
+          'origin' => $move['origin'], 'rotation_steps' => 1,
+        ]), $rooms[0]['room']['hexes']);
+      }
+      foreach ($cells[0] as $first) {
+        foreach ($cells[1] as $second) {
+          $this->assertGreaterThanOrEqual(4, HexShapes::distance($first, $second));
+        }
+      }
+    }
+  }
+
+  public function testDungeonReflowRefusesNestedRooms(): void {
+    $rooms = [];
+    foreach (['outer', 'inner'] as $id) {
+      $rooms[] = [
+        'placement_id' => $id,
+        'origin' => ['q' => 0, 'r' => 0],
+        'rotation_steps' => 0,
+        'resolved' => TRUE,
+        'room' => ['hexes' => [['q' => 0, 'r' => 0]]],
+      ];
+    }
+    $this->expectExceptionMessage('dungeon_reflow_overlapping_items_require_manual_review');
+    DungeonReflowPlanner::plan($rooms, NULL, NULL, 'compact', 3, 10);
+  }
+
+  public function testDungeonReflowHandlesRotatedStreetAndObject(): void {
+    $street = [
+      'placement_id' => 'street', 'origin' => ['q' => 20, 'r' => -10],
+      'rotation_steps' => 2, 'resolved' => TRUE,
+    ];
+    $object = [
+      'instance_id' => 'object', 'anchor_hex' => ['q' => 8, 'r' => 0],
+      'facing' => 1, 'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+    ];
+    $room = [
+      'placement_id' => 'room', 'origin' => ['q' => 20, 'r' => -10],
+      'rotation_steps' => 4, 'resolved' => TRUE,
+      'room' => ['hexes' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]]],
+    ];
+    $ground = [
+      'hexes' => array_map(static fn(array $hex): array => $hex + [
+        'terrain_type' => 'dirt', 'elevation_ft' => 0, 'lighting' => 'bright_light',
+      ], HexShapes::disk(['q' => 0, 'r' => 0], 15)),
+      'placements' => [$object], 'entry_ports' => [], 'exit_ports' => [],
+    ];
+    $plan = DungeonReflowPlanner::plan([$street, $room], $street, $ground, 'compact', 3, 10);
+    $object['anchor_hex'] = $plan['object_moves'][0]['anchor_hex'];
+    $room['origin'] = $plan['moves'][0]['origin'];
+    $ground_set = array_fill_keys(array_map([T::class, 'hexKey'], $plan['ground']['hexes']), TRUE);
+    $object_cells = array_map(static fn(array $hex): array => T::toLevel($hex, $street), PlacementRules::placementHexes($object));
+    foreach ($room['room']['hexes'] as $hex) {
+      $level = T::toLevel($hex, $room);
+      foreach ($object_cells as $object_cell) {
+        $this->assertGreaterThanOrEqual(4, HexShapes::distance($level, $object_cell));
+      }
+    }
+    foreach ($object_cells as $level) {
+      foreach (HexShapes::disk($level, 10) as $hex) {
+        $this->assertArrayHasKey(T::hexKey(T::toRoomLocal($hex, $street)), $ground_set);
+      }
+    }
+  }
+
+  public function testDungeonReflowSpacesRoomsAndGroundObjectsAndBuffersGround(): void {
+    $ground = [
+      'hexes' => [],
+      'placements' => [[
+        'instance_id' => 'object',
+        'anchor_hex' => ['q' => 30, 'r' => 0],
+        'facing' => 0,
+        'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+      ]],
+      'entry_ports' => [['port_id' => 'entry', 'hex' => ['q' => -35, 'r' => 0], 'edge' => 3]],
+      'exit_ports' => [],
+    ];
+    foreach (\Drupal\dungeoncrawler_content\Geometry\HexShapes::disk(['q' => 0, 'r' => 0], 35) as $hex) {
+      $ground['hexes'][] = $hex + ['terrain_type' => 'dirt', 'elevation_ft' => 0, 'lighting' => 'bright_light'];
+    }
+    $street = ['placement_id' => 'street', 'origin' => ['q' => 0, 'r' => 0], 'rotation_steps' => 0, 'resolved' => TRUE];
+    $room = static fn(string $id, int $q): array => [
+      'placement_id' => $id,
+      'origin' => ['q' => $q, 'r' => 0],
+      'rotation_steps' => 0,
+      'resolved' => TRUE,
+      'room' => ['hexes' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]]],
+    ];
+    $plan = \Drupal\dungeoncrawler_content\Geometry\DungeonReflowPlanner::plan(
+      [$street, $room('a', -30), $room('b', 0)], $street, $ground, 'compact', 3, 10,
+    );
+    $items = array_merge(array_column($plan['moves'], 'origin'), array_column($plan['object_moves'], 'anchor_hex'));
+    for ($i = 0; $i < count($items); $i++) {
+      for ($j = $i + 1; $j < count($items); $j++) {
+        foreach ([0, 1] as $a) {
+          foreach ([0, 1] as $b) {
+            $this->assertGreaterThanOrEqual(4, \Drupal\dungeoncrawler_content\Geometry\HexShapes::distance(
+              ['q' => $items[$i]['q'] + $a, 'r' => $items[$i]['r']],
+              ['q' => $items[$j]['q'] + $b, 'r' => $items[$j]['r']],
+            ));
+          }
+        }
+      }
+    }
+    $ground_hexes = array_fill_keys(array_map([T::class, 'hexKey'], $plan['ground']['hexes']), TRUE);
+    foreach ($items as $item) {
+      foreach ([0, 1] as $offset) {
+        foreach (\Drupal\dungeoncrawler_content\Geometry\HexShapes::disk(['q' => $item['q'] + $offset, 'r' => $item['r']], 10) as $hex) {
+          $this->assertArrayHasKey(T::hexKey($hex), $ground_hexes);
+        }
+      }
+    }
+    $this->assertSame('entry', $plan['ground']['reflow']['ports'][0]['port_id']);
+    $this->assertCount(1, $plan['ground']['reflow']['objects']);
+    $expanded = \Drupal\dungeoncrawler_content\Geometry\DungeonReflowPlanner::plan(
+      [$street, $room('a', -30), $room('b', 0)], $street, $ground, 'expand', 3, 10,
+    );
+    $this->assertGreaterThan(count($ground['hexes']), count($expanded['ground']['hexes']));
+  }
+
+  public function testDungeonReflowRefusesToDiscardCustomizedGround(): void {
+    $ground = [
+      'hexes' => [
+        ['q' => 0, 'r' => 0, 'terrain_type' => 'dirt', 'elevation_ft' => 0, 'lighting' => 'bright_light'],
+        ['q' => 50, 'r' => 0, 'terrain_type' => 'water', 'elevation_ft' => 0, 'lighting' => 'bright_light'],
+      ],
+      'placements' => [], 'entry_ports' => [], 'exit_ports' => [],
+    ];
+    $street = ['placement_id' => 'street', 'origin' => ['q' => 0, 'r' => 0], 'rotation_steps' => 0, 'resolved' => TRUE];
+    $room = ['placement_id' => 'room', 'origin' => ['q' => 0, 'r' => 0], 'rotation_steps' => 0, 'resolved' => TRUE, 'room' => ['hexes' => [['q' => 0, 'r' => 0]]]];
+    $this->expectExceptionMessage('dungeon_reflow_custom_ground_requires_manual_review');
+    \Drupal\dungeoncrawler_content\Geometry\DungeonReflowPlanner::plan([$street, $room], $street, $ground, 'compact', 3, 10);
+  }
+
+  public function testDungeonReflowRejectsExpansionPastStreetLimit(): void {
+    $ground = [
+      'hexes' => array_map(static fn(array $hex): array => $hex + [
+        'terrain_type' => 'dirt', 'elevation_ft' => 0, 'lighting' => 'bright_light',
+      ], HexShapes::disk(['q' => 0, 'r' => 0], 128)),
+      'placements' => [], 'entry_ports' => [], 'exit_ports' => [],
+    ];
+    $street = ['placement_id' => 'street', 'origin' => ['q' => 0, 'r' => 0], 'rotation_steps' => 0, 'resolved' => TRUE];
+    $room = [
+      'placement_id' => 'room', 'origin' => ['q' => 0, 'r' => 0],
+      'rotation_steps' => 0, 'resolved' => TRUE, 'room' => ['hexes' => [['q' => 0, 'r' => 0]]],
+    ];
+    $this->expectExceptionMessage('dungeon_reflow_ground_out_of_bounds');
+    DungeonReflowPlanner::plan([$street, $room], $street, $ground, 'expand', 3, 10);
+  }
+
+  /**
+   * Infill preserves room cells and existing walkable connections.
+   */
+  public function testDistrictInfillProtectsRoomsAndConnectedPaths(): void {
+    $room = ['room_id' => 'street', 'hexes' => [], 'placements' => [], 'entry_ports' => [], 'exit_ports' => []];
+    for ($q = 0; $q <= 5; $q++) {
+      $room['hexes'][] = ['q' => $q, 'r' => 0, 'terrain_type' => 'stone_floor'];
+    }
+    $district = ['kind' => 'district', 'placements' => [
+      ['placement_id' => 'street', 'room_id' => 'street', 'resolved' => TRUE, 'origin' => ['q' => 0, 'r' => 0], 'rotation_steps' => 0, 'room' => ['room_type' => 'street', 'hexes' => $room['hexes'], 'ports' => []]],
+      ['placement_id' => 'room', 'room_id' => 'room', 'resolved' => TRUE, 'origin' => ['q' => 0, 'r' => 0], 'rotation_steps' => 0, 'room' => ['room_type' => 'room', 'hexes' => [['q' => 0, 'r' => 0]], 'ports' => []]],
+    ]];
+    $ref = ['family' => 'obstacle', 'definition_id' => 'building', 'version' => '1.0.0'];
+    $items = array_map(static fn(int $q): array => ['definition_ref' => $ref, 'anchor_hex' => ['q' => $q, 'r' => 0], 'facing' => 0], [2, 5, 0]);
+    $plan = DistrictInfillPlanner::plan($room, $district, $items, [
+      'obstacle:building:1.0.0' => ['footprint' => [['q' => 0, 'r' => 0]]],
+    ], [['q' => 1, 'r' => 0]]);
+    $this->assertSame([$items[1]], $plan['items']);
+    $this->assertSame(['district_path_disconnected', 'hex_kept_clear'], array_column(array_column($plan['rejected'], 'refusal'), 'reason'));
+    $protected = array_map(static fn(array $hex): string => $hex['q'] . ':' . $hex['r'], $plan['keep_clear']);
+    $this->assertContains('1:0', $protected);
+    $this->assertNotContains('2:0', $protected);
+    $this->assertNotContains('5:0', $protected);
+  }
+
+  /**
+   * District validation detects infill that splits existing paths.
+   */
+  public function testDistrictInfillConnectivityValidation(): void {
+    $room = ['hexes' => [], 'placements' => []];
+    for ($q = 0; $q <= 5; $q++) {
+      $room['hexes'][] = ['q' => $q, 'r' => 0, 'terrain_type' => 'stone_floor'];
+    }
+
+    $room['placements'][] = [
+      'instance_id' => 'building',
+      'definition_ref' => ['family' => 'obstacle'],
+      'anchor_hex' => ['q' => 2, 'r' => 0],
+      'facing' => 0,
+      'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+    ];
+    $this->assertTrue(DistrictInfillPlanner::disconnectsPaths($room, []));
+    $room['placements'][0]['anchor_hex']['q'] = 4;
+    $this->assertFalse(DistrictInfillPlanner::disconnectsPaths($room, []));
+  }
+
+  public function testInfillRotatesBuildingsAndProtectsRotatedRoomPorts(): void {
+    $room = ['room_id' => 'street', 'room_type' => 'street', 'hexes' => [], 'placements' => [], 'entry_ports' => [], 'exit_ports' => []];
+    for ($q = 0; $q < 6; $q++) {
+      for ($r = 0; $r < 6; $r++) {
+        $room['hexes'][] = ['q' => $q, 'r' => $r, 'terrain_type' => 'stone_floor'];
+      }
+    }
+    $streetSpec = ['origin' => ['q' => 10, 'r' => 20], 'rotation_steps' => 1];
+    $houseOrigin = T::toLevel(['q' => 4, 'r' => 4], $streetSpec);
+    $district = ['kind' => 'district', 'placements' => [
+      ['placement_id' => 'street', 'room_id' => 'street', 'resolved' => TRUE, 'room' => ['room_type' => 'street', 'hexes' => $room['hexes'], 'ports' => []]] + $streetSpec,
+      ['placement_id' => 'house', 'room_id' => 'house', 'resolved' => TRUE, 'origin' => $houseOrigin, 'rotation_steps' => 1,
+        'room' => ['room_type' => 'room', 'hexes' => [['q' => 0, 'r' => 0]], 'ports' => [['q' => 0, 'r' => 0, 'edge' => 3]]]],
+    ]];
+    $ref = ['family' => 'obstacle', 'definition_id' => 'building', 'version' => '1.0.0'];
+    $items = array_map(static fn(array $anchor): array => ['definition_ref' => $ref, 'anchor_hex' => $anchor, 'facing' => 1], [
+      ['q' => 0, 'r' => 0],
+      ['q' => 0, 'r' => 1],
+      ['q' => 3, 'r' => 4],
+      ['q' => 4, 'r' => 3],
+    ]);
+    $plan = DistrictInfillPlanner::plan($room, $district, $items, [
+      'obstacle:building:1.0.0' => ['footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]]],
+    ]);
+    $this->assertSame([$items[0]], $plan['items']);
+    $this->assertSame(['hex_blocked_by_object', 'hex_kept_clear', 'hex_kept_clear'], array_column(array_column($plan['rejected'], 'refusal'), 'reason'));
+  }
+
+  /**
+   * Solid occupancy uses every rotated footprint cell, not just its anchor.
+   */
+  public function testSolidOccupancyIncludesRotatedFootprint(): void {
+    $room = [
+      'placements' => [
+        [
+          'instance_id' => 'building',
+          'definition_ref' => ['family' => 'obstacle'],
+          'anchor_hex' => ['q' => 10, 'r' => 20],
+          'facing' => 1,
+          'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0], ['q' => 1, 'r' => 1]],
+        ],
+        [
+          'instance_id' => 'item',
+          'definition_ref' => ['family' => 'item'],
+          'anchor_hex' => ['q' => 8, 'r' => 20],
+          'facing' => 0,
+          'footprint' => [['q' => 0, 'r' => 0]],
+        ],
+      ],
+    ];
+    $this->assertSame(['10:20' => 'building', '10:21' => 'building', '9:22' => 'building'], PlacementRules::solidOccupancy($room));
+    $this->assertSame([], PlacementRules::solidOccupancy($room, ['building']));
+  }
 
   /**
    * Loads the shared cross-language fixture vectors.

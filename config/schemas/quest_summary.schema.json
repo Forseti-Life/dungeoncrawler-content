@@ -110,6 +110,7 @@
         "campaign_id": { "type": "integer", "minimum": 0, "maximum": 999999999 },
         "quest_key": { "type": "string", "minLength": 1, "maxLength": 160 },
         "source_template_id": { "type": ["string", "null"], "maxLength": 160 },
+        "template_version": { "type": ["string", "null"], "maxLength": 32 },
         "title": { "type": "string", "minLength": 1, "maxLength": 255 },
         "quest_name": { "type": "string", "minLength": 1, "maxLength": 255 },
         "status": { "type": "string", "minLength": 1, "maxLength": 64 },

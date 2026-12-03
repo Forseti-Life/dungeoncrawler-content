@@ -8,12 +8,15 @@ use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Url;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorFindingsInterface;
 use Drupal\dungeoncrawler_content\Service\ModuleConversion\ModuleConversionArchiveInspectorService;
+use Drupal\dungeoncrawler_content\Service\ModuleConversion\ModuleConversionArchiveNormalizationService;
 use Drupal\dungeoncrawler_content\Service\ModuleConversion\ModuleArchiveExplorerService;
 use Drupal\dungeoncrawler_content\Service\ModuleConversion\ModuleConversionCatalogService;
 use Drupal\dungeoncrawler_content\Service\ModuleConversion\ModuleConversionGapAnalysisService;
 use Drupal\dungeoncrawler_content\Service\ModuleConversion\ModuleConversionPlanService;
 use Drupal\dungeoncrawler_content\Service\ModuleConversion\ModuleConversionReleaseService;
 use Drupal\dungeoncrawler_content\Service\ModuleConversion\ModuleConversionReadException;
+use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
+use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -23,6 +26,8 @@ use Symfony\Component\HttpFoundation\Request;
  */
 class ModuleManagerController extends ControllerBase {
 
+  private ?array $storylineMatches = NULL;
+
   public function __construct(
     private readonly ModuleConversionCatalogService $catalog,
     private readonly ModuleConversionArchiveInspectorService $archiveInspector,
@@ -31,6 +36,9 @@ class ModuleManagerController extends ControllerBase {
     private readonly ModuleConversionReleaseService $releaseService,
     private readonly CsrfTokenGenerator $csrfToken,
     private readonly ModuleConversionGapAnalysisService $gapAnalysis,
+    private readonly ModuleConversionArchiveNormalizationService $archiveNormalizer,
+    private readonly StorylineManagerService $storylineManager,
+    private readonly StorylineAuthoringDraftService $storylineDrafts,
   ) {}
 
   /**
@@ -45,44 +53,102 @@ class ModuleManagerController extends ControllerBase {
       $container->get('dungeoncrawler_content.module_conversion.release'),
       $container->get('csrf_token'),
       $container->get('dungeoncrawler_content.module_conversion.gap_analysis'),
+      $container->get('dungeoncrawler_content.module_conversion.archive_normalizer'),
+      $container->get('dungeoncrawler_content.storyline_manager'),
+      $container->get('dungeoncrawler_content.storyline_authoring_drafts'),
     );
   }
 
   /**
-   * Render the Module Manager shell.
+   * Render the Module Manager starting page.
    */
   public function page(): array {
+    $settings = $this->moduleManagerSettings();
     return [
-      '#theme' => 'module_manager',
+      '#theme' => 'module_manager_library',
+      '#wizard_url' => Url::fromRoute('dungeoncrawler_content.module_manager_wizard')->toString(),
       '#attached' => [
-        'library' => ['dungeoncrawler_content/module-manager'],
+        'library' => [
+          'dungeoncrawler_content/character-sheet',
+          'dungeoncrawler_content/storyline-management',
+          'dungeoncrawler_content/module-manager',
+        ],
         'drupalSettings' => [
           'dungeoncrawlerContent' => [
-            'moduleManager' => [
-              'csrfToken' => $this->csrfToken->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY),
-              'urls' => [
-                'catalog' => Url::fromRoute('dungeoncrawler_content.module_manager_catalog')->toString(),
-                'localArchives' => Url::fromRoute('dungeoncrawler_content.module_manager_local_archives')->toString(),
-                'localArchiveOverview' => Url::fromRoute('dungeoncrawler_content.module_manager_local_archive_overview')->toString(),
-                'inspect' => Url::fromRoute('dungeoncrawler_content.module_manager_inspect')->toString(),
-                'generateDefinition' => Url::fromRoute('dungeoncrawler_content.module_manager_generate_definition')->toString(),
-                'createDefinition' => Url::fromUri('base:/api/canonical-definitions/__family__')->toString(),
-                'bindDefinition' => Url::fromUri('base:/api/module-manager/releases/__release_id__/bind-definition')->toString(),
-                'actorPlacementReview' => Url::fromUri('base:/api/module-manager/releases/__release_id__/actor-placement-review')->toString(),
-                'releases' => Url::fromRoute('dungeoncrawler_content.module_manager_releases')->toString(),
-                'releaseCoverage' => Url::fromUri('base:/api/module-manager/releases/__release_id__/coverage')->toString(),
-                'releaseValidation' => Url::fromUri('base:/api/module-manager/releases/__release_id__/validation')->toString(),
-                'releaseReceipts' => Url::fromUri('base:/api/module-manager/releases/__release_id__/receipts')->toString(),
-                'releasePublish' => Url::fromUri('base:/api/module-manager/releases/__release_id__/publish')->toString(),
-                'releaseExecution' => Url::fromUri('base:/api/module-manager/releases/__release_id__/execution')->toString(),
-                'releaseExecutionRun' => Url::fromUri('base:/api/module-manager/releases/__release_id__/execution/run')->toString(),
-                'moduleExplorerPage' => Url::fromRoute('dungeoncrawler_content.module_explorer')->toString(),
-              ],
-            ],
+            'moduleManager' => $settings,
           ],
         ],
       ],
       '#cache' => ['max-age' => 0],
+    ];
+  }
+
+  /**
+   * Render the module import wizard workspace.
+   */
+  public function wizardPage(Request $request): array {
+    $initial = [];
+    $release_id = trim((string) $request->query->get('release_id', ''));
+    if ($release_id !== '') {
+      $initial['release_id'] = $release_id;
+    }
+    $archive_path = trim((string) $request->query->get('archive_path', ''));
+    if ($archive_path !== '') {
+      $initial['archive_path'] = $archive_path;
+    }
+    $expected_sha256 = strtolower(trim((string) $request->query->get('expected_sha256', '')));
+    if ($expected_sha256 !== '') {
+      $initial['expected_sha256'] = $expected_sha256;
+    }
+    return [
+      '#theme' => 'module_manager',
+      '#manager_url' => Url::fromRoute('dungeoncrawler_content.module_manager')->toString(),
+      '#attached' => [
+        'library' => ['dungeoncrawler_content/module-manager'],
+        'drupalSettings' => [
+          'dungeoncrawlerContent' => [
+            'moduleManager' => $this->moduleManagerSettings($initial),
+          ],
+        ],
+      ],
+      '#cache' => ['max-age' => 0],
+    ];
+  }
+
+  /**
+   * Shared client settings payload for module manager surfaces.
+   *
+   * @param array<string,mixed> $initial
+   *   Optional initial values from navigation context.
+   *
+   * @return array<string,mixed>
+   */
+  private function moduleManagerSettings(array $initial = []): array {
+    return [
+      'csrfToken' => $this->csrfToken->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY),
+      'initial' => $initial,
+      'urls' => [
+        'catalog' => Url::fromRoute('dungeoncrawler_content.module_manager_catalog')->toString(),
+        'localArchives' => Url::fromRoute('dungeoncrawler_content.module_manager_local_archives')->toString(),
+        'localArchiveOverview' => Url::fromRoute('dungeoncrawler_content.module_manager_local_archive_overview')->toString(),
+        'stageInstalledModule' => Url::fromRoute('dungeoncrawler_content.module_manager_stage_installed', ['module_id' => '00000000'])->toString(),
+        'inspect' => Url::fromRoute('dungeoncrawler_content.module_manager_inspect')->toString(),
+        'generateDefinition' => Url::fromRoute('dungeoncrawler_content.module_manager_generate_definition')->toString(),
+        'createDefinition' => Url::fromUri('base:/api/canonical-definitions/__family__')->toString(),
+        'bindDefinition' => Url::fromUri('base:/api/module-manager/releases/__release_id__/bind-definition')->toString(),
+        'actorPlacementReview' => Url::fromUri('base:/api/module-manager/releases/__release_id__/actor-placement-review')->toString(),
+        'releases' => Url::fromRoute('dungeoncrawler_content.module_manager_releases')->toString(),
+        'releaseCoverage' => Url::fromUri('base:/api/module-manager/releases/__release_id__/coverage')->toString(),
+        'releaseValidation' => Url::fromUri('base:/api/module-manager/releases/__release_id__/validation')->toString(),
+        'releaseReceipts' => Url::fromUri('base:/api/module-manager/releases/__release_id__/receipts')->toString(),
+        'releasePublish' => Url::fromUri('base:/api/module-manager/releases/__release_id__/publish')->toString(),
+        'releaseExecution' => Url::fromUri('base:/api/module-manager/releases/__release_id__/execution')->toString(),
+        'releaseExecutionRun' => Url::fromUri('base:/api/module-manager/releases/__release_id__/execution/run')->toString(),
+        'moduleExplorerPage' => Url::fromRoute('dungeoncrawler_content.module_explorer')->toString(),
+        'gmChat' => Url::fromRoute('dungeoncrawler_content.module_manager_gm_chat')->toString(),
+        'managerPage' => Url::fromRoute('dungeoncrawler_content.module_manager')->toString(),
+        'wizardPage' => Url::fromRoute('dungeoncrawler_content.module_manager_wizard')->toString(),
+      ],
     ];
   }
 
@@ -110,7 +176,12 @@ class ModuleManagerController extends ControllerBase {
   public function localArchives(): JsonResponse {
     try {
       $archives = [];
-      foreach ($this->latestArchives($this->explorer->archives()) as $archive) {
+      $downloaded = array_values(array_filter(
+        $this->explorer->archives(),
+        static fn(array $archive): bool => !str_ends_with(strtolower((string) ($archive['name'] ?? '')), '-normalized.zip'),
+      ));
+      usort($downloaded, static fn(array $left, array $right): int => strnatcasecmp((string) ($left['name'] ?? ''), (string) ($right['name'] ?? '')));
+      foreach ($downloaded as $archive) {
         $name = (string) ($archive['name'] ?? '');
         $archives[] = [
           'name' => $name,
@@ -119,6 +190,7 @@ class ModuleManagerController extends ControllerBase {
           'archive_path' => $this->explorer->archivePath($name),
         ];
       }
+
       return new JsonResponse([
         'data' => [
           'schema_version' => 'module-manager-local-archives-v1',
@@ -132,29 +204,55 @@ class ModuleManagerController extends ControllerBase {
   }
 
   /**
+   * Stage one installed Foundry content/adventure module for ZIP intake.
+   */
+  public function stageInstalledModule(string $module_id, Request $request): JsonResponse {
+    if ($csrf = $this->validateCsrf($request)) {
+      return $csrf;
+    }
+    try {
+      return new JsonResponse([
+        'data' => [
+          'archive' => $this->explorer->stageInstalledContentModule($module_id),
+        ],
+      ]);
+    }
+    catch (\Throwable $exception) {
+      return $this->errorResponse($exception);
+    }
+  }
+
+  /**
    * Read-only per-module readiness overview for local archives.
    */
   public function localArchiveOverview(Request $request): JsonResponse {
+    $this->expandModuleConversionMemoryBudget();
     try {
-      $limit = max(1, min(25, (int) $request->query->get('limit', 12)));
-      $archives = $this->latestArchives($this->explorer->archives());
+      $limit = max(1, min(250, (int) $request->query->get('limit', 250)));
+      $archives = array_values(array_filter(
+        $this->explorer->archives(),
+        static fn(array $archive): bool => !str_ends_with(strtolower((string) ($archive['name'] ?? '')), '-normalized.zip'),
+      ));
+      usort($archives, static fn(array $left, array $right): int => strnatcasecmp((string) ($left['name'] ?? ''), (string) ($right['name'] ?? '')));
       $overview = [];
       foreach (array_slice($archives, 0, $limit) as $archive) {
         $name = (string) ($archive['name'] ?? '');
         $path = $this->explorer->archivePath($name);
         try {
           $inventory = $this->archiveInspector->inspectArchive($path);
+          $manifest = [
+            'id' => (string) ($inventory['manifest']['id'] ?? ''),
+            'title' => (string) ($inventory['manifest']['title'] ?? ''),
+            'version' => (string) ($inventory['manifest']['version'] ?? ''),
+          ];
           $overview[] = [
             'name' => $name,
             'archive_path' => $path,
             'bytes' => (int) ($archive['bytes'] ?? 0),
             'sha256' => (string) ($archive['sha256'] ?? ''),
-            'manifest' => [
-              'id' => (string) ($inventory['manifest']['id'] ?? ''),
-              'title' => (string) ($inventory['manifest']['title'] ?? ''),
-              'version' => (string) ($inventory['manifest']['version'] ?? ''),
-            ],
+            'manifest' => $manifest,
             'analysis' => $this->moduleStateAnalysisFromInventory($inventory),
+            'already_imported' => $this->matchingStoryline($manifest),
           ];
         }
         catch (\Throwable $exception) {
@@ -169,6 +267,56 @@ class ModuleManagerController extends ControllerBase {
           ];
         }
       }
+      $staged_names = array_fill_keys(array_map(
+        static fn(array $archive): string => (string) ($archive['name'] ?? ''),
+        $archives,
+      ), TRUE);
+      $staged_archives = array_column($archives, NULL, 'name');
+      foreach ($this->explorer->installedContentModules() as $installed) {
+        $archive_name = preg_replace('/[^A-Za-z0-9._-]+/', '-', (string) (($installed['module_id'] ?? '') . '-' . ($installed['version'] ?? ''))) . '.zip';
+        $manifest = [
+          'id' => (string) ($installed['module_id'] ?? ''),
+          'title' => (string) ($installed['title'] ?? ''),
+          'version' => (string) ($installed['version'] ?? ''),
+        ];
+        if (isset($staged_names[$archive_name])) {
+          foreach ($overview as &$overview_row) {
+            if ((string) ($overview_row['name'] ?? '') !== $archive_name) {
+              continue;
+            }
+            $overview_row['installed'] = TRUE;
+            $overview_row['module_id'] = (string) ($installed['module_id'] ?? '');
+            $overview_row['pack_types'] = array_values((array) ($installed['pack_types'] ?? []));
+            $overview_row['pack_count'] = (int) ($installed['pack_count'] ?? 0);
+            $overview_row['staged'] = TRUE;
+            $overview_row['staged_archive_name'] = $archive_name;
+            $overview_row['already_imported'] = $overview_row['already_imported'] ?? $this->matchingStoryline($manifest);
+            break;
+          }
+          unset($overview_row);
+          continue;
+        }
+        $overview[] = [
+          'name' => (string) ($installed['title'] ?? $installed['module_id'] ?? 'Installed module'),
+          'manifest' => $manifest,
+          'installed' => TRUE,
+          'module_id' => (string) ($installed['module_id'] ?? ''),
+          'pack_types' => array_values((array) ($installed['pack_types'] ?? [])),
+          'pack_count' => (int) ($installed['pack_count'] ?? 0),
+          'staged' => isset($staged_names[$archive_name]),
+          'staged_archive_name' => $archive_name,
+          'archive_path' => isset($staged_archives[$archive_name]) ? $this->explorer->archivePath($archive_name) : NULL,
+          'sha256' => isset($staged_archives[$archive_name]) ? (string) ($staged_archives[$archive_name]['sha256'] ?? '') : '',
+          'already_imported' => $this->matchingStoryline($manifest),
+          'analysis' => [
+            'state' => 'installed_foundry_content',
+            'score' => NULL,
+            'grade' => 'n/a',
+            'summary' => 'Installed Foundry content/adventure module. Stage it as a ZIP before import analysis.',
+            'counts' => [],
+          ],
+        ];
+      }
       return new JsonResponse([
         'data' => [
           'schema_version' => 'module-manager-local-archive-overview-v1',
@@ -182,12 +330,334 @@ class ModuleManagerController extends ControllerBase {
   }
 
   /**
+   * Run one module-import ETL agent request.
+   *
+   * Chat is an interface over deterministic conversion tools, not a separate
+   * conversion implementation.
+   */
+  public function gmChat(Request $request): JsonResponse {
+    if ($csrf = $this->validateCsrf($request)) {
+      return $csrf;
+    }
+    $this->expandModuleConversionMemoryBudget();
+    try {
+      $body = $this->decodeBody($request);
+      $message = trim((string) ($body['message'] ?? ''));
+      $archive_path = trim((string) ($body['archive_path'] ?? ''));
+      $expected_sha256 = strtolower(trim((string) ($body['expected_sha256'] ?? '')));
+      if ($message === '') {
+        throw new \InvalidArgumentException('module_manager_gm_message_required');
+      }
+      $requested_tool = trim((string) ($body['tool'] ?? ''));
+      $arguments = is_array($body['arguments'] ?? NULL) ? $body['arguments'] : [];
+      if ($requested_tool !== '') {
+        return new JsonResponse(['data' => [
+          'tool' => $requested_tool,
+          'tool_result' => $this->executeImportGmTool($requested_tool, $arguments + $body, (int) $this->currentUser()->id()),
+          'available_tools' => $this->importGmToolManifest(),
+          'mode' => 'etl_tools',
+        ]]);
+      }
+      if ($archive_path === '') {
+        throw new \InvalidArgumentException('module_manager_gm_archive_required');
+      }
+      $normalization = $this->archiveNormalizer->normalize($archive_path, $expected_sha256);
+      $archive_path = (string) $normalization['normalized_archive_path'];
+      $expected_sha256 = (string) $normalization['normalized_sha256'];
+      $inventory = $this->archiveInspector->inspectArchive($archive_path);
+      $module_title = (string) ($inventory['manifest']['title'] ?? $inventory['manifest']['id'] ?? 'the selected module');
+      $analysis = $this->moduleStateAnalysisFromInventory($inventory);
+      unset($inventory);
+      $counts = is_array($analysis['counts'] ?? NULL) ? $analysis['counts'] : [];
+      $known_gaps = is_array($analysis['known_gaps'] ?? NULL) ? $analysis['known_gaps'] : [];
+      $tool = str_contains(mb_strtolower($message), 'unsupported')
+        || str_contains(mb_strtolower($message), 'gap')
+        ? 'classify_module_resources'
+        : 'plan_module_conversion';
+      $unsupported = array_values(array_filter(
+        $known_gaps,
+        static fn(mixed $gap): bool => is_array($gap) && (int) ($gap['count'] ?? 0) > 0,
+      ));
+      $answer = sprintf(
+        'ETL tool %s inspected %s. Readiness is %s/100 (%s). The module contains %d dungeons, %d rooms, %d actors, %d items, and %d journal/quest objects. %s',
+        $tool,
+        $module_title,
+        (string) ($analysis['score'] ?? 'n/a'),
+        (string) ($analysis['grade'] ?? 'n/a'),
+        (int) ($counts['dungeons'] ?? 0),
+        (int) ($counts['rooms'] ?? 0),
+        (int) ($counts['actors'] ?? 0),
+        (int) ($counts['items'] ?? 0),
+        (int) ($counts['journal_quest_items'] ?? 0),
+        $unsupported === []
+          ? 'No unsupported source families were found.'
+          : 'Known unsupported families are: ' . implode(', ', array_map(
+            static fn(array $gap): string => (string) ($gap['family'] ?? 'unknown')
+              . ' (' . (int) ($gap['count'] ?? 0) . ')',
+            $unsupported,
+          )) . '.',
+      );
+      $normalization_notice = (bool) ($normalization['already_normalized'] ?? FALSE)
+        ? 'Archive images already use the importer standard. '
+        : sprintf(
+          'Normalized %d raster image(s) without changing dimensions and preserved all other archive entries. ',
+          (int) ($normalization['counts']['images'] ?? 0),
+        );
+      $answer = $normalization_notice . $answer;
+      $next_steps = array_values(array_filter(array_map(
+        static fn(mixed $step): ?string => is_array($step)
+          ? trim((string) ($step['description'] ?? ''))
+          : NULL,
+        (array) ($analysis['wizard_steps'] ?? []),
+      )));
+      return new JsonResponse(['data' => [
+        'answer' => $answer,
+        'next_steps' => $next_steps,
+        'mode' => 'etl_tools',
+        'tool' => $tool,
+        'normalization' => $normalization,
+        'available_tools' => $this->importGmToolManifest(),
+      ]]);
+    }
+    catch (\Throwable $exception) {
+      return $this->errorResponse($exception);
+    }
+  }
+
+  /**
+   * @return array<int,array<string,mixed>>
+   */
+  private function importGmToolManifest(): array {
+    return [
+      ['name' => 'list_local_archives', 'authority' => 'ModuleArchiveExplorerService', 'mutating' => FALSE, 'arguments' => []],
+      ['name' => 'normalize_archive_images', 'authority' => 'ModuleConversionArchiveNormalizationService', 'mutating' => FALSE, 'arguments' => ['archive_path', 'expected_sha256']],
+      ['name' => 'inspect_module_archive', 'authority' => 'ModuleConversionArchiveInspectorService', 'mutating' => FALSE, 'arguments' => ['archive_path', 'expected_sha256']],
+      ['name' => 'build_conversion_plan', 'authority' => 'ModuleConversionPlanService', 'mutating' => FALSE, 'arguments' => ['archive_path', 'decisions']],
+      ['name' => 'analyze_conversion_gaps', 'authority' => 'ModuleConversionGapAnalysisService', 'mutating' => FALSE, 'arguments' => ['archive_path', 'resource_id', 'decisions']],
+      ['name' => 'generate_definition_proposal', 'authority' => 'ModuleConversionGapAnalysisService', 'mutating' => FALSE, 'arguments' => ['archive_path', 'resource_id', 'expected_sha256', 'expected_plan_hash']],
+      ['name' => 'list_conversion_releases', 'authority' => 'ModuleConversionReleaseService', 'mutating' => FALSE, 'arguments' => ['limit']],
+      ['name' => 'register_conversion_release', 'authority' => 'ModuleConversionReleaseService', 'mutating' => TRUE, 'arguments' => ['archive_path', 'expected_sha256', 'expected_plan_hash', 'release']],
+      ['name' => 'validate_scene_coverage', 'authority' => 'ModuleConversionReleaseService', 'mutating' => FALSE, 'arguments' => ['release_id']],
+      ['name' => 'validate_conversion_release', 'authority' => 'ModuleConversionReleaseService', 'mutating' => FALSE, 'arguments' => ['release_id', 'profile', 'dungeon_id', 'version_id']],
+      ['name' => 'review_actor_placement', 'authority' => 'ModuleConversionReleaseService', 'mutating' => TRUE, 'arguments' => ['release_id', 'review']],
+      ['name' => 'bind_reviewed_definition', 'authority' => 'ModuleConversionReleaseService', 'mutating' => TRUE, 'arguments' => ['release_id', 'review']],
+      ['name' => 'register_execution_step', 'authority' => 'ModuleConversionReleaseService', 'mutating' => TRUE, 'arguments' => ['release_id', 'step']],
+      ['name' => 'run_planned_conversion', 'authority' => 'ModuleConversionReleaseService', 'mutating' => TRUE, 'arguments' => ['release_id', 'request']],
+      ['name' => 'register_native_receipts', 'authority' => 'ModuleConversionReleaseService', 'mutating' => TRUE, 'arguments' => ['release_id', 'receipts']],
+      ['name' => 'publish_conversion_release', 'authority' => 'ModuleConversionReleaseService', 'mutating' => TRUE, 'arguments' => ['release_id', 'manifest']],
+    ];
+  }
+
+  /**
+   * Delegates one explicitly named tool to the existing import framework.
+   *
+   * @param array<string,mixed> $args
+   *
+   * @return array<string,mixed>
+   */
+  private function executeImportGmTool(string $tool, array $args, int $uid): array {
+    $known = array_column($this->importGmToolManifest(), NULL, 'name');
+    if (!isset($known[$tool])) {
+      throw new \InvalidArgumentException('module_import_gm_tool_unknown:' . $tool);
+    }
+    $archive_path = trim((string) ($args['archive_path'] ?? ''));
+    $expected_sha256 = strtolower(trim((string) ($args['expected_sha256'] ?? '')));
+    $decisions = is_array($args['decisions'] ?? NULL) ? $args['decisions'] : [];
+    $release_id = trim((string) ($args['release_id'] ?? ''));
+
+    return match ($tool) {
+      'list_local_archives' => ['archives' => $this->explorer->archives()],
+      'normalize_archive_images' => $this->archiveNormalizer->normalize($archive_path, $expected_sha256),
+      'inspect_module_archive' => $this->summarizeImportInventory($this->inspectImportToolArchive($archive_path, $expected_sha256)),
+      'build_conversion_plan' => $this->summarizeImportPlan($this->buildImportToolPlan($archive_path, $expected_sha256, $decisions)),
+      'analyze_conversion_gaps' => $this->analyzeImportToolGaps($archive_path, $expected_sha256, $decisions, trim((string) ($args['resource_id'] ?? ''))),
+      'generate_definition_proposal' => $this->generateImportToolDefinition($args),
+      'list_conversion_releases' => ['releases' => $this->releaseService->listCampaignSourceSummaries(max(1, (int) ($args['limit'] ?? 100)))],
+      'register_conversion_release' => $this->registerImportToolRelease($archive_path, $expected_sha256, trim((string) ($args['expected_plan_hash'] ?? '')), $decisions, $uid, is_array($args['release'] ?? NULL) ? $args['release'] : []),
+      'validate_scene_coverage' => $this->requireImportToolRelease($release_id)->sceneCoverageReport($release_id),
+      'validate_conversion_release' => $this->validateImportToolRelease($release_id, $args),
+      'review_actor_placement' => $this->releaseService->registerActorPlacementReview($release_id, (array) ($args['review'] ?? []), $uid),
+      'bind_reviewed_definition' => $this->releaseService->bindReviewedDefinition($release_id, (array) ($args['review'] ?? []), $uid),
+      'register_execution_step' => $this->releaseService->registerExecutionStep($release_id, (array) ($args['step'] ?? []), $uid),
+      'run_planned_conversion' => $this->releaseService->executePlannedCommands($release_id, (array) ($args['request'] ?? []), $uid),
+      'register_native_receipts' => $this->releaseService->registerNativeReceipts($release_id, (array) ($args['receipts'] ?? []), $uid),
+      'publish_conversion_release' => $this->releaseService->registerPublishedManifest($release_id, (array) ($args['manifest'] ?? []), $uid),
+      default => throw new \LogicException('module_import_gm_tool_unreachable'),
+    };
+  }
+
+  private function requireImportToolRelease(string $release_id): ModuleConversionReleaseService {
+    if ($release_id === '') {
+      throw new \InvalidArgumentException('module_release_id_required');
+    }
+    return $this->releaseService;
+  }
+
+  /**
+   * @param array<string,mixed> $args
+   *
+   * @return array<string,mixed>
+   */
+  private function validateImportToolRelease(string $release_id, array $args): array {
+    $options = ['profile' => (string) ($args['profile'] ?? 'storyline_import')];
+    $dungeon_id = trim((string) ($args['dungeon_id'] ?? ''));
+    $version_id = trim((string) ($args['version_id'] ?? ''));
+    if ($dungeon_id !== '' && $version_id !== '') {
+      $options['manifest'] = ['dungeon_id' => $dungeon_id, 'version_id' => $version_id];
+    }
+    return $this->requireImportToolRelease($release_id)->validateConversion($release_id, $options);
+  }
+
+  /**
+   * @return array<string,mixed>
+   */
+  private function inspectImportToolArchive(string $archive_path, string $expected_sha256): array {
+    $this->expandModuleConversionMemoryBudget();
+    $normalization = $this->archiveNormalizer->normalize($archive_path, $expected_sha256);
+    $inventory = $this->archiveInspector->inspectArchive((string) $normalization['normalized_archive_path']);
+    $inventory['normalization'] = $normalization;
+    return $inventory;
+  }
+
+  private function expandModuleConversionMemoryBudget(): void {
+    $current = ini_get('memory_limit');
+    if ($current === FALSE || $current === '-1') {
+      return;
+    }
+    $unit = strtolower(substr(trim($current), -1));
+    $number = (int) $current;
+    $bytes = match ($unit) {
+      'g' => $number * 1024 * 1024 * 1024,
+      'm' => $number * 1024 * 1024,
+      'k' => $number * 1024,
+      default => $number,
+    };
+    if ($bytes < 512 * 1024 * 1024) {
+      ini_set('memory_limit', '512M');
+    }
+  }
+
+  /**
+   * @param array<string,mixed> $inventory
+   *
+   * @return array<string,mixed>
+   */
+  private function summarizeImportInventory(array $inventory): array {
+    $packs = array_map(
+      static fn(array $pack): array => array_intersect_key($pack, array_flip(['pack_name', 'format', 'status', 'document_count'])),
+      array_values(array_filter((array) ($inventory['packs'] ?? []), 'is_array')),
+    );
+    return [
+      'schema_version' => $inventory['schema_version'] ?? '',
+      'manifest' => $inventory['manifest'] ?? [],
+      'archive' => $inventory['archive'] ?? [],
+      'resource_summary' => $inventory['resource_summary'] ?? [],
+      'packs' => $packs,
+      'findings' => array_slice((array) ($inventory['findings'] ?? []), 0, 50),
+      'resource_samples' => array_slice(array_map(
+        static fn(array $resource): array => array_intersect_key($resource, array_flip([
+          'resource_id', 'resource_type', 'label', 'source_collection', 'disposition', 'missing_source_fields',
+        ])),
+        array_values(array_filter((array) ($inventory['resources'] ?? []), 'is_array')),
+      ), 0, 20),
+    ];
+  }
+
+  /**
+   * @param array<string,mixed> $plan
+   *
+   * @return array<string,mixed>
+   */
+  private function summarizeImportPlan(array $plan): array {
+    return [
+      'schema_version' => $plan['schema_version'] ?? '',
+      'plan_hash' => $plan['plan_hash'] ?? '',
+      'archive_sha256' => $plan['archive_sha256'] ?? '',
+      'counts' => $plan['counts'] ?? [],
+      'is_publishable' => $plan['is_publishable'] ?? FALSE,
+      'required_receipt_count' => count((array) ($plan['required_receipt_resource_ids'] ?? [])),
+      'resource_samples' => array_slice(array_map(
+        static fn(array $resource): array => array_intersect_key($resource, array_flip([
+          'resource_id', 'resource_type', 'action', 'target', 'disposition', 'blocked_by', 'etl_tool',
+        ])),
+        array_values(array_filter((array) ($plan['resources'] ?? []), 'is_array')),
+      ), 0, 20),
+    ];
+  }
+
+  /**
+   * @param array<string,mixed> $decisions
+   *
+   * @return array<string,mixed>
+   */
+  private function buildImportToolPlan(string $archive_path, string $expected_sha256, array $decisions): array {
+    return $this->planService->buildPlan($this->inspectImportToolArchive($archive_path, $expected_sha256), $decisions);
+  }
+
+  /**
+   * @param array<string,mixed> $decisions
+   *
+   * @return array<string,mixed>
+   */
+  private function analyzeImportToolGaps(string $archive_path, string $expected_sha256, array $decisions, string $resource_id): array {
+    $plan = $this->buildImportToolPlan($archive_path, $expected_sha256, $decisions);
+    $resources = array_column($plan['resources'] ?? [], NULL, 'resource_id');
+    if ($resource_id !== '') {
+      if (!isset($resources[$resource_id]) || !is_array($resources[$resource_id])) {
+        throw new \OutOfBoundsException('module_conversion_resource_not_found');
+      }
+      return $this->gapAnalysis->analyzeResource($resources[$resource_id]);
+    }
+    return $this->collectGenerationGaps($plan);
+  }
+
+  /**
+   * @param array<string,mixed> $args
+   *
+   * @return array<string,mixed>
+   */
+  private function generateImportToolDefinition(array $args): array {
+    $resource_id = trim((string) ($args['resource_id'] ?? ''));
+    $plan = $this->buildImportToolPlan(
+      trim((string) ($args['archive_path'] ?? '')),
+      strtolower(trim((string) ($args['expected_sha256'] ?? ''))),
+      is_array($args['decisions'] ?? NULL) ? $args['decisions'] : [],
+    );
+    if (strtolower(trim((string) ($args['expected_plan_hash'] ?? ''))) !== (string) ($plan['plan_hash'] ?? '')) {
+      throw new \InvalidArgumentException('module_conversion_plan_hash_mismatch');
+    }
+    $resources = array_column($plan['resources'] ?? [], NULL, 'resource_id');
+    $resource = $resources[$resource_id] ?? NULL;
+    if (!is_array($resource)) {
+      throw new \OutOfBoundsException('module_conversion_resource_not_found');
+    }
+    $seed = (int) ($args['seed'] ?? hexdec(substr(hash('sha256', (string) ($args['expected_sha256'] ?? '') . ':' . $resource_id), 0, 7)));
+    return $this->gapAnalysis->generateDefinitionProposal($resource, $seed);
+  }
+
+  /**
+   * @param array<string,mixed> $decisions
+   * @param array<string,mixed> $overrides
+   *
+   * @return array<string,mixed>
+   */
+  private function registerImportToolRelease(string $archive_path, string $expected_sha256, string $expected_plan_hash, array $decisions, int $uid, array $overrides): array {
+    $inventory = $this->inspectImportToolArchive($archive_path, $expected_sha256);
+    $plan = $this->planService->buildPlan($inventory, $decisions);
+    if ($expected_plan_hash === '' || !hash_equals(strtolower($expected_plan_hash), (string) ($plan['plan_hash'] ?? ''))) {
+      throw new \InvalidArgumentException('module_conversion_plan_hash_mismatch');
+    }
+    return $this->releaseService->registerRelease($inventory, $plan, NULL, $uid, $overrides);
+  }
+
+  /**
    * Inspect one archive and return inventory + deterministic dry-run plan.
    */
   public function inspect(Request $request): JsonResponse {
     if ($csrf = $this->validateCsrf($request)) {
       return $csrf;
     }
+    $this->expandModuleConversionMemoryBudget();
     try {
       $body = $this->decodeBody($request);
       if (array_key_exists('mapping', $body) && $body['mapping'] !== NULL && $body['mapping'] !== []) {
@@ -218,22 +688,13 @@ class ModuleManagerController extends ControllerBase {
         throw new \InvalidArgumentException('module_conversion_decisions_invalid');
       }
       $limits = $body['limits'] ?? [];
-      $inventory = $this->archiveInspector->inspectArchive($archive_path, $limits);
-
       $expected_sha256 = strtolower(trim((string) ($body['expected_sha256'] ?? '')));
-      if ($expected_sha256 !== '' && strtolower((string) ($inventory['archive']['sha256'] ?? '')) !== $expected_sha256) {
-        throw new ModuleConversionReadException('module_conversion_archive_hash_mismatch', [[
-          'scope' => 'module_conversion',
-          'severity' => 'error',
-          'code' => 'module_conversion_archive_hash_mismatch',
-          'pointer' => '/expected_sha256',
-          'message' => 'Expected archive SHA-256 does not match inspected bytes.',
-          'context' => [
-            'expected_sha256' => $expected_sha256,
-            'actual_sha256' => (string) ($inventory['archive']['sha256'] ?? ''),
-          ],
-        ]]);
-      }
+      $normalization = $this->archiveNormalizer->normalize($archive_path, $expected_sha256);
+      $archive_path = (string) $normalization['normalized_archive_path'];
+      $inventory = $this->archiveInspector->inspectArchive($archive_path, $limits);
+      $normalized_sha256 = (string) $normalization['normalized_sha256'];
+
+      $expected_sha256 = $normalized_sha256;
 
       $decisions = $body['decisions'] ?? [];
       $plan = $this->planService->buildPlan($inventory, $decisions);
@@ -279,12 +740,18 @@ class ModuleManagerController extends ControllerBase {
         $overrides = is_array($body['release'] ?? NULL) ? $body['release'] : [];
         $release = $this->releaseService->registerRelease($inventory, $plan, $mapping, (int) $this->currentUser()->id(), $overrides);
       }
+      $import_validation = $this->releaseService->validateStorylineImportPlan($plan);
+      $import_validation['import_checklist_total'] = count($import_validation['import_checklist']);
+      $import_validation['import_checklist'] = array_slice($import_validation['import_checklist'], 0, 250);
+      $import_validation['truncated'] = $import_validation['import_checklist_total'] > 250;
       return new JsonResponse([
         'data' => [
           'inventory' => $inventory,
           'plan' => $plan,
           'generation_gaps' => $generationGaps,
           'module_state_analysis' => $this->moduleStateAnalysis($inventory, $plan, $generationGaps),
+          'storyline_import_validation' => $import_validation,
+          'normalization' => $normalization,
           'release' => $release,
         ],
       ]);
@@ -666,65 +1133,6 @@ class ModuleManagerController extends ControllerBase {
     ];
   }
 
-  /**
-   * @param array<int,array{name:string,bytes:int,sha256:string}> $archives
-   *
-   * @return array<int,array{name:string,bytes:int,sha256:string}>
-   */
-  private function latestArchives(array $archives): array {
-    $latestByModule = [];
-    foreach ($archives as $archive) {
-      $name = (string) ($archive['name'] ?? '');
-      if ($name === '') {
-        continue;
-      }
-      $parsed = $this->parseArchiveIdentity($name);
-      $moduleKey = $parsed['module_key'];
-      if (!isset($latestByModule[$moduleKey])) {
-        $latestByModule[$moduleKey] = $archive;
-        continue;
-      }
-      $current = $latestByModule[$moduleKey];
-      $currentParsed = $this->parseArchiveIdentity((string) ($current['name'] ?? ''));
-      $versionCmp = $this->compareArchiveVersions($parsed['version'], $currentParsed['version']);
-      if ($versionCmp > 0 || ($versionCmp === 0 && strcmp($name, (string) ($current['name'] ?? '')) > 0)) {
-        $latestByModule[$moduleKey] = $archive;
-      }
-    }
-    $result = array_values($latestByModule);
-    usort($result, static fn(array $a, array $b): int => strnatcasecmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? '')));
-    return $result;
-  }
-
-  /**
-   * @return array{module_key:string,version:string}
-   */
-  private function parseArchiveIdentity(string $archiveName): array {
-    if (preg_match('/^(?P<module>.+)-(?P<version>\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?)\.zip$/D', $archiveName, $matches) === 1) {
-      return [
-        'module_key' => strtolower((string) $matches['module']),
-        'version' => strtolower((string) $matches['version']),
-      ];
-    }
-    return [
-      'module_key' => strtolower(preg_replace('/\.zip$/i', '', $archiveName) ?? $archiveName),
-      'version' => '',
-    ];
-  }
-
-  private function compareArchiveVersions(string $left, string $right): int {
-    if ($left !== '' && $right !== '') {
-      return version_compare($left, $right);
-    }
-    if ($left !== '') {
-      return 1;
-    }
-    if ($right !== '') {
-      return -1;
-    }
-    return 0;
-  }
-
   private function moduleStateAnalysisFromInventory(array $inventory): array {
     $summary = is_array($inventory['resource_summary'] ?? NULL) ? $inventory['resource_summary'] : [];
     $byDisposition = is_array($summary['by_disposition'] ?? NULL) ? $summary['by_disposition'] : [];
@@ -745,10 +1153,88 @@ class ModuleManagerController extends ControllerBase {
     );
   }
 
+  /**
+   * Match a module manifest to an existing canonical or working storyline.
+   *
+   * @param array<string,mixed> $manifest
+   *
+   * @return array<string,mixed>|null
+   */
+  private function matchingStoryline(array $manifest): ?array {
+    if ($this->storylineMatches === NULL) {
+      $matches = [];
+      foreach ($this->storylineManager->listTemplates() as $template) {
+        $template_id = trim((string) ($template['template_id'] ?? ''));
+        $name = trim((string) ($template['name'] ?? ''));
+        if ($name !== '' && $template_id !== '') {
+          $matches[] = [
+            'name' => $name,
+            'type' => 'published',
+            'storyline_id' => $template_id,
+            'edit_url' => Url::fromRoute('dungeoncrawler_content.gm_storyline_builder', [], [
+              'query' => ['template_id' => $template_id],
+            ])->toString(),
+          ];
+        }
+      }
+      foreach ($this->storylineDrafts->listDrafts() as $draft) {
+        $draft_id = trim((string) ($draft['draft_id'] ?? ''));
+        $name = trim((string) ($draft['title'] ?? ''));
+        if ($name !== '' && $draft_id !== '') {
+          $matches[] = [
+            'name' => $name,
+            'type' => 'draft',
+            'draft_id' => $draft_id,
+            'edit_url' => Url::fromRoute('dungeoncrawler_content.gm_storyline_builder', [], [
+              'query' => ['draft_id' => $draft_id],
+            ])->toString(),
+          ];
+        }
+      }
+      $this->storylineMatches = $matches;
+    }
+    $module_labels = array_filter([
+      trim((string) ($manifest['title'] ?? '')),
+      trim((string) ($manifest['id'] ?? '')),
+    ]);
+    foreach ($module_labels as $module_label) {
+      $module_tokens = $this->storylineMatchTokens($module_label);
+      if ($module_tokens === []) {
+        continue;
+      }
+      foreach ($this->storylineMatches as $storyline) {
+        $storyline_tokens = $this->storylineMatchTokens((string) ($storyline['name'] ?? ''));
+        $overlap = array_intersect($module_tokens, $storyline_tokens);
+        $required = min(3, max(2, count($module_tokens)));
+        if (count($overlap) >= $required
+          || ($module_tokens === $storyline_tokens)
+          || (implode(' ', $module_tokens) !== '' && str_contains(implode(' ', $storyline_tokens), implode(' ', $module_tokens)))) {
+          return $storyline + ['match_method' => 'normalized_title'];
+        }
+      }
+    }
+    return NULL;
+  }
+
+  /**
+   * @return array<int,string>
+   */
+  private function storylineMatchTokens(string $value): array {
+    $normalized = strtolower((string) preg_replace('/[^a-z0-9]+/i', ' ', $value));
+    $stopwords = ['a', 'an', 'and', 'the', 'of', 'in', 'to', 'module', 'foundry', 'pf2e', 'dnd5e'];
+    $tokens = array_values(array_filter(
+      explode(' ', $normalized),
+      static fn(string $token): bool => $token !== '' && !in_array($token, $stopwords, TRUE),
+    ));
+    sort($tokens);
+    return array_values(array_unique($tokens));
+  }
+
   private function moduleStateAnalysis(array $inventory, array $plan, array $generationGaps): array {
     $summary = is_array($inventory['resource_summary'] ?? NULL) ? $inventory['resource_summary'] : [];
     $byType = is_array($summary['by_type'] ?? NULL) ? $summary['by_type'] : [];
     $byDisposition = is_array($summary['by_disposition'] ?? NULL) ? $summary['by_disposition'] : [];
+    $bySourceCollection = is_array($summary['by_source_collection'] ?? NULL) ? $summary['by_source_collection'] : [];
     $findings = is_array($inventory['findings'] ?? NULL) ? $inventory['findings'] : [];
 
     $total = max(1, (int) ($summary['total'] ?? 0));
@@ -758,6 +1244,10 @@ class ModuleManagerController extends ControllerBase {
     $itemCount = (int) (($byType['item'] ?? 0) + ($byType['embedded_item'] ?? 0));
     $journalQuestCount = (int) (($byType['journal'] ?? 0) + ($byType['journal_page'] ?? 0));
     $sourceRandomTableCount = (int) (($byType['rolltable'] ?? 0) + ($byType['rolltable_result'] ?? 0));
+    $sourceCardsCount = (int) (($bySourceCollection['adventure.cards'] ?? 0));
+    $sourceCombatsCount = (int) (($bySourceCollection['adventure.combats'] ?? 0));
+    $sourceMacrosCount = (int) (($bySourceCollection['adventure.macros'] ?? 0));
+    $sourcePlaylistsCount = (int) (($bySourceCollection['adventure.playlists'] ?? 0));
     $unsupported = (int) ($byDisposition['unsupported'] ?? 0);
     $requiresAuthoring = (int) ($byDisposition['requires_authoring'] ?? 0);
     $referenceOnly = (int) ($byDisposition['reference_only'] ?? 0);
@@ -826,6 +1316,12 @@ class ModuleManagerController extends ControllerBase {
     if ($unsupported > 0 || $requiresAuthoring > 0) {
       $recommendations[] = 'Resolve unsupported and requires_authoring resources first to improve release readiness score.';
     }
+    if ($sourceCombatsCount > 0) {
+      $recommendations[] = 'Run combat-object analysis and map Foundry combat records into encounter/storyline structures before publication.';
+    }
+    if ($sourceCardsCount > 0 || $sourceMacrosCount > 0 || $sourcePlaylistsCount > 0) {
+      $recommendations[] = 'Keep cards/macros/playlists visible as known unsupported gaps and run GM reclassification analysis where valid.';
+    }
     if ($gapCount > 0) {
       $recommendations[] = 'Use generation-gap samples to create reviewed original definitions and bind them to this release.';
     }
@@ -892,6 +1388,73 @@ class ModuleManagerController extends ControllerBase {
       ],
     ];
     $missingRows = array_values(array_filter($inventoryRows, static fn(array $row): bool => (int) ($row['foundry_count'] ?? 0) > (int) ($row['forseti_count'] ?? 0)));
+    $knownGaps = [];
+    if ($sourceCombatsCount > 0) {
+      $knownGaps[] = [
+        'family' => 'combats',
+        'count' => $sourceCombatsCount,
+        'status' => 'analysis_required',
+        'visibility' => 'known_gap_visible',
+        'fit_hint' => 'Map into canonical encounter/storyline authorities; do not ingest as raw Foundry combat records.',
+        'gm_analysis_hint' => 'Review initiative/participants/turn flow and translate into encounter setup plus storyline triggers.',
+      ];
+    }
+    if ($sourceCardsCount > 0) {
+      $knownGaps[] = [
+        'family' => 'cards',
+        'count' => $sourceCardsCount,
+        'status' => 'unsupported',
+        'visibility' => 'known_gap_visible',
+        'fit_hint' => 'No direct cards runtime object in Forseti.',
+        'gm_analysis_hint' => 'Assess reclassification into dynamic generation tables, item prompts, or storyline facts.',
+      ];
+    }
+    if ($sourceMacrosCount > 0) {
+      $knownGaps[] = [
+        'family' => 'macros',
+        'count' => $sourceMacrosCount,
+        'status' => 'unsupported',
+        'visibility' => 'known_gap_visible',
+        'fit_hint' => 'Arbitrary imported script execution is not supported.',
+        'gm_analysis_hint' => 'Translate safe intent into approved coordinator actions and GM workflow tasks.',
+      ];
+    }
+    if ($sourcePlaylistsCount > 0) {
+      $knownGaps[] = [
+        'family' => 'playlists',
+        'count' => $sourcePlaylistsCount,
+        'status' => 'unsupported',
+        'visibility' => 'known_gap_visible',
+        'fit_hint' => 'No dedicated playlist import target in current runtime.',
+        'gm_analysis_hint' => 'Treat as ambience metadata and map to scene/narration context where useful.',
+      ];
+    }
+    $wizardSteps = [
+      [
+        'step' => 'intake_inspection',
+        'mode' => 'automatic',
+        'status' => 'required',
+        'description' => 'Inspect archive and build deterministic conversion plan.',
+      ],
+      [
+        'step' => 'auto_conversion_validation',
+        'mode' => 'gm_validation',
+        'status' => 'required',
+        'description' => 'Validate auto-converted resources and record execution/receipt evidence.',
+      ],
+      [
+        'step' => 'combat_family_analysis',
+        'mode' => 'gm_analysis',
+        'status' => $sourceCombatsCount > 0 ? 'required' : 'not_applicable',
+        'description' => 'Analyze Foundry combat objects for encounter/storyline translation.',
+      ],
+      [
+        'step' => 'unsupported_family_review',
+        'mode' => 'gm_analysis',
+        'status' => ($sourceCardsCount + $sourceMacrosCount + $sourcePlaylistsCount) > 0 ? 'required' : 'not_applicable',
+        'description' => 'Keep unsupported families visible and reclassify where valid.',
+      ],
+    ];
 
     return [
       'schema_version' => 'module-manager-state-analysis-v1',
@@ -914,6 +1477,10 @@ class ModuleManagerController extends ControllerBase {
         'inventory_errors' => $errorCount,
         'inventory_warnings' => $warningCount,
         'source_random_tables' => $sourceRandomTableCount,
+        'source_cards' => $sourceCardsCount,
+        'source_combats' => $sourceCombatsCount,
+        'source_macros' => $sourceMacrosCount,
+        'source_playlists' => $sourcePlaylistsCount,
       ],
       'signals' => [
         'room_density_pct' => round(($roomCount / $total) * 100, 1),
@@ -924,6 +1491,8 @@ class ModuleManagerController extends ControllerBase {
         'rows' => $inventoryRows,
         'missing_or_non_direct_rows' => $missingRows,
       ],
+      'known_gaps' => $knownGaps,
+      'wizard_steps' => $wizardSteps,
       'publishable' => $isPublishable,
       'recommendations' => $recommendations,
     ];

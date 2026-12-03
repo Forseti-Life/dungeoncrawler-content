@@ -48,11 +48,15 @@
             "region_placement_unresolved",
             "story_room_not_placed",
             "story_entrance_differs",
+            "story_entrance_not_placed",
             "district_street_missing",
             "district_street_ambiguous",
             "district_street_background_missing",
             "district_building_near_street_edge",
-            "district_building_no_street_access"
+            "district_building_no_street_access",
+            "district_infill_overlap",
+            "district_infill_disconnected",
+            "district_infill_port_blocked"
           ]
         },
         "message": {"type": "string", "minLength": 1, "maxLength": 2000},
@@ -65,6 +69,7 @@
             "additionalProperties": false,
             "properties": {
               "placement_id": {"type": "string", "format": "uuid"},
+              "instance_id": {"type": "string", "format": "uuid"},
               "link_id": {"type": "string", "format": "uuid"},
               "storyline_draft_id": {"type": "string", "format": "uuid"},
               "region_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"},

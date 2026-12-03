@@ -974,32 +974,40 @@ class CharacterCreationStepFormTest extends UnitTestCase {
    * @covers ::ensureCampaignCharacterHasCanonicalSource
    */
   public function testEnsureCampaignCharacterHasCanonicalSourceReplacesSelfLinkWithLibraryRow(): void {
+    $runtime = (object) [
+      'id' => 77,
+      'uid' => 9,
+      'campaign_id' => 12,
+      'character_id' => 77,
+      'source_character_id' => 77,
+      'instance_id' => 'pc-self-77',
+      'role' => 'player',
+      'type' => 'pc',
+      'status' => 0,
+      'portrait' => '/images/burasco.png',
+      'default_locations' => json_encode(['room' => 'starter-room'], JSON_UNESCAPED_UNICODE),
+      'location_type' => 'global',
+      'location_ref' => '',
+      'character_data' => json_encode([
+        'name' => 'Burasco',
+        'level' => 8,
+        'step' => 8,
+        'ancestry' => 'human',
+        'class' => 'wizard',
+      ]),
+    ];
+    $library = (object) [
+      'id' => 101,
+      'uid' => 9,
+      'campaign_id' => 0,
+      'character_id' => 0,
+      'source_character_id' => NULL,
+      'lifecycle_state' => 'ready_library',
+    ];
     $character_manager = $this->createMock(CharacterManager::class);
-    $character_manager->expects($this->once())
+    $character_manager->expects($this->exactly(2))
       ->method('loadCharacter')
-      ->with(77)
-      ->willReturn((object) [
-        'id' => 77,
-        'uid' => 9,
-        'campaign_id' => 12,
-        'character_id' => 77,
-        'source_character_id' => 77,
-        'instance_id' => 'pc-self-77',
-        'role' => 'player',
-        'type' => 'pc',
-        'status' => 0,
-        'portrait' => '/images/burasco.png',
-        'default_locations' => json_encode(['room' => 'starter-room'], JSON_UNESCAPED_UNICODE),
-        'location_type' => 'global',
-        'location_ref' => '',
-        'character_data' => json_encode([
-          'name' => 'Burasco',
-          'level' => 8,
-          'step' => 8,
-          'ancestry' => 'human',
-          'class' => 'wizard',
-        ]),
-      ]);
+      ->willReturnCallback(static fn(int $id) => $id === 77 ? $runtime : $library);
     $character_manager->method('canonicalizeCharacterData')
       ->willReturnCallback(static fn(array $input): array => $input);
     $character_manager->method('extractHotColumnsFromData')
@@ -1011,13 +1019,14 @@ class CharacterCreationStepFormTest extends UnitTestCase {
 
     $runtime_resolver = $this->createMock(CampaignCharacterRuntimeResolverService::class);
     $runtime_resolver->expects($this->once())
-      ->method('resolveStarterRoomIdForCampaign')
-      ->with(12)
-      ->willReturn('starter-room');
+      ->method('upsertRuntimeRecord')
+      ->with(12, $runtime, $library)
+      ->willReturn(['id' => 77, 'instance_id' => 'pc-12-101']);
+    $runtime_resolver->expects($this->once())
+      ->method('ensureCanonicalLibraryFollowerDataset')
+      ->with(101);
 
     $insert_builder = NULL;
-    $character_update_builder = NULL;
-    $campaign_update_builder = NULL;
     $database = $this->createMock(Connection::class);
     $database->method('insert')
       ->willReturnCallback(static function (string $table) use (&$insert_builder): object {
@@ -1036,56 +1045,7 @@ class CharacterCreationStepFormTest extends UnitTestCase {
 
         return $insert_builder;
       });
-    $database->method('update')
-      ->willReturnCallback(static function (string $table) use (&$character_update_builder, &$campaign_update_builder): object {
-        if ($table === 'dc_campaign_characters') {
-          $character_update_builder = new class() {
-            public array $fields = [];
-            public array $conditions = [];
-
-            public function fields(array $fields): self {
-              $this->fields = $fields;
-              return $this;
-            }
-
-            public function condition(string $field, mixed $value): self {
-              $this->conditions[] = [$field, $value];
-              return $this;
-            }
-
-            public function execute(): int {
-              return 1;
-            }
-          };
-
-          return $character_update_builder;
-        }
-
-        if ($table === 'dc_campaigns') {
-          $campaign_update_builder = new class() {
-            public array $fields = [];
-            public array $conditions = [];
-
-            public function fields(array $fields): self {
-              $this->fields = $fields;
-              return $this;
-            }
-
-            public function condition(string $field, mixed $value): self {
-              $this->conditions[] = [$field, $value];
-              return $this;
-            }
-
-            public function execute(): int {
-              return 1;
-            }
-          };
-
-          return $campaign_update_builder;
-        }
-
-        throw new \LogicException(sprintf('Unexpected table %s', $table));
-      });
+    $database->expects($this->never())->method('update');
 
     $time = $this->createMock(TimeInterface::class);
     $time->method('getRequestTime')->willReturn(1700000000);
@@ -1112,13 +1072,10 @@ class CharacterCreationStepFormTest extends UnitTestCase {
 
     $this->assertSame('library-instance-uuid', $insert_builder->fields['uuid'] ?? NULL);
     $this->assertSame(0, $insert_builder->fields['campaign_id'] ?? NULL);
-    $this->assertSame(NULL, $insert_builder->fields['source_character_id'] ?? 'missing');
+    $this->assertArrayHasKey('source_character_id', $insert_builder->fields);
+    $this->assertNull($insert_builder->fields['source_character_id']);
     $this->assertSame('/images/burasco.png', $insert_builder->fields['portrait'] ?? NULL);
     $this->assertSame('{"room":"starter-room"}', $insert_builder->fields['default_locations'] ?? NULL);
-    $this->assertSame(101, $character_update_builder->fields['character_id'] ?? NULL);
-    $this->assertSame(101, $character_update_builder->fields['source_character_id'] ?? NULL);
-    $this->assertSame('starter-room', $character_update_builder->fields['last_room_id'] ?? NULL);
-    $this->assertSame(101, $campaign_update_builder->fields['active_character_id'] ?? NULL);
   }
 
   private function buildFormObject(CharacterManager $character_manager, ?FeatLibraryService $feat_library = NULL, ?Connection $database = NULL, int $campaign_id = 70, ?CampaignSubjectRegistryService $campaign_subject_registry = NULL, ?InstitutionNormalizationService $institution_normalization = NULL, ?FactionGenerationService $faction_generation = NULL, ?InstitutionMembershipService $institution_membership = NULL, ?CampaignCharacterRuntimeResolverService $runtime_resolver = NULL, ?TimeInterface $time = NULL, ?UuidInterface $uuid = NULL): CharacterCreationStepForm {

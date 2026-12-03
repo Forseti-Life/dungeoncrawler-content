@@ -42,6 +42,71 @@
     </div>
   {% endif %}
 
+  {% if not embed_mode %}
+    <section
+      class="dc-sheet__section dc-sheet__progression"
+      data-dc-character-progression
+      data-character-id="{{ character.id }}"
+      aria-live="polite">
+      <div class="dc-sheet__section-title-row">
+        <h2 class="dc-sheet__section-title">Progression</h2>
+        <span data-dc-progression-status class="dc-sheet__progression-status">Loading progression…</span>
+      </div>
+      <p data-dc-progression-summary class="dc-sheet__progression-summary"></p>
+      <div data-dc-progression-overview class="dc-sheet__progression-overview"></div>
+      <div data-dc-progression-levels class="dc-sheet__progression-levels"></div>
+      <nav data-dc-progression-steps class="dc-sheet__progression-steps" aria-label="Level-up steps"></nav>
+      <div data-dc-progression-auto></div>
+      <div data-dc-progression-choices></div>
+      <button type="button" class="dc-btn dc-btn-warning" data-dc-level-up hidden>
+        Begin level-up
+      </button>
+      <span data-dc-progression-message class="dc-sheet__progression-message"></span>
+    </section>
+  {% endif %}
+
+  {% if build_choices.class_name or build_choices.school or build_choices.feats|default([])|length > 0 %}
+    <section class="dc-sheet__section dc-sheet__build-summary" aria-label="Character build choices">
+      <h2 class="dc-sheet__section-title">Build Choices</h2>
+      <div class="dc-sheet__resource-grid">
+        {% if build_choices.class_name %}
+          <div class="dc-sheet__resource-card">
+            <span class="dc-sheet__resource-label">Class</span>
+            <strong>{{ build_choices.class_name|replace({'-':' '})|title }}</strong>
+          </div>
+        {% endif %}
+        {% if build_choices.school %}
+          <div class="dc-sheet__resource-card">
+            <span class="dc-sheet__resource-label">School / Path</span>
+            <strong>{{ build_choices.school|replace({'-':' '})|title }}</strong>
+          </div>
+        {% endif %}
+        {% if build_choices.thesis %}
+          <div class="dc-sheet__resource-card">
+            <span class="dc-sheet__resource-label">Thesis / Tradition</span>
+            <strong>{{ build_choices.thesis|replace({'-':' '})|title }}</strong>
+          </div>
+        {% endif %}
+        {% if build_choices.bond %}
+          <div class="dc-sheet__resource-card">
+            <span class="dc-sheet__resource-label">Bond / Resource</span>
+            <strong>{{ build_choices.bond|replace({'-':' '})|title }}</strong>
+          </div>
+        {% endif %}
+      </div>
+      {% if build_choices.feats|default([])|length > 0 %}
+        <div class="dc-sheet__build-feats">
+          <span class="dc-sheet__resource-label">Selected Feats</span>
+          <div class="dc-sheet__build-feat-list">
+            {% for feat_name in build_choices.feats %}
+              <span class="dc-sheet__tag">{{ feat_name }}</span>
+            {% endfor %}
+          </div>
+        </div>
+      {% endif %}
+    </section>
+  {% endif %}
+
   {# Character Header #}
   <div class="dc-sheet__header">
     <div class="dc-sheet__portrait-column">
@@ -96,7 +161,15 @@
     </div>
 
     <div class="dc-sheet__identity">
-      <h1 class="dc-sheet__name">{{ character.name }}</h1>
+      <div class="dc-sheet__name-row">
+        <h1 class="dc-sheet__name">{{ character.name }}</h1>
+        {% if actor_meta.location_label %}
+          <span
+            class="dc-sheet__location-badge"
+            title="Current campaign location"
+          >📍 {{ actor_meta.location_label }}</span>
+        {% endif %}
+      </div>
       {% if actor_meta.role %}
         <div class="dc-sheet__detail"><strong>Role:</strong> {{ actor_meta.role|replace({'_':' '})|capitalize }}</div>
       {% endif %}
@@ -357,10 +430,11 @@
     <h2 class="dc-sheet__section-title">Attacks</h2>
     {% if melee_attacks|length > 0 or ranged_attacks|length > 0 %}
 
+    <div class="dc-sheet__content-card-grid">
     {% if melee_attacks|length > 0 %}
       <h3 class="dc-sheet__subsection-title">⚔️ Melee</h3>
       {% for attack in melee_attacks %}
-        <div class="dc-sheet__attack">
+        <div class="dc-sheet__attack dc-sheet__attack-card dc-sheet__card-entry">
           <span class="dc-sheet__attack-name">{{ attack.name }}</span>
           <span class="dc-sheet__attack-bonus">{{ attack.bonus >= 0 ? '+' : '' }}{{ attack.bonus }}</span>
           <span class="dc-sheet__attack-damage">{{ attack.damage }} {{ attack.damage_type }}</span>
@@ -371,6 +445,10 @@
               {% endfor %}
             </div>
           {% endif %}
+          <details class="dc-sheet__expandable-description">
+            <summary>Expand attack details</summary>
+            <p>{{ attack.name }}: {{ attack.bonus >= 0 ? '+' : '' }}{{ attack.bonus }} to hit, {{ attack.damage }} {{ attack.damage_type }} damage{% if attack.traits|length > 0 %}; traits: {{ attack.traits|join(', ') }}{% endif %}.</p>
+          </details>
         </div>
       {% endfor %}
     {% endif %}
@@ -378,7 +456,7 @@
     {% if ranged_attacks|length > 0 %}
       <h3 class="dc-sheet__subsection-title">🏹 Ranged</h3>
       {% for attack in ranged_attacks %}
-        <div class="dc-sheet__attack">
+        <div class="dc-sheet__attack dc-sheet__attack-card dc-sheet__card-entry">
           <span class="dc-sheet__attack-name">{{ attack.name }}</span>
           <span class="dc-sheet__attack-bonus">{{ attack.bonus >= 0 ? '+' : '' }}{{ attack.bonus }}</span>
           <span class="dc-sheet__attack-damage">{{ attack.damage }} {{ attack.damage_type }}</span>
@@ -392,22 +470,32 @@
               {% endfor %}
             </div>
           {% endif %}
+          <details class="dc-sheet__expandable-description">
+            <summary>Expand attack details</summary>
+            <p>{{ attack.name }}: {{ attack.bonus >= 0 ? '+' : '' }}{{ attack.bonus }} to hit, {{ attack.damage }} {{ attack.damage_type }} damage{% if attack.range %}, range {{ attack.range }}{% endif %}{% if attack.traits|length > 0 %}; traits: {{ attack.traits|join(', ') }}{% endif %}.</p>
+          </details>
         </div>
       {% endfor %}
     {% endif %}
+    </div>
     {% else %}
       <p><em>No attack actions available in canonical actor state.</em></p>
     {% endif %}
   </div>
 
   <div class="dc-sheet__section">
-    <h2 class="dc-sheet__section-title">Class Features</h2>
+    <h2 class="dc-sheet__section-title">Features</h2>
     {% if class_data.class_features is defined and class_data.class_features|length > 0 %}
       {% for feature in class_data.class_features %}
-        <div class="dc-sheet__detail">
+        <div class="dc-sheet__detail dc-sheet__card-entry">
           {% if feature.name is defined %}
             <strong>{{ feature.name }}</strong>
-            {% if feature.description is defined and feature.description %}<span> — {{ feature.description }}</span>{% endif %}
+            {% if feature.description is defined and feature.description %}
+              <details class="dc-sheet__expandable-description">
+                <summary>Expand description</summary>
+                <p>{{ feature.description }}</p>
+              </details>
+            {% endif %}
           {% else %}
             {{ feature }}
           {% endif %}
@@ -430,18 +518,20 @@
       <h3 class="dc-sheet__subsection-title">Items</h3>
       <ul class="dc-sheet__item-list">
         {% for item in equipment.items %}
-          <li>
+          <li class="dc-sheet__card-entry">
             {% set item_name = item.name ?? item.item_id ?? item.id %}
-            {% if item.description is defined and item.description %}
-              <span title="{{ item.description|e('html_attr') }}">{{ item_name }}</span>
-            {% else %}
-              {{ item_name }}
-            {% endif %}
+            <strong>{{ item_name }}</strong>
             {% if item.type is defined %}<span class="dc-sheet__tag">{{ item.type }}</span>{% endif %}
             {% if item.quantity is defined and item.quantity > 1 %} (&times;{{ item.quantity }}){% endif %}
             {% if item.bulk is defined and item.bulk != '0' %}<span class="dc-sheet__tag">Bulk {{ item.bulk }}</span>{% endif %}
             {% if item.equipped is defined and item.equipped %}<span class="dc-sheet__tag dc-sheet__tag--equipped">Equipped</span>{% endif %}
             {% if item.worn is defined and item.worn %}<span class="dc-sheet__tag dc-sheet__tag--worn">Worn</span>{% endif %}
+            {% if item.description is defined and item.description %}
+              <details class="dc-sheet__expandable-description">
+                <summary>Expand description</summary>
+                <p>{{ item.description }}</p>
+              </details>
+            {% endif %}
           </li>
         {% endfor %}
       </ul>
@@ -454,7 +544,7 @@
     <div class="dc-sheet__section">
       <h2 class="dc-sheet__section-title">Followers</h2>
       {% for follower in followers %}
-        <div class="dc-sheet__feat-item">
+        <div class="dc-sheet__feat-item dc-sheet__card-entry">
           {% if follower.follower_kind is defined and follower.follower_kind %}
             {% set follower_route_params = {'character_id': character.id, 'follower_kind': follower.follower_kind} %}
             {% set follower_route_options = campaign_id ? {'query': {'campaign_id': campaign_id}} : {} %}
@@ -464,9 +554,14 @@
           {% endif %}
           <span class="dc-sheet__tag dc-sheet__tag--feat-type">{{ follower.kind }}</span>
           <span class="dc-sheet__tag">{{ follower.status|capitalize }}</span>
-          {% for detail in follower.details %}
-            <div class="dc-sheet__detail">{{ detail }}</div>
-          {% endfor %}
+          {% if follower.details|length > 0 %}
+            <details class="dc-sheet__expandable-description">
+              <summary>Expand follower details</summary>
+              {% for detail in follower.details %}
+                <p>{{ detail }}</p>
+              {% endfor %}
+            </details>
+          {% endif %}
         </div>
       {% endfor %}
     </div>
@@ -477,7 +572,14 @@
     <div class="dc-sheet__section">
       <h2 class="dc-sheet__section-title">Feats</h2>
       {% for feat in feats %}
-        <div class="dc-sheet__feat-item">
+        <div
+          class="dc-sheet__feat-item dc-sheet__card-entry"
+          data-dc-sheet-feat
+          data-feat-id="{{ feat.id ?? feat.feat_id ?? feat.name }}"
+          data-feat-name="{{ feat.name }}"
+          data-feat-level="{{ feat.level_gained ?? feat.level ?? '' }}"
+          data-feat-prerequisites="{{ feat.prerequisites ?? '' }}"
+        >
           {% if feat.description is defined and feat.description %}
             <strong title="{{ feat.description|e('html_attr') }}">{{ feat.name }}</strong>
           {% else %}
@@ -489,6 +591,12 @@
           {% endif %}
           {% set feat_level = feat.level_gained ?? feat.level ?? null %}
           {% if feat_level %}<span class="dc-sheet__tag">Level {{ feat_level }}</span>{% endif %}
+          {% if feat.description is defined and feat.description %}
+            <details class="dc-sheet__expandable-description">
+              <summary>Expand description</summary>
+              <p>{{ feat.description }}</p>
+            </details>
+          {% endif %}
         </div>
       {% endfor %}
 
@@ -500,6 +608,39 @@
         {% set todo_review = feat_effects.todo_review_features ?? [] %}
         {% set actions = feat_effects.available_actions ?? {} %}
         {% set resources = feat_effects.rest_resources ?? {} %}
+
+        {% if spells.feat_augments is defined %}
+          {% if spells.feat_augments.metamagic|default([])|length > 0 %}
+            <h3 class="dc-sheet__subsection-title">Metamagic Feats</h3>
+            <div class="dc-sheet__content-card-grid">
+              {% for augment in spells.feat_augments.metamagic %}
+                <article class="dc-sheet__feat-item dc-sheet__card-entry">
+                  <strong>{{ augment.name }}</strong>
+                  <span class="dc-sheet__tag">Spell Feat</span>
+                  <details class="dc-sheet__expandable-description">
+                    <summary>Expand description</summary>
+                    <p>{{ augment.description }}</p>
+                  </details>
+                </article>
+              {% endfor %}
+            </div>
+          {% endif %}
+          {% if spells.feat_augments.innate_spells|default([])|length > 0 %}
+            <h3 class="dc-sheet__subsection-title">Innate Spell Feats</h3>
+            <div class="dc-sheet__content-card-grid">
+              {% for innate in spells.feat_augments.innate_spells %}
+                <article class="dc-sheet__feat-item dc-sheet__card-entry">
+                  <strong>{{ innate.name }}</strong>
+                  <span class="dc-sheet__tag">Innate Spell</span>
+                  <details class="dc-sheet__expandable-description">
+                    <summary>Expand description</summary>
+                    <p>{{ innate.description }}</p>
+                  </details>
+                </article>
+              {% endfor %}
+            </div>
+          {% endif %}
+        {% endif %}
 
         {% if (adjustments.hp_max_bonus ?? 0) > 0 or (adjustments.speed_bonus ?? 0) > 0 or (adjustments.initiative_bonus ?? 0) > 0 %}
           <h3 class="dc-sheet__subsection-title">Feat Adjustments</h3>
@@ -594,57 +735,100 @@
   <div class="dc-sheet__section">
     <h2 class="dc-sheet__section-title">Spellcasting</h2>
     {% if spells %}
-
-    <div class="dc-sheet__detail"><strong>Tradition:</strong> {{ spells.tradition|capitalize }}</div>
-    {% if spells.spell_attack is defined %}
-      <div class="dc-sheet__detail"><strong>Spell Attack:</strong> {{ spells.spell_attack >= 0 ? '+' : '' }}{{ spells.spell_attack }}</div>
-    {% endif %}
-    {% if spells.spell_dc is defined %}
-      <div class="dc-sheet__detail"><strong>Spell DC:</strong> {{ spells.spell_dc }}</div>
-    {% endif %}
-
-      {% if spells.focus_points %}
-        <div class="dc-sheet__detail">
-          <strong>Focus Points:</strong> {{ spells.focus_points.remaining ?? 0 }} / {{ spells.focus_points.max }}
+      <div class="dc-sheet__resource-grid dc-sheet__spell-resource-grid">
+        <div class="dc-sheet__resource-card">
+          <span class="dc-sheet__resource-label">Tradition</span>
+          <strong>{{ spells.tradition|capitalize }}</strong>
         </div>
-      {% endif %}
-
-      {% if spells.feat_augments is defined %}
-        {% if spells.feat_augments.metamagic|default([])|length > 0 %}
-          <h3 class="dc-sheet__subsection-title">Feat Metamagic</h3>
-          {% for augment in spells.feat_augments.metamagic %}
-            <div class="dc-sheet__detail"><strong>{{ augment.name }}:</strong> {{ augment.description }}</div>
-          {% endfor %}
-        {% endif %}
-        {% if spells.feat_augments.innate_spells|default([])|length > 0 %}
-          <h3 class="dc-sheet__subsection-title">Feat Innate Spells</h3>
-          {% for innate in spells.feat_augments.innate_spells %}
-            <div class="dc-sheet__detail"><strong>{{ innate.name }}:</strong> {{ innate.description }}</div>
-          {% endfor %}
-        {% endif %}
-      {% endif %}
-
-    {% if spells.rank_groups|length > 0 %}
-      <h3 class="dc-sheet__subsection-title">Spells Known</h3>
-      {% for group in spells.rank_groups %}
-        <h4 class="dc-sheet__spell-rank-title">{{ group.label }}</h4>
-        {% if group.slots %}
-          <div class="dc-sheet__spell-slots">
-            Slots: {{ group.slots.remaining ?? 0 }} / {{ group.slots.max }}
+        {% if spells.casting_ability is defined %}
+          <div class="dc-sheet__resource-card">
+            <span class="dc-sheet__resource-label">Casting Ability</span>
+            <strong>{{ spells.casting_ability|capitalize }}</strong>
           </div>
         {% endif %}
-        <ul class="dc-sheet__spell-list">
-          {% for spell in group.spells %}
-            <li>
-              {% if spell.description is defined and spell.description %}
-                <span title="{{ spell.description|e('html_attr') }}">{{ spell.name }}</span>
-              {% else %}
-                {{ spell.name }}
-              {% endif %}
-            </li>
+        {% if spells.spell_attack is defined %}
+          <div class="dc-sheet__resource-card">
+            <span class="dc-sheet__resource-label">Spell Attack</span>
+            <strong>{{ spells.spell_attack >= 0 ? '+' : '' }}{{ spells.spell_attack }}</strong>
+          </div>
+        {% endif %}
+        {% if spells.spell_dc is defined %}
+          <div class="dc-sheet__resource-card">
+            <span class="dc-sheet__resource-label">Spell DC</span>
+            <strong>{{ spells.spell_dc }}</strong>
+          </div>
+        {% endif %}
+        <div class="dc-sheet__resource-card">
+          <span class="dc-sheet__resource-label">Cantrips</span>
+          <strong>{{ spells.resource_summary.cantrip_count ?? 0 }}</strong>
+        </div>
+        <div class="dc-sheet__resource-card">
+          <span class="dc-sheet__resource-label">Known Spells</span>
+          <strong>{{ spells.resource_summary.known_count ?? 0 }}</strong>
+        </div>
+        <div class="dc-sheet__resource-card">
+          <span class="dc-sheet__resource-label">Prepared Spells</span>
+          <strong>{{ spells.resource_summary.prepared_count ?? 0 }}</strong>
+        </div>
+        <div class="dc-sheet__resource-card">
+          <span class="dc-sheet__resource-label">Signature Spells</span>
+          <strong>{{ spells.resource_summary.signature_count ?? 0 }}</strong>
+        </div>
+        <div class="dc-sheet__resource-card">
+          <span class="dc-sheet__resource-label">Spellbook</span>
+          <strong>{{ spells.resource_summary.spellbook_size ?? 0 }}</strong>
+        </div>
+        <div class="dc-sheet__resource-card">
+          <span class="dc-sheet__resource-label">Focus Points</span>
+          <strong>{{ spells.resource_summary.focus_current ?? 0 }} / {{ spells.resource_summary.focus_max ?? 0 }}</strong>
+        </div>
+        {% for slot in spells.resource_summary.slots|default([]) %}
+          <div class="dc-sheet__resource-card">
+            <span class="dc-sheet__resource-label">{{ slot.rank }} Slots</span>
+            <strong>{{ slot.current }} / {{ slot.max }}</strong>
+          </div>
+        {% endfor %}
+      </div>
+
+    {% if spells.rank_groups|length > 0 or not embed_mode %}
+      <div data-dc-spell-known-block>
+        <h3 class="dc-sheet__subsection-title">Known Spells</h3>
+        <div data-dc-static-spell-list>
+          {% for group in spells.rank_groups %}
+            <h4 class="dc-sheet__spell-rank-title">{{ group.label }}</h4>
+            {% if group.slots %}
+              <div class="dc-sheet__spell-slots">
+                Slots: {{ group.slots.remaining ?? 0 }} / {{ group.slots.max }}
+              </div>
+            {% endif %}
+            <ul class="dc-sheet__spell-list">
+              {% for spell in group.spells %}
+                <li class="dc-sheet__card-entry">
+                  <strong>{{ spell.name }}</strong>
+                  <span class="dc-sheet__tag">Rank {{ spell.rank }}</span>
+                  {% if spell.description is defined and spell.description %}
+                    <details class="dc-sheet__expandable-description">
+                      <summary>Expand description</summary>
+                      <p>{{ spell.description }}</p>
+                    </details>
+                  {% endif %}
+                </li>
+              {% endfor %}
+            </ul>
           {% endfor %}
-        </ul>
-      {% endfor %}
+        </div>
+        {% if not embed_mode %}
+          <div
+            class="dc-sheet__spell-management"
+            data-dc-spell-management
+            data-character-id="{{ character.id }}"
+            aria-live="polite">
+            <p data-dc-spell-management-summary>Loading spell management…</p>
+            <div data-dc-spell-management-controls></div>
+            <div data-dc-spell-management-message role="status"></div>
+          </div>
+        {% endif %}
+      </div>
     {% endif %}
     {% else %}
       <p><em>No spellcasting data in canonical actor state.</em></p>
@@ -666,6 +850,33 @@
       <p><em>No active conditions.</em></p>
     {% endif %}
   </div>
+
+  {% if psychology_dimensions is defined and psychology_dimensions|length > 0 %}
+    <section class="dc-sheet__section dc-sheet__psychology-radar-section">
+      <h2 class="dc-sheet__section-title">Psychology Dimensions</h2>
+      <div
+        class="dc-sheet__psychology-radar"
+        data-dc-psychology-radar
+        data-dimensions="{{ psychology_dimensions|json_encode|e('html_attr') }}"
+        role="img"
+        aria-label="Psychology dimensions radar chart"
+      ></div>
+      <ul class="dc-sheet__psychology-radar-legend">
+        {% for dimension in psychology_dimensions %}
+          <li
+            data-psychology-axis="{{ dimension.axis }}"
+            data-psychology-score="{{ dimension.score }}"
+            data-psychology-band="{{ dimension.band }}"
+          >
+            <span>{{ dimension.axis }}</span>
+            <strong>{{ dimension.score }}/100</strong>
+            <span class="dc-sheet__tag">{{ dimension.band|capitalize }}</span>
+            <div data-psychology-dimension-description></div>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
 
   {# Concept & Personality #}
   <div class="dc-sheet__section">
@@ -705,16 +916,6 @@
       <div class="dc-sheet__detail"><strong>Motivations:</strong> {{ personality.motivations }}</div>
     {% else %}
       <div class="dc-sheet__detail"><strong>Motivations:</strong> <em>Not set</em></div>
-    {% endif %}
-
-    {% if psychology_dimensions is defined and psychology_dimensions|length > 0 %}
-      <h3 class="dc-sheet__subsection-title">Psychology Dimensions</h3>
-      {% for dimension in psychology_dimensions %}
-        <div class="dc-sheet__detail">
-          <strong>{{ dimension.axis }}:</strong> {{ dimension.score }}/10
-          <span class="dc-sheet__tag">{{ dimension.band|capitalize }}</span>
-        </div>
-      {% endfor %}
     {% endif %}
 
     {% if psychology_profile is defined %}
@@ -769,16 +970,19 @@
   </div>
 
   <div class="dc-sheet__section">
-    <h2 class="dc-sheet__section-title">Quest Payload</h2>
+    <h2 class="dc-sheet__section-title">Quests</h2>
     {% if quest_payload is defined and quest_payload|length > 0 %}
       {% for quest in quest_payload %}
-        <div class="dc-sheet__detail">
+        <article class="dc-sheet__detail dc-sheet__card-entry">
           <strong>{{ quest.title ?? quest.quest_id ?? 'Quest' }}</strong>
           {% if quest.quest_id %}<span class="dc-sheet__tag">{{ quest.quest_id }}</span>{% endif %}
           {% if quest.description %}
-            <div class="dc-sheet__detail">{{ quest.description }}</div>
+            <details class="dc-sheet__expandable-description">
+              <summary>Expand quest details</summary>
+              <p>{{ quest.description }}</p>
+            </details>
           {% endif %}
-        </div>
+        </article>
       {% endfor %}
     {% else %}
       <p><em>No quest payload linked to this actor.</em></p>
@@ -903,7 +1107,7 @@
   {% endif %}
 
   {# Complete Character Data - All Schema Fields #}
-  <div class="dc-sheet__section">
+  <div class="dc-sheet__section" data-dc-debug-section hidden>
     <h2 class="dc-sheet__section-title dc-sheet__json-toggle" data-dc-toggle="complete-data">
       📊 Complete Character Data (All Schema Fields) <span class="dc-sheet__toggle-icon">▸</span>
     </h2>
@@ -962,7 +1166,7 @@
   </div>
 
   {# Raw JSON Toggle #}
-  <div class="dc-sheet__section">
+  <div class="dc-sheet__section" data-dc-debug-section hidden>
     <h2 class="dc-sheet__section-title dc-sheet__json-toggle" data-dc-toggle="json-raw">
       📋 Raw JSON Data <span class="dc-sheet__toggle-icon">▸</span>
     </h2>
@@ -971,7 +1175,7 @@
     </div>
   </div>
 
-  <div class="dc-sheet__section">
+  <div class="dc-sheet__section" data-dc-debug-section hidden>
     <h2 class="dc-sheet__section-title dc-sheet__json-toggle" data-dc-toggle="json-state">
       🧭 Canonical Actor State JSON <span class="dc-sheet__toggle-icon">▸</span>
     </h2>

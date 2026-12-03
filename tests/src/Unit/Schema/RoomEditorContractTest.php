@@ -18,6 +18,78 @@ use Symfony\Component\Yaml\Yaml;
  */
 class RoomEditorContractTest extends UnitTestCase {
 
+  public function testBuildingShapePreviewProducesRevisionGuardedSafePlan(): void {
+    $room = ['room_id' => 'street', 'room_type' => 'street', 'hexes' => [], 'placements' => [], 'entry_ports' => [], 'exit_ports' => []];
+    for ($q = 0; $q <= 5; $q++) {
+      for ($r = 0; $r <= 3; $r++) {
+        $room['hexes'][] = ['q' => $q, 'r' => $r, 'terrain_type' => 'stone_floor'];
+      }
+    }
+    $district = ['revision' => 7, 'kind' => 'district', 'placements' => [
+      ['placement_id' => 'street', 'room_id' => 'street', 'resolved' => TRUE, 'origin' => ['q' => 0, 'r' => 0], 'rotation_steps' => 0, 'room' => ['room_type' => 'street', 'hexes' => $room['hexes'], 'ports' => []]],
+      ['placement_id' => 'house', 'room_id' => 'house', 'resolved' => TRUE, 'origin' => ['q' => 4, 'r' => 0], 'rotation_steps' => 0, 'room' => ['room_type' => 'room', 'hexes' => [['q' => 0, 'r' => 0]], 'ports' => [['q' => 0, 'r' => 0, 'edge' => 3]]]],
+    ]];
+    $editor = $this->createMock(RoomEditorService::class);
+    $editor->method('getDraft')->willReturn(['revision' => 2, 'room' => $room]);
+    $editor->method('describeDistrictDraft')->willReturn($district);
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('catalogEntry')->willReturn(['definition_version' => '1.0.0', 'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]]]);
+    $context = new \Drupal\dungeoncrawler_content\Service\EditorGm\RoomEditorGmToolContext('draft', 'editing', $editor, $definitions);
+    $result = (new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\PlaceShapeTool('place_line'))->execute([
+      'family' => 'obstacle',
+      'definition_id' => 'city_building_test',
+      'district_draft_id' => 'district',
+      'from_hex' => ['q' => 0, 'r' => 0],
+      'to_hex' => ['q' => 3, 'r' => 0],
+    ], $context);
+    $this->assertSame(1, $result['infill_preview']['accepted_count']);
+    $this->assertSame(3, $result['infill_preview']['rejected_count']);
+    $step = $result['command_plan']['steps'][0];
+    $this->assertSame('place_objects_bulk', $step['command_type']);
+    $this->assertSame(7, $step['payload']['district_revision']);
+    $this->assertSame('district', $step['payload']['district_draft_id']);
+    $this->assertCount(1, $step['payload']['items']);
+  }
+
+  public function testPublishedRoomCanBeForkedWithoutReplacingExistingDraft(): void {
+    $options = ['database' => ':memory:'];
+    $db = new \Drupal\sqlite\Driver\Database\sqlite\Connection(
+      \Drupal\sqlite\Driver\Database\sqlite\Connection::open($options),
+      $options
+    );
+    $db->query('CREATE TABLE {dungeoncrawler_content_rooms} (room_id TEXT PRIMARY KEY, published_version_id TEXT)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_room_versions} (version_id TEXT PRIMARY KEY, room_id TEXT, published_at INTEGER, room_payload TEXT, payload_hash TEXT)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_room_editor_drafts} (draft_id TEXT PRIMARY KEY, room_id TEXT, base_version_id TEXT, revision INTEGER, status TEXT, room_payload TEXT, payload_hash TEXT, created_by INTEGER, updated_by INTEGER, created_at INTEGER, updated_at INTEGER, published_version_id TEXT, active_owner_key TEXT UNIQUE)');
+    $published = json_encode(['room_id' => 'room', 'name' => 'Published'], JSON_THROW_ON_ERROR);
+    $db->insert('dungeoncrawler_content_rooms')->fields(['room_id' => 'room', 'published_version_id' => 'version'])->execute();
+    $db->insert('dungeoncrawler_content_room_versions')->fields([
+      'version_id' => 'version', 'room_id' => 'room', 'published_at' => 1,
+      'room_payload' => $published, 'payload_hash' => hash('sha256', $published),
+    ])->execute();
+    $old = json_encode(['room_id' => 'room', 'name' => 'Existing work'], JSON_THROW_ON_ERROR);
+    $db->insert('dungeoncrawler_content_room_editor_drafts')->fields([
+      'draft_id' => 'old-draft', 'room_id' => 'room', 'base_version_id' => 'version', 'revision' => 3,
+      'status' => 'active', 'room_payload' => $old, 'payload_hash' => hash('sha256', $old),
+      'created_by' => 1, 'updated_by' => 1, 'created_at' => 1, 'updated_at' => 1, 'active_owner_key' => 'room:1',
+    ])->execute();
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('id')->willReturn(1);
+    $uuid = $this->createMock(UuidInterface::class);
+    $uuid->method('generate')->willReturn('new-draft');
+    $service = new class($db, $account, $uuid, $this->createMock(CanonicalDefinitionService::class)) extends RoomEditorService {
+      public function getDraft(string $draft_id): array {
+        $row = $this->database->select('dungeoncrawler_content_room_editor_drafts', 'd')
+          ->fields('d')->condition('draft_id', $draft_id)->execute()->fetchAssoc();
+        return ['draft_id' => $draft_id, 'room' => json_decode($row['room_payload'], TRUE, 512, JSON_THROW_ON_ERROR)];
+      }
+    };
+    $fork = $service->createDraft('room', NULL, TRUE);
+    $this->assertSame('new-draft', $fork['draft_id']);
+    $this->assertSame('Published', $fork['room']['name']);
+    $this->assertSame($old, $db->select('dungeoncrawler_content_room_editor_drafts', 'd')
+      ->fields('d', ['room_payload'])->condition('draft_id', 'old-draft')->execute()->fetchField());
+  }
+
   public function testRoomBackLinkUsesItsDungeonParent(): void {
     $root = dirname(__DIR__, 4);
     $controller = (string) file_get_contents($root . '/src/Controller/RoomEditorController.php');
@@ -462,6 +534,294 @@ class RoomEditorContractTest extends UnitTestCase {
     $assert_no_new_errors->invoke($service, $legacy, $changed);
   }
 
+  public function testTerrainCommandCanUpdateHexLighting(): void {
+    $service = $this->roomEditorService();
+    $mutate = new \ReflectionMethod(RoomEditorService::class, 'mutate');
+    $room = $this->legacyRoomWithTwoBadPortEdges();
+    $hex = $room['hexes'][0];
+    $hex['lighting'] = 'darkness';
+    $room['hexes'][0] = $hex;
+    $updated = $mutate->invoke($service, $room, 'set_hex_terrain', [
+      'hex' => ['q' => $hex['q'], 'r' => $hex['r'], 'lighting' => 'bright_light'],
+      'terrain_type' => $hex['terrain_type'],
+    ], 'draft');
+    $this->assertSame('bright_light', $updated['hexes'][0]['lighting']);
+  }
+
+  /**
+   * Collision checks include rotated non-anchor cells.
+   */
+  public function testSolidPlacementCollisionChecksRotatedFootprint(): void {
+    $service = $this->roomEditorService();
+    $collision = new \ReflectionMethod(RoomEditorService::class, 'assertPlacementFits');
+    $room = ['hexes' => [
+      ['q' => 10, 'r' => 20, 'terrain_type' => 'stone_floor'],
+      ['q' => 10, 'r' => 21, 'terrain_type' => 'stone_floor'],
+      ['q' => 11, 'r' => 20, 'terrain_type' => 'stone_floor'],
+    ], 'placements' => [[
+      'instance_id' => 'building',
+      'definition_ref' => ['family' => 'obstacle'],
+      'anchor_hex' => ['q' => 10, 'r' => 20],
+      'facing' => 1,
+      'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+    ]]];
+    $candidate = [
+      'definition_ref' => ['family' => 'actor'],
+      'anchor_hex' => ['q' => 10, 'r' => 21],
+      'facing' => 0,
+      'footprint' => [['q' => 0, 'r' => 0]],
+    ];
+    $collision->invoke($service, $room, $candidate, 'building');
+    $candidate['anchor_hex'] = ['q' => 11, 'r' => 20];
+    $collision->invoke($service, $room, $candidate, NULL);
+    $this->expectException(\DomainException::class);
+    $this->expectExceptionMessage('placement_collision');
+    $candidate['anchor_hex'] = ['q' => 10, 'r' => 21];
+    $collision->invoke($service, $room, $candidate, NULL);
+  }
+
+  /**
+   * Failed bulk moves remain obstacles to other moves.
+   */
+  public function testBulkMoveRechecksRejectedObjectsOriginalFootprints(): void {
+    $room = $this->legacyRoomWithTwoBadPortEdges();
+    $room['entry_ports'] = $room['exit_ports'] = [];
+    foreach ([2, 3, 4, 5] as $q) {
+      $room['hexes'][] = ['q' => $q, 'r' => 0, 'terrain_type' => 'stone_floor', 'elevation_ft' => 0, 'lighting' => 'bright_light'];
+    }
+    foreach ([0, 2] as $q) {
+      $room['placements'][] = [
+        'instance_id' => 'building-' . $q,
+        'definition_ref' => ['family' => 'obstacle', 'definition_id' => 'building', 'version' => '1.0.0'],
+        'anchor_hex' => ['q' => $q, 'r' => 0],
+        'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+        'facing' => 0,
+      ];
+    }
+    $move = new \ReflectionMethod(RoomEditorService::class, 'mutate');
+    $shifted = $move->invoke($this->roomEditorService(), $room, 'move_objects_bulk', [
+      'operation_id' => '1277c479-0fe1-40c6-8de8-066b9ead1d97',
+      'items' => [
+        ['instance_id' => 'building-0', 'anchor_hex' => ['q' => 1, 'r' => 0]],
+        ['instance_id' => 'building-2', 'anchor_hex' => ['q' => 3, 'r' => 0]],
+      ],
+    ], 'draft');
+    $this->assertSame([1, 3], array_column(array_column($shifted['placements'], 'anchor_hex'), 'q'));
+    $result = $move->invoke($this->roomEditorService(), $room, 'move_objects_bulk', [
+      'operation_id' => '1277c479-0fe1-40c6-8de8-066b9ead1d97',
+      'items' => [
+        ['instance_id' => 'building-0', 'anchor_hex' => ['q' => 2, 'r' => 0]],
+        ['instance_id' => 'building-2', 'anchor_hex' => ['q' => 5, 'r' => 0]],
+      ],
+    ], 'draft');
+    $this->assertSame($room['placements'], $result['placements']);
+    $this->assertSame(['hex_blocked_by_object', 'hex_not_in_room'], array_column($result['metadata']['placement_gaps'], 'reason'));
+  }
+
+  /**
+   * Bulk placement considers all cells of an existing solid object.
+   */
+  public function testBulkPlacementRespectsEntireExistingFootprint(): void {
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('definitionExists')->willReturn(TRUE);
+    $definitions->method('catalogEntry')->willReturn([
+      'definition_version' => '1.0.0',
+      'footprint' => [['q' => 0, 'r' => 0]],
+    ]);
+    $uuid = $this->createMock(UuidInterface::class);
+    $uuid->method('generate')->willReturn('3277c479-0fe1-40c6-8de8-066b9ead1d97');
+    $service = new RoomEditorService(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      $uuid,
+      $definitions,
+    );
+    $room = $this->legacyRoomWithTwoBadPortEdges();
+    $room['entry_ports'] = $room['exit_ports'] = [];
+    $room['hexes'][] = ['q' => 2, 'r' => 0, 'terrain_type' => 'stone_floor', 'elevation_ft' => 0, 'lighting' => 'bright_light'];
+    $definition = ['family' => 'obstacle', 'definition_id' => 'building', 'version' => '1.0.0'];
+    $room['placements'][] = [
+      'instance_id' => 'building',
+      'definition_ref' => $definition,
+      'anchor_hex' => ['q' => 0, 'r' => 0],
+      'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+      'facing' => 0,
+    ];
+    $mutate = new \ReflectionMethod(RoomEditorService::class, 'mutate');
+    $result = $mutate->invoke($service, $room, 'place_objects_bulk', [
+      'operation_id' => '1277c479-0fe1-40c6-8de8-066b9ead1d97',
+      'items' => [
+        ['definition_ref' => $definition, 'anchor_hex' => ['q' => 1, 'r' => 0]],
+        ['definition_ref' => $definition, 'anchor_hex' => ['q' => 2, 'r' => 0], 'instance_id' => '2277c479-0fe1-40c6-8de8-066b9ead1d97'],
+      ],
+    ], 'draft');
+    $this->assertCount(2, $result['placements']);
+    $this->assertSame(['q' => 2, 'r' => 0], $result['placements'][1]['anchor_hex']);
+    $this->assertSame('hex_blocked_by_object', $result['metadata']['placement_gaps'][0]['reason']);
+  }
+
+  /**
+   * Canonical large shapes are placed as one object and checked as a whole.
+   */
+  public function testRoomScaleDefinitionPlacementUsesFullFootprint(): void {
+    $definition = \Drupal\dungeoncrawler_content\Service\CityBuildingCatalog::definitions()[2];
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('definitionExists')->willReturn(TRUE);
+    $definitions->method('catalogEntry')->willReturn([
+      'definition_version' => '1.0.0',
+      'footprint' => $definition['footprint'],
+    ]);
+    $service = new RoomEditorService(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $definitions,
+    );
+    $room = $this->legacyRoomWithTwoBadPortEdges();
+    $room['entry_ports'] = $room['exit_ports'] = [];
+    $room['hexes'] = [];
+    for ($q = 0; $q < 8; $q++) {
+      for ($r = 0; $r < 8; $r++) {
+        $room['hexes'][] = ['q' => $q, 'r' => $r, 'terrain_type' => 'stone_floor', 'elevation_ft' => 0, 'lighting' => 'bright_light'];
+      }
+    }
+    $mutate = new \ReflectionMethod(RoomEditorService::class, 'mutate');
+    $payload = [
+      'instance_id' => '1277c479-0fe1-40c6-8de8-066b9ead1d97',
+      'definition_ref' => ['family' => 'obstacle', 'definition_id' => $definition['object_id'], 'version' => '1.0.0'],
+      'anchor_hex' => ['q' => 1, 'r' => 1],
+    ];
+    $placed = $mutate->invoke($service, $room, 'place_object', $payload, 'draft');
+    $this->assertSame($definition['footprint'], $placed['placements'][0]['footprint']);
+    $this->assertCount(30, $placed['placements'][0]['footprint']);
+    $payload['anchor_hex'] = ['q' => 4, 'r' => 1];
+    $this->expectException(\DomainException::class);
+    $this->expectExceptionMessage('placement_outside_room');
+    $mutate->invoke($service, $room, 'place_object', $payload, 'draft');
+  }
+
+  /**
+   * Moving and rotating a footprint cannot take it outside the room.
+   */
+  public function testMovingAndRotatingChecksEveryFootprintHex(): void {
+    $room = $this->legacyRoomWithTwoBadPortEdges();
+    $room['entry_ports'] = $room['exit_ports'] = [];
+    $room['hexes'][] = ['q' => 2, 'r' => 0, 'terrain_type' => 'stone_floor', 'elevation_ft' => 0, 'lighting' => 'bright_light'];
+    $room['placements'][] = [
+      'instance_id' => 'building',
+      'definition_ref' => ['family' => 'obstacle'],
+      'anchor_hex' => ['q' => 0, 'r' => 0],
+      'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+      'facing' => 0,
+    ];
+    $move = new \ReflectionMethod(RoomEditorService::class, 'mutate');
+    $moved = $move->invoke($this->roomEditorService(), $room, 'move_object', [
+      'instance_id' => 'building',
+      'anchor_hex' => ['q' => 1, 'r' => 0],
+    ], 'draft');
+    $this->assertSame(['q' => 1, 'r' => 0], $moved['placements'][0]['anchor_hex']);
+    $this->expectException(\DomainException::class);
+    $this->expectExceptionMessage('placement_outside_room');
+    $move->invoke($this->roomEditorService(), $room, 'rotate_object', ['instance_id' => 'building', 'facing' => 1], 'draft');
+  }
+
+  /**
+   * Hex removal cannot cut a cell out of an object.
+   */
+  public function testRemovingNonAnchorFootprintHexIsRejected(): void {
+    $room = $this->legacyRoomWithTwoBadPortEdges();
+    $room['entry_ports'] = $room['exit_ports'] = [];
+    $room['placements'][] = [
+      'anchor_hex' => ['q' => 0, 'r' => 0],
+      'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+      'facing' => 0,
+    ];
+    $mutate = new \ReflectionMethod(RoomEditorService::class, 'mutate');
+    $this->expectException(\DomainException::class);
+    $this->expectExceptionMessage('hex_has_placements');
+    $mutate->invoke($this->roomEditorService(), $room, 'remove_hex', ['hex' => ['q' => 1, 'r' => 0]], 'draft');
+  }
+
+  /**
+   * Aggregate validation catches overlapping and out-of-bounds cells.
+   */
+  public function testAggregateDetectsFootprintOverlapAndOutOfBounds(): void {
+    $room = $this->legacyRoomWithTwoBadPortEdges();
+    $room['placements'] = [
+      [
+        'instance_id' => '1277c479-0fe1-40c6-8de8-066b9ead1d97',
+        'definition_ref' => ['family' => 'obstacle', 'definition_id' => 'building', 'version' => '1.0.0'],
+        'room_id' => 'contract_room',
+        'anchor_hex' => ['q' => 0, 'r' => 0],
+        'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+        'facing' => 0,
+        'elevation_ft' => 0,
+      ],
+      [
+        'instance_id' => '2277c479-0fe1-40c6-8de8-066b9ead1d97',
+        'definition_ref' => ['family' => 'obstacle', 'definition_id' => 'building', 'version' => '1.0.0'],
+        'room_id' => 'contract_room',
+        'anchor_hex' => ['q' => 1, 'r' => 0],
+        'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+        'facing' => 0,
+        'elevation_ft' => 0,
+      ],
+    ];
+    $findings = array_column($this->roomEditorService()->validateAggregate($room)['findings'], 'code');
+    $this->assertContains('placement_collision', $findings);
+    $this->assertContains('placement_outside_room', $findings);
+  }
+
+  /**
+   * Shrink previews protect every cell of an object.
+   */
+  public function testShrinkPreviewRejectsNonAnchorFootprintHex(): void {
+    $tool = new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\PlanRoomCommandsTool();
+    $method = new \ReflectionMethod($tool, 'planShrinkFootprint');
+    $room = $this->legacyRoomWithTwoBadPortEdges();
+    $room['entry_ports'] = $room['exit_ports'] = [];
+    $room['placements'][] = [
+      'anchor_hex' => ['q' => 0, 'r' => 0],
+      'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+      'facing' => 0,
+    ];
+    $this->expectException(\DomainException::class);
+    $this->expectExceptionMessage('hex_has_placements:1,0');
+    $method->invoke($tool, ['hexes' => [['q' => 1, 'r' => 0]]], $room);
+  }
+
+  public function testReplacingAnObjectDiscardsItsOldDefinitionSnapshot(): void {
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('definitionExists')->willReturn(TRUE);
+    $definitions->method('catalogEntry')->willReturn([
+      'definition_version' => '1.0.0',
+      'footprint' => [['q' => 0, 'r' => 0]],
+    ]);
+    $service = new RoomEditorService(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $definitions,
+    );
+    $room = $this->legacyRoomWithTwoBadPortEdges();
+    $id = '1277c479-0fe1-40c6-8de8-066b9ead1d97';
+    $room['placements'][] = [
+      'instance_id' => $id,
+      'definition_ref' => ['family' => 'obstacle', 'definition_id' => 'old', 'version' => '1.0.0'],
+      'definition_snapshot' => ['definition_id' => 'old'],
+      'anchor_hex' => ['q' => 0, 'r' => 0],
+      'footprint' => [['q' => 0, 'r' => 0]],
+      'facing' => 0,
+    ];
+    $mutate = new \ReflectionMethod(RoomEditorService::class, 'mutate');
+    $updated = $mutate->invoke($service, $room, 'replace_objects_bulk', [
+      'instance_ids' => [$id],
+      'definition_ref' => ['family' => 'obstacle', 'definition_id' => 'new', 'version' => '1.0.0'],
+    ], 'draft');
+    $this->assertSame('new', $updated['placements'][0]['definition_ref']['definition_id']);
+    $this->assertArrayNotHasKey('definition_snapshot', $updated['placements'][0]);
+  }
+
   public function testBulkHexRemovalMatchesSingleCommandsAndRejectsUnsafeTargets(): void {
     $service = $this->roomEditorService();
     $mutate = new \ReflectionMethod(RoomEditorService::class, 'mutate');
@@ -469,7 +829,11 @@ class RoomEditorContractTest extends UnitTestCase {
     foreach ([2, 3, 4] as $q) {
       $room['hexes'][] = ['q' => $q, 'r' => 0, 'terrain_type' => 'stone_floor', 'elevation_ft' => 0, 'lighting' => 'bright_light'];
     }
-    $room['placements'][] = ['anchor_hex' => ['q' => 4, 'r' => 0]];
+    $room['placements'][] = [
+      'anchor_hex' => ['q' => 4, 'r' => 0],
+      'footprint' => [['q' => 0, 'r' => 0]],
+      'facing' => 0,
+    ];
     $hexes = [['q' => 2, 'r' => 0], ['q' => 3, 'r' => 0]];
     $batch = $mutate->invoke($service, $room, 'remove_hexes', ['hexes' => $hexes], 'draft');
     $single = $room;

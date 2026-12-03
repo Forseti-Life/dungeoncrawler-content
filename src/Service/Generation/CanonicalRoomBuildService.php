@@ -9,6 +9,7 @@ use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorCanonicalGenerationPlanService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\RoomEditorGmToolContext;
 use Drupal\dungeoncrawler_content\Geometry\HexShapes;
+use Drupal\dungeoncrawler_content\Geometry\PlacementRules;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
 use Drupal\dungeoncrawler_content\Geometry\RoomPortEdgePolicy;
 use Drupal\dungeoncrawler_content\Service\RoomEditorService;
@@ -439,6 +440,41 @@ class CanonicalRoomBuildService {
   }
 
   /**
+   * Publishes a reflowed street through the Room Editor command pipeline.
+   */
+  public function reflowStreet(string $room_id, string $expected_version_id, array $layout, string $note): array {
+    foreach ($this->roomEditor->listDrafts() as $existing) {
+      if (($existing['room_id'] ?? '') === $room_id) {
+        throw new \DomainException('canonical_room_draft_in_progress:' . $room_id);
+      }
+    }
+    $from_version = $this->roomEditor->publishedVersion($room_id);
+    if ($from_version === NULL) {
+      throw new \DomainException('canonical_room_not_published:' . $room_id);
+    }
+    $draft = $this->roomEditor->createDraft($room_id, from_published_version: TRUE);
+    if (($draft['base_version_id'] ?? NULL) !== $expected_version_id) {
+      throw new \DomainException('dungeon_reflow_street_pin_stale');
+    }
+    $result = $this->roomEditor->applyCommand($draft['draft_id'], [
+      'command_id' => $this->uuid->generate(),
+      'expected_revision' => (int) $draft['revision'],
+      'type' => 'set_street_footprint',
+      'payload' => $layout,
+      'issued_at' => gmdate(DATE_RFC3339),
+    ]);
+    $version_parts = array_map('intval', explode('.', $from_version));
+    $version = $version_parts[0] . '.' . ($version_parts[1] + 1) . '.0';
+    $published = $this->roomEditor->publish($draft['draft_id'], [
+      'version' => $version,
+      'expected_revision' => (int) $result['draft']['revision'],
+      'expected_base_version_id' => $expected_version_id,
+      'publication_note' => $note,
+    ]);
+    return ['room_id' => $room_id, 'version' => $version, 'version_id' => $published['version_id']];
+  }
+
+  /**
    * Repins stale placed objects, validates the draft and publishes it as the
    * next minor version.
    *
@@ -472,11 +508,8 @@ class CanonicalRoomBuildService {
         $keep[RoomPlacementTransformer::hexKey($port['hex'])] = TRUE;
       }
       foreach ($room['placements'] as $placement) {
-        foreach ($placement['footprint'] as $offset) {
-          $keep[RoomPlacementTransformer::hexKey([
-            'q' => $placement['anchor_hex']['q'] + $offset['q'],
-            'r' => $placement['anchor_hex']['r'] + $offset['r'],
-          ])] = TRUE;
+        foreach (PlacementRules::placementHexes($placement) as $hex) {
+          $keep[RoomPlacementTransformer::hexKey($hex)] = TRUE;
         }
       }
       $candidates = $room['hexes'];

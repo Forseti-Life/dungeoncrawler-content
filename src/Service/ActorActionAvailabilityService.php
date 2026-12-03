@@ -300,7 +300,9 @@ class ActorActionAvailabilityService {
     $current_entity = trim((string) ($turn['entity'] ?? ''));
     $effective_actor_id = $actor_id ?? ($current_entity !== '' ? $current_entity : NULL);
     $actions_remaining = max(0, (int) ($turn['actions_remaining'] ?? 0));
+    $has_restricted_strike = TurnActionPoolService::canSpend($turn, 'strike');
     $reaction_available = !empty($turn['reaction_available']);
+    $reaction_window = $this->resolveActorReactionWindow($game_state, $effective_actor_id);
     $is_active_turn_actor = $effective_actor_id !== NULL
       && $effective_actor_id !== ''
       && $current_entity !== ''
@@ -325,6 +327,24 @@ class ActorActionAvailabilityService {
       $heritage,
       $safe_rest_available
     );
+    if ($reaction_window !== NULL) {
+      $available_actions[] = 'reaction';
+      $high_option_families['reaction'] = [
+        'options' => $reaction_window['reaction_options'],
+        'option_count' => count($reaction_window['reaction_options']),
+        'is_action_currently_legal' => TRUE,
+        'window_id' => $reaction_window['window_id'],
+        'decline_available' => TRUE,
+        'context' => [
+          'window_id' => $reaction_window['window_id'],
+          'decline_available' => TRUE,
+          'trigger' => $reaction_window['trigger'],
+        ],
+      ];
+    }
+    if ($actions_remaining === 0 && $has_restricted_strike) {
+      $available_actions[] = 'strike';
+    }
     // Once the whole player party is wiped, no player-controlled combatant
     // will ever naturally receive a turn again (only hostiles remain in the
     // initiative order), so 'party_recovery' would otherwise be
@@ -370,11 +390,43 @@ class ActorActionAvailabilityService {
       $action_contract,
       $high_option_families
     );
+    $availability_envelope['reaction_window'] = $reaction_window;
+    $availability_envelope['restricted_action_pools'] = array_values(
+      (array) ($turn['restricted_action_pools'] ?? [])
+    );
 
     return [
       'available_actions' => $available_actions,
       'action_contract' => $action_contract,
       'availability_envelope' => $availability_envelope,
+    ];
+  }
+
+  /**
+   * @param array<string, mixed> $game_state
+   *
+   * @return array<string, mixed>|null
+   */
+  protected function resolveActorReactionWindow(array $game_state, ?string $actor_id): ?array {
+    if ($actor_id === NULL || trim($actor_id) === '') {
+      return NULL;
+    }
+    $window = is_array($game_state['reaction_window'] ?? NULL)
+      ? $game_state['reaction_window']
+      : [];
+    if (($window['status'] ?? '') !== 'open') {
+      return NULL;
+    }
+    $actor = $window['actors'][$actor_id] ?? NULL;
+    if (!is_array($actor) || ($actor['status'] ?? '') !== 'pending') {
+      return NULL;
+    }
+    return [
+      'window_id' => (string) ($window['window_id'] ?? ''),
+      'status' => 'pending',
+      'trigger' => is_array($window['trigger'] ?? NULL) ? $window['trigger'] : [],
+      'reaction_options' => array_values((array) ($actor['options'] ?? [])),
+      'decline_available' => TRUE,
     ];
   }
 
@@ -435,7 +487,6 @@ class ActorActionAvailabilityService {
         $actions[] = 'minor_color_shift';
       }
     }
-
     if (!$combat_active || $actions_remaining >= 2) {
       $actions = array_merge($actions, ['cast_spell', 'feint', 'administer_first_aid']);
     }
@@ -673,6 +724,7 @@ class ActorActionAvailabilityService {
         'is_action_currently_legal' => !empty($family['is_action_currently_legal']),
         'option_count' => count($options),
         'options' => array_slice($options, 0, 25),
+        'context' => is_array($family['context'] ?? NULL) ? $family['context'] : [],
       ];
     }
     ksort($normalized);

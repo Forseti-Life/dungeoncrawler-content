@@ -4,11 +4,13 @@ namespace Drupal\dungeoncrawler_content\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Transaction;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\dungeoncrawler_content\Access\CampaignAccessCheck;
 use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
 use Drupal\dungeoncrawler_content\Service\CampaignRuntimeStateStore;
 use Drupal\dungeoncrawler_content\Service\HazardService;
+use Drupal\dungeoncrawler_content\Service\StorylineActorSourceBindingStorage;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -148,6 +150,9 @@ class CampaignEntityController extends ControllerBase {
     $location_type = $data['locationType'];
     $location_ref = $data['locationRef'];
     $state_data = $data['stateData'] ?? [];
+    if (is_array($state_data) && array_key_exists('storyline_actor_source_hash', $state_data)) {
+      return new JsonResponse(['success' => FALSE, 'error' => 'A storyline source binding cannot be supplied when spawning an entity.'], 400);
+    }
 
     // Check if instance already exists.
     $existing = $this->database->select('dc_campaign_characters', 'c')
@@ -227,6 +232,17 @@ class CampaignEntityController extends ControllerBase {
    * if position data is provided in stateData.
    */
   public function moveEntity(int $campaign_id, string $instance_id, Request $request): JsonResponse {
+    $transaction = $this->database->startTransaction();
+    try {
+      return $this->moveEntityInTransaction($campaign_id, $instance_id, $request, $transaction);
+    }
+    catch (\Throwable $e) {
+      $transaction->rollBack();
+      throw $e;
+    }
+  }
+
+  private function moveEntityInTransaction(int $campaign_id, string $instance_id, Request $request, Transaction $transaction): JsonResponse {
     // Check campaign access.
     $access = $this->campaignAccessCheck->access($this->currentUser, $campaign_id);
     if (!$access->isAllowed()) {
@@ -272,19 +288,24 @@ class CampaignEntityController extends ControllerBase {
     }
 
     // Check if entity exists.
-    $entity = $this->database->select('dc_campaign_characters', 'c')
+    $rows = $this->database->select('dc_campaign_characters', 'c')
       ->fields('c')
       ->condition('campaign_id', $campaign_id)
       ->condition('instance_id', $instance_id)
-      ->execute()
-      ->fetchAssoc();
+      ->range(0, 2)
+      ->forUpdate()
+      ->execute()->fetchAll(\PDO::FETCH_ASSOC);
 
-    if (!$entity) {
+    if ($rows === []) {
       return new JsonResponse([
         'success' => FALSE,
         'error' => 'Entity not found',
       ], 404);
     }
+    if (count($rows) !== 1 || $rows[0]['instance_id'] !== $instance_id) {
+      return new JsonResponse(['success' => FALSE, 'error' => 'The entity identity is ambiguous or does not match exactly.'], 409);
+    }
+    $entity = $rows[0];
 
     if (!$this->canMoveEntity($campaign_id, $entity)) {
       return new JsonResponse([
@@ -302,6 +323,13 @@ class CampaignEntityController extends ControllerBase {
 
     // Update location and hot columns.
     try {
+      $existing_state = json_decode((string) ($entity['state_data'] ?? ''), TRUE);
+      (new StorylineActorSourceBindingStorage($this->database))->validateStateMarkers(
+        (int) $entity['id'],
+        is_array($existing_state) ? $existing_state : [],
+        $new_state_data ?? [],
+        (string) $entity['id'],
+      );
       $update_fields = [
         'location_type' => $location_type,
         'location_ref' => $location_ref,
@@ -354,7 +382,7 @@ class CampaignEntityController extends ControllerBase {
       $this->database->update('dc_campaign_characters')
         ->fields($update_fields)
         ->condition('campaign_id', $campaign_id)
-        ->condition('instance_id', $instance_id)
+        ->condition('id', (int) $entity['id'])
         ->execute();
 
       // Resolve passive room hazard triggers when movement targets a room hex.
@@ -417,7 +445,7 @@ class CampaignEntityController extends ControllerBase {
           $this->database->update('dc_campaign_characters')
             ->fields($update_damage_fields)
             ->condition('campaign_id', $campaign_id)
-            ->condition('instance_id', $instance_id)
+            ->condition('id', (int) $entity['id'])
             ->execute();
         }
       }
@@ -438,6 +466,7 @@ class CampaignEntityController extends ControllerBase {
       ]);
     }
     catch (\Exception $e) {
+      $transaction->rollBack();
       return new JsonResponse([
         'success' => FALSE,
         'error' => 'Failed to move entity: ' . $e->getMessage(),
@@ -458,32 +487,36 @@ class CampaignEntityController extends ControllerBase {
       ], 403);
     }
 
-    // Check if entity exists.
-    $entity = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('instance_id', $instance_id)
-      ->execute()
-      ->fetchAssoc();
-
-    if (!$entity) {
-      return new JsonResponse([
-        'success' => FALSE,
-        'error' => 'Entity not found',
-      ], 404);
-    }
-
-    // Delete entity.
     try {
-      $this->database->delete('dc_campaign_characters')
-        ->condition('campaign_id', $campaign_id)
-        ->condition('instance_id', $instance_id)
-        ->execute();
-
-      return new JsonResponse([
-        'success' => TRUE,
-        'message' => 'Entity despawned successfully',
-      ]);
+      $transaction = $this->database->startTransaction();
+      try {
+        $rows = $this->database->select('dc_campaign_characters', 'c')
+          ->fields('c', ['id', 'instance_id', 'state_data'])
+          ->condition('campaign_id', $campaign_id)
+          ->condition('instance_id', $instance_id)
+          ->range(0, 2)
+          ->forUpdate()
+          ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+        if ($rows === []) {
+          return new JsonResponse(['success' => FALSE, 'error' => 'Entity not found'], 404);
+        }
+        if (count($rows) !== 1 || $rows[0]['instance_id'] !== $instance_id) {
+          return new JsonResponse(['success' => FALSE, 'error' => 'The entity identity is ambiguous or does not match exactly.'], 409);
+        }
+        $entity = $rows[0];
+        if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked((int) $entity['id'], $entity['state_data'] ?? NULL)) {
+          return new JsonResponse(['success' => FALSE, 'error' => 'This entity is linked to a storyline source and cannot be despawned yet.'], 409);
+        }
+        $this->database->delete('dc_campaign_characters')
+          ->condition('id', (int) $entity['id'])
+          ->condition('campaign_id', $campaign_id)
+          ->execute();
+        return new JsonResponse(['success' => TRUE, 'message' => 'Entity despawned successfully']);
+      }
+      catch (\Throwable $e) {
+        $transaction->rollBack();
+        throw $e;
+      }
     }
     catch (\Exception $e) {
       return new JsonResponse([

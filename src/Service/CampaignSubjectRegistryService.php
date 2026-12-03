@@ -30,7 +30,7 @@ class CampaignSubjectRegistryService {
    * @return array<string, mixed>
    *   Canonical registry row fields plus normalized helper fields.
    */
-  public function resolveOrCreateInstitutionSubject(int $campaign_id, array $input): array {
+  public function resolveOrCreateInstitutionSubject(int $campaign_id, array $input, bool $preserve_existing = FALSE): array {
     if ($campaign_id <= 0) {
       throw new \InvalidArgumentException('Campaign id must be greater than zero.');
     }
@@ -47,6 +47,11 @@ class CampaignSubjectRegistryService {
       (string) $normalized['domain'],
       (string) $normalized['normalized_label']
     );
+
+    if ($existing && $preserve_existing) {
+      $ancestors = $this->loadInstitutionAncestorIds($campaign_id, (string) $existing['subject_id']);
+      return $existing + ['parent_subject_id' => $ancestors[0] ?? ''];
+    }
 
     $metadata = is_array($input['metadata'] ?? NULL) ? $input['metadata'] : [];
     $metadata += [

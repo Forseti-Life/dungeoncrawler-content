@@ -25,6 +25,92 @@ class UnifiedDamageEngine {
   }
 
   /**
+   * Apply one already-resolved damage component through the HP domain owner.
+   *
+   * @param array<string, mixed> $source
+   *
+   * @return array<string, mixed>
+   */
+  public function applyDamageMutation(
+    int $participant_id,
+    int $amount,
+    string $damage_type,
+    array $source,
+    int $encounter_id,
+    bool $is_nonlethal = FALSE,
+    bool $is_critical = FALSE
+  ): array {
+    if ($this->hpManager === NULL) {
+      throw new \RuntimeException(
+        'Unified damage application requires HPManager.'
+      );
+    }
+    return $this->hpManager->applyDamage(
+      $participant_id,
+      $amount,
+      $damage_type,
+      $source,
+      $encounter_id,
+      $is_nonlethal,
+      $is_critical
+    );
+  }
+
+  /**
+   * Apply one already-resolved healing amount through the HP domain owner.
+   *
+   * @param array<string, mixed>|string $source
+   *
+   * @return array<string, mixed>
+   */
+  public function applyHealingMutation(
+    int $participant_id,
+    int $amount,
+    array|string $source,
+    int $encounter_id
+  ): array {
+    if ($this->hpManager === NULL) {
+      throw new \RuntimeException(
+        'Unified healing application requires HPManager.'
+      );
+    }
+    return $this->hpManager->applyHealing(
+      $participant_id,
+      $amount,
+      $source,
+      $encounter_id
+    );
+  }
+
+  public function canRevive(): bool {
+    return $this->hpManager !== NULL;
+  }
+
+  /**
+   * Apply one resolved revival through HPManager.
+   */
+  public function applyReviveMutation(
+    int $participant_id,
+    int $hp,
+    int $dying_value,
+    string $source,
+    int $encounter_id
+  ): array {
+    if ($this->hpManager === NULL) {
+      throw new \RuntimeException(
+        'Unified revival application requires HPManager.'
+      );
+    }
+    return $this->hpManager->reviveAtHp(
+      $participant_id,
+      $hp,
+      $dying_value,
+      $source,
+      $encounter_id
+    );
+  }
+
+  /**
    * Generic canonical damage packet builder for converged mutation lanes.
    *
    * @param array<int, string> $tags

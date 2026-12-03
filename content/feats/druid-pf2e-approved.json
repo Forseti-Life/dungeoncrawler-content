@@ -1,0 +1,1282 @@
+{
+    "records": [
+        {
+            "content_type": "feat",
+            "content_id": "animal-companion-druid",
+            "name": "Animal Companion",
+            "level": 1,
+            "schema_data": {
+                "id": "animal-companion-druid",
+                "name": "Animal Companion",
+                "level": 1,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "none",
+                "benefit": "You gain the service of a young animal companion. See the animal companions rules. Animal Order druids receive this feat for free at level 1.",
+                "class": "druid",
+                "feat_id": "animal-companion-druid",
+                "content_id": "animal-companion-druid",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "leshy-familiar-druid",
+            "name": "Leshy Familiar",
+            "level": 1,
+            "schema_data": {
+                "id": "leshy-familiar-druid",
+                "name": "Leshy Familiar",
+                "level": 1,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "none",
+                "benefit": "You gain a leshy as a familiar with the standard familiar rules. Leaf Order druids receive this for free. A leshy familiar can regain the plant trait and gains +1 Hit Point per your level.",
+                "class": "druid",
+                "feat_id": "leshy-familiar-druid",
+                "content_id": "leshy-familiar-druid",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "reach-spell-druid",
+            "name": "Reach Spell",
+            "level": 1,
+            "schema_data": {
+                "id": "reach-spell-druid",
+                "name": "Reach Spell",
+                "level": 1,
+                "traits": [
+                    "Concentrate",
+                    "Druid",
+                    "Metamagic"
+                ],
+                "prerequisites": "none",
+                "benefit": "If the next action you use is to Cast a Spell that has a range, increase that spell's range by 30 feet. If the spell has a range of touch, it gains a range of 30 feet.",
+                "class": "druid",
+                "feat_id": "reach-spell-druid",
+                "content_id": "reach-spell-druid",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "widen-spell-druid",
+            "name": "Widen Spell",
+            "level": 1,
+            "schema_data": {
+                "id": "widen-spell-druid",
+                "name": "Widen Spell",
+                "level": 1,
+                "traits": [
+                    "Druid",
+                    "Manipulate",
+                    "Metamagic"
+                ],
+                "prerequisites": "none",
+                "benefit": "If the next action you use is to Cast a Spell with a burst/cone/line area, increase the area by 5 feet (burst radius \u2265 10 ft) or 5\u201310 feet (cone/line).",
+                "class": "druid",
+                "feat_id": "widen-spell-druid",
+                "content_id": "widen-spell-druid",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "order-explorer",
+            "name": "Order Explorer",
+            "level": 1,
+            "schema_data": {
+                "id": "order-explorer",
+                "name": "Order Explorer",
+                "level": 1,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "none",
+                "benefit": "You join a second druidic order, gaining access to its 1st-level order feats. You gain the Focus Point(s) of that order but do not gain its order spell. Violating that order's anathema removes its feats but not your main primal connection.",
+                "class": "druid",
+                "feat_id": "order-explorer",
+                "content_id": "order-explorer",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "storm-born",
+            "name": "Storm Born",
+            "level": 1,
+            "schema_data": {
+                "id": "storm-born",
+                "name": "Storm Born",
+                "level": 1,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Storm Order",
+                "benefit": "You don't take penalties from natural weather conditions and are not buffeted or blinded by wind. Creatures don't gain circumstance bonuses to AC against your ranged attacks in weather conditions.",
+                "class": "druid",
+                "feat_id": "storm-born",
+                "content_id": "storm-born",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "wild-shape-druid",
+            "name": "Wild Shape",
+            "level": 1,
+            "schema_data": {
+                "id": "wild-shape-druid",
+                "name": "Wild Shape",
+                "level": 1,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Wild Order",
+                "benefit": "You gain the wild shape order spell. Wild Order druids gain +1 Focus Point and can cast wild shape once per hour without expending a spell slot.",
+                "class": "druid",
+                "feat_id": "wild-shape-druid",
+                "content_id": "wild-shape-druid",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "familiar-druid",
+            "name": "Familiar",
+            "level": 2,
+            "schema_data": {
+                "id": "familiar-druid",
+                "name": "Familiar",
+                "level": 2,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "none",
+                "benefit": "You gain a familiar using the standard familiar rules.",
+                "class": "druid",
+                "feat_id": "familiar-druid",
+                "content_id": "familiar-druid",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "goodberry",
+            "name": "Goodberry",
+            "level": 2,
+            "schema_data": {
+                "id": "goodberry",
+                "name": "Goodberry",
+                "level": 2,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Leaf Order",
+                "benefit": "You gain the goodberry order spell. You can call upon the bounty of nature to create a magical berry that restores vitality and can sustain a creature.",
+                "class": "druid",
+                "feat_id": "goodberry",
+                "content_id": "goodberry",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "heal-animal",
+            "name": "Heal Animal",
+            "level": 2,
+            "schema_data": {
+                "id": "heal-animal",
+                "name": "Heal Animal",
+                "level": 2,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Animal Order",
+                "benefit": "You gain the heal animal order spell, healing your animal companion or other animals with focused primal energy.",
+                "class": "druid",
+                "feat_id": "heal-animal",
+                "content_id": "heal-animal",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "tempest-surge",
+            "name": "Tempest Surge",
+            "level": 2,
+            "schema_data": {
+                "id": "tempest-surge",
+                "name": "Tempest Surge",
+                "level": 2,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Storm Order",
+                "benefit": "You gain the tempest surge order spell; surround a foe with a tiny storm that buffets and crackles with lightning.",
+                "class": "druid",
+                "feat_id": "tempest-surge",
+                "content_id": "tempest-surge",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "steady-spellcasting-druid",
+            "name": "Steady Spellcasting",
+            "level": 2,
+            "schema_data": {
+                "id": "steady-spellcasting-druid",
+                "name": "Steady Spellcasting",
+                "level": 2,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "none",
+                "benefit": "If a reaction would disrupt your spellcasting, attempt a DC 15 flat check. On a success the spell is not disrupted.",
+                "class": "druid",
+                "feat_id": "steady-spellcasting-druid",
+                "content_id": "steady-spellcasting-druid",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "call-of-the-wild",
+            "name": "Call of the Wild",
+            "level": 4,
+            "schema_data": {
+                "id": "call-of-the-wild",
+                "name": "Call of the Wild",
+                "level": 4,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "none",
+                "benefit": "You can spend 10 minutes to call a creature with the animal, elemental, or plant trait to serve you for 24 hours (as summon animal). The creature obeys commands and departs after the duration.",
+                "class": "druid",
+                "feat_id": "call-of-the-wild",
+                "content_id": "call-of-the-wild",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "enhanced-familiar-druid",
+            "name": "Enhanced Familiar",
+            "level": 4,
+            "schema_data": {
+                "id": "enhanced-familiar-druid",
+                "name": "Enhanced Familiar",
+                "level": 4,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "A familiar",
+                "benefit": "You infuse your familiar with more primal energy. Your familiar gains 2 additional familiar abilities.",
+                "class": "druid",
+                "feat_id": "enhanced-familiar-druid",
+                "content_id": "enhanced-familiar-druid",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "ferocious-shape",
+            "name": "Ferocious Shape",
+            "level": 4,
+            "schema_data": {
+                "id": "ferocious-shape",
+                "name": "Ferocious Shape",
+                "level": 4,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Wild Shape",
+                "benefit": "You can take the form of a Large animal. Your wild shape forms include Large forms such as tigers, bears, and dire wolves.",
+                "class": "druid",
+                "feat_id": "ferocious-shape",
+                "content_id": "ferocious-shape",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "soaring-shape",
+            "name": "Soaring Shape",
+            "level": 4,
+            "schema_data": {
+                "id": "soaring-shape",
+                "name": "Soaring Shape",
+                "level": 4,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Wild Shape",
+                "benefit": "You gain the ability to take winged forms, granting a fly speed. Your wild shape forms now include birds, bats, and pterosaurs.",
+                "class": "druid",
+                "feat_id": "soaring-shape",
+                "content_id": "soaring-shape",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "wind-caller",
+            "name": "Wind Caller",
+            "level": 4,
+            "schema_data": {
+                "id": "wind-caller",
+                "name": "Wind Caller",
+                "level": 4,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Storm Order",
+                "benefit": "You gain the stormwind flight order spell; conjure winds to soar through the air.",
+                "class": "druid",
+                "feat_id": "wind-caller",
+                "content_id": "wind-caller",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "current-spell",
+            "name": "Current Spell",
+            "level": 6,
+            "schema_data": {
+                "id": "current-spell",
+                "name": "Current Spell",
+                "level": 6,
+                "traits": [
+                    "Druid",
+                    "Metamagic"
+                ],
+                "prerequisites": "none",
+                "benefit": "If the next action you take is to Cast a Spell with an electricity or cold trait, increase the spell's range by 30 feet; if the spell has a range of touch, it gains a range of 30 feet.",
+                "class": "druid",
+                "feat_id": "current-spell",
+                "content_id": "current-spell",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "green-empathy",
+            "name": "Green Empathy",
+            "level": 6,
+            "schema_data": {
+                "id": "green-empathy",
+                "name": "Green Empathy",
+                "level": 6,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Leaf Order",
+                "benefit": "You can use Wild Empathy on plant creatures as well as animals. Mindless plants are immune.",
+                "class": "druid",
+                "feat_id": "green-empathy",
+                "content_id": "green-empathy",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "insect-shape",
+            "name": "Insect Shape",
+            "level": 6,
+            "schema_data": {
+                "id": "insect-shape",
+                "name": "Insect Shape",
+                "level": 6,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Wild Shape",
+                "benefit": "You can take Tiny insect forms. Your wild shape forms now include ants, scorpions, spiders, and similar Tiny vermin.",
+                "class": "druid",
+                "feat_id": "insect-shape",
+                "content_id": "insect-shape",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "mature-animal-companion-druid",
+            "name": "Mature Animal Companion",
+            "level": 6,
+            "schema_data": {
+                "id": "mature-animal-companion-druid",
+                "name": "Mature Animal Companion",
+                "level": 6,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Animal Companion",
+                "benefit": "Your animal companion grows up, gaining the mature template.",
+                "class": "druid",
+                "feat_id": "mature-animal-companion-druid",
+                "content_id": "mature-animal-companion-druid",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "storm-retribution",
+            "name": "Storm Retribution",
+            "level": 6,
+            "schema_data": {
+                "id": "storm-retribution",
+                "name": "Storm Retribution",
+                "level": 6,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Storm Order, Tempest Surge",
+                "benefit": "Trigger: a creature deals damage to you with a melee attack. Use tempest surge against the creature as a reaction, expending 1 Focus Point.",
+                "class": "druid",
+                "feat_id": "storm-retribution",
+                "content_id": "storm-retribution",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "aerial-form",
+            "name": "Aerial Form",
+            "level": 8,
+            "schema_data": {
+                "id": "aerial-form",
+                "name": "Aerial Form",
+                "level": 8,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Soaring Shape",
+                "benefit": "Your aerial wild shape forms are more powerful. You gain an additional aerial form with improved statistics and speed.",
+                "class": "druid",
+                "feat_id": "aerial-form",
+                "content_id": "aerial-form",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "deadly-simplicity-druid",
+            "name": "Timeless Nature",
+            "level": 8,
+            "schema_data": {
+                "id": "deadly-simplicity-druid",
+                "name": "Timeless Nature",
+                "level": 8,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "none",
+                "benefit": "Nature ages you more slowly. You no longer take aging penalties to your ability scores and can't die of old age.",
+                "class": "druid",
+                "feat_id": "deadly-simplicity-druid",
+                "content_id": "deadly-simplicity-druid",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "thousand-faces",
+            "name": "Thousand Faces",
+            "level": 8,
+            "schema_data": {
+                "id": "thousand-faces",
+                "name": "Thousand Faces",
+                "level": 8,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Wild Shape",
+                "benefit": "You can use wild shape to take the form of any Small or Medium humanoid in addition to your animal forms.",
+                "class": "druid",
+                "feat_id": "thousand-faces",
+                "content_id": "thousand-faces",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "woodland-stride",
+            "name": "Woodland Stride",
+            "level": 8,
+            "schema_data": {
+                "id": "woodland-stride",
+                "name": "Woodland Stride",
+                "level": 8,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "none",
+                "benefit": "You move through undergrowth and natural difficult terrain without any penalty to your Speed and don't trigger hazards from natural plants.",
+                "class": "druid",
+                "feat_id": "woodland-stride",
+                "content_id": "woodland-stride",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "overwhelming-energy-druid",
+            "name": "Overwhelming Energy",
+            "level": 10,
+            "schema_data": {
+                "id": "overwhelming-energy-druid",
+                "name": "Overwhelming Energy",
+                "level": 10,
+                "traits": [
+                    "Druid",
+                    "Metamagic"
+                ],
+                "prerequisites": "none",
+                "benefit": "Your primal energy overwhelms resistances. If the next action you take is to Cast a Spell that deals acid, cold, electricity, fire, or sonic damage, the spell ignores up to 10 points of resistance to its damage type.",
+                "class": "druid",
+                "feat_id": "overwhelming-energy-druid",
+                "content_id": "overwhelming-energy-druid",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "plant-shape",
+            "name": "Plant Shape",
+            "level": 10,
+            "schema_data": {
+                "id": "plant-shape",
+                "name": "Plant Shape",
+                "level": 10,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Wild Shape",
+                "benefit": "You can take the form of plant creatures when using wild shape. You can transform into any small or medium plant creature.",
+                "class": "druid",
+                "feat_id": "plant-shape",
+                "content_id": "plant-shape",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "primal-focus",
+            "name": "Primal Focus",
+            "level": 10,
+            "schema_data": {
+                "id": "primal-focus",
+                "name": "Primal Focus",
+                "level": 10,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "none",
+                "benefit": "You can refocus twice in a single day (normally you can only refocus once to restore 1 Focus Point). Each refocus still restores only 1 Focus Point.",
+                "class": "druid",
+                "feat_id": "primal-focus",
+                "content_id": "primal-focus",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "specialized-companion-druid",
+            "name": "Specialized Companion",
+            "level": 10,
+            "schema_data": {
+                "id": "specialized-companion-druid",
+                "name": "Specialized Companion",
+                "level": 10,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Mature Animal Companion",
+                "benefit": "Your animal companion gains one specialization from: bully, defender, racer, scout, or tracker.",
+                "class": "druid",
+                "feat_id": "specialized-companion-druid",
+                "content_id": "specialized-companion-druid",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "elemental-shape",
+            "name": "Elemental Shape",
+            "level": 12,
+            "schema_data": {
+                "id": "elemental-shape",
+                "name": "Elemental Shape",
+                "level": 12,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Wild Shape",
+                "benefit": "You can take the form of elemental beings. You can transform into Small, Medium, or Large earth, fire, air, or water elementals using wild shape.",
+                "class": "druid",
+                "feat_id": "elemental-shape",
+                "content_id": "elemental-shape",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "pristine-weapon",
+            "name": "Pristine Weapon",
+            "level": 12,
+            "schema_data": {
+                "id": "pristine-weapon",
+                "name": "Pristine Weapon",
+                "level": 12,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "none",
+                "benefit": "The weapons you wield are treated as cold iron and silver for the purposes of overcoming damage resistance, as if they had those material properties.",
+                "class": "druid",
+                "feat_id": "pristine-weapon",
+                "content_id": "pristine-weapon",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "storm-order-resilience",
+            "name": "Storm Order Resilience",
+            "level": 12,
+            "schema_data": {
+                "id": "storm-order-resilience",
+                "name": "Storm Order Resilience",
+                "level": 12,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Storm Order",
+                "benefit": "You gain resistance 10 to electricity. You gain the swim speed 30 ft if you don't already have it.",
+                "class": "druid",
+                "feat_id": "storm-order-resilience",
+                "content_id": "storm-order-resilience",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "dragon-shape",
+            "name": "Dragon Shape",
+            "level": 14,
+            "schema_data": {
+                "id": "dragon-shape",
+                "name": "Dragon Shape",
+                "level": 14,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Elemental Shape or Ferocious Shape",
+                "benefit": "You can take the form of a dragon using wild shape. You transform into a Large dragon gaining a powerful bite and claws, breath weapon, and flight speed.",
+                "class": "druid",
+                "feat_id": "dragon-shape",
+                "content_id": "dragon-shape",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "true-shapeshifter",
+            "name": "True Shapeshifter",
+            "level": 14,
+            "schema_data": {
+                "id": "true-shapeshifter",
+                "name": "True Shapeshifter",
+                "level": 14,
+                "traits": [
+                    "Concentrate",
+                    "Druid"
+                ],
+                "prerequisites": "Wild Shape, Thousand Faces",
+                "benefit": "Once per day as a single action, you can change into a different wild shape form without needing to dismiss and re-cast the spell.",
+                "class": "druid",
+                "feat_id": "true-shapeshifter",
+                "content_id": "true-shapeshifter",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "monstrosity-shape",
+            "name": "Monstrosity Shape",
+            "level": 16,
+            "schema_data": {
+                "id": "monstrosity-shape",
+                "name": "Monstrosity Shape",
+                "level": 16,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Wild Shape",
+                "benefit": "You can take the forms of legendary creatures. You can transform into a Gargantuan form, gaining immense size and power.",
+                "class": "druid",
+                "feat_id": "monstrosity-shape",
+                "content_id": "monstrosity-shape",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "primal-wellspring",
+            "name": "Primal Wellspring",
+            "level": 16,
+            "schema_data": {
+                "id": "primal-wellspring",
+                "name": "Primal Wellspring",
+                "level": 16,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Primal Focus",
+                "benefit": "You can refocus three times per day. Each refocus restores 1 Focus Point.",
+                "class": "druid",
+                "feat_id": "primal-wellspring",
+                "content_id": "primal-wellspring",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "invoke-disaster",
+            "name": "Invoke Disaster",
+            "level": 18,
+            "schema_data": {
+                "id": "invoke-disaster",
+                "name": "Invoke Disaster",
+                "level": 18,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Storm Order",
+                "benefit": "You gain the invoke disaster order spell. Call down the full fury of a natural disaster on your foes.",
+                "class": "druid",
+                "feat_id": "invoke-disaster",
+                "content_id": "invoke-disaster",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "perfect-form-control",
+            "name": "Perfect Form Control",
+            "level": 18,
+            "schema_data": {
+                "id": "perfect-form-control",
+                "name": "Perfect Form Control",
+                "level": 18,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "Wild Shape, Wisdom +4 modifier",
+                "benefit": "When using wild shape, you retain the ability to cast spells if the form allows it. You ignore the \u20132 spell level penalty from metamagic applied to wild shape.",
+                "class": "druid",
+                "feat_id": "perfect-form-control",
+                "content_id": "perfect-form-control",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "natures-aegis",
+            "name": "Nature's Aegis",
+            "level": 20,
+            "schema_data": {
+                "id": "natures-aegis",
+                "name": "Nature's Aegis",
+                "level": 20,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "none",
+                "benefit": "The natural world protects you. You gain regeneration 5 (deactivated by fire or acid). Increase your resistance to physical damage from natural sources (animals, plants, elementals) by 10.",
+                "class": "druid",
+                "feat_id": "natures-aegis",
+                "content_id": "natures-aegis",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "leyline-conduit",
+            "name": "Leyline Conduit",
+            "level": 20,
+            "schema_data": {
+                "id": "leyline-conduit",
+                "name": "Leyline Conduit",
+                "level": 20,
+                "traits": [
+                    "Druid"
+                ],
+                "prerequisites": "none",
+                "benefit": "Once per day, you can attune to nearby ley lines. For 10 minutes you can cast any primal spell you have prepared as if you had one additional spell slot at the highest spell level you can cast.",
+                "class": "druid",
+                "feat_id": "leyline-conduit",
+                "content_id": "leyline-conduit",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#druid",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "druid",
+                "pf2e"
+            ]
+        }
+    ]
+}

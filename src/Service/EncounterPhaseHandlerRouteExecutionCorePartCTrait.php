@@ -144,6 +144,14 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
         ],
       ];
     }
+    if (!empty($result['awaiting_reaction'])) {
+      return [
+        'result' => $result,
+        'mutations' => [],
+        'events' => [],
+        'narration' => NULL,
+      ];
+    }
 
     $resolved_target_id = is_string($result['target_id'] ?? NULL) && trim((string) $result['target_id']) !== ''
       ? (string) $result['target_id']
@@ -162,6 +170,45 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
       $hp_delta = (int) $target_hp_before - (int) $target_hp_after;
       if ($hp_delta > 0) {
         $resolved_damage = $hp_delta;
+      }
+    }
+    if (($resolved_damage ?? 0) > 0 && is_string($resolved_target_id) && $resolved_target_id !== '') {
+      $encounter = $this->encounterStore->loadEncounter((int) $encounter_id);
+      $attacker = $encounter
+        ? $this->findEncounterParticipantByEntityId($encounter, (string) $actor_id)
+        : NULL;
+      $defender = $encounter
+        ? $this->findEncounterParticipantByEntityId($encounter, $resolved_target_id)
+        : NULL;
+      if (is_array($attacker) && is_array($defender)) {
+        $damage_window = $this->reactionWindow->detectAndOpen(
+          $game_state,
+          (int) $encounter_id,
+          (int) $attacker['id'],
+          [
+            'type' => 'damage',
+            'traits' => ['damage', 'spell'],
+            'actor_id' => (int) $attacker['id'],
+            'actor_entity_id' => (string) $actor_id,
+            'target_id' => (int) $defender['id'],
+            'target_entity_id' => $resolved_target_id,
+            'degree' => (string) ($result['degree'] ?? ''),
+            'damage' => $resolved_damage,
+            'resume' => NULL,
+          ],
+          $campaign_id
+        );
+        if ($damage_window !== NULL) {
+          return [
+            'result' => $result + [
+              'awaiting_reaction' => TRUE,
+              'reaction_window_id' => (string) $damage_window['window_id'],
+            ],
+            'mutations' => $result['mutations'] ?? [],
+            'events' => [],
+            'narration' => NULL,
+          ];
+        }
       }
     }
     $mutations = $result['mutations'] ?? [];
@@ -378,6 +425,15 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
    */
   protected function resolveStrikeWeapon(string $actor_id, array $params, array $dungeon_data, ?int $campaign_id): array {
     $weapon_input = is_array($params['weapon'] ?? NULL) ? $params['weapon'] : [];
+    $action_id = strtolower(trim((string) (
+      $params['feat_id']
+      ?? $params['option_id']
+      ?? $params['action_id']
+      ?? $weapon_input['feat_id']
+      ?? $weapon_input['option_id']
+      ?? $weapon_input['action_id']
+      ?? ''
+    )));
 
     $weapon_id = trim((string) (
       $weapon_input['weapon_id']
@@ -413,6 +469,40 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
           ));
         }
       }
+      if ($weapon_id === '' && $campaign_id && $canonical_state === NULL
+        && !empty($dungeon_data['entities']) && is_array($dungeon_data['entities'])) {
+        $idx = $this->findDungeonEntityIndexByInstanceId($dungeon_data, $actor_id);
+        if ($idx !== NULL) {
+          $canonical_state = $this->loadCanonicalCharacterState(
+            $dungeon_data['entities'][$idx],
+            (int) $campaign_id
+          );
+        }
+      }
+      $monk_unarmed = is_array($canonical_state)
+        && strtolower((string) (
+          $canonical_state['basicInfo']['class']
+          ?? $canonical_state['class']
+          ?? ''
+        )) === 'monk'
+        && ($weapon_id === '' || !empty($params['uses_unarmed']));
+      $magus_unarmed = is_array($canonical_state)
+        && strtolower((string) (
+          $canonical_state['basicInfo']['class']
+          ?? $canonical_state['class']
+          ?? ''
+        )) === 'magus'
+        && ($weapon_id === '' || !empty($params['uses_unarmed']))
+        && !empty(
+          $canonical_state['features']['featEffects']['feat_overrides']['arcane-fists']
+        );
+      if ($monk_unarmed || $magus_unarmed) {
+        return $this->resolveMonkUnarmedWeapon(
+          $canonical_state,
+          $action_id,
+          $weapon_input
+        );
+      }
     }
 
     if ($weapon_id !== '') {
@@ -438,6 +528,18 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
       }
 
       $is_ranged = $is_thrown || isset($weapon_stats['range']);
+      if ($action_id === 'snagging-strike') {
+        $has_two_hand_trait = FALSE;
+        foreach ($traits as $trait) {
+          if (str_starts_with(strtolower(trim((string) $trait)), 'two-hand')) {
+            $has_two_hand_trait = TRUE;
+            break;
+          }
+        }
+        if (!$has_two_hand_trait || $is_ranged) {
+          return ['error' => 'Snagging Strike requires a melee weapon with the two-hand trait.'];
+        }
+      }
 
       // If we haven't loaded canonical state yet, attempt it now for attack bonus.
       if ($canonical_state === NULL && $campaign_id && !empty($dungeon_data['entities']) && is_array($dungeon_data['entities'])) {
@@ -480,7 +582,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
       $dex_mod = $ability_mod($ability_score($canonical_state, 'dexterity'));
       $attack_ability_mod = $is_ranged ? $dex_mod : $str_mod;
 
-      // Resolve weapon proficiency rank from class text + explicit weapon mentions.
+      // Resolve structured weapon proficiency before legacy class-text fallback.
       $rank = 'untrained';
       if (is_array($canonical_state)) {
         $class_value = $canonical_state['class']
@@ -495,6 +597,59 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
         $weapons_text = strtolower(trim((string) ($class_data['weapons'] ?? '')));
 
         $category = strtolower(trim((string) ($weapon_stats['category'] ?? '')));
+        $class_proficiencies = is_array($canonical_state['class_proficiencies'] ?? NULL)
+          ? $canonical_state['class_proficiencies']
+          : [];
+        $weapon_group = strtolower(trim((string) ($weapon_stats['group'] ?? '')));
+        if (str_contains(strtolower($weapon_id . ' ' . $weapon_name), 'crossbow')) {
+          $weapon_group = 'crossbow';
+        }
+        $weapon_group_proficiencies = is_array($canonical_state['weapon_group_proficiencies'] ?? NULL)
+          ? $canonical_state['weapon_group_proficiencies']
+          : [];
+        $selected_advanced_group = strtolower((string) (
+          $canonical_state['features']['featSelections']['advanced-weapon-training']['weapon_group']
+          ?? $canonical_state['feat_selections']['advanced-weapon-training']['weapon_group']
+          ?? ''
+        ));
+        if ($category === 'advanced' && $weapon_group === $selected_advanced_group) {
+          $class_proficiencies['advanced_weapons'] = $class_proficiencies['martial_weapons'] ?? 'trained';
+        }
+        $group_rank = strtolower((string) (
+          $weapon_group_proficiencies[$weapon_group]
+          ?? $class_proficiencies['weapon_group:' . $weapon_group]
+          ?? ''
+        ));
+        $proficiency_key = match ($category) {
+          'simple' => 'simple_weapons',
+          'martial' => 'martial_weapons',
+          'advanced' => 'advanced_weapons',
+          'unarmed' => 'unarmed',
+          default => '',
+        };
+        $structured_rank = strtolower((string) ($class_proficiencies[$proficiency_key] ?? ''));
+        $monastic_weaponry = $canonical_state['features']['featEffects']['feat_overrides']['monastic-weaponry'] ?? NULL;
+        if (is_array($monastic_weaponry)
+          && in_array('monk', array_map('strtolower', $traits), TRUE)) {
+          $structured_rank = strtolower((string) (
+            $class_proficiencies['unarmed']
+            ?? $structured_rank
+          ));
+        }
+        if ($group_rank !== '') {
+          $group_rank_index = array_search($group_rank, ['untrained', 'trained', 'expert', 'master', 'legendary'], TRUE);
+          $structured_rank_index = array_search($structured_rank, ['untrained', 'trained', 'expert', 'master', 'legendary'], TRUE);
+          $effective_group_rank_index = $category === 'advanced'
+            ? max(0, (int) $group_rank_index - 1)
+            : (int) $group_rank_index;
+          if ($group_rank_index !== FALSE
+            && ($structured_rank_index === FALSE || $effective_group_rank_index > (int) $structured_rank_index)) {
+            $structured_rank = ['untrained', 'trained', 'expert', 'master', 'legendary'][$effective_group_rank_index];
+          }
+        }
+        if (in_array($structured_rank, ['untrained', 'trained', 'expert', 'master', 'legendary'], TRUE)) {
+          $rank = $structured_rank;
+        }
 
         $has = fn(string $needle) => $needle !== '' && str_contains($weapons_text, $needle);
         $rank_for_category = function (string $cat) use ($has): string {
@@ -519,7 +674,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
           return 'untrained';
         };
 
-        if (in_array($category, ['simple', 'martial', 'advanced'], TRUE)) {
+        if ($rank === 'untrained' && in_array($category, ['simple', 'martial', 'advanced'], TRUE)) {
           $rank = $rank_for_category($category);
         }
 
@@ -543,24 +698,338 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
       };
 
       $attack_bonus = $attack_ability_mod + $rank_bonus + max(0, $level);
+      $attack_bonus += (int) ($params['attack_bonus_adjustment'] ?? 0);
 
       $damage_dice = (string) ($weapon_stats['damage_dice'] ?? '1d4');
       $damage_type = (string) ($weapon_stats['damage_type'] ?? 'physical');
+      $favored_weapon = strtolower((string) (
+        $canonical_state['deity_features']['favored_weapon_proficiency']['weapon']
+        ?? ''
+      ));
+      if (strtolower($weapon_id) === $favored_weapon
+        || strtolower($weapon_name) === $favored_weapon) {
+        $damage_dice = preg_replace_callback(
+          '/^(\\d+)d(4|6|8|10|12)(.*)$/',
+          static function (array $match): string {
+            $steps = [4 => 6, 6 => 8, 8 => 10, 10 => 12, 12 => 12];
+            return $match[1] . 'd' . ($steps[(int) $match[2]] ?? (int) $match[2]) . $match[3];
+          },
+          $damage_dice
+        );
+      }
 
       // PF2e: melee and thrown weapons add STR modifier to damage.
-      $damage_mod = (!$is_ranged || $is_thrown) ? $str_mod : 0;
+      $rogue_runtime = new RogueRuntimeService();
+      $is_rogue = strtolower((string) (
+        $canonical_state['basicInfo']['class']
+        ?? $canonical_state['class']
+        ?? ''
+      )) === 'rogue';
+      $damage_mod = $is_rogue && (!$is_ranged || $is_thrown)
+        ? $rogue_runtime->resolveThiefDamageModifier(
+            $canonical_state,
+            [
+              'traits' => $traits,
+              'type' => $is_ranged ? 'ranged' : 'melee',
+              'is_unarmed' => strtolower((string) (
+                $weapon_stats['category'] ?? ''
+              )) === 'unarmed',
+            ],
+            $str_mod,
+            $dex_mod
+          )
+        : 0;
+      $damage_mod = $is_rogue
+        ? $damage_mod
+        : ((!$is_ranged || $is_thrown) ? $str_mod : 0);
+      $specialization_bonus = 0;
+      $class_features = array_map(
+        static fn(mixed $feature): string => strtolower(str_replace('_', '-', (string) (is_array($feature) ? ($feature['id'] ?? $feature['name'] ?? '') : $feature))),
+        array_merge(
+          (array) ($canonical_state['features']['classFeatures'] ?? []),
+          (array) ($canonical_state['class_features'] ?? [])
+        )
+      );
+      $rank_value = match (strtolower($rank)) {
+        'trained' => 1,
+        'expert' => 2,
+        'master' => 3,
+        'legendary' => 4,
+        default => 0,
+      };
+      if (in_array('greater-weapon-specialization', $class_features, TRUE)
+        || in_array('greater-weapon-specialization-champion', $class_features, TRUE)
+        || in_array('greater-weapon-specialization-ranger', $class_features, TRUE)
+        || in_array('swashbuckler-weapon-specialization', $class_features, TRUE)) {
+        $specialization_bonus = $rank_value * 2;
+      }
+      elseif (in_array('inventor-greater-weapon-specialization', $class_features, TRUE)) {
+        $specialization_bonus = $rank_value * 2;
+      }
+      elseif (in_array('gunslinger-greater-weapon-specialization', $class_features, TRUE)) {
+        $specialization_bonus = $rank_value * 2;
+      }
+      elseif (in_array('weapon-specialization', $class_features, TRUE)
+        || in_array('weapon-specialization-champion', $class_features, TRUE)
+        || in_array('weapon-specialization-ranger', $class_features, TRUE)) {
+        $specialization_bonus = $rank_value;
+      }
+      $damage_mod += $specialization_bonus;
       if ($damage_mod !== 0) {
         $sign = $damage_mod > 0 ? '+' : '';
         $damage_dice .= $sign . (string) $damage_mod;
       }
 
-      $is_agile = FALSE;
-      foreach ($traits as $trait) {
-        if (strtolower(trim((string) $trait)) === 'agile') {
-          $is_agile = TRUE;
+      $action_traits = [];
+      $map_attack_count = 1;
+      $action_cost = 1;
+      $on_failure_do_not_increase_map = FALSE;
+      $shared_action = [];
+      foreach ((array) (ClassFeatEffects::EFFECTS[$action_id]['actions'] ?? []) as $candidate_action) {
+        if (is_array($candidate_action)
+          && strtolower((string) ($candidate_action['id'] ?? '')) === $action_id) {
+          $shared_action = $candidate_action;
           break;
         }
       }
+      $is_swashbuckler = strtolower((string) (
+        $canonical_state['basicInfo']['class']
+        ?? $canonical_state['class']
+        ?? ''
+      )) === 'swashbuckler';
+      if ($is_swashbuckler && $action_id === 'confident-finisher') {
+        $shared_action = [
+          'id' => 'confident-finisher',
+          'name' => 'Confident Finisher',
+          'action_cost' => 1,
+          'traits' => ['Finisher', 'Swashbuckler'],
+          'on_failure_damage_mode' => 'swashbuckler_confident_finisher',
+        ];
+      }
+      $strike_overrides = [];
+      foreach ((array) ($canonical_state['features']['featEffects']['feat_overrides'] ?? []) as $override) {
+        if (!is_array($override)) {
+          continue;
+        }
+        if (($override['condition'] ?? '') === 'while_raging'
+          && !$this->rageRuntime->isActive($canonical_state)) {
+          continue;
+        }
+        $required_instinct = strtolower((string) ($override['requires_instinct'] ?? ''));
+        $active_instinct = strtolower((string) (
+          $canonical_state['rage_state']['instinct']
+          ?? $canonical_state['subclass']
+          ?? $canonical_state['basicInfo']['subclass']
+          ?? ''
+        ));
+        if ($required_instinct !== '' && $required_instinct !== $active_instinct) {
+          continue;
+        }
+        $modifies = array_map(
+          'strtolower',
+          array_map(
+            'strval',
+            (array) ($override['modifies'] ?? $override['modifies_feat'] ?? '')
+          )
+        );
+        if (in_array($action_id, $modifies, TRUE)
+          || in_array('strike', $modifies, TRUE)) {
+          $strike_overrides = array_replace_recursive($strike_overrides, $override);
+        }
+      }
+      $shared_action = array_replace_recursive($shared_action, $strike_overrides);
+      if ($action_id === 'spirit-s-wrath') {
+        $constitution = $ability_score($canonical_state, 'constitution');
+        $constitution_modifier = $ability_mod($constitution);
+        $damage_dice = '4d8' . ($constitution_modifier >= 0 ? '+' : '')
+          . (string) $constitution_modifier;
+        $damage_type = strtolower((string) (
+          $canonical_state['rage_state']['spirit_damage_type']
+          ?? 'negative'
+        ));
+        if (strtolower((string) ($shared_action['attack_stat'] ?? '')) === 'strength') {
+          $attack_bonus += $str_mod - $attack_ability_mod;
+        }
+        $attack_bonus += (int) ($shared_action['item_bonus'] ?? 0);
+        $is_ranged = TRUE;
+      }
+      if (isset($shared_action['frightened_damage_multiplier_master_intimidation'])) {
+        $intimidation_rank = strtolower((string) (
+          $canonical_state['skills']['Intimidation']
+          ?? $canonical_state['skills']['intimidation']
+          ?? 'untrained'
+        ));
+        if (in_array($intimidation_rank, ['master', 'legendary'], TRUE)) {
+          $shared_action['frightened_damage_multiplier'] =
+            (int) $shared_action['frightened_damage_multiplier_master_intimidation'];
+        }
+      }
+      if ($shared_action !== []) {
+        $action_traits = array_map('strval', (array) ($shared_action['traits'] ?? []));
+        $action_cost = max(1, (int) ($shared_action['action_cost'] ?? 1));
+        $attack_bonus += (int) ($shared_action['attack_bonus_adjustment'] ?? 0);
+        $extra_weapon_damage_dice = (int) ($shared_action['extra_weapon_damage_dice'] ?? 0);
+        if ($level >= 18
+          && isset($shared_action['extra_weapon_damage_dice_at_level_18'])) {
+          $extra_weapon_damage_dice = (int) $shared_action['extra_weapon_damage_dice_at_level_18'];
+        }
+        if ($extra_weapon_damage_dice > 0
+          && preg_match('/^(?<count>\d+)d(?<size>\d+)(?<rest>.*)$/', $damage_dice, $matches) === 1) {
+          $damage_dice = ((int) $matches['count'] + $extra_weapon_damage_dice)
+            . 'd' . $matches['size']
+            . $matches['rest'];
+        }
+        $map_attack_count = max(1, (int) ($shared_action['map_attack_count'] ?? $map_attack_count));
+        if (!empty($shared_action['damage_die_step'])
+          && preg_match('/^(?<count>\d+)d(?<size>\d+)(?<rest>.*)$/', $damage_dice, $matches) === 1) {
+          $two_hand_trait = '';
+          foreach ($traits as $trait) {
+            if (preg_match('/^two-hand\s+(\d+d\d+)$/i', (string) $trait, $trait_match) === 1) {
+              $two_hand_trait = $trait_match[1];
+              break;
+            }
+          }
+          if ($two_hand_trait !== '' && !empty($shared_action['use_two_hand_trait'])) {
+            $damage_dice = $two_hand_trait . $matches['rest'];
+          }
+          else {
+            $die_steps = [4 => 6, 6 => 8, 8 => 10, 10 => 12, 12 => 12];
+            $damage_dice = $matches['count'] . 'd'
+              . ($die_steps[(int) $matches['size']] ?? (int) $matches['size'])
+              . $matches['rest'];
+          }
+        }
+      }
+      $circumstance_damage_bonus = 0;
+      $crossbow_ace = $canonical_state['features']['featEffects']['feat_overrides']['crossbow-ace'] ?? NULL;
+      $is_crossbow = in_array(
+        strtolower((string) ($weapon_stats['group'] ?? '')),
+        ['crossbow'],
+        TRUE
+      ) || str_contains(strtolower($weapon_id), 'crossbow');
+      if ($is_crossbow && is_array($crossbow_ace)
+        && (!empty($params['reloaded_this_turn'])
+          || (new RangerRuntimeService())->isPrey(
+            $canonical_state,
+            (string) ($params['target_id'] ?? '')
+          ))) {
+        $circumstance_damage_bonus += (int) (
+          $crossbow_ace['next_hunt_prey_or_reload_strike_bonus'] ?? 2
+        );
+        if (!empty($crossbow_ace['simple_crossbow_die_step'])
+          && strtolower((string) ($weapon_stats['category'] ?? '')) === 'simple'
+          && preg_match('/^(?<count>\\d+)d(?<size>4|6|8|10|12)(?<rest>.*)$/', $damage_dice, $match)) {
+          $steps = [4 => 6, 6 => 8, 8 => 10, 10 => 12, 12 => 12];
+          $damage_dice = $match['count'] . 'd'
+            . ($steps[(int) $match['size']] ?? (int) $match['size'])
+            . $match['rest'];
+        }
+      }
+      if (($shared_action['two_hand_circumstance_damage_bonus'] ?? '') === 'weapon_dice_count'
+        && preg_match('/^(?<count>\d+)d/', $damage_dice, $matches) === 1) {
+        foreach ($traits as $trait) {
+          if (preg_match('/^two-hand\s+\d+d\d+$/i', (string) $trait) === 1) {
+            $circumstance_damage_bonus += (int) $matches['count'];
+            break;
+          }
+        }
+      }
+      if (($shared_action['circumstance_damage_bonus'] ?? '') === 'weapon_dice_count'
+        && preg_match('/^(?<count>\d+)d/', $damage_dice, $matches) === 1) {
+        $circumstance_damage_bonus = (int) $matches['count'];
+        if ((int) ($weapon_def['hands'] ?? 0) >= 2) {
+          $circumstance_damage_bonus += (int) ($shared_action['two_handed_circumstance_damage_bonus'] ?? 0);
+        }
+      }
+      $rage_allows_thrown = $is_thrown
+        && !empty($canonical_state['features']['featEffects']['feat_overrides']['raging-thrower']['thrown_attacks_gain_rage_melee_damage_bonus']);
+      if (isset($this->rageRuntime)
+        && $this->rageRuntime->isActive($canonical_state)
+        && (!$is_ranged || $rage_allows_thrown)) {
+        $is_rage_weapon = !$is_ranged || $is_thrown;
+        $circumstance_damage_bonus += $this->rageRuntime->resolveDamageBonus(
+          $canonical_state,
+          [
+            'traits' => $traits,
+            'is_oversized' => !empty($weapon_input['is_oversized']),
+            'is_unarmed' => strtolower((string) ($weapon_stats['category'] ?? '')) === 'unarmed',
+            'is_rage_weapon' => $is_rage_weapon,
+          ],
+          $level
+        );
+      }
+      if (!empty($canonical_state['shared_rage_state']['active'])
+        && (!$is_ranged || $is_thrown)) {
+        $circumstance_damage_bonus += (int) (
+          $canonical_state['shared_rage_state']['damage_bonus'] ?? 0
+        );
+      }
+      if (($canonical_state['rage_state']['battle_form']['source_id'] ?? '') ===
+          'dragon-transformation') {
+        $circumstance_damage_bonus += (int) (
+          $canonical_state['rage_state']['battle_form']['damage_bonus'] ?? 0
+        );
+      }
+      if ($action_id === 'power-attack') {
+        $extra_weapon_damage_dice = $level >= 18 ? 3 : ($level >= 10 ? 2 : 1);
+        if (preg_match('/^(?<count>\d+)d(?<size>\d+)(?<rest>.*)$/', $damage_dice, $matches) === 1) {
+          $damage_dice = ((int) $matches['count'] + $extra_weapon_damage_dice)
+            . 'd' . $matches['size']
+            . $matches['rest'];
+        }
+        $action_traits = ['Flourish'];
+        $map_attack_count = 2;
+        $action_cost = 2;
+      }
+      elseif ($action_id === 'exacting-strike') {
+        $action_traits = ['Press'];
+        $map_attack_count = 2;
+        $on_failure_do_not_increase_map = TRUE;
+      }
+      elseif ($action_id === 'sudden-charge') {
+        $action_traits = ['Flourish', 'Open'];
+        $action_cost = 2;
+      }
+      elseif ($action_id === 'spellstrike') {
+        $action_traits = ['Flourish', 'Magus'];
+        $action_cost = 2;
+      }
+      if (isset($shared_action['map_attack_count'])) {
+        $map_attack_count = max(1, (int) $shared_action['map_attack_count']);
+      }
+      $size_reach_bonus_ft = match (strtolower((string) (
+        $canonical_state['rage_state']['size_override'] ?? ''
+      ))) {
+        'large' => 5,
+        'huge' => 10,
+        default => 0,
+      };
+
+      $is_agile = FALSE;
+      $is_finesse = FALSE;
+      foreach ($traits as $trait) {
+        if (strtolower(trim((string) $trait)) === 'agile') {
+          $is_agile = TRUE;
+        }
+        if (strtolower(trim((string) $trait)) === 'finesse') {
+          $is_finesse = TRUE;
+        }
+      }
+      $swashbuckler = $is_swashbuckler
+        ? new SwashbucklerRuntimeService()
+        : NULL;
+      $swash_weapon = [
+        'type' => $is_ranged ? 'ranged' : 'melee',
+        'traits' => $traits,
+        'is_agile' => $is_agile,
+        'is_finesse' => $is_finesse,
+        'is_unarmed' => strtolower((string) (
+          $weapon_stats['category'] ?? ''
+        )) === 'unarmed',
+      ];
+      $swash_precise_ready = $swashbuckler
+        && $swashbuckler->hasPanache($canonical_state)
+        && $swashbuckler->qualifiesForPreciseStrike($swash_weapon);
 
       return [
         'weapon_id' => $weapon_id,
@@ -568,7 +1037,112 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
         'attack_bonus' => $attack_bonus,
         'damage_dice' => $damage_dice,
         'damage_type' => $damage_type,
+        'type' => $action_id === 'spirit-s-wrath' ? 'ranged' : ($is_ranged ? 'ranged' : 'melee'),
+        'is_thrown' => $is_thrown,
+        'range' => $action_id === 'spirit-s-wrath'
+          ? (int) floor((int) ($shared_action['range_feet'] ?? 120) / 5)
+          : (int) ($weapon_stats['range'] ?? 1),
+        'proficiency_rank' => $rank,
+        'weapon_specialization_damage' => $specialization_bonus,
         'is_agile' => $is_agile,
+        'is_finesse' => $is_finesse,
+        'is_unarmed' => !empty($swash_weapon['is_unarmed']),
+        'traits' => $traits,
+        'category' => (string) ($weapon_stats['category'] ?? ''),
+        'group' => in_array(
+          strtolower((string) ($weapon_stats['group'] ?? '')),
+          ['firearm'],
+          TRUE
+        ) ? 'firearm'
+          : (str_contains(
+              strtolower($weapon_id . ' ' . $weapon_name),
+              'crossbow'
+            ) ? 'crossbow' : (string) ($weapon_stats['group'] ?? '')),
+        'hands' => (int) ($weapon_def['hands'] ?? 0),
+        'spellstrike_spell_id' => (string) (
+          $params['spellstrike_spell_id'] ?? ''
+        ),
+        'spellstrike_spell_rank' => (int) (
+          $params['spellstrike_spell_rank'] ?? 0
+        ),
+        'spellstrike_spell_damage' => (int) (
+          $params['spellstrike_spell_damage'] ?? 0
+        ),
+        'spellstrike_spell_damage_type' => (string) (
+          $params['spellstrike_spell_damage_type'] ?? 'force'
+        ),
+        'cover_fire_target_ducks' => strtolower((string) (
+          $params['cover_fire_choice']
+          ?? $params['target_choice']
+          ?? ''
+        )) === 'duck',
+        'reload' => (int) ($weapon_stats['reload'] ?? 0),
+        'misfire' => (int) ($weapon_stats['misfire'] ?? 0),
+        'action_id' => $action_id,
+        'action_traits' => $action_traits,
+        'action_cost' => $action_cost,
+        'map_attack_count' => $map_attack_count,
+        'on_failure_do_not_increase_map' => $on_failure_do_not_increase_map,
+        'circumstance_damage_bonus' => $circumstance_damage_bonus,
+        'reach_bonus_ft' => max(
+          (int) ($shared_action['reach_bonus_ft'] ?? 0),
+          $size_reach_bonus_ft
+        ),
+        'agile_map_penalties' => is_array($shared_action['agile_map_penalties'] ?? NULL)
+          ? $shared_action['agile_map_penalties']
+          : NULL,
+        'natural_19_critical_on_success' => !empty($shared_action['natural_19_critical_on_success']),
+        'critical_promotion_proficiency_rank' => (string) ($shared_action['requires_proficiency_rank'] ?? ''),
+        'on_failure_damage_mode' => (string) ($shared_action['on_failure_damage_mode'] ?? ''),
+        'bypass_all_resistance' => !empty($shared_action['bypass_all_resistance']),
+        'hardness_multiplier' => is_numeric($shared_action['hardness_multiplier'] ?? NULL)
+          ? (float) $shared_action['hardness_multiplier']
+          : 1.0,
+        'ends_turn' => !empty($shared_action['ends_turn']),
+        'maximize_weapon_damage_dice' => !empty($shared_action['maximize_weapon_damage_dice']),
+        'critical_extra_weapon_damage_dice' => (int) ($shared_action['critical_extra_weapon_damage_dice'] ?? 0),
+        'critical_persistent_damage' => is_array($shared_action['critical_persistent_damage'] ?? NULL)
+          ? $shared_action['critical_persistent_damage']
+          : [],
+        'ignore_concealed' => !empty($shared_action['ignore_concealed']),
+        'ignore_cover' => !empty($shared_action['ignore_cover']),
+        'hidden_flat_check_dc' => is_numeric($shared_action['hidden_flat_check_dc'] ?? NULL)
+          ? (int) $shared_action['hidden_flat_check_dc']
+          : NULL,
+        'on_success_target_state' => is_array($shared_action['on_success_target_state'] ?? NULL)
+          ? $shared_action['on_success_target_state']
+          : [],
+        'on_critical_success_target_state' => is_array($shared_action['on_critical_success_target_state'] ?? NULL)
+          ? $shared_action['on_critical_success_target_state']
+          : [],
+        'frightened_damage_multiplier' => (int) ($shared_action['frightened_damage_multiplier'] ?? 0),
+        'frightened_damage_multiplier_master_intimidation' => (int) (
+          $shared_action['frightened_damage_multiplier_master_intimidation'] ?? 0
+        ),
+        'swashbuckler_precise_strike_flat' => $swash_precise_ready
+          && $action_id !== 'confident-finisher'
+          ? $swashbuckler->preciseStrikeFlat($canonical_state)
+          : 0,
+        'swashbuckler_precise_strike_finisher_dice' => $swash_precise_ready
+          && $action_id === 'confident-finisher'
+          ? $swashbuckler->preciseStrikeFinisherDice($canonical_state)
+          : 0,
+        'confident_finisher_failure_damage' => $swash_precise_ready
+          && $action_id === 'confident-finisher'
+          ? $swashbuckler->confidentFinisherFailureDamage($canonical_state)
+          : 0,
+        'forced_damage_roll' => is_array($params['forced_damage_roll'] ?? NULL)
+          ? $params['forced_damage_roll']
+          : NULL,
+        'forced_attack_roll' => is_numeric($params['forced_attack_roll'] ?? NULL)
+          ? (int) $params['forced_attack_roll']
+          : NULL,
+        'defer_damage' => !empty($weapon_input['defer_damage']),
+        'defer_action_cost' => !empty($params['defer_action_cost']),
+        'suppress_action_trait_policy' => !empty($params['suppress_action_trait_policy']),
+        'map_attack_number' => is_numeric($weapon_input['map_attack_number'] ?? NULL)
+          ? max(1, (int) $weapon_input['map_attack_number'])
+          : NULL,
       ];
     }
 
@@ -580,10 +1154,195 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
         'damage_type' => (string) ($params['damage_type'] ?? 'physical'),
         'is_agile' => !empty($params['is_agile']),
       ];
+      $weapon['defer_damage'] = !empty($weapon_input['defer_damage']);
+      $weapon['map_attack_number'] = is_numeric($weapon_input['map_attack_number'] ?? NULL)
+        ? max(1, (int) $weapon_input['map_attack_number'])
+        : NULL;
+      $weapon['forced_attack_roll'] = is_numeric($params['forced_attack_roll'] ?? NULL)
+        ? (int) $params['forced_attack_roll']
+        : NULL;
       return $weapon;
     }
 
     return ['error' => 'Strike requires params.weapon.weapon_id (preferred) or a fully specified params.weapon object.'];
+  }
+
+  /**
+   * Resolve Monk fist or active stance attack through one unarmed profile.
+   *
+   * @return array<string, mixed>
+   */
+  protected function resolveMonkUnarmedWeapon(
+    array $character_state,
+    string $action_id,
+    array $weapon_input = []
+  ): array {
+    $profile = [
+      'id' => 'fist',
+      'damage' => '1d6',
+      'damage_type' => 'bludgeoning',
+      'group' => 'brawling',
+      'traits' => ['agile', 'finesse', 'nonlethal', 'unarmed'],
+    ];
+    $arcane_fists = $character_state['features']['featEffects']['feat_overrides']['arcane-fists'] ?? NULL;
+    if (is_array($arcane_fists)
+      && strtolower((string) (
+        $character_state['basicInfo']['class']
+        ?? $character_state['class']
+        ?? ''
+      )) === 'magus') {
+      $profile['damage'] = (string) (
+        $arcane_fists['fist_damage_die'] ?? '1d6'
+      );
+      $profile['traits'][] = 'arcane';
+    }
+    $active_stance_ids = [];
+    foreach ((array) (
+      $character_state['stance_state']['active_stances'] ?? []
+    ) as $stance) {
+      if (is_array($stance)) {
+        $active_stance_ids[] = strtolower((string) ($stance['stance_id'] ?? ''));
+      }
+    }
+    $selected_stance = NULL;
+    foreach ($active_stance_ids as $stance_id) {
+      $stance_action = ClassFeatEffects::EFFECTS[$stance_id]['actions'][0] ?? NULL;
+      if (is_array($stance_action['stance_strike'] ?? NULL)) {
+        $profile = $stance_action['stance_strike'];
+        $selected_stance = $stance_action;
+        break;
+      }
+    }
+    $fist_traits_add = array_values(array_unique(array_merge(
+      (array) $profile['traits'],
+      (array) (
+        $character_state['features']['featEffects']['feat_overrides']['diamond-fists']['unarmed_traits_add']
+        ?? []
+      )
+    )));
+    $dice = (string) ($profile['damage'] ?? '1d6');
+    if (!empty(
+      $character_state['features']['featEffects']['feat_overrides']['diamond-fists']['forceful_unarmed_damage_die_step']
+    ) && in_array('forceful', $fist_traits_add, TRUE)
+      && preg_match('/^(\\d+)d(4|6|8|10|12)(.*)$/', $dice, $match)) {
+      $steps = [4 => 6, 6 => 8, 8 => 10, 10 => 12, 12 => 12];
+      $dice = $match[1] . 'd' . ($steps[(int) $match[2]] ?? (int) $match[2]) . $match[3];
+    }
+    $level = max(1, (int) (
+      $character_state['basicInfo']['level']
+      ?? $character_state['level']
+      ?? 1
+    ));
+    $strength = (int) (
+      $character_state['abilities']['strength']
+      ?? $character_state['ability_scores']['strength']['score']
+      ?? 10
+    );
+    $dexterity = (int) (
+      $character_state['abilities']['dexterity']
+      ?? $character_state['ability_scores']['dexterity']['score']
+      ?? 10
+    );
+    $strength_mod = (int) floor(($strength - 10) / 2);
+    $dexterity_mod = (int) floor(($dexterity - 10) / 2);
+    $traits = array_map('strtolower', array_map('strval', $fist_traits_add));
+    $attack_ability_mod = in_array('finesse', $traits, TRUE)
+      ? max($strength_mod, $dexterity_mod)
+      : $strength_mod;
+    $rank = strtolower((string) (
+      $character_state['class_proficiencies']['unarmed']
+      ?? 'trained'
+    ));
+    $rank_bonus = match ($rank) {
+      'trained' => 2,
+      'expert' => 4,
+      'master' => 6,
+      'legendary' => 8,
+      default => 0,
+    };
+    $rank_value = match ($rank) {
+      'trained' => 1,
+      'expert' => 2,
+      'master' => 3,
+      'legendary' => 4,
+      default => 0,
+    };
+    $class_features = array_map(
+      static fn($feature): string => strtolower((string) (
+        is_array($feature) ? ($feature['id'] ?? $feature['name'] ?? '') : $feature
+      )),
+      (array) ($character_state['features']['classFeatures'] ?? [])
+    );
+    $specialization = in_array(
+      'greater-weapon-specialization-monk',
+      $class_features,
+      TRUE
+    ) ? $rank_value * 2 : (in_array(
+      'weapon-specialization-monk',
+      $class_features,
+      TRUE
+    ) ? $rank_value : 0);
+    if (in_array('magus-greater-weapon-specialization', $class_features, TRUE)) {
+      $specialization = $rank_value * 2;
+    }
+    elseif (in_array('magus-weapon-specialization', $class_features, TRUE)) {
+      $specialization = max($specialization, $rank_value);
+    }
+    $damage_modifier = $strength_mod + $specialization;
+    if ($damage_modifier !== 0) {
+      $dice .= ($damage_modifier > 0 ? '+' : '') . $damage_modifier;
+    }
+    $overrides = $character_state['features']['featEffects']['feat_overrides'] ?? [];
+    $minimum_roll = max(0, (int) (
+      $overrides['monk-perfected-form']['first_unarmed_strike_minimum_roll']
+      ?? 0
+    ));
+    return [
+      'weapon_id' => (string) ($profile['id'] ?? 'fist'),
+      'weapon_name' => ucwords(str_replace('-', ' ', (string) ($profile['id'] ?? 'fist'))),
+      'attack_bonus' => $level + $rank_bonus + $attack_ability_mod,
+      'damage_dice' => $dice,
+      'damage_type' => (string) ($profile['damage_type'] ?? 'bludgeoning'),
+      'proficiency_rank' => $rank,
+      'weapon_specialization_damage' => $specialization,
+      'is_agile' => in_array('agile', $traits, TRUE),
+      'type' => 'melee',
+      'range' => 1,
+      'group' => 'brawling',
+      'category' => 'unarmed',
+      'action_id' => $action_id,
+      'action_traits' => strtolower((string) (
+        $character_state['basicInfo']['class']
+        ?? $character_state['class']
+        ?? ''
+      )) === 'magus' ? ['Magus', 'Arcane'] : ['Monk'],
+      'action_cost' => 1,
+      'map_attack_count' => 1,
+      'traits' => $traits,
+      'is_unarmed' => TRUE,
+      'circumstance_damage_bonus' => 0,
+      'forced_attack_roll_minimum' => $minimum_roll,
+      'critical_persistent_damage' => is_array($selected_stance['effects']['critical_persistent_damage'] ?? NULL)
+        ? $selected_stance['effects']['critical_persistent_damage']
+        : (isset($selected_stance['effects']['critical_persistent_damage'])
+          ? [
+              'condition' => 'persistent_damage_' . (string) (
+                $selected_stance['effects']['critical_persistent_damage_type'] ?? 'bleed'
+              ),
+              'formula' => (string) $selected_stance['effects']['critical_persistent_damage'],
+            ]
+          : []),
+      'stance_id' => (string) (
+        is_array($selected_stance)
+          ? $selected_stance['id']
+          : ''
+      ),
+      'defer_action_cost' => !empty($weapon_input['defer_action_cost']),
+      'defer_damage' => !empty($weapon_input['defer_damage']),
+      'map_attack_number' => is_numeric($weapon_input['map_attack_number'] ?? NULL)
+        ? (int) $weapon_input['map_attack_number']
+        : NULL,
+    ];
   }
 
   /**
@@ -1152,6 +1911,31 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
         $participant_id = (int) ($participant['id'] ?? 0);
         if ($participant_id > 0) {
           $this->conditionManager->tickConditions($participant_id, (int) $encounter_id);
+          foreach ((array) ($encounter_row['participants'] ?? []) as $aura_participant) {
+            $aura_data = json_decode((string) (
+              $aura_participant['entity_ref'] ?? '{}'
+            ), TRUE);
+            if (!is_array($aura_data)
+              || empty(
+                $aura_data['features']['featEffects']['feat_overrides']['aura-of-courage']
+              )
+              || strtolower((string) ($aura_participant['team'] ?? '')) !==
+                strtolower((string) ($participant['team'] ?? ''))
+              || !$this->participantsWithinAuraRange(
+                (array) $participant,
+                (array) $aura_participant,
+                15
+              )) {
+              continue;
+            }
+            $this->conditionManager->decrementCondition(
+              $participant_id,
+              'frightened',
+              (int) $encounter_id,
+              1
+            );
+            break;
+          }
         }
       }
       catch (\Throwable $e) {
@@ -1165,6 +1949,19 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
         $enc_fly_check = $encounter_id ? $this->encounterStore->loadEncounter($encounter_id) : NULL;
         $ptcp_fly_check = $enc_fly_check ? $this->findEncounterParticipantByEntityId($enc_fly_check, $actor_id) : NULL;
         if ($ptcp_fly_check) {
+          $actor_index = $this->findDungeonEntityIndexByInstanceId($dungeon_data, $actor_id);
+          if ($actor_index !== NULL) {
+            $rage_expiration = $this->expireRageForEncounterActor(
+              $dungeon_data['entities'][$actor_index],
+              $campaign_id,
+              (int) ($game_state['round'] ?? 0),
+              $ptcp_fly_check
+            );
+            if (is_array($rage_expiration)) {
+              $dungeon_data['entities'][$actor_index]['state']['rage_state'] =
+                $rage_expiration['rage_state'] ?? [];
+            }
+          }
           $entity_fly = !empty($ptcp_fly_check['entity_ref']) ? json_decode($ptcp_fly_check['entity_ref'], TRUE) : [];
           if (!empty($entity_fly['airborne']) && empty($entity_fly['fly_used_this_turn'])) {
             // Trigger fall — apply fall damage (default 10 ft if elevation not tracked).
@@ -1274,6 +2071,24 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
       ];
     }
 
+    if ($encounter_id) {
+      $next_actor_index = $this->findDungeonEntityIndexByInstanceId(
+        $dungeon_data,
+        (string) $next_entity
+      );
+      $next_encounter = $this->encounterStore->loadEncounter((int) $encounter_id);
+      $next_participant = $next_encounter
+        ? $this->findEncounterParticipantByEntityId($next_encounter, (string) $next_entity)
+        : NULL;
+      if ($next_actor_index !== NULL) {
+        $this->applyRageTurnStartState(
+          $dungeon_data['entities'][$next_actor_index],
+          $campaign_id,
+          $next_participant
+        );
+      }
+    }
+
     $restored_delayed_actions = NULL;
     if (!empty($initiative_order[$next_index]['delayed'])) {
       $restored_delayed_actions = max(0, (int) ($initiative_order[$next_index]['delayed_actions_remaining'] ?? 0));
@@ -1290,6 +2105,11 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
       'attacks_this_turn' => 0,
       'reaction_available' => TRUE,
       'delayed' => FALSE,
+      'restricted_action_pools' => $this->buildRestrictedActionPoolsForActor(
+        (string) $next_entity,
+        $dungeon_data,
+        $campaign_id
+      ),
     ];
 
     if ($encounter_id) {
@@ -1299,6 +2119,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
           'current_round' => $game_state['round'],
         ]);
       }
+
       catch (\Throwable $e) {
         $this->logger->warning('Encounter store update failed: @error', ['@error' => $e->getMessage()]);
       }
@@ -1407,6 +2228,29 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
       'narration' => $narration,
       'phase_transition' => $phase_transition,
     ];
+  }
+
+  /**
+   * Build one actor's restricted turn pools from canonical feat effects.
+   *
+   * @return array<int, array<string, mixed>>
+   */
+  protected function buildRestrictedActionPoolsForActor(
+    string $actor_id,
+    array $dungeon_data,
+    int $campaign_id
+  ): array {
+    $index = $this->findDungeonEntityIndexByInstanceId($dungeon_data, $actor_id);
+    if ($index === NULL) {
+      return [];
+    }
+    $state = $this->loadCanonicalCharacterState(
+      $dungeon_data['entities'][$index],
+      $campaign_id
+    );
+    return TurnActionPoolService::buildRestrictedPools(
+      array_values((array) ($state['features']['featEffects']['feat_overrides'] ?? []))
+    );
   }
 
   /**
@@ -1587,6 +2431,26 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
     }
 
     return $active_count > 0;
+  }
+
+  /**
+   * Check a Champion aura radius using encounter hex positions.
+   */
+  protected function participantsWithinAuraRange(
+    array $target,
+    array $source,
+    int $feet
+  ): bool {
+    if (!isset(
+      $target['position_q'], $target['position_r'],
+      $source['position_q'], $source['position_r']
+    )) {
+      return TRUE;
+    }
+    $dq = (int) $target['position_q'] - (int) $source['position_q'];
+    $dr = (int) $target['position_r'] - (int) $source['position_r'];
+    $distance = (int) ((abs($dq) + abs($dr) + abs($dq + $dr)) / 2);
+    return $distance * 5 <= $feet;
   }
 
   // =========================================================================

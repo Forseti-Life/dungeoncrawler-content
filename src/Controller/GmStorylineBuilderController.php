@@ -10,6 +10,7 @@ use Drupal\Core\Link;
 use Drupal\dungeoncrawler_content\Render\StorylineReviewPage;
 use Drupal\Core\Url;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
+use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\RoomEditorService;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
@@ -25,6 +26,7 @@ class GmStorylineBuilderController extends ControllerBase {
     protected StorylineAuthoringDraftService $storylineDrafts,
     protected RoomEditorService $roomEditor,
     protected DungeonEditorService $dungeonEditor,
+    protected CanonicalDefinitionService $definitions,
   ) {}
 
   /**
@@ -36,6 +38,7 @@ class GmStorylineBuilderController extends ControllerBase {
       $container->get('dungeoncrawler_content.storyline_authoring_drafts'),
       $container->get('dungeoncrawler_content.room_editor'),
       $container->get('dungeoncrawler_content.dungeon_editor'),
+      $container->get('dungeoncrawler_content.canonical_definitions'),
     );
   }
 
@@ -489,10 +492,8 @@ TWIG,
    * and saves the draft through them, under the same access checks.
    */
   public function actorGraph(\Symfony\Component\HttpFoundation\Request $request): array {
-    $draft_id = (string) $request->query->get('draft_id', '');
-    if (preg_match('/^[0-9a-f-]{36}$/', $draft_id) !== 1) {
-      throw new \Symfony\Component\HttpKernel\Exception\NotFoundHttpException();
-    }
+    $draft = $this->reviewDraft($request);
+    $draft_id = (string) $draft['draft_id'];
     $draft_route = ['draft_id' => $draft_id];
     $actor_url = Url::fromRoute('dungeoncrawler_content.actor_view', ['actor_id' => 'ACTORID'], ['query' => $draft_route])->toString();
 
@@ -504,6 +505,7 @@ TWIG,
         'library' => ['dungeoncrawler_content/gm-storyline-actor-graph'],
         'drupalSettings' => [
           'dungeoncrawlerStorylineActorGraph' => [
+            'placedActors' => $this->placedActorGraphRows($draft['payload']),
             'loadUrl' => Url::fromRoute('dungeoncrawler_content.api.storyline_builder_draft_get', $draft_route)->toString(),
             'saveUrl' => Url::fromRoute('dungeoncrawler_content.api.storyline_builder_draft_save', $draft_route)->toString(),
             'portraitUrlTemplate' => str_replace('ACTORID', '{actor_id}', Url::fromRoute(
@@ -531,18 +533,127 @@ TWIG,
         'panel' => ['#markup' => '<aside class="actor-graph__panel" data-actor-graph-panel aria-label="Selected actor"></aside>'],
       ],
     ];
-    return $this->inStorylinePage($page, $this->reviewDraft($request), 'actors');
+    return $this->inStorylinePage($page, $draft, 'actors');
+  }
+
+  /**
+   * Projects creature placements for cast discovery and location display.
+   */
+  private function placedActorGraphRows(array $payload): array {
+    $rooms = [];
+    $available = array_column($this->dungeonEditor->listDungeons(), NULL, 'dungeon_id');
+    foreach ($payload['objects']['dungeons']['generation_specs'] ?? [] as $site) {
+      $id = (string) $site['dungeon_id'];
+      $draft_id = $this->dungeonEditor->latestAccessibleDraftId($id);
+      if ($draft_id === NULL && empty($available[$id]['published_version_id'])) {
+        continue;
+      }
+      $view = $draft_id !== NULL
+        ? $this->dungeonEditor->getDraft($draft_id)
+        : $this->dungeonEditor->openDungeon($id, TRUE);
+      foreach ($view['dungeon']['room_placements'] as $placement) {
+        $room_id = (string) $placement['room_id'];
+        if (isset($rooms[$room_id])) {
+          continue;
+        }
+        $rooms[$room_id] = $this->roomEditor->openRoom($room_id)['room'];
+      }
+    }
+    $included_room_ids = array_column($rooms, 'room_id');
+    foreach ($payload['objects']['rooms']['generation_specs'] ?? [] as $spec) {
+      $id = (string) $spec['room_id'];
+      if (in_array($id, $included_room_ids, TRUE)) {
+        continue;
+      }
+      try {
+        $rooms[$id] = $this->roomEditor->openRoom($id)['room'];
+      }
+      catch (\OutOfBoundsException $exception) {
+        if ($exception->getMessage() !== 'room_not_found') {
+          throw $exception;
+        }
+      }
+      $included_room_ids[] = $id;
+    }
+    $actors = [];
+    foreach ($rooms as $room) {
+      foreach ($room['placements'] ?? [] as $placement) {
+        if (($placement['definition_ref']['family'] ?? '') !== 'actor') {
+          continue;
+        }
+        $id = (string) $placement['definition_ref']['definition_id'];
+        $snapshot = $placement['definition_snapshot']['payload']
+          ?? $this->definitions->definitionPayload('actor', $id);
+        $state = $snapshot['state_data'] ?? [];
+        if (strtolower(trim((string) ($state['class'] ?? ''))) !== 'creature') {
+          continue;
+        }
+        if (!isset($actors[$id])) {
+          $actors[$id] = [
+            'actor_id' => $id,
+            'definition_id' => $id,
+            'display_name' => $snapshot['display_name'] ?? $state['name'] ?? $id,
+            'role' => 'placed_actor',
+            'class' => $state['class'] ?? '',
+            'ancestry' => $state['ancestry'] ?? '',
+            'alignment' => $state['alignment'] ?? '',
+            'motivation' => $state['motivations'] ?? '',
+            'affiliations' => [],
+            'cast_spec' => [
+              'contact_id' => $id,
+              'actor_id' => $id,
+              'display_name' => $snapshot['display_name'] ?? $state['name'] ?? $id,
+              'role' => 'creature',
+              'class' => 'creature',
+              'motivation' => $state['motivations'] ?? '',
+              'location_id' => $room['room_id'],
+              'affiliations' => [],
+            ],
+            'placed_in_rooms' => [],
+          ];
+          foreach (['ancestry', 'alignment'] as $field) {
+            if (!empty($state[$field])) {
+              $actors[$id]['cast_spec'][$field] = $state[$field];
+            }
+          }
+        }
+        $actors[$id]['placed_in_rooms'][(string) $room['room_id']] = [
+          'room_id' => $room['room_id'],
+          'name' => $room['name'],
+        ];
+      }
+    }
+    foreach ($actors as &$actor) {
+      $actor['placed_in_rooms'] = array_values($actor['placed_in_rooms']);
+    }
+    unset($actor);
+    return array_values($actors);
   }
 
   /** The eight stage buttons of the left column. */
   private const STAGE_TABS_MARKUP = '
         <div class="character-setup-page__tabs" data-gm-storyline-step-tabs>
           <button type="button" class="character-setup-page__tab is-active" data-step-tab="1" title="Define the storyline identity, premise, player hook, entry point, level range, and intended ending."><span class="character-setup-page__tab-number">1</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Title, Description, Premise</span><span class="character-setup-page__tab-description">Core identity and narrative premise.</span></span></button>
-          <button type="button" class="character-setup-page__tab" data-step-tab="2" title="Build chapters, scenes, tasks, objectives, conflict arcs, relationship changes, and progression dependencies."><span class="character-setup-page__tab-number">2</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Journal/Task Objective Flow</span><span class="character-setup-page__tab-description">Completion criteria and progression links.</span></span></button>
-          <button type="button" class="character-setup-page__tab" data-step-tab="3" title="Define the groups the story is about: clans, families, settlements, factions, guards and guilds, with their purpose, seat, leader and stances."><span class="character-setup-page__tab-number">3</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Institutions</span><span class="character-setup-page__tab-description">The groups the cast belongs to.</span></span></button>
-          <button type="button" class="character-setup-page__tab" data-step-tab="4" title="Connect canonical actors to scenes, roles, motivations, dialogue, knowledge, attitudes, and locations."><span class="character-setup-page__tab-number">4</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Actors Framework</span><span class="character-setup-page__tab-description">Generate/validate actors and role bindings.</span></span></button>
-          <button type="button" class="character-setup-page__tab" data-step-tab="5" title="Associate independent dungeon and room objects with chapters and scenes without conflating their identities."><span class="character-setup-page__tab-number">5</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Dungeons & Rooms Framework</span><span class="character-setup-page__tab-description">Generate/validate traversal spaces.</span></span></button>
-          <button type="button" class="character-setup-page__tab" data-step-tab="6" title="Connect canonical items to scenes, quests, actors, acquisition requirements, prerequisites, and rewards."><span class="character-setup-page__tab-number">6</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Items Framework</span><span class="character-setup-page__tab-description">Generate/validate rewards and dependencies.</span></span></button>
+          <div class="gm-storyline-step">
+            <button type="button" class="character-setup-page__tab" id="storyline-step-2" data-step-tab="2" title="Build chapters, scenes, tasks, objectives, conflict arcs, relationship changes, and progression dependencies."><span class="character-setup-page__tab-number">2</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Journal/Task Objective Flow</span><span class="character-setup-page__tab-description">Completion criteria and progression links.</span></span></button>
+            <ul class="character-setup-page__quick-links gm-storyline-step__links" data-storyline-stage-links="2" aria-labelledby="storyline-step-2" hidden></ul>
+          </div>
+          <div class="gm-storyline-step">
+            <button type="button" class="character-setup-page__tab" id="storyline-step-3" data-step-tab="3" title="Define the groups the story is about: clans, families, settlements, factions, guards and guilds, with their purpose, seat, leader and stances."><span class="character-setup-page__tab-number">3</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Institutions</span><span class="character-setup-page__tab-description">The groups the cast belongs to.</span></span></button>
+            <ul class="character-setup-page__quick-links gm-storyline-step__links" data-storyline-stage-links="3" aria-labelledby="storyline-step-3" hidden></ul>
+          </div>
+          <div class="gm-storyline-step">
+            <button type="button" class="character-setup-page__tab" id="storyline-step-4" data-step-tab="4" title="Connect canonical actors to scenes, roles, motivations, dialogue, knowledge, attitudes, and locations."><span class="character-setup-page__tab-number">4</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Actors Framework</span><span class="character-setup-page__tab-description">Generate/validate actors and role bindings.</span></span></button>
+            <ul class="character-setup-page__quick-links gm-storyline-step__links" data-storyline-stage-links="4" aria-labelledby="storyline-step-4" hidden></ul>
+          </div>
+          <div class="gm-storyline-step">
+            <button type="button" class="character-setup-page__tab" id="storyline-step-5" data-step-tab="5" title="Associate independent dungeon and room objects with chapters and scenes without conflating their identities."><span class="character-setup-page__tab-number">5</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Dungeons & Rooms Framework</span><span class="character-setup-page__tab-description">Generate/validate traversal spaces.</span></span></button>
+            <ul class="character-setup-page__quick-links gm-storyline-step__links" data-storyline-stage-links="5" aria-labelledby="storyline-step-5" hidden></ul>
+          </div>
+          <div class="gm-storyline-step">
+            <button type="button" class="character-setup-page__tab" id="storyline-step-6" data-step-tab="6" title="Connect canonical items to scenes, quests, actors, acquisition requirements, prerequisites, and rewards."><span class="character-setup-page__tab-number">6</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Items Framework</span><span class="character-setup-page__tab-description">Generate/validate rewards and dependencies.</span></span></button>
+            <ul class="character-setup-page__quick-links gm-storyline-step__links" data-storyline-stage-links="6" aria-labelledby="storyline-step-6" hidden></ul>
+          </div>
           <button type="button" class="character-setup-page__tab" data-step-tab="7" title="Generate the canonical definition, run structural and narrative validation, and inspect conflicts or continuity findings."><span class="character-setup-page__tab-number">7</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Composition & Validation</span><span class="character-setup-page__tab-description">Assemble canonical storyline contract.</span></span></button>
           <button type="button" class="character-setup-page__tab" data-step-tab="8" title="Review story progression, choices, and validation before publishing."><span class="character-setup-page__tab-number">8</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Review Storyline</span><span class="character-setup-page__tab-description">Visual story review and publication.</span></span></button>
         </div>';
@@ -581,6 +692,11 @@ TWIG,
         'drupalSettings' => [
           'dungeoncrawlerGmStorylineBuilder' => [
             'initialFields' => $initial_fields,
+            'dungeonStatusUrlTemplate' => str_replace('placeholder-dungeon', '{dungeon_id}', Url::fromRoute(
+              'dungeoncrawler_content.dungeon_editor_open',
+              ['dungeon_id' => 'placeholder-dungeon'],
+              ['query' => ['status' => '1']],
+            )->toString()),
             'objectLabels' => [
               'dungeon' => $draft_names + array_column($this->dungeonEditor->listDungeons(), 'name', 'dungeon_id'),
               'room' => array_column($this->roomEditor->listRooms(), 'name', 'room_id'),
@@ -669,39 +785,21 @@ TWIG,
 
     // The page layout comes from the template every editor page embeds;
     // this page fills in its own stages, state card, links and workspace.
-    $quick_link = function (string $label, string $route_name, array $route_params = []): ?array {
-      $url = Url::fromRoute($route_name, $route_params);
-      return $url->access($this->currentUser()) ? ['label' => $this->t($label), 'url' => $url->toString()] : NULL;
-    };
     $build['page'] = [
       '#type' => 'inline_template',
       '#context' => [
-        'surface' => '',
+        'surface' => 'storyline-editor',
+        'thing' => $this->t('storyline'),
         'title' => $this->t('GM Storyline Builder'),
         'intro' => $this->t('Build storylines with one consolidated process flow showing available generation and validation tools at each stage.'),
         'back_url' => Url::fromRoute('dungeoncrawler_content.storyline_management')->toString(),
         'back_label' => $this->t('Back to Storyline Manager'),
         'stages_title' => $this->t('Storyline process and current state'),
-        'quick_links' => array_values(array_filter([
-      $quick_link('Storyline Explorer', 'dungeoncrawler_content.storyline_explorer'),
-      $quick_link('Analysis Explorer Hub', 'dungeoncrawler_content.analysis_explorer_home'),
-      $quick_link('Dungeon Editor', 'dungeoncrawler_content.dungeon_editor'),
-      $quick_link('Room Editor', 'dungeoncrawler_content.room_editor'),
-      $quick_link('Actor Editor', 'dungeoncrawler_content.definition_family', ['family' => 'actor']),
-      $quick_link('Item Editor', 'dungeoncrawler_content.definition_family', ['family' => 'item']),
-      $quick_link('Obstacle Editor', 'dungeoncrawler_content.definition_family', ['family' => 'obstacle']),
-      $quick_link('Trap Editor', 'dungeoncrawler_content.definition_family', ['family' => 'trap']),
-      $quick_link('Hazard Editor', 'dungeoncrawler_content.definition_family', ['family' => 'hazard']),
-      $quick_link('My Campaigns', 'dungeoncrawler_content.campaigns'),
-      $quick_link('Create Campaign', 'dungeoncrawler_content.campaign_create'),
-      $quick_link('Archived Characters', 'dungeoncrawler_content.characters_archived'),
-        ])),
       ],
       '#template' => "{% embed '@dungeoncrawler_content/editor-page-shell.html.twig' %}"
         . '{% block stages %}' . self::STATUS_CARD_MARKUP . self::STAGE_TABS_MARKUP . '{% endblock %}'
         . '{% block state %}{% endblock %}'
-        . '{% block links %}<h3 class="character-setup-page__sidebar-title">{{ "In this storyline"|t }}</h3>'
-        . '<ul class="character-setup-page__quick-links" data-storyline-object-editor-links><li>Load a storyline to see its scenes, actors, sites and rooms.</li></ul>{% endblock %}'
+        . '{% block sidebar_links %}{% endblock %}'
         . '{% block heading %}<h2 class="character-setup-page__panel-title" data-storyline-heading>{{ "New storyline"|t }}</h2>{% endblock %}'
         . '{% block frame %}' . $this->buildWizardMarkup() . '{% endblock %}'
         . '{% endembed %}',
@@ -1019,7 +1117,7 @@ HTML;
 
     $assistant_markup = $this->buildStorylineGmMarkup();
     return <<<HTML
-      <div class="gm-storyline-wizard" data-gm-storyline-wizard>
+      <div class="gm-storyline-wizard" data-gm-storyline-wizard aria-busy="true" inert>
         {$assistant_markup}
 
         <div class="gm-storyline-wizard__top-actions">

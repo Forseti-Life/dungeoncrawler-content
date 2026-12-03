@@ -184,8 +184,15 @@ class CharacterApiController extends ControllerBase {
           $fields['status'] = 1;
         }
 
-        $this->characterManager->updateCharacter($character_id, $fields);
-        $this->runtimeResolver->ensureCanonicalLibraryFollowerDataset((int) $character_id);
+        $transaction = \Drupal::database()->startTransaction();
+        try {
+          $this->characterManager->updateCharacter($character_id, $fields);
+          $this->runtimeResolver->ensureCanonicalLibraryFollowerDataset((int) $character_id);
+        }
+        catch (\Throwable $e) {
+          $transaction->rollBack();
+          throw $e;
+        }
         
         return new JsonResponse([
           'success' => TRUE,
@@ -200,35 +207,42 @@ class CharacterApiController extends ControllerBase {
         $db = \Drupal::database();
         $instance_id = \Drupal::service('uuid')->generate();
         
-        $character_id = $db->insert('dc_campaign_characters')
-          ->fields([
-            'uuid' => $instance_id,
-            'campaign_id' => 0,
-            'character_id' => 0,
-            'source_character_id' => NULL,
-            'instance_id' => $instance_id,
-            'uid' => (int) $this->currentUser()->id(),
-            'name' => $character_data['name'] ?: 'Unnamed Character',
-            'level' => 1,
-            'ancestry' => $character_data['ancestry'] ?? '',
-            'class' => $character_data['class'] ?? '',
-            'hp_current' => $hot['hp_current'],
-            'hp_max' => $hot['hp_max'],
-            'armor_class' => $hot['armor_class'],
-            'experience_points' => $hot['experience_points'],
-            'position_q' => (int) ($character_data['position']['q'] ?? 0),
-            'position_r' => (int) ($character_data['position']['r'] ?? 0),
-            'last_room_id' => (string) ($character_data['position']['room_id'] ?? ''),
-            'character_data' => json_encode($character_data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE),
-            'default_locations' => NULL,
-            'portrait' => NULL,
-            'lifecycle_state' => 'draft_library',
-            'status' => 0, // Draft status until wizard is complete
-            'created' => $now,
-            'changed' => $now,
-          ])
-          ->execute();
-        $this->runtimeResolver->ensureCanonicalLibraryFollowerDataset((int) $character_id);
+        $transaction = $db->startTransaction();
+        try {
+          $character_id = $db->insert('dc_campaign_characters')
+            ->fields([
+              'uuid' => $instance_id,
+              'campaign_id' => 0,
+              'character_id' => 0,
+              'source_character_id' => NULL,
+              'instance_id' => $instance_id,
+              'uid' => (int) $this->currentUser()->id(),
+              'name' => $character_data['name'] ?: 'Unnamed Character',
+              'level' => 1,
+              'ancestry' => $character_data['ancestry'] ?? '',
+              'class' => $character_data['class'] ?? '',
+              'hp_current' => $hot['hp_current'],
+              'hp_max' => $hot['hp_max'],
+              'armor_class' => $hot['armor_class'],
+              'experience_points' => $hot['experience_points'],
+              'position_q' => (int) ($character_data['position']['q'] ?? 0),
+              'position_r' => (int) ($character_data['position']['r'] ?? 0),
+              'last_room_id' => (string) ($character_data['position']['room_id'] ?? ''),
+              'character_data' => json_encode($character_data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE),
+              'default_locations' => NULL,
+              'portrait' => NULL,
+              'lifecycle_state' => 'draft_library',
+              'status' => 0, // Draft status until wizard is complete
+              'created' => $now,
+              'changed' => $now,
+            ])
+            ->execute();
+          $this->runtimeResolver->ensureCanonicalLibraryFollowerDataset((int) $character_id);
+        }
+        catch (\Throwable $e) {
+          $transaction->rollBack();
+          throw $e;
+        }
 
         return new JsonResponse([
           'success' => TRUE,

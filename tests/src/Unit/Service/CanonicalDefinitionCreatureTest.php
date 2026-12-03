@@ -7,6 +7,7 @@ use Drupal\Core\Database\Query\SelectInterface;
 use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\dungeoncrawler_content\Service\Actor\ActorDefinitionMirror;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
+use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationValidationService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 use PHPUnit\Framework\TestCase;
@@ -104,6 +105,162 @@ final class CanonicalDefinitionCreatureTest extends TestCase {
   }
 
   /**
+   * An unambiguous exact actor can be frozen.
+   */
+  public function testSnapshotCapturesOneExactActorSource(): void {
+    $snapshot = $this->service([$this->actor('guide', 'guard', 2)])->placementSnapshot('actor', 'guide');
+
+    $this->assertTrue(CanonicalDefinitionService::placementSnapshotMatches($snapshot, 'actor', 'guide', '1.0.0'));
+  }
+
+  /**
+   * Database collation must not substitute a different actor identity.
+   */
+  public function testSnapshotRejectsDifferentlySpelledActorSource(): void {
+    $definitions = $this->service([$this->actor('Guide', 'guard', 2)]);
+
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('definition_snapshot_source_identity_mismatch:actor:guide');
+    $definitions->placementSnapshot('actor', 'guide');
+  }
+
+  /**
+   * Multiple actor versions must not be resolved by arbitrary row order.
+   */
+  public function testSnapshotRejectsMultipleActorSources(): void {
+    $older = $this->actor('guide', 'guard', 2);
+    $older['version'] = '0.9.0';
+    $definitions = $this->service([$older, $this->actor('guide', 'guard', 2)]);
+
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('definition_snapshot_source_ambiguous:actor:guide');
+    $definitions->placementSnapshot('actor', 'guide');
+  }
+
+  /**
+   * Database collation must not substitute a different registry identity.
+   */
+  public function testSnapshotRejectsDifferentlySpelledRegistrySource(): void {
+    $definitions = $this->service([], [], [
+      [
+        'content_id' => 'Key',
+        'content_type' => 'item',
+        'name' => 'Key',
+        'version' => '1.0.0',
+        'schema_data' => '{}',
+      ],
+    ]);
+
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('definition_snapshot_source_identity_mismatch:item:key');
+    $definitions->placementSnapshot('item', 'key');
+  }
+
+  /**
+   * An unambiguous exact registry entry can be frozen.
+   */
+  public function testSnapshotCapturesOneExactRegistrySource(): void {
+    $snapshot = $this->service([], [], [
+      [
+        'content_id' => 'key',
+        'content_type' => 'item',
+        'name' => 'Key',
+        'version' => '1.0.0',
+        'schema_data' => '{}',
+      ],
+    ])->placementSnapshot('item', 'key');
+
+    $this->assertTrue(CanonicalDefinitionService::placementSnapshotMatches($snapshot, 'item', 'key', '1.0.0'));
+  }
+
+  /**
+   * Registry content type must also match exactly.
+   */
+  public function testSnapshotRejectsDifferentlySpelledRegistryFamily(): void {
+    $definitions = $this->service([], [], [
+      [
+        'content_id' => 'key',
+        'content_type' => 'Item',
+        'name' => 'Key',
+        'version' => '1.0.0',
+        'schema_data' => '{}',
+      ],
+    ]);
+
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('definition_snapshot_source_identity_mismatch:item:key');
+    $definitions->placementSnapshot('item', 'key');
+  }
+
+  /**
+   * Ambiguous registry rows cannot be frozen.
+   */
+  public function testSnapshotRejectsAmbiguousRegistrySources(): void {
+    $row = [
+      'content_id' => 'key',
+      'content_type' => 'item',
+      'name' => 'Key',
+      'version' => '1.0.0',
+      'schema_data' => '{}',
+    ];
+    $definitions = $this->service([], [], [$row, $row]);
+
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('definition_snapshot_source_ambiguous:item:key');
+    $definitions->placementSnapshot('item', 'key');
+  }
+
+  /**
+   * Snapshot identity must be canonical before any lookup.
+   */
+  public function testSnapshotRejectsWhitespaceInRequestedIdentity(): void {
+    $definitions = $this->service([$this->actor('guide', 'guard', 2)]);
+
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessage('definition_snapshot_identity_invalid:actor: guide');
+    $definitions->placementSnapshot('actor', ' guide');
+  }
+
+  /**
+   * Actor source and placeable definition must represent the same edit.
+   */
+  public function testActorSnapshotMustMatchCapturedRuntimeSource(): void {
+    $actor = $this->actor('guide', 'guard', 2);
+    $definitions = $this->service([$actor]);
+    $snapshot = $definitions->placementSnapshot('actor', 'guide');
+    $mirror = new ActorDefinitionMirror(
+      $this->createMock(Connection::class),
+      $this->createMock(CharacterManager::class),
+      $definitions,
+    );
+    \Drupal::getContainer()->set('dungeoncrawler_content.actor_definition_mirror', $mirror);
+    $stored = $actor['state_data'] + [
+      'canonical_actor_version' => '1.0.0',
+      'canonical_definition' => ['source_module' => NULL, 'metadata' => NULL],
+    ];
+    $source = [
+      'name' => 'Guide',
+      'character_data' => json_encode($stored, JSON_THROW_ON_ERROR),
+    ];
+    $definitions->assertActorSnapshotMatchesSource('guide', $snapshot, $source);
+    $this->addToAssertionCount(1);
+
+    foreach ([
+      ['name' => 'Changed'] + $source,
+      ['character_data' => json_encode(['canonical_actor_version' => '1.0.1'] + $stored, JSON_THROW_ON_ERROR)] + $source,
+      ['character_data' => json_encode(['class' => 'wizard'] + $stored, JSON_THROW_ON_ERROR)] + $source,
+    ] as $changed_source) {
+      try {
+        $definitions->assertActorSnapshotMatchesSource('guide', $snapshot, $changed_source);
+        $this->fail('Differing actor inputs must be rejected.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_actor_definition_source_conflict:guide', $exception->getMessage());
+      }
+    }
+  }
+
+  /**
    * One library actor record, as ActorDefinitionMirror reports it.
    */
   private function actor(string $id, string $class, int $level, array $state = []): array {
@@ -133,13 +290,15 @@ final class CanonicalDefinitionCreatureTest extends TestCase {
    *   Library actor records.
    * @param string[] $retired
    *   `family:definition_id` keys of retired definitions.
+   * @param array<int, array<string, mixed>> $registry
+   *   Registry rows returned by the database.
    */
-  private function service(array $records, array $retired = []): CanonicalDefinitionService {
+  private function service(array $records, array $retired = [], array $registry = []): CanonicalDefinitionService {
     $mirror = $this->createMock(ActorDefinitionMirror::class);
     $mirror->method('definitionRecords')->willReturnCallback(
       static fn(?string $id = NULL): array => array_values(array_filter(
         $records,
-        static fn(array $record): bool => $id === NULL || $record['actor_id'] === $id,
+        static fn(array $record): bool => $id === NULL || strcasecmp($record['actor_id'], $id) === 0,
       ))
     );
     $container = new ContainerBuilder();
@@ -148,6 +307,7 @@ final class CanonicalDefinitionCreatureTest extends TestCase {
 
     $rows = [
       'dc_canonical_actors' => [],
+      'dungeoncrawler_content_registry' => $registry,
       'dungeoncrawler_content_definition_lifecycle' => array_map(static function (string $key): array {
         [$family, $definition_id] = explode(':', $key, 2);
         return ['family' => $family, 'definition_id' => $definition_id];

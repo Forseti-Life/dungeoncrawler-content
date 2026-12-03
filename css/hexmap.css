@@ -4170,6 +4170,19 @@
   margin-top: var(--space-3);
 }
 
+.character-sheet__level-up-notice {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 10px 0;
+  padding: 9px 11px;
+  border: 1px solid var(--dc-warning, #f59e0b);
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.12);
+  color: #fde68a;
+  font-size: 12px;
+}
+
 .character-sheet__status-label {
   color: var(--muted);
   font-size: var(--text-xs);
@@ -5330,6 +5343,7 @@
 }
 
 .party-rail__card-avatar {
+  position: relative;
   flex-shrink: 0;
   width: 36px;
   height: 36px;
@@ -5342,6 +5356,69 @@
   color: var(--text-bright);
   background: rgba(255, 255, 255, 0.12);
   border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.actor-level-up-banner {
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  z-index: 4;
+  width: max-content;
+  max-width: calc(100% - 4px);
+  transform: translateX(-50%);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  padding: 1px 4px;
+  background: #b45309;
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-size: 0.62rem;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: 0.015em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.character-sheet__portrait {
+  position: relative;
+}
+
+.character-sheet__portrait--level-up-link {
+  cursor: pointer;
+}
+
+.character-sheet__portrait--level-up-link:focus-visible {
+  outline: 3px solid var(--accent, #38bdf8);
+  outline-offset: 3px;
+}
+
+.chat-level-up-pinned {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 8px;
+  border: 1px solid #f59e0b;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: color-mix(in srgb, #7c2d12 82%, transparent);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  color: #fff;
+}
+
+.chat-level-up-pinned a {
+  color: #fef3c7;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.npc-portrait-card:has(.actor-level-up-banner--portrait) {
+  border-color: #f59e0b;
+  cursor: pointer;
 }
 
 .party-rail__card-avatar-img {

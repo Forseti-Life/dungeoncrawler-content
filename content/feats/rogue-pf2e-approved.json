@@ -1,0 +1,1731 @@
+{
+    "records": [
+        {
+            "content_type": "feat",
+            "content_id": "nimble-dodge",
+            "name": "Nimble Dodge",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "reaction"
+            ],
+            "schema_data": {
+                "id": "nimble-dodge",
+                "feat_id": "nimble-dodge",
+                "content_id": "nimble-dodge",
+                "name": "Nimble Dodge",
+                "level": 1,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "reaction"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: creature targets you with attack, you can see attacker; Req: not encumbered) \u2014 +2 circumstance to AC against triggering attack.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "trap-finder",
+            "name": "Trap Finder",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "trap-finder",
+                "feat_id": "trap-finder",
+                "content_id": "trap-finder",
+                "name": "Trap Finder",
+                "level": 1,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "+1 circumstance to find/AC against/saves vs traps; detect traps without Searching. With master Thievery: can disable legendary-DC traps; bonuses increase to +2.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "twin-feint",
+            "name": "Twin Feint",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "2-actions"
+            ],
+            "schema_data": {
+                "id": "twin-feint",
+                "feat_id": "twin-feint",
+                "content_id": "twin-feint",
+                "name": "Twin Feint",
+                "level": 1,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "2-actions"
+                ],
+                "prerequisites": "two melee weapons",
+                "benefit": "Strike with each weapon vs same target; second attack is automatically flat-footed. MAP applies normally.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "you-re-next",
+            "name": "You're Next",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "reaction",
+                "emotion",
+                "fear",
+                "mental"
+            ],
+            "schema_data": {
+                "id": "you-re-next",
+                "feat_id": "you-re-next",
+                "content_id": "you-re-next",
+                "name": "You're Next",
+                "level": 1,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "reaction",
+                    "emotion",
+                    "fear",
+                    "mental"
+                ],
+                "prerequisites": "trained Intimidation; Trigger: reduce enemy to 0 HP",
+                "benefit": "Demoralize with +2 circumstance. With legendary Intimidation: use as free action.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "brutal-beating",
+            "name": "Brutal Beating",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "brutal-beating",
+                "feat_id": "brutal-beating",
+                "content_id": "brutal-beating",
+                "name": "Brutal Beating",
+                "level": 2,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "ruffian racket",
+                "benefit": "On crit hit + damage, target becomes frightened 1.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "distracting-feint",
+            "name": "Distracting Feint",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "distracting-feint",
+                "feat_id": "distracting-feint",
+                "content_id": "distracting-feint",
+                "name": "Distracting Feint",
+                "level": 2,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "scoundrel racket",
+                "benefit": "While target is flat-footed from your Feint, also apply \u20132 circumstance to its Perception checks and Reflex saves.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "minor-magic",
+            "name": "Minor Magic",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "minor-magic",
+                "feat_id": "minor-magic",
+                "content_id": "minor-magic",
+                "name": "Minor Magic",
+                "level": 2,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Gain 2 cantrips from one magical tradition (arcane/divine/occult/primal); key ability = CHA; trained in spell attack/DC.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "mobility",
+            "name": "Mobility",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "mobility",
+                "feat_id": "mobility",
+                "content_id": "mobility",
+                "name": "Mobility",
+                "level": 2,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Stride of half Speed or less doesn't trigger reactions. Works for Climb/Fly/Swim too.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "quick-draw",
+            "name": "Quick Draw",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "1-action"
+            ],
+            "schema_data": {
+                "id": "quick-draw",
+                "feat_id": "quick-draw",
+                "content_id": "quick-draw",
+                "name": "Quick Draw",
+                "level": 2,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "1-action"
+                ],
+                "prerequisites": "none",
+                "benefit": "Interact to draw weapon then Strike.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "unbalancing-blow",
+            "name": "Unbalancing Blow",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "unbalancing-blow",
+                "feat_id": "unbalancing-blow",
+                "content_id": "unbalancing-blow",
+                "name": "Unbalancing Blow",
+                "level": 2,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "thief racket",
+                "benefit": "On crit hit + damage, target flat-footed against your attacks until end of next turn.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "battle-assessment",
+            "name": "Battle Assessment",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "1-action",
+                "secret"
+            ],
+            "schema_data": {
+                "id": "battle-assessment",
+                "feat_id": "battle-assessment",
+                "content_id": "battle-assessment",
+                "name": "Battle Assessment",
+                "level": 4,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "1-action",
+                    "secret"
+                ],
+                "prerequisites": "none",
+                "benefit": "GM rolls secret Perception vs target's Deception/Stealth DC; crit success: learn two pieces of info (highest weakness, lowest save, one immunity, highest resistance); success: learn one; crit fail: GM gives false info.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "dread-striker",
+            "name": "Dread Striker",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "dread-striker",
+                "feat_id": "dread-striker",
+                "content_id": "dread-striker",
+                "name": "Dread Striker",
+                "level": 4,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Frightened creatures are flat-footed against your attacks.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "magical-trickster",
+            "name": "Magical Trickster",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "magical-trickster",
+                "feat_id": "magical-trickster",
+                "content_id": "magical-trickster",
+                "name": "Magical Trickster",
+                "level": 4,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "When you succeed on spell attack vs flat-footed foe's AC and spell deals damage, add sneak attack damage (once per target per spell).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "poison-weapon",
+            "name": "Poison Weapon",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "1-action",
+                "manipulate"
+            ],
+            "schema_data": {
+                "id": "poison-weapon",
+                "feat_id": "poison-weapon",
+                "content_id": "poison-weapon",
+                "name": "Poison Weapon",
+                "level": 4,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "1-action",
+                    "manipulate"
+                ],
+                "prerequisites": "piercing or slashing weapon",
+                "benefit": "Apply poison to weapon; if next attack hits, applies poison effects. Can prepare level-scaled simple poisons (1d4 poison damage) during daily prep equal to rogue level.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "reactive-pursuit",
+            "name": "Reactive Pursuit",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "reaction"
+            ],
+            "schema_data": {
+                "id": "reactive-pursuit",
+                "feat_id": "reactive-pursuit",
+                "content_id": "reactive-pursuit",
+                "name": "Reactive Pursuit",
+                "level": 4,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "reaction"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: adjacent foe moves away) \u2014 Stride to stay adjacent to foe; doesn't trigger reactions from that foe.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "sabotage",
+            "name": "Sabotage",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "1-action",
+                "incapacitation"
+            ],
+            "schema_data": {
+                "id": "sabotage",
+                "feat_id": "sabotage",
+                "content_id": "sabotage",
+                "name": "Sabotage",
+                "level": 4,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "1-action",
+                    "incapacitation"
+                ],
+                "prerequisites": "free hand, target in reach wielding item with moving parts",
+                "benefit": "Thievery vs target's Reflex DC; crit success: 4\u00d7 proficiency bonus damage; success: 2\u00d7; can't reduce below Break Threshold; crit fail: immunity 1 day.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "scout-s-warning",
+            "name": "Scout's Warning",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "free-action"
+            ],
+            "schema_data": {
+                "id": "scout-s-warning",
+                "feat_id": "scout-s-warning",
+                "content_id": "scout-s-warning",
+                "name": "Scout's Warning",
+                "level": 4,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "free-action"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: rolling Perception/Survival for initiative) \u2014 Allies get +1 circumstance to initiative.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "gang-up",
+            "name": "Gang Up",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "gang-up",
+                "feat_id": "gang-up",
+                "content_id": "gang-up",
+                "name": "Gang Up",
+                "level": 6,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Enemies are flat-footed to your melee attacks due to flanking as long as you and an ally are both within reach (your ally still needs to flank for the enemy to be flat-footed to them).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "light-step",
+            "name": "Light Step",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "light-step",
+                "feat_id": "light-step",
+                "content_id": "light-step",
+                "name": "Light Step",
+                "level": 6,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Ignore difficult terrain when Striding or Stepping.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "skirmish-strike",
+            "name": "Skirmish Strike",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "1-action",
+                "flourish"
+            ],
+            "schema_data": {
+                "id": "skirmish-strike",
+                "feat_id": "skirmish-strike",
+                "content_id": "skirmish-strike",
+                "name": "Skirmish Strike",
+                "level": 6,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "1-action",
+                    "flourish"
+                ],
+                "prerequisites": "none",
+                "benefit": "Step then Strike, or Strike then Step.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "twist-the-knife",
+            "name": "Twist the Knife",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "1-action"
+            ],
+            "schema_data": {
+                "id": "twist-the-knife",
+                "feat_id": "twist-the-knife",
+                "content_id": "twist-the-knife",
+                "name": "Twist the Knife",
+                "level": 6,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "1-action"
+                ],
+                "prerequisites": "last action was melee Strike dealing sneak attack to flat-footed",
+                "benefit": "Deal persistent bleed damage equal to number of sneak attack dice.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "blind-fight",
+            "name": "Blind-Fight",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "blind-fight",
+                "feat_id": "blind-fight",
+                "content_id": "blind-fight",
+                "name": "Blind-Fight",
+                "level": 8,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "master Perception",
+                "benefit": "Same as Fighter/Ranger version.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "delay-trap",
+            "name": "Delay Trap",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "reaction"
+            ],
+            "schema_data": {
+                "id": "delay-trap",
+                "feat_id": "delay-trap",
+                "content_id": "delay-trap",
+                "name": "Delay Trap",
+                "level": 8,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "reaction"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: trap within reach is triggered) \u2014 Thievery vs DC+5 to disable; crit success: prevent trigger or delay until your choice of start/end of next turn; success: prevent or delay until end of next turn (GM's choice); crit fail: flat-footed until start of next turn.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "improved-poison-weapon",
+            "name": "Improved Poison Weapon",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "improved-poison-weapon",
+                "feat_id": "improved-poison-weapon",
+                "content_id": "improved-poison-weapon",
+                "name": "Improved Poison Weapon",
+                "level": 8,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "Poison Weapon",
+                "benefit": "Simple Poison Weapon deals 2d4 poison; no waste on critically failed attack.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "nimble-roll",
+            "name": "Nimble Roll",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "nimble-roll",
+                "feat_id": "nimble-roll",
+                "content_id": "nimble-roll",
+                "name": "Nimble Roll",
+                "level": 8,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "Nimble Dodge",
+                "benefit": "Nimble Dodge can also trigger before Reflex saves; +2 applies to save. On miss/success: also Stride up to 10 ft.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "opportune-backstab",
+            "name": "Opportune Backstab",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "reaction"
+            ],
+            "schema_data": {
+                "id": "opportune-backstab",
+                "feat_id": "opportune-backstab",
+                "content_id": "opportune-backstab",
+                "name": "Opportune Backstab",
+                "level": 8,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "reaction"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: creature in reach hit by ally's melee attack) \u2014 Make a Strike against that creature.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "sidestep",
+            "name": "Sidestep",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "reaction"
+            ],
+            "schema_data": {
+                "id": "sidestep",
+                "feat_id": "sidestep",
+                "content_id": "sidestep",
+                "name": "Sidestep",
+                "level": 8,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "reaction"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: attack targeting you fails or crit fails) \u2014 Redirect attack to adjacent creature; attacker rerolls vs new target.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "sly-striker",
+            "name": "Sly Striker",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "sly-striker",
+                "feat_id": "sly-striker",
+                "content_id": "sly-striker",
+                "name": "Sly Striker",
+                "level": 8,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "sneak attack",
+                "benefit": "On success/crit success vs non-flat-footed target: deal 1d6 precision damage (2d6 at 14th if you'd deal 3d6+ sneak attack).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "precise-debilitations",
+            "name": "Precise Debilitations",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "precise-debilitations",
+                "feat_id": "precise-debilitations",
+                "content_id": "precise-debilitations",
+                "name": "Precise Debilitations",
+                "level": 10,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "thief racket + Debilitating Strike",
+                "benefit": "Additional debilitation options: +2d6 precision damage from attacks, or target becomes flat-footed.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "sneak-savant",
+            "name": "Sneak Savant",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "sneak-savant",
+                "feat_id": "sneak-savant",
+                "content_id": "sneak-savant",
+                "name": "Sneak Savant",
+                "level": 10,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "master Stealth",
+                "benefit": "Failures on Sneak become successes; still can crit fail.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "tactical-debilitations",
+            "name": "Tactical Debilitations",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "tactical-debilitations",
+                "feat_id": "tactical-debilitations",
+                "content_id": "tactical-debilitations",
+                "name": "Tactical Debilitations",
+                "level": 10,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "scoundrel racket + Debilitating Strike",
+                "benefit": "Additional options: target can't use reactions, or target can't flank or contribute to flanking.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "vicious-debilitations",
+            "name": "Vicious Debilitations",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "vicious-debilitations",
+                "feat_id": "vicious-debilitations",
+                "content_id": "vicious-debilitations",
+                "name": "Vicious Debilitations",
+                "level": 10,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "ruffian racket + Debilitating Strike",
+                "benefit": "Additional options: weakness 5 to your choice of B/P/S damage, or clumsy 1.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "critical-debilitation",
+            "name": "Critical Debilitation",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "incapacitation"
+            ],
+            "schema_data": {
+                "id": "critical-debilitation",
+                "feat_id": "critical-debilitation",
+                "content_id": "critical-debilitation",
+                "name": "Critical Debilitation",
+                "level": 12,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "incapacitation"
+                ],
+                "prerequisites": "Debilitating Strike",
+                "benefit": "On crit hit + Debilitating Strike, add option: Fortitude vs class DC \u2014 crit success: unaffected; success: slowed 1 until end of next turn; failure: slowed 2; crit failure: paralyzed until end of next turn.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "fantastic-leap",
+            "name": "Fantastic Leap",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "2-actions"
+            ],
+            "schema_data": {
+                "id": "fantastic-leap",
+                "feat_id": "fantastic-leap",
+                "content_id": "fantastic-leap",
+                "name": "Fantastic Leap",
+                "level": 12,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "2-actions"
+                ],
+                "prerequisites": "none",
+                "benefit": "High/Long Jump using Long Jump distances; Strike at end; fall after strike; no damage if fall \u2264 jump height.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "felling-shot",
+            "name": "Felling Shot",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "2-actions"
+            ],
+            "schema_data": {
+                "id": "felling-shot",
+                "feat_id": "felling-shot",
+                "content_id": "felling-shot",
+                "name": "Felling Shot",
+                "level": 12,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "2-actions"
+                ],
+                "prerequisites": "none",
+                "benefit": "Ranged/thrown weapon Strike vs flat-footed; on hit + damage: Reflex vs class DC \u2014 fail: falls 120 ft (no fall damage); crit fail: can't fly/jump/levitate until end of your next turn.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "reactive-interference",
+            "name": "Reactive Interference",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "reaction"
+            ],
+            "schema_data": {
+                "id": "reactive-interference",
+                "feat_id": "reactive-interference",
+                "content_id": "reactive-interference",
+                "name": "Reactive Interference",
+                "level": 12,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "reaction"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: adjacent enemy begins using a reaction) \u2014 Disrupt reaction automatically if enemy \u2264 your level; if higher level, must succeed on attack roll vs AC.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "spring-from-the-shadows",
+            "name": "Spring from the Shadows",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "1-action",
+                "flourish"
+            ],
+            "schema_data": {
+                "id": "spring-from-the-shadows",
+                "feat_id": "spring-from-the-shadows",
+                "content_id": "spring-from-the-shadows",
+                "name": "Spring from the Shadows",
+                "level": 12,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "1-action",
+                    "flourish"
+                ],
+                "prerequisites": "none",
+                "benefit": "Stride up to Speed; must end adjacent to enemy you're hidden from/undetected by; Strike that enemy while remaining hidden until after Strike.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "defensive-roll",
+            "name": "Defensive Roll",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "free-action; frequency once/10 min"
+            ],
+            "schema_data": {
+                "id": "defensive-roll",
+                "feat_id": "defensive-roll",
+                "content_id": "defensive-roll",
+                "name": "Defensive Roll",
+                "level": 14,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "free-action; frequency once/10 min"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: physical attack would reduce you to 0 HP) \u2014 Take half damage from triggering attack.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "instant-opening",
+            "name": "Instant Opening",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "1-action",
+                "concentrate"
+            ],
+            "schema_data": {
+                "id": "instant-opening",
+                "feat_id": "instant-opening",
+                "content_id": "instant-opening",
+                "name": "Instant Opening",
+                "level": 14,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "1-action",
+                    "concentrate"
+                ],
+                "prerequisites": "none",
+                "benefit": "Choose target within 30 ft; it's flat-footed against your attacks until end of next turn.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "leave-an-opening",
+            "name": "Leave an Opening",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "leave-an-opening",
+                "feat_id": "leave-an-opening",
+                "content_id": "leave-an-opening",
+                "name": "Leave an Opening",
+                "level": 14,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "When you crit hit a flat-footed opponent with melee + deal damage, that creature triggers an Attack of Opportunity from one ally of your choice (who has it), as if the enemy used a manipulate action.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "sense-the-unseen",
+            "name": "Sense the Unseen",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "reaction"
+            ],
+            "schema_data": {
+                "id": "sense-the-unseen",
+                "feat_id": "sense-the-unseen",
+                "content_id": "sense-the-unseen",
+                "name": "Sense the Unseen",
+                "level": 14,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "reaction"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: fail Seek check) \u2014 Automatically sense all undetected creatures in sought area (they become hidden to you).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "blank-slate",
+            "name": "Blank Slate",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "blank-slate",
+                "feat_id": "blank-slate",
+                "content_id": "blank-slate",
+                "name": "Blank Slate",
+                "level": 16,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "legendary Deception",
+                "benefit": "Detection/revelation/scrying effects can't detect you unless counteract level \u2265 10.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "cloud-step",
+            "name": "Cloud Step",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "cloud-step",
+                "feat_id": "cloud-step",
+                "content_id": "cloud-step",
+                "name": "Cloud Step",
+                "level": 16,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "legendary Acrobatics",
+                "benefit": "During Stride, can move across water, air, or weight-limited surfaces as normal ground; effects apply at end of turn.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "cognitive-loophole",
+            "name": "Cognitive Loophole",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "reaction"
+            ],
+            "schema_data": {
+                "id": "cognitive-loophole",
+                "feat_id": "cognitive-loophole",
+                "content_id": "cognitive-loophole",
+                "name": "Cognitive Loophole",
+                "level": 16,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "reaction"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: turn ends; Req: affected by mental effect from non-crit fail save) \u2014 Ignore one qualifying mental effect until end of next turn (once per effect). Usable even if mental effect prevents reactions.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "dispelling-slice",
+            "name": "Dispelling Slice",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "2-actions"
+            ],
+            "schema_data": {
+                "id": "dispelling-slice",
+                "feat_id": "dispelling-slice",
+                "content_id": "dispelling-slice",
+                "name": "Dispelling Slice",
+                "level": 16,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "2-actions"
+                ],
+                "prerequisites": "none",
+                "benefit": "Strike vs flat-footed; if sneak attack deals damage, attempt to counteract one spell on target (counteract level = half level rounded up; check modifier = class DC \u2013 10).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "perfect-distraction",
+            "name": "Perfect Distraction",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "1-action"
+            ],
+            "schema_data": {
+                "id": "perfect-distraction",
+                "feat_id": "perfect-distraction",
+                "content_id": "perfect-distraction",
+                "name": "Perfect Distraction",
+                "level": 16,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "1-action"
+                ],
+                "prerequisites": "legendary Deception",
+                "benefit": "Sneak while leaving a mislead-like decoy behind; decoy lasts as long as you concentrate. Recharge: 10 minutes.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "implausible-infiltration",
+            "name": "Implausible Infiltration",
+            "level": 18,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "2-actions",
+                "magical",
+                "move"
+            ],
+            "schema_data": {
+                "id": "implausible-infiltration",
+                "feat_id": "implausible-infiltration",
+                "content_id": "implausible-infiltration",
+                "name": "Implausible Infiltration",
+                "level": 18,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "2-actions",
+                    "magical",
+                    "move"
+                ],
+                "prerequisites": "legendary Acrobatics + Quick Squeeze; Req: adjacent to floor or vertical wall",
+                "benefit": "Move through wooden/plaster/stone walls or floors up to 10 ft thick that contain no metal.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "powerful-sneak",
+            "name": "Powerful Sneak",
+            "level": 18,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "powerful-sneak",
+                "feat_id": "powerful-sneak",
+                "content_id": "powerful-sneak",
+                "name": "Powerful Sneak",
+                "level": 18,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "On STR-modifier Strike where you'd deal sneak attack, can convert sneak attack damage from precision to regular damage of Strike's type.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "trickster-s-ace",
+            "name": "Trickster's Ace",
+            "level": 18,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "reaction",
+                "concentrate"
+            ],
+            "schema_data": {
+                "id": "trickster-s-ace",
+                "feat_id": "trickster-s-ace",
+                "content_id": "trickster-s-ace",
+                "name": "Trickster's Ace",
+                "level": 18,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "reaction",
+                    "concentrate"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: specified during daily prep) \u2014 Cast a prepared spell (\u22644th level, arcane/divine/occult/primal, single-creature target, no cost, \u226410 min cast time) targeting only yourself when trigger occurs. One use per prep.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "hidden-paragon",
+            "name": "Hidden Paragon",
+            "level": 20,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "reaction; frequency once/hour"
+            ],
+            "schema_data": {
+                "id": "hidden-paragon",
+                "feat_id": "hidden-paragon",
+                "content_id": "hidden-paragon",
+                "name": "Hidden Paragon",
+                "level": 20,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "reaction; frequency once/hour"
+                ],
+                "prerequisites": "legendary Stealth; Trigger: become hidden from all foes via Hide, or undetected via Sneak",
+                "benefit": "Become invisible for 1 minute even when using hostile actions; immune to detection via glitterdust/see invisibility/similar.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "impossible-striker",
+            "name": "Impossible Striker",
+            "level": 20,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "impossible-striker",
+                "feat_id": "impossible-striker",
+                "content_id": "impossible-striker",
+                "name": "Impossible Striker",
+                "level": 20,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [],
+                "prerequisites": "Sly Striker",
+                "benefit": "Can deal full sneak attack damage even to non-flat-footed targets (instead of Sly Striker damage).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "reactive-distraction",
+            "name": "Reactive Distraction",
+            "level": 20,
+            "rarity": "common",
+            "tags": [
+                "rogue",
+                "pf2e",
+                "reaction",
+                "concentrate",
+                "manipulate"
+            ],
+            "schema_data": {
+                "id": "reactive-distraction",
+                "feat_id": "reactive-distraction",
+                "content_id": "reactive-distraction",
+                "name": "Reactive Distraction",
+                "level": 20,
+                "type": "class",
+                "class": "rogue",
+                "class_id": "rogue",
+                "traits": [
+                    "reaction",
+                    "concentrate",
+                    "manipulate"
+                ],
+                "prerequisites": "legendary Deception + Perfect Distraction; Trigger: would be hit by attack/targeted/in area; Req: Perfect Distraction ready",
+                "benefit": "Use Perfect Distraction reactively; decoy is targeted instead of you.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#rogue-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-rogue-runtime"
+                ]
+            },
+            "source_file": "feats/rogue-pf2e-approved.json",
+            "version": "rogue-pf2e-approved-v1"
+        }
+    ]
+}

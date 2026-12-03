@@ -428,7 +428,7 @@ export class HexCanvas {
     roomHexes.forEach((roomHex) => {
       const style = this._resolveTerrainHexStyle(roomHex);
       const terrain = String(roomHex.terrain_type || '').toLowerCase();
-      if (this.currentRoom?.source_map?.display_mode === 'illustrative_background'
+      if (!roomHex.building_footprint && this.currentRoom?.source_map?.display_mode === 'illustrative_background'
         && roomHex.is_visible !== false
         && roomHex.is_discovered !== false) {
         style.fillAlpha = Math.min(style.fillAlpha, 0.22);
@@ -1253,6 +1253,9 @@ export class HexCanvas {
 
   _resolveTerrainHexStyle(roomHex) {
     const style = _resolveHexStyleForCanvas(_resolveRoomHexStyle(roomHex), this.config);
+    if (roomHex?.building_footprint === true) {
+      return style;
+    }
     const texture = this._terrainTextures.get(String(roomHex?.terrain_type || ''));
     return texture ? { ...style, texture } : style;
   }
@@ -1519,6 +1522,10 @@ export class HexCanvas {
     return points;
   }
 
+  hexPolygonPoints(centerX, centerY, size = this.config.hexSize) {
+    return this._createHexPolygonPoints(centerX, centerY, size);
+  }
+
   // ---------------------------------------------------------------------------
   // Private: helpers
   // ---------------------------------------------------------------------------
@@ -1625,7 +1632,16 @@ function _resolveRoomHexStyle(roomHex = {}) {
     ...(TERRAIN_HEX_STYLES[terrainKey] || {}),
   };
 
-  if (isWall) {
+  if (roomHex?.building_footprint === true) {
+    style = {
+      fillColor: 0x785b4b,
+      fillAlpha: 0.96,
+      lineColor: 0x3f3029,
+      lineAlpha: 1,
+      lineWidth: 1,
+      showCoordinates: false,
+    };
+  } else if (isWall) {
     style = {
       fillColor: 0x1f2937,
       fillAlpha: 0.95,

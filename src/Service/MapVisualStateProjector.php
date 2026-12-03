@@ -2,6 +2,7 @@
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\dungeoncrawler_content\Geometry\PlacementRules;
 use Drupal\dungeoncrawler_content\Service\ModuleConversion\ReviewedOriginalArt;
 /**
  * Projects the legacy hexmap payload into the canonical visual-only map state.
@@ -68,6 +69,7 @@ class MapVisualStateProjector {
       $max_r = NULL;
 
       $room_hexes = (is_array($room['hexes'] ?? NULL) ? $room['hexes'] : []);
+      $building_hexes = PlacementRules::fixedObstacleOccupancy((array) ($room['obstacles'] ?? []));
 
       $authored_entry_q = NULL;
       $authored_entry_r = NULL;
@@ -174,6 +176,7 @@ class MapVisualStateProjector {
           'is_visible' => $is_visible,
           'is_discovered' => $is_discovered,
           'objects' => $this->mergeHexObjectLists($authored_objects, $derived_objects),
+          'building_footprint' => isset($building_hexes["{$hex_q}:{$hex_r}"]),
         ];
       }
 

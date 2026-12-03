@@ -169,6 +169,10 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
   protected EncounterIntentRouter $encounterIntentRouter;
   protected ?StanceRuntimeService $stanceRuntimeService;
   protected CombatResolutionContractService $combatResolutionContractService;
+  protected ReactionWindowService $reactionWindow;
+  protected RageRuntimeService $rageRuntime;
+  protected ChampionRuntimeService $championRuntime;
+  protected RangerRuntimeService $rangerRuntime;
   protected UnifiedStateEffectEngine $unifiedStateEffectEngine;
   protected UnifiedReactionEngine $unifiedReactionEngine;
   protected UnifiedDamageEngine $unifiedDamageEngine;
@@ -342,7 +346,9 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
     ?UnifiedReactionEngine $unified_reaction_engine = NULL,
     ?UnifiedDamageEngine $unified_damage_engine = NULL,
     ?ActionTargetingService $action_targeting_service = NULL,
-    ?CombatResolutionContractService $combat_resolution_contract_service = NULL
+    ?CombatResolutionContractService $combat_resolution_contract_service = NULL,
+    ?ReactionWindowService $reaction_window = NULL,
+    ?RageRuntimeService $rage_runtime = NULL
   ) {
     $this->database = $database;
     $this->logger = $logger_factory->get('dungeoncrawler');
@@ -397,6 +403,10 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
       throw new InvalidArgumentException('CombatResolutionContractService is required for EncounterPhaseHandler construction.');
     }
     $this->combatResolutionContractService = $combat_resolution_contract_service;
+    $this->reactionWindow = $reaction_window ?? new ReactionWindowService();
+    $this->rageRuntime = $rage_runtime ?? new RageRuntimeService();
+    $this->championRuntime = new ChampionRuntimeService();
+    $this->rangerRuntime = new RangerRuntimeService();
     $this->encounterActionExecutor = $encounter_action_executor ?? new EncounterActionExecutor(
       $this->encounterStore,
       $this->combatEngine,
@@ -725,8 +735,11 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
       }
 
       $actor_id = $intent['actor'] ?? NULL;
+      $has_reaction_window = $type === 'reaction'
+        && $this->hasPendingReactionWindowForActor($game_state, (string) $actor_id);
       if (
         $actor_id && $current_entity && $actor_id !== $current_entity
+        && !$has_reaction_window
         && !($type === 'party_recovery' && $this->isPlayerPartyDefeated($game_state))
       ) {
         return [
@@ -786,6 +799,19 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
         ];
       }
     }
+    elseif ($type === 'reaction') {
+      $actor_id = (string) ($intent['actor'] ?? '');
+      $has_window = $this->hasPendingReactionWindowForActor($game_state, $actor_id);
+      $is_active_turn_reactor = $actor_id !== ''
+        && $actor_id === $current_entity
+        && !empty($game_state['turn']['reaction_available']);
+      if (!$has_window && !$is_active_turn_reactor) {
+        return [
+          'valid' => FALSE,
+          'reason' => 'No eligible reaction window is open for this actor.',
+        ];
+      }
+    }
 
     $available_actions = $this->getAvailableActions($game_state, $dungeon_data, $intent['actor'] ?? NULL);
     if (!in_array($type, ['reaction', 'transition'], TRUE) && !in_array($type, $available_actions, TRUE)) {
@@ -796,6 +822,22 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
     }
 
     return ['valid' => TRUE, 'reason' => NULL];
+  }
+
+  /**
+   * Check the actor-specific reaction window without relaxing normal turn rules.
+   */
+  protected function hasPendingReactionWindowForActor(array $game_state, string $actor_id): bool {
+    if ($actor_id === '') {
+      return FALSE;
+    }
+    $window = is_array($game_state['reaction_window'] ?? NULL)
+      ? $game_state['reaction_window']
+      : [];
+    $actor = $window['actors'][$actor_id] ?? NULL;
+    return ($window['status'] ?? '') === 'open'
+      && is_array($actor)
+      && ($actor['status'] ?? '') === 'pending';
   }
 
   /**

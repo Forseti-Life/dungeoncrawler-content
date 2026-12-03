@@ -10,18 +10,15 @@ class SpellEffectResolverService {
   public function __construct(
     protected EncounterStateService $encounterState,
     protected NumberGenerationService $numberGenerationService,
-    protected CombatCalculator $combatCalculator,
-    protected HPManager $hpManager,
     protected ConditionManager $conditionManager,
-    protected CombatResolutionContractService $combatResolutionContractService
+    protected CombatResolutionContractService $combatResolutionContractService,
+    protected EffectRollModifierService $rollModifiers,
+    protected ?EffectApplicationService $effectApplication = NULL,
+    protected ?SpellDefinitionCompilerService $spellCompiler = NULL
   ) {}
 
   /**
-   * Resolve one canonical spell contract against selected encounter targets.
-   *
-   * @param array<int, string> $target_refs
-   *
-   * @return array<string, mixed>
+   * Resolve and apply a canonical spell through the shared effect pipeline.
    */
   public function resolve(
     int $encounter_id,
@@ -32,15 +29,114 @@ class SpellEffectResolverService {
     int $spell_dc,
     int $spell_attack_modifier,
     int $action_cost,
-    ?int $spellcasting_ability_modifier = NULL
+    ?int $spellcasting_ability_modifier = NULL,
+    ?array $attack_result_override = NULL
+  ): array {
+    $resolution = $this->resolveBatch(
+      $encounter_id,
+      $source_actor_id,
+      $target_refs,
+      $spell,
+      $cast_rank,
+      $spell_dc,
+      $spell_attack_modifier,
+      $action_cost,
+      $spellcasting_ability_modifier,
+      $attack_result_override
+    );
+    if ($this->effectApplication === NULL) {
+      throw new \RuntimeException(
+        'Spell effect application requires the canonical effect application service.'
+      );
+    }
+    $applied = $this->effectApplication->apply(
+      $resolution['effect_batch'],
+      [
+        'encounter_id' => $encounter_id,
+        'action_id' => 'spell:' . (string) (
+          $spell['id'] ?? $spell['name'] ?? ''
+        ),
+        'source' => $resolution['effect_batch']['source'],
+      ]
+    );
+    $resolution['application'] = $applied;
+    $resolution['damage_packets'] = $applied['damage_packets'];
+    $resolution['state_effect_packets'] = $applied['state_effect_packets'];
+    $resolution['mutations'] = $applied['target_results'];
+    foreach ($applied['target_results'] as $target_result) {
+      foreach ((array) $target_result['mutations'] as $mutation_result) {
+        foreach ((array) (
+          $mutation_result['damage_results'] ?? []
+        ) as $damage_result) {
+          if (($damage_result['new_status'] ?? 'active') !== 'active') {
+            $resolution['is_defeated'] = TRUE;
+          }
+        }
+      }
+    }
+    return $resolution;
+  }
+
+  /**
+   * Resolve one canonical spell contract against selected encounter targets.
+   *
+   * @param array<int, string|array<string, mixed>> $target_refs
+   *
+   * @return array<string, mixed>
+   */
+  public function resolveBatch(
+    int $encounter_id,
+    string $source_actor_id,
+    array $target_refs,
+    array $spell,
+    int $cast_rank,
+    int $spell_dc,
+    int $spell_attack_modifier,
+    int $action_cost,
+    ?int $spellcasting_ability_modifier = NULL,
+    ?array $attack_result_override = NULL
   ): array {
     $encounter = $this->encounterState->getState($encounter_id);
 
     $spell_id = trim((string) ($spell['id'] ?? ''));
     $spell_name = trim((string) ($spell['name'] ?? $spell_id));
     $targets = [];
-    foreach (array_values(array_unique(array_filter(array_map('strval', $target_refs)))) as $target_ref) {
-      $participant = $this->findParticipant($encounter, $target_ref);
+    $normalized_target_refs = [];
+    foreach ($target_refs as $target_ref) {
+      if (is_array($target_ref)) {
+        $scope = strtolower(trim((string) ($target_ref['scope'] ?? '')));
+        $id = trim((string) ($target_ref['id'] ?? ''));
+        if ($scope === '' || $id === '') {
+          throw new \InvalidArgumentException(
+            'Structured spell target requires scope and id.'
+          );
+        }
+        $key = $scope . ':' . $id;
+        if (isset($normalized_target_refs[$key])) {
+          continue;
+        }
+        $normalized_target_refs[$key] = $target_ref;
+      }
+      else {
+        $ref = trim((string) $target_ref);
+        if ($ref !== '') {
+          $normalized_target_refs['participant:' . $ref] = $ref;
+        }
+      }
+    }
+    foreach ($normalized_target_refs as $key => $target_ref) {
+      if (is_array($target_ref)) {
+        if (($target_ref['scope'] ?? '') !== 'participant') {
+          $targets[] = [
+            '_effect_target' => $target_ref,
+            'id' => $target_ref['id'],
+            'entity_id' => $target_ref['id'],
+          ];
+          continue;
+        }
+        $target_ref = (string) $target_ref['id'];
+      }
+      $participant = $this->findParticipant($encounter, (string) $target_ref);
       if ($participant === NULL) {
         throw new \InvalidArgumentException("Spell target '{$target_ref}' is not present in encounter {$encounter_id}.");
       }
@@ -66,6 +162,41 @@ class SpellEffectResolverService {
       'mutations' => [],
       'is_defeated' => FALSE,
     ];
+    $source_participant = $this->findParticipant($encounter, $source_actor_id);
+    $source_entity = $source_participant !== NULL
+      ? json_decode((string) (
+          $source_participant['entity_ref'] ?? '{}'
+        ), TRUE)
+      : [];
+    $source_entity = is_array($source_entity) ? $source_entity : [];
+    if ($this->spellCompiler !== NULL) {
+      $compiled_targets = array_map(
+        fn(array $target): array => [
+          'scope' => 'participant',
+          'id' => $this->participantEntityRef($target),
+          'entity_ref' => $this->participantEntityRef($target),
+          'participant_id' => (int) ($target['id'] ?? 0),
+        ],
+        $targets
+      );
+      $compiled_source = [
+        'scope' => 'participant',
+        'id' => $source_actor_id,
+        'entity_ref' => $source_actor_id,
+        'participant_id' => (int) ($source_participant['id'] ?? 0),
+      ];
+      $result['action_request'] = $this->spellCompiler->compile(
+        $spell,
+        $compiled_source,
+        $compiled_targets,
+        [
+          'encounter_id' => $encounter_id,
+          'spell_dc' => $spell_dc,
+          'spell_attack_modifier' => $spell_attack_modifier,
+          'attack_result_override' => $attack_result_override,
+        ]
+      );
+    }
 
     foreach ($targets as $target) {
       $target_result = $this->resolveTarget(
@@ -77,8 +208,63 @@ class SpellEffectResolverService {
         $spell_dc,
         $spell_attack_modifier,
         $action_cost,
-        $spellcasting_ability_modifier
+        $spellcasting_ability_modifier,
+        $attack_result_override
       );
+      $magical_trickster = !empty(
+        $source_entity['features']['featEffects']['feat_overrides']['magical-trickster']
+      );
+      if ($magical_trickster
+        && !is_array($target['_effect_target'] ?? NULL)
+        && in_array(
+          strtolower((string) ($target_result['degree'] ?? '')),
+          ['success', 'critical_success'],
+          TRUE
+        )
+        && (int) ($target_result['damage'] ?? 0) > 0
+        && $this->conditionManager->hasCondition(
+          (int) ($target['id'] ?? 0),
+          'flat_footed',
+          $encounter_id
+        )) {
+        $level = max(1, (int) (
+          $source_entity['basicInfo']['level']
+          ?? $source_entity['level']
+          ?? 1
+        ));
+        $dice = $level >= 17 ? 4 : ($level >= 11 ? 3 : ($level >= 5 ? 2 : 1));
+        $precision = 0;
+        for ($index = 0; $index < $dice; $index++) {
+          $precision += $this->numberGenerationService->rollPathfinderDie(6);
+        }
+        if ($precision > 0) {
+          $target_result['damage'] = (int) ($target_result['damage'] ?? 0)
+            + $precision;
+          $target_result['magical_trickster_damage'] = $precision;
+          $target_result['mutations'][] = [
+            'kind' => 'damage',
+            'delivery' => 'spell',
+            'source' => ['action_id' => 'magical-trickster'],
+            'components' => [[
+              'amount' => $precision,
+              'damage_type' => 'precision',
+            ]],
+          ];
+        }
+        foreach ((array) ($spell['mutations'] ?? []) as $mutation) {
+          if (!is_array($mutation)) {
+            continue;
+          }
+          $scopes = array_map(
+            'strval',
+            (array) ($mutation['target_scopes'] ?? [])
+          );
+          if ($scopes !== [] && !in_array('participant', $scopes, TRUE)) {
+            continue;
+          }
+          $mutations[] = $mutation;
+        }
+      }
       $result['target_results'][] = $target_result;
       $result['damage'] += (int) ($target_result['damage'] ?? 0);
       $result['healing'] += (int) ($target_result['healing'] ?? 0);
@@ -87,7 +273,64 @@ class SpellEffectResolverService {
       $result['state_effect_packets'] = array_merge($result['state_effect_packets'], (array) ($target_result['state_effect_packets'] ?? []));
       $result['mutations'] = array_merge($result['mutations'], (array) ($target_result['mutations'] ?? []));
     }
+    $this->applyClericFontAugments(
+      $result,
+      $targets,
+      $source_actor_id,
+      $source_participant,
+      $source_entity,
+      $spell,
+      $cast_rank
+    );
 
+    $effect_targets = [];
+    foreach ($result['target_results'] as $index => $target_result) {
+      $participant = $targets[$index] ?? [];
+      $structured_target = is_array($target_result['_source_participant'] ?? NULL)
+        ? [
+          'scope' => 'participant',
+          'id' => $source_actor_id,
+          'entity_ref' => $source_actor_id,
+          'participant_id' => (int) (
+            $target_result['_source_participant']['id'] ?? 0
+          ),
+        ]
+        : (is_array($participant['_effect_target'] ?? NULL)
+        ? $participant['_effect_target']
+        : [
+          'scope' => 'participant',
+          'id' => (string) (
+            $target_result['target_id']
+            ?? $this->participantEntityRef($participant)
+          ),
+          'entity_ref' => (string) (
+            $target_result['target_id']
+            ?? $this->participantEntityRef($participant)
+          ),
+          'participant_id' => (int) ($participant['id'] ?? 0),
+        ]);
+      $effect_targets[] = [
+        'target' => $structured_target,
+        'check' => [
+          'roll' => $target_result['roll'] ?? NULL,
+          'total' => $target_result['total'] ?? NULL,
+          'degree' => $target_result['degree'] ?? 'automatic',
+        ],
+        'degree' => $target_result['degree'] ?? 'automatic',
+        'mutations' => (array) ($target_result['mutations'] ?? []),
+      ];
+    }
+    $result['effect_batch'] = [
+      'contract_version' => 'effect-batch-v1',
+      'action_id' => 'spell:' . $spell_id,
+      'source' => [
+        'scope' => 'participant',
+        'id' => $source_actor_id,
+        'entity_ref' => $source_actor_id,
+        'participant_id' => (int) ($source_participant['id'] ?? 0),
+      ],
+      'targets' => $effect_targets,
+    ];
     return $result;
   }
 
@@ -103,8 +346,20 @@ class SpellEffectResolverService {
     int $spell_dc,
     int $spell_attack_modifier,
     int $action_cost,
-    ?int $spellcasting_ability_modifier = NULL
+    ?int $spellcasting_ability_modifier = NULL,
+    ?array $attack_result_override = NULL
   ): array {
+    $effect_target = is_array($target['_effect_target'] ?? NULL)
+      ? $target['_effect_target']
+      : NULL;
+    if (is_array($effect_target)) {
+      return $this->resolveNonParticipantTarget(
+        $source_actor_id,
+        $effect_target,
+        $spell,
+        $cast_rank
+      );
+    }
     $target_ref = $this->participantEntityRef($target);
     $target_participant_id = (int) ($target['id'] ?? 0);
     $spell_id = trim((string) ($spell['id'] ?? ''));
@@ -112,24 +367,114 @@ class SpellEffectResolverService {
     $degree = 'automatic';
     $roll = NULL;
     $total = NULL;
+    $monk_legendary_failure = FALSE;
+    $damage_failure_half = FALSE;
+    $monk_legendary = '';
+    $base_save_type = '';
 
     if (!empty($spell['requires_attack_roll'])) {
-      $roll = $this->numberGenerationService->rollPathfinderDie(20);
-      $total = $roll + $spell_attack_modifier;
-      $degree = $this->combatCalculator->calculateDegreeOfSuccess(
-        $total,
-        (int) ($target['ac'] ?? 10),
-        $roll
-      );
+      if (is_array($attack_result_override)) {
+        $roll = is_numeric($attack_result_override['roll'] ?? NULL)
+          ? (int) $attack_result_override['roll']
+          : NULL;
+        $total = is_numeric($attack_result_override['total'] ?? NULL)
+          ? (int) $attack_result_override['total']
+          : NULL;
+        $degree = (string) ($attack_result_override['degree'] ?? 'failure');
+      }
+      else {
+        $check = $this->rollModifiers->resolveCheck(
+          $spell_attack_modifier,
+          (int) ($target['ac'] ?? 10),
+          []
+        );
+        $roll = (int) $check['natural_roll'];
+        $total = (int) $check['total'];
+        $degree = (string) $check['degree'];
+      }
     }
     else {
       $save_type = SpellCatalogService::normalizeSaveType((string) ($spell['save_type'] ?? ''));
       if ($save_type !== NULL && $save_type !== 'none') {
         $base_save_type = str_replace('basic_', '', $save_type);
-        $roll = $this->numberGenerationService->rollPathfinderDie(20);
-        $save_bonus = $this->resolveSaveBonus($target, $base_save_type);
-        $total = $roll + $save_bonus;
-        $degree = $this->combatCalculator->calculateDegreeOfSuccess($total, $spell_dc, $roll);
+        $save_bonus = $this->resolveSaveBonus($target, $base_save_type, $spell);
+        $check = $this->rollModifiers->resolveCheck(
+          $save_bonus,
+          $spell_dc
+        );
+        $roll = (int) $check['natural_roll'];
+        $total = (int) $check['total'];
+        $degree = (string) $check['degree'];
+        $target_entity = json_decode((string) ($target['entity_ref'] ?? '{}'), TRUE);
+        $target_entity = is_array($target_entity) ? $target_entity : [];
+        $overrides = $target_entity['features']['featEffects']['feat_overrides'] ?? [];
+        $monk_paths = array_map(
+          'strtolower',
+          (array) ($target_entity['monk_state']['save_paths'] ?? [])
+        );
+        $monk_legendary = strtolower((string) (
+          $target_entity['monk_state']['legendary_save_path'] ?? ''
+        ));
+        foreach ($overrides as $override) {
+          if (is_array($override)
+            && !empty($override['damage_failure_half'])
+            && strtolower((string) (
+              $override['proficiency_ranks'][$base_save_type] ?? ''
+            )) === 'legendary') {
+            $damage_failure_half = TRUE;
+            break;
+          }
+        }
+        if ($degree === 'success' && in_array($base_save_type, $monk_paths, TRUE)) {
+          $degree = 'critical_success';
+        }
+        if ($degree === 'critical_failure'
+          && $monk_legendary === $base_save_type) {
+          $degree = 'failure';
+          $monk_legendary_failure = TRUE;
+        }
+        if ($degree === 'success') {
+          $traits = array_map(
+            'strtolower',
+            (array) ($spell['traits'] ?? [])
+          );
+          if (!empty($overrides['divine-health'])
+            && in_array('disease', $traits, TRUE)) {
+            $degree = 'critical_success';
+          }
+          if (!empty($overrides['divine-will'])
+            && $base_save_type === 'will') {
+            $degree = 'critical_success';
+          }
+          foreach ($overrides as $override) {
+            if (is_array($override)
+              && strtolower((string) (
+                $override['saving_throw_upgrade']['save'] ?? ''
+              )) === $base_save_type
+              && strtolower((string) (
+                $override['saving_throw_upgrade']['from'] ?? ''
+              )) === 'success'
+              && strtolower((string) (
+                $override['saving_throw_upgrade']['to'] ?? ''
+              )) === 'critical_success') {
+              $degree = 'critical_success';
+              break;
+            }
+          }
+        }
+        if ($degree === 'critical_failure') {
+          foreach ($overrides as $override) {
+            if (is_array($override)
+              && strtolower((string) (
+                $override['proficiency_ranks'][$base_save_type] ?? ''
+              )) === 'legendary'
+              && !empty($override['critical_failure_to_failure'])) {
+              $degree = 'failure';
+              $monk_legendary_failure = FALSE;
+              break;
+            }
+          }
+        }
       }
     }
 
@@ -160,14 +505,17 @@ class SpellEffectResolverService {
         $persistent_formula = str_replace(' ', '', strtolower($formula))
           . ($heightening_bonus > 0 ? '+' . $heightening_bonus : '');
         $condition = 'persistent_damage_' . strtolower($damage_type);
-        $this->conditionManager->applyCondition(
-          $target_participant_id,
-          $condition,
-          $amount,
-          NULL,
-          'spell:' . $spell_id . ':' . $persistent_formula,
-          $encounter_id
-        );
+        $mutations[] = [
+          'kind' => 'persistent_damage',
+          'condition' => $condition,
+          'damage_type' => (string) $damage_type,
+          'amount' => $amount,
+          'duration' => NULL,
+          'source' => [
+            'action_id' => 'spell:' . $spell_id,
+            'formula' => $persistent_formula,
+          ],
+        ];
         $state_effect_packets[] = $this->combatResolutionContractService->buildStateEffectChangePacket(
           $source_actor_id,
           $target_ref,
@@ -196,18 +544,28 @@ class SpellEffectResolverService {
       else {
         $amount = $this->adjustDamageForDegree($amount, $degree, $spell);
       }
+      if ($monk_legendary_failure || (
+        $degree === 'failure'
+        && $monk_legendary === ($base_save_type ?? '')
+      )) {
+        $amount = (int) floor($amount / 2);
+      }
+      if ($degree === 'failure' && $damage_failure_half) {
+        $amount = (int) floor($amount / 2);
+      }
       if ($amount <= 0) {
         continue;
       }
-      $damage_result = $this->hpManager->applyDamage(
-        $target_participant_id,
-        $amount,
-        $damage_type,
-        'spell:' . $spell_id,
-        $encounter_id
-      );
-      $target_hp_after = (int) ($damage_result['new_hp'] ?? max(0, $target_hp_after - $amount));
-      $is_defeated = ($damage_result['new_status'] ?? 'active') !== 'active';
+      $mutations[] = [
+        'kind' => 'damage',
+        'delivery' => 'spell',
+        'source' => ['action_id' => 'spell:' . $spell_id],
+        'components' => [[
+          'amount' => $amount,
+          'damage_type' => $damage_type,
+        ]],
+      ];
+      $target_hp_after = max(0, $target_hp_after - $amount);
       $damage_total += $amount;
       $damage_packets[] = $this->combatResolutionContractService->buildDamageApplicationPacket(
         $source_actor_id,
@@ -232,26 +590,24 @@ class SpellEffectResolverService {
         $healing += 8 * max(1, $cast_rank);
       }
       if ($healing > 0) {
-        $healing_result = $this->hpManager->applyHealing(
-          $target_participant_id,
-          $healing,
-          'spell:' . $spell_id,
-          $encounter_id
-        );
-        $healing_total = (int) ($healing_result['healing_applied'] ?? $healing);
-        $target_hp_after = (int) ($healing_result['new_hp'] ?? ($target_hp_after + $healing_total));
+        $mutations[] = [
+          'kind' => 'heal',
+          'amount' => $healing,
+          'source' => ['action_id' => 'spell:' . $spell_id],
+        ];
+        $healing_total = $healing;
+        $target_hp_after += $healing_total;
       }
     }
 
     foreach ($this->conditionsForDegree($spell, $degree) as $condition => $value) {
-      $this->conditionManager->applyCondition(
-        $target_participant_id,
-        $condition,
-        $value,
-        $this->resolveDuration($spell),
-        'spell:' . $spell_id,
-        $encounter_id
-      );
+      $mutations[] = [
+        'kind' => 'condition_apply',
+        'condition' => $condition,
+        'value' => $value,
+        'duration' => $this->resolveDuration($spell),
+        'source' => ['action_id' => 'spell:' . $spell_id],
+      ];
       $state_effect_packets[] = $this->combatResolutionContractService->buildStateEffectChangePacket(
         $source_actor_id,
         $target_ref,
@@ -261,15 +617,6 @@ class SpellEffectResolverService {
         $value,
         ['spell_id' => $spell_id, 'cast_rank' => $cast_rank, 'degree' => $degree]
       );
-    }
-
-    if ($target_hp_after !== $target_hp_before) {
-      $mutations[] = [
-        'entity' => $target_ref,
-        'field' => 'hp',
-        'from' => $target_hp_before,
-        'to' => $target_hp_after,
-      ];
     }
 
     return [
@@ -283,6 +630,80 @@ class SpellEffectResolverService {
       'state_effect_packets' => $state_effect_packets,
       'mutations' => $mutations,
       'is_defeated' => $is_defeated,
+    ];
+  }
+
+  /**
+   * Resolve declarative mutations for item/object/hazard/hex/room/zone targets.
+   *
+   * @param array<string, mixed> $target
+   * @param array<string, mixed> $spell
+   *
+   * @return array<string, mixed>
+   */
+  protected function resolveNonParticipantTarget(
+    string $source_actor_id,
+    array $target,
+    array $spell,
+    int $cast_rank
+  ): array {
+    $scope = strtolower((string) ($target['scope'] ?? ''));
+    $target_ref = (string) ($target['id'] ?? '');
+    $mutations = [];
+    foreach ((array) ($spell['mutations'] ?? []) as $mutation) {
+      if (!is_array($mutation)) {
+        continue;
+      }
+      $scopes = array_map(
+        'strval',
+        (array) ($mutation['target_scopes'] ?? [])
+      );
+      if ($scopes !== [] && !in_array($scope, $scopes, TRUE)) {
+        continue;
+      }
+      $mutations[] = $mutation;
+    }
+    $target_damage = 0;
+    foreach ((array) ($spell['damage'] ?? []) as $damage) {
+      if (!is_array($damage)
+        || !in_array($scope, ['item', 'object', 'hazard'], TRUE)) {
+        continue;
+      }
+      $formula = trim((string) ($damage['formula'] ?? ''));
+      $damage_type = trim((string) ($damage['type'] ?? ''));
+      if (!$this->isDiceFormula($formula) || $damage_type === '') {
+        continue;
+      }
+      $amount = $this->rollHeightenedFormula(
+        $formula,
+        $spell,
+        $cast_rank
+      );
+      $target_damage += $amount;
+      $mutations[] = [
+        'kind' => 'damage',
+        'delivery' => 'spell',
+        'source' => ['action_id' => 'spell:' . (
+          $spell['id'] ?? $spell['name'] ?? ''
+        )],
+        'components' => [[
+          'amount' => $amount,
+          'damage_type' => $damage_type,
+        ]],
+      ];
+    }
+    return [
+      'target_id' => $target_ref,
+      'target' => $target,
+      'degree' => 'automatic',
+      'roll' => NULL,
+      'total' => NULL,
+      'damage' => $target_damage,
+      'healing' => 0,
+      'damage_packets' => [],
+      'state_effect_packets' => [],
+      'mutations' => $mutations,
+      'is_defeated' => FALSE,
     ];
   }
 
@@ -319,6 +740,143 @@ class SpellEffectResolverService {
       return $amount * 2;
     }
     return $amount;
+  }
+
+  /**
+   * Add Cleric font/feat mutations to the already-resolved spell batch.
+   *
+   * @param array<string, mixed> $result
+   * @param array<int, array<string, mixed>> $targets
+   * @param array<string, mixed>|null $source_participant
+   * @param array<string, mixed> $source_entity
+   * @param array<string, mixed> $spell
+   */
+  protected function applyClericFontAugments(
+    array &$result,
+    array $targets,
+    string $source_actor_id,
+    ?array $source_participant,
+    array $source_entity,
+    array $spell,
+    int $cast_rank
+  ): void {
+    if (strtolower((string) (
+      $source_entity['basicInfo']['class']
+      ?? $source_entity['class']
+      ?? ''
+    )) !== 'cleric') {
+      return;
+    }
+    $spell_id = strtolower((string) ($spell['id'] ?? ''));
+    if (!in_array($spell_id, ['heal', 'harm'], TRUE)) {
+      return;
+    }
+    $overrides = (array) (
+      $source_entity['features']['featEffects']['feat_overrides'] ?? []
+    );
+    $level = max(1, (int) (
+      $source_entity['basicInfo']['level']
+      ?? $source_entity['level']
+      ?? 1
+    ));
+    foreach ($result['target_results'] as $index => &$target_result) {
+      $target = $targets[$index] ?? [];
+      $target_ref = (string) (
+        $target_result['target_id']
+        ?? $this->participantEntityRef($target)
+      );
+      if ($spell_id === 'heal'
+        && !empty($overrides['healing-hands'])) {
+        $target_result['healing'] = (int) (
+          $target_result['healing'] ?? 0
+        ) + $level;
+        $target_result['mutations'][] = [
+          'kind' => 'heal',
+          'amount' => $level,
+          'source' => ['action_id' => 'healing-hands'],
+        ];
+      }
+      if ($spell_id === 'harm'
+        && !empty($overrides['harming-hands'])
+        && (int) ($target_result['damage'] ?? 0) > 0) {
+        $target_result['damage'] = (int) (
+          $target_result['damage'] ?? 0
+        ) + $level;
+        $target_result['mutations'][] = [
+          'kind' => 'damage',
+          'delivery' => 'spell',
+          'components' => [[
+            'amount' => $level,
+            'damage_type' => 'void',
+          ]],
+          'source' => ['action_id' => 'harming-hands'],
+        ];
+      }
+      if ($spell_id === 'heal'
+        && !empty($overrides['holy-castigation'])
+        && $this->isUndead($target)) {
+        $damage = 6;
+        $target_result['damage'] = (int) (
+          $target_result['damage'] ?? 0
+        ) + $damage;
+        $target_result['mutations'][] = [
+          'kind' => 'damage',
+          'delivery' => 'spell',
+          'components' => [[
+            'amount' => $damage,
+            'damage_type' => 'good',
+          ]],
+          'source' => ['action_id' => 'holy-castigation'],
+          'bypass_resistance' => TRUE,
+        ];
+      }
+      unset($target_result);
+    }
+    $result['damage'] = array_sum(array_map(
+      static fn(array $target): int => (int) ($target['damage'] ?? 0),
+      (array) $result['target_results']
+    ));
+    $result['healing'] = array_sum(array_map(
+      static fn(array $target): int => (int) ($target['healing'] ?? 0),
+      (array) $result['target_results']
+    ));
+
+    $self_healing = 0;
+    if ($spell_id === 'heal'
+      && !empty($overrides['communal-healing'])
+      && count($result['target_results']) === 1
+      && ($result['target_results'][0]['target_id'] ?? '') !== $source_actor_id) {
+      $self_healing = max(1, $cast_rank);
+    }
+    if ($spell_id === 'harm'
+      && !empty($overrides['sap-life'])
+      && (int) ($result['damage'] ?? 0) > 0) {
+      $self_healing = max($self_healing, $cast_rank);
+    }
+    if ($self_healing > 0) {
+      $result['target_results'][] = [
+        'target_id' => $source_actor_id,
+        'degree' => 'automatic',
+        'roll' => NULL,
+        'total' => NULL,
+        'damage' => 0,
+        'healing' => $self_healing,
+        'damage_packets' => [],
+        'state_effect_packets' => [],
+        'mutations' => [[
+          'kind' => 'heal',
+          'amount' => $self_healing,
+          'source' => [
+            'action_id' => $spell_id === 'heal'
+              ? 'communal-healing'
+              : 'sap-life',
+          ],
+        ]],
+        'is_defeated' => FALSE,
+        '_source_participant' => $source_participant,
+      ];
+      $targets[] = (array) $source_participant;
+    }
   }
 
   /**
@@ -442,19 +1000,25 @@ class SpellEffectResolverService {
     if (!$this->isDiceFormula($formula)) {
       throw new \InvalidArgumentException("Unsupported spell formula '{$formula}'.");
     }
-    $roll = $this->numberGenerationService->rollExpression($formula);
-    return max(0, (int) ($roll['total'] ?? 0));
+    return max(0, (int) ($this->rollModifiers->rollFormula($formula)['total'] ?? 0));
   }
 
   protected function isDiceFormula(string $formula): bool {
-    return preg_match('/^\d+d\d+(?:[+-]\d+)?$/', str_replace(' ', '', strtolower($formula))) === 1;
+    $formula = str_replace(' ', '', strtolower($formula));
+    return ctype_digit($formula)
+      || preg_match('/^\d+d\d+(?:[+-]\d+)?$/', $formula) === 1;
   }
 
-  protected function resolveSaveBonus(array $target, string $save_type): int {
+  protected function resolveSaveBonus(
+    array $target,
+    string $save_type,
+    array $spell = []
+  ): int {
     $entity = !empty($target['entity_ref']) ? json_decode((string) $target['entity_ref'], TRUE) : [];
     if (!is_array($entity)) {
       $entity = [];
     }
+    $bonus = 0;
     foreach ([
       $save_type . '_save',
       $save_type . '_modifier',
@@ -468,10 +1032,41 @@ class SpellEffectResolverService {
         $value = $target[$field] ?? $entity[$field] ?? NULL;
       }
       if (is_numeric($value)) {
-        return (int) $value;
+        $bonus = (int) $value;
+        break;
       }
     }
-    return 0;
+    foreach ((array) ($entity['rage_state']['turn_start_states'] ?? []) as $state) {
+      if (is_array($state)) {
+        $bonus += (int) ($state['saving_throw_penalty'] ?? 0);
+      }
+    }
+    $overrides = $entity['features']['featEffects']['feat_overrides'] ?? [];
+    $spell_traits = array_map('strtolower', (array) ($spell['traits'] ?? []));
+    $spell_school = strtolower((string) (
+      $spell['school'] ?? $spell['tradition'] ?? ''
+    ));
+    if (in_array('disease', $spell_traits, TRUE)
+      && is_array($overrides['divine-health'] ?? NULL)) {
+      $bonus += (int) ($overrides['divine-health']['save_bonus'] ?? 1);
+    }
+    if ($spell_school === 'necromancy'
+      && is_array($overrides['aura-of-life'] ?? NULL)) {
+      $bonus += (int) (
+        $overrides['aura-of-life']['saving_throw_bonus']['amount'] ?? 1
+      );
+    }
+    if (is_array($overrides['diamond-soul'] ?? NULL)
+      && strtolower((string) ($spell['tradition'] ?? $spell['source'] ?? '')) !== 'none') {
+      $bonus += (int) (
+        $overrides['diamond-soul']['saving_throw_bonus']['amount'] ?? 1
+      );
+    }
+    if (is_array($entity['pending_saving_throw_bonus'] ?? NULL)
+      && ($entity['pending_saving_throw_bonus']['save_type'] ?? '') === $save_type) {
+      $bonus += (int) ($entity['pending_saving_throw_bonus']['bonus'] ?? 0);
+    }
+    return $bonus;
   }
 
   protected function resolveDuration(array $spell): ?array {

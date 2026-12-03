@@ -45,8 +45,8 @@ class StorylineInstitutionRealizationService {
   /**
    * Realizes the institutions of an attached campaign storyline.
    *
-   * Safe to repeat: subjects and seeded edges are normalized in place, and a
-   * stance or sentiment play has mutated is left as it is.
+   * Safe to repeat: existing subjects, memberships, stances and sentiments
+   * are preserved.
    *
    * @param array<string, mixed> $storyline
    *   Campaign storyline whose contacts carry their runtime_entity_id.
@@ -143,16 +143,12 @@ class StorylineInstitutionRealizationService {
           'seat_id' => trim((string) ($institution['seat_id'] ?? '')),
           'leader' => $this->buildLeader($storyline_id, $institution_id, trim((string) ($institution['leader_actor_id'] ?? '')), $contacts_by_entity_id),
         ],
-      ]);
+      ], TRUE);
       if ((string) $subject['subject_id'] !== $institution_id) {
         throw new \RuntimeException(sprintf('Storyline "%s" institution "%s" resolved to campaign subject "%s"; an institution_id must equal the subject id of its domain and name.', $storyline_id, $institution_id, (string) $subject['subject_id']));
       }
       $summary['subjects']++;
     }
-
-    // Subjects exist before members are synced, so each member's seeded
-    // neutral sentiments already cover every institution of the storyline.
-    $summary['memberships_synced'] = $this->institutionMembership->syncStorylineContactMemberships($campaign_id, $storyline);
 
     foreach (array_keys($tied) as $institution_id) {
       foreach (array_filter((array) ($institutions[$institution_id]['stances'] ?? []), 'is_array') as $stance) {
@@ -196,6 +192,8 @@ class StorylineInstitutionRealizationService {
       );
       $summary['ties']++;
     }
+
+    $summary['memberships_synced'] = $this->institutionMembership->syncStorylineContactMemberships($campaign_id, $storyline);
 
     return $summary;
   }

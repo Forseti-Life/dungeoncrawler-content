@@ -2,6 +2,7 @@
 
 namespace Drupal\dungeoncrawler_content\Service\EditorGm\Tool;
 
+use Drupal\dungeoncrawler_content\Geometry\PlacementRules;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolContext;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolDefinition;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolInterface;
@@ -54,7 +55,7 @@ final class PlanRoomCommandsTool implements EditorGmToolInterface {
    * instead of guessing it.
    */
   public const GOAL_PARAMETERS = [
-    'set_metadata' => 'at least one of room_id, name, description, room_type (use street for a district street), size_category, terrain_type, lighting_level, ceiling_height_ft (1..200), tags [string], safe_for_rest, visibility (visible|hidden), background {url, width, height, alt} (the street art the party walks on; required for a street)',
+    'set_metadata' => 'at least one of room_id, name, description, room_type (use street for a district street), size_category, terrain_type, lighting_level, ceiling_height_ft (1..200), tags [string], safe_for_rest, visibility (visible|hidden), background {url, width, height, alt} (the street art the party walks on; required for a street). To rename the current room use parameters {"name":"New name"}; preserve room_id and do not wrap fields in changes or a list',
     'expand_footprint' => 'hexes: [{q, r}] (required), terrain_type (optional)',
     'shrink_footprint' => 'hexes: [{q, r}] (required; must not contain placements or ports)',
     'reshape_street_footprint' => 'length_hexes (optional), width_hexes (optional, defaults to 5), axis (q|r, optional), entry_hex {q, r} (optional; defaults to current entry). Builds one long street band inside the current footprint and preserves a single street entrance.',
@@ -94,7 +95,7 @@ final class PlanRoomCommandsTool implements EditorGmToolInterface {
         EditorGmToolDefinition::argument('goal', 'string', TRUE, 'Goal type: ' . implode('|', self::GOALS) . '.'),
         EditorGmToolDefinition::argument(
           'parameters',
-          'array',
+          'object',
           TRUE,
           'Flat keyed object of goal-specific parameters, never a list. Accepted keys per goal: '
           . implode('; ', array_map(
@@ -238,8 +239,8 @@ final class PlanRoomCommandsTool implements EditorGmToolInterface {
     $existing = $this->hexKeys($room);
     $occupied_by_placement = [];
     foreach ((array) ($room['placements'] ?? []) as $placement) {
-      if (is_array($placement) && is_array($placement['anchor_hex'] ?? NULL)) {
-        $occupied_by_placement[$this->key($placement['anchor_hex'])] = TRUE;
+      foreach (PlacementRules::placementHexes($placement) as $hex) {
+        $occupied_by_placement[$this->key($hex)] = TRUE;
       }
     }
     $occupied_by_port = [];
@@ -620,7 +621,7 @@ final class PlanRoomCommandsTool implements EditorGmToolInterface {
     $steps = [];
     foreach (array_chunk($items, self::BULK_LIMIT) as $chunk) {
       $payload = ['operation' => $operation, 'items' => $chunk];
-      foreach (['keep_clear', 'keep_ports_clear', 'operation_id'] as $key) {
+      foreach (['keep_clear', 'keep_ports_clear', 'operation_id', 'district_draft_id', 'district_revision'] as $key) {
         if (isset($options[$key])) {
           $payload[$key] = $options[$key];
         }

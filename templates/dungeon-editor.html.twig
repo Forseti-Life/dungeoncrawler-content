@@ -78,6 +78,13 @@
               </select>
             </div>
             <button type="button" class="room-editor__button" data-dungeon-editor-action="load-dungeon">{{ 'Load'|t }}</button>
+            <div class="room-editor__field room-editor__field--inline">
+              <label for="dungeon-editor-history-select">{{ 'Draft / version'|t }}</label>
+              <select id="dungeon-editor-history-select" data-dungeon-editor-history-select>
+                <option value="">{{ 'Current dungeon'|t }}</option>
+              </select>
+            </div>
+            <button type="button" class="room-editor__button" data-dungeon-editor-action="load-history">{{ 'Open'|t }}</button>
             <button type="button" class="room-editor__button" data-dungeon-editor-action="new-dungeon">{{ 'New Dungeon'|t }}</button>
 
             <span class="room-editor__spacer"></span>
@@ -97,7 +104,7 @@
             <a class="room-editor__button" data-dungeon-editor-selection-room-link href="#" target="_blank" rel="noopener" style="visibility: hidden" title="{{ 'Room contents are edited in the Room Editor'|t }}">{{ 'Edit room contents'|t }}</a>
           </div>
           <p class="room-editor__hint dungeon-editor__howto">
-            {{ 'Place: drag a room from Author Tools › Room Library onto the map. Move: drag a room. Rotate: select a room, then Rotate left or right. Connect: drag from a port dot on one room onto another room; they do not need to touch.'|t }}
+            {{ 'Pan: right-drag anywhere on the map. Zoom: scroll on the map. Move: left-drag a room; district ground stays fixed. Place: drag from Room Library. Rotate: select a room, then Rotate left or right. Connect: drag a port dot onto another room.'|t }}
           </p>
 
           <div class="room-editor__status" data-dungeon-editor-status role="status" aria-live="polite">
@@ -114,13 +121,15 @@
           </div>
           <div class="room-editor__place-preview-actions">
             <h3>{{ 'Dungeon view'|t }}</h3>
+            <p><strong>{{ 'Description'|t }}:</strong> <span data-dungeon-editor-description>{{ 'Load a dungeon to see its description.'|t }}</span></p>
+            <button type="button" class="room-editor__button" data-dungeon-editor-action="edit-description" disabled>{{ 'Edit dungeon metadata'|t }}</button>
             <p data-dungeon-editor-place-status aria-live="polite">{{ 'Generate an overview image for this dungeon.'|t }}</p>
             <label class="room-editor__field" data-dungeon-editor-place-version-field hidden>
               {{ 'Image version'|t }}
               <select data-dungeon-editor-place-version aria-label="{{ 'Dungeon image version'|t }}"></select>
               <button type="button" class="room-editor__button" data-dungeon-editor-place-promote hidden>{{ 'Use selected as current'|t }}</button>
             </label>
-            <button type="button" class="room-editor__button room-editor__button--primary" data-dungeon-editor-action="place-image">{{ 'Generate / Regenerate image'|t }}</button>
+            <button type="button" class="room-editor__button room-editor__button--primary" data-dungeon-editor-action="place-image" disabled>{{ 'Generate / Regenerate image'|t }}</button>
           </div>
         </section>
 
@@ -134,6 +143,7 @@
 
             <section class="room-editor__drawer-section" data-dungeon-editor-metadata aria-label="{{ 'Dungeon metadata'|t }}">
               <p class="room-editor__eyebrow">{{ 'Dungeon'|t }}</p>
+              <p class="room-editor__hint">{{ 'Changes are saved to an editable dungeon draft when you leave a field.'|t }}</p>
               <form class="dungeon-editor__metadata" data-dungeon-editor-metadata-form>
                 <label class="room-editor__field">{{ 'Name'|t }}<input type="text" name="name" maxlength="200" required data-dungeon-editor-meta="name"></label>
                 <label class="room-editor__field">{{ 'Theme'|t }}<input type="text" name="theme" maxlength="100" data-dungeon-editor-meta="theme"></label>
@@ -165,6 +175,12 @@
               <p class="room-editor__hint">{{ 'Drag a room on the canvas to move it. With one selected: Rotate left and Rotate right above the map (or [ and ]) turn it 60°, Delete removes.'|t }}</p>
               <ul class="dungeon-editor__placement-list" data-dungeon-editor-placement-list role="list"></ul>
               <p class="room-editor__hint" data-dungeon-editor-placement-empty hidden>{{ 'This level has no placements.'|t }}</p>
+            </section>
+
+            <section class="room-editor__drawer-section" data-dungeon-editor-contents aria-label="{{ 'Room contents'|t }}" tabindex="-1">
+              <p class="room-editor__eyebrow">{{ 'Contents and encounters'|t }}</p>
+              <p class="room-editor__hint">{{ 'These are the contents of the pinned room versions. Open a room in the Room Editor to edit its contents.'|t }}</p>
+              <div data-dungeon-editor-contents-list></div>
             </section>
 
             <section class="room-editor__drawer-section" data-dungeon-editor-links aria-label="{{ 'Port links'|t }}">
@@ -212,10 +228,10 @@
 
           </aside>
 
-          <div class="game-shell__content room-editor__center">
+          <div class="game-shell__content room-editor__center dungeon-editor__map-view" data-dungeon-editor-map-view>
             <div class="hexmap-stage room-editor__stage">
               <div id="dungeon-editor-canvas" class="hexmap-canvas-wrapper" data-dungeon-editor-canvas></div>
-              {% include '@dungeoncrawler_content/editor-viewport-controls.html.twig' with { surface: 'dungeon-editor' } only %}
+              {% include '@dungeoncrawler_content/editor-viewport-controls.html.twig' with { surface: 'dungeon-editor', fullscreen: true } only %}
             </div>
             {% include '@dungeoncrawler_content/editor-map-legend.html.twig' with {
               groups: [

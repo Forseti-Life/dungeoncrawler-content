@@ -32,14 +32,17 @@ final class PublishDungeonVersionTool implements EditorGmToolInterface {
     $context = DungeonEditorGmToolContext::of($context);
     $expected_revision = EditorGmToolContext::requireInt($arguments, 'expected_revision');
     $version = EditorGmToolContext::requireString($arguments, 'version');
-    $request = ['version' => $version];
+    $draft = $context->draft();
+    $request = [
+      'version' => $version,
+      'expected_base_version_id' => $draft['base_version_id'] ?? NULL,
+    ];
     if (array_key_exists('publication_note', $arguments) && $arguments['publication_note'] !== NULL) {
       $request['publication_note'] = (string) $arguments['publication_note'];
     }
     if (array_key_exists('expected_base_version_id', $arguments)) {
       $request['expected_base_version_id'] = $arguments['expected_base_version_id'];
     }
-    $draft = $context->draft();
     $result = $context->dungeonEditor->publish($context->draftId, $expected_revision, (int) ($draft['updated_by'] ?? $draft['created_by'] ?? 0), $request);
     $context->invalidate();
     return $result + [

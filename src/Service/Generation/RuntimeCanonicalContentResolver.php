@@ -7,6 +7,7 @@ namespace Drupal\dungeoncrawler_content\Service\Generation;
 use Drupal\Core\Database\Connection;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use Drupal\dungeoncrawler_content\Service\ModuleConversion\ModuleConversionReleaseService;
+use Drupal\dungeoncrawler_content\Service\RoomEditorService;
 
 /**
  * Selects published canonical content for runtime projection.
@@ -140,6 +141,20 @@ class RuntimeCanonicalContentResolver {
    * @return array<string,mixed>
    */
   public function resolvePublishedDungeonSource(array $source): array {
+    return $this->resolveDungeonSource($source, FALSE);
+  }
+
+  /**
+   * Resolves an explicitly pinned historical dungeon and its room versions.
+   *
+   * This does not project campaign connectors; callers must use a projection
+   * derived from the same historical aggregate rather than current rows.
+   */
+  public function resolvePinnedPublishedDungeonSource(array $source): array {
+    return $this->resolveDungeonSource($source, TRUE);
+  }
+
+  private function resolveDungeonSource(array $source, bool $allow_historical): array {
     if (!$this->dungeonEditor) {
       throw new RuntimeGenerationException('campaign_source_invalid', [
         $this->finding('campaign_source_invalid', '/dungeon_editor', 'DungeonEditorService is required for published_dungeon source resolution.'),
@@ -154,43 +169,63 @@ class RuntimeCanonicalContentResolver {
       ]);
     }
 
-    $version_row = $this->database->select('dungeoncrawler_content_dungeon_versions', 'v')
+    $version_rows = $this->database->select('dungeoncrawler_content_dungeon_versions', 'v')
       ->fields('v', ['version_id', 'dungeon_id', 'version', 'schema_version', 'dungeon_payload', 'payload_hash', 'catalog_version', 'publication_note', 'source', 'published_by', 'published_at'])
       ->condition('dungeon_id', $dungeon_id)
       ->condition('version_id', $version_id)
-      ->range(0, 1)
+      ->range(0, 2)
       ->execute()
-      ->fetchAssoc();
-    if (!is_array($version_row)) {
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    if ($version_rows === []) {
       throw new RuntimeGenerationException('campaign_source_dungeon_version_not_found', [
         $this->finding('campaign_source_dungeon_version_not_found', '/source/version_id', sprintf('dungeon_id=%s version_id=%s was not found.', $dungeon_id, $version_id)),
       ]);
     }
+    if (count($version_rows) !== 1 || ($version_rows[0]['dungeon_id'] ?? NULL) !== $dungeon_id
+      || ($version_rows[0]['version_id'] ?? NULL) !== $version_id) {
+      throw new RuntimeGenerationException('campaign_source_dungeon_version_identity_invalid', [
+        $this->finding('campaign_source_dungeon_version_identity_invalid', '/source/version_id', sprintf('dungeon_id=%s version_id=%s does not identify one exact version.', $dungeon_id, $version_id)),
+      ]);
+    }
+    $version_row = $version_rows[0];
 
-    $identity_row = $this->database->select('dungeoncrawler_content_dungeons', 'd')
+    $identity_rows = $this->database->select('dungeoncrawler_content_dungeons', 'd')
       ->fields('d', ['dungeon_id', 'name', 'description', 'theme', 'published_version_id', 'publication_status'])
       ->condition('dungeon_id', $dungeon_id)
-      ->range(0, 1)
+      ->range(0, 2)
       ->execute()
-      ->fetchAssoc();
-    if (!is_array($identity_row) || trim((string) ($identity_row['published_version_id'] ?? '')) !== $version_id) {
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($identity_rows) > 1 || ($identity_rows !== [] && ($identity_rows[0]['dungeon_id'] ?? NULL) !== $dungeon_id)) {
+      throw new RuntimeGenerationException('campaign_source_dungeon_identity_invalid', [
+        $this->finding('campaign_source_dungeon_identity_invalid', '/source/dungeon_id', sprintf('dungeon_id=%s does not identify one exact dungeon.', $dungeon_id)),
+      ]);
+    }
+    $identity_row = $identity_rows[0] ?? NULL;
+    if ($identity_row === NULL
+      || (int) ($version_row['published_at'] ?? 0) <= 0
+      || (!$allow_historical && trim((string) ($identity_row['published_version_id'] ?? '')) !== $version_id)) {
       throw new RuntimeGenerationException('campaign_source_dungeon_version_not_published', [
         $this->finding('campaign_source_dungeon_version_not_published', '/source/version_id', sprintf('dungeon_id=%s version_id=%s is not the current published identity.', $dungeon_id, $version_id)),
       ]);
     }
 
     try {
-      $aggregate = json_decode((string) $version_row['dungeon_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+      $aggregate = DungeonEditorService::decodePublishedDungeonPayload(
+        $dungeon_id,
+        $version_id,
+        (string) $version_row['dungeon_payload'],
+        (string) $version_row['payload_hash']
+      );
     }
     catch (\JsonException $e) {
       throw new RuntimeGenerationException('dungeon_aggregate_invalid', [
         $this->finding('dungeon_aggregate_invalid', '/dungeon_payload', 'Published dungeon payload is invalid JSON.'),
       ], 422, $e);
     }
-    if (!is_array($aggregate)) {
+    catch (\RuntimeException $e) {
       throw new RuntimeGenerationException('dungeon_aggregate_invalid', [
-        $this->finding('dungeon_aggregate_invalid', '/dungeon_payload', 'Published dungeon payload is not an object.'),
-      ]);
+        $this->finding('dungeon_aggregate_invalid', '/dungeon_payload', $e->getMessage()),
+      ], 422, $e);
     }
     if (($aggregate['metadata']['module_conversion']['execution_mode'] ?? NULL) === 'original_scene_generation') {
       $release_id = trim((string) ($source['module_release_id'] ?? ''));
@@ -267,25 +302,26 @@ class RuntimeCanonicalContentResolver {
         $this->finding('campaign_source_room_version_not_found', '/placement', sprintf('Placement %s is missing room_id or version_id.', $placement_id !== '' ? $placement_id : 'unknown')),
       ]);
     }
-    $row = $this->database->select('dungeoncrawler_content_room_versions', 'v')
+    $rows = $this->database->select('dungeoncrawler_content_room_versions', 'v')
       ->fields('v', ['version_id', 'room_id', 'version', 'schema_version', 'room_payload', 'payload_hash', 'catalog_version', 'source', 'published_at'])
       ->condition('version_id', $version_id)
       ->condition('room_id', $source_room_id)
-      ->range(0, 1)
+      ->range(0, 2)
       ->execute()
-      ->fetchAssoc();
-    if (!is_array($row)) {
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    if ($rows === []) {
       throw new RuntimeGenerationException('campaign_source_room_version_not_found', [
         $this->finding('campaign_source_room_version_not_found', '/placement/version_id', sprintf('placement_id=%s room_id=%s version_id=%s.', $placement_id, $source_room_id, $version_id)),
       ]);
     }
-    $room = $this->decodeRoomPayload((string) $row['room_payload'], '/placement/room_payload');
-    $this->assertRoomPayloadIntegrity($row, '/placement/room_payload');
-    if (trim((string) ($room['room_id'] ?? '')) !== $source_room_id) {
-      throw new RuntimeGenerationException('campaign_source_room_instantiation_invalid', [
-        $this->finding('campaign_source_room_instantiation_invalid', '/placement/room_payload/room_id', sprintf('Pinned room payload does not match source room_id=%s.', $source_room_id)),
+    if (count($rows) !== 1 || ($rows[0]['room_id'] ?? NULL) !== $source_room_id
+      || ($rows[0]['version_id'] ?? NULL) !== $version_id) {
+      throw new RuntimeGenerationException('campaign_source_room_version_identity_invalid', [
+        $this->finding('campaign_source_room_version_identity_invalid', '/placement/version_id', sprintf('placement_id=%s room_id=%s version_id=%s does not identify one exact version.', $placement_id, $source_room_id, $version_id)),
       ]);
     }
+    $row = $rows[0];
+    $room = $this->decodePublishedRoomSource($row, $version_id, '/placement/room_payload');
     return ['row' => $row, 'room' => $room];
   }
 
@@ -294,12 +330,12 @@ class RuntimeCanonicalContentResolver {
    */
   private function loadPublishedRoomCandidates(): array {
     $query = $this->database->select('dungeoncrawler_content_rooms', 'r');
-    $query->innerJoin('dungeoncrawler_content_room_versions', 'v', 'v.version_id = r.published_version_id');
+    $query->leftJoin('dungeoncrawler_content_room_versions', 'v', 'v.version_id = r.published_version_id');
     $query->fields('r', ['room_id', 'name', 'description', 'publication_status', 'published_version_id', 'environment_tags']);
     $query->fields('v', ['version_id', 'version', 'schema_version', 'room_payload', 'payload_hash', 'catalog_version', 'source', 'published_at']);
+    $query->addField('v', 'room_id', 'version_room_id');
     $rows = $query
       ->condition('r.publication_status', 'published')
-      ->isNotNull('r.published_version_id')
       ->orderBy('r.updated', 'DESC')
       ->range(0, 250)
       ->execute()
@@ -310,8 +346,13 @@ class RuntimeCanonicalContentResolver {
       if (!is_array($row)) {
         continue;
       }
-      $room = $this->decodeRoomPayload((string) ($row['room_payload'] ?? ''), '/rows/' . $index . '/room_payload');
-      $this->assertRoomPayloadIntegrity($row, '/rows/' . $index . '/room_payload');
+      if (($row['room_id'] ?? NULL) !== ($row['version_room_id'] ?? NULL)
+        || ($row['published_version_id'] ?? NULL) !== ($row['version_id'] ?? NULL)) {
+        throw new RuntimeGenerationException('campaign_source_room_version_identity_invalid', [
+          $this->finding('campaign_source_room_version_identity_invalid', '/rows/' . $index, sprintf('Published room %s has a missing or mismatched version pointer %s.', (string) ($row['room_id'] ?? ''), (string) ($row['published_version_id'] ?? ''))),
+        ]);
+      }
+      $room = $this->decodePublishedRoomSource($row, (string) ($row['version_id'] ?? ''), '/rows/' . $index . '/room_payload');
       $candidates[] = ['row' => $row, 'room_payload' => $room];
     }
     return $candidates;
@@ -383,31 +424,25 @@ class RuntimeCanonicalContentResolver {
     return $this->normalizeTags($raw);
   }
 
-  private function decodeRoomPayload(string $payload, string $pointer): array {
+  private function decodePublishedRoomSource(array $row, string $version_id, string $pointer): array {
     try {
-      $decoded = json_decode($payload, TRUE, 512, JSON_THROW_ON_ERROR);
+      return RoomEditorService::decodePublishedRoomSource($version_id, $row);
     }
     catch (\JsonException $e) {
       throw new RuntimeGenerationException('campaign_source_room_instantiation_invalid', [
         $this->finding('campaign_source_room_instantiation_invalid', $pointer, 'Room payload is invalid JSON.'),
       ], 422, $e);
     }
-    if (!is_array($decoded) || array_is_list($decoded)) {
-      throw new RuntimeGenerationException('campaign_source_room_instantiation_invalid', [
-        $this->finding('campaign_source_room_instantiation_invalid', $pointer, 'Room payload must be a JSON object.'),
-      ]);
-    }
-    return $decoded;
-  }
-
-  private function assertRoomPayloadIntegrity(array $row, string $pointer): void {
-    if (!hash_equals(
-      (string) ($row['payload_hash'] ?? ''),
-      hash('sha256', (string) ($row['room_payload'] ?? '')),
-    )) {
-      throw new RuntimeGenerationException('published_room_payload_integrity_invalid', [
-        $this->finding('published_room_payload_integrity_invalid', $pointer, 'Published room payload failed its stored hash check.'),
-      ]);
+    catch (\RuntimeException $e) {
+      $code = match ($e->getMessage()) {
+        'published_room_version_identity_invalid:' . $version_id => 'campaign_source_room_version_identity_invalid',
+        'published_room_payload_integrity_invalid:' . $version_id => 'published_room_payload_integrity_invalid',
+        'published_room_identity_mismatch:' . $version_id => 'campaign_source_room_instantiation_invalid',
+        default => throw $e,
+      };
+      throw new RuntimeGenerationException($code, [
+        $this->finding($code, $pointer, $e->getMessage()),
+      ], 422, $e);
     }
   }
 

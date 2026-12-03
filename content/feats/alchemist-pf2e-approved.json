@@ -1,0 +1,1170 @@
+{
+    "records": [
+        {
+            "content_type": "feat",
+            "content_id": "alchemical-familiar",
+            "name": "Alchemical Familiar",
+            "level": 1,
+            "schema_data": {
+                "id": "alchemical-familiar",
+                "name": "Alchemical Familiar",
+                "level": 1,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "none",
+                "benefit": "You create an alchemical familiar from a base creature using your alchemy skills. It uses INT modifier for Perception, Acrobatics, and Stealth. It counts as an alchemical item for the purpose of infused reagents.",
+                "class": "alchemist",
+                "feat_id": "alchemical-familiar",
+                "content_id": "alchemical-familiar",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "alchemical-savant",
+            "name": "Alchemical Savant",
+            "level": 1,
+            "schema_data": {
+                "id": "alchemical-savant",
+                "name": "Alchemical Savant",
+                "level": 1,
+                "traits": [
+                    "Alchemist",
+                    "Concentrate",
+                    "Manipulate"
+                ],
+                "prerequisites": "trained in Crafting",
+                "benefit": "Identify a held alchemical item as a 1-action (concentrate, manipulate) activity instead of the normal process.",
+                "class": "alchemist",
+                "feat_id": "alchemical-savant",
+                "content_id": "alchemical-savant",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "far-lobber",
+            "name": "Far Lobber",
+            "level": 1,
+            "schema_data": {
+                "id": "far-lobber",
+                "name": "Far Lobber",
+                "level": 1,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "none",
+                "benefit": "Your alchemical bomb range increment becomes 30 feet (default 20 ft).",
+                "class": "alchemist",
+                "feat_id": "far-lobber",
+                "content_id": "far-lobber",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "quick-bomber",
+            "name": "Quick Bomber",
+            "level": 1,
+            "schema_data": {
+                "id": "quick-bomber",
+                "name": "Quick Bomber",
+                "level": 1,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "none",
+                "benefit": "[1-action] Interact to draw a bomb then Strike with it as one combined action.",
+                "class": "alchemist",
+                "feat_id": "quick-bomber",
+                "content_id": "quick-bomber",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "poison-resistance",
+            "name": "Poison Resistance",
+            "level": 2,
+            "schema_data": {
+                "id": "poison-resistance",
+                "name": "Poison Resistance",
+                "level": 2,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "none",
+                "benefit": "Gain poison resistance equal to half your level and a +1 status bonus to saving throws against poison.",
+                "class": "alchemist",
+                "feat_id": "poison-resistance",
+                "content_id": "poison-resistance",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "revivifying-mutagen",
+            "name": "Revivifying Mutagen",
+            "level": 2,
+            "schema_data": {
+                "id": "revivifying-mutagen",
+                "name": "Revivifying Mutagen",
+                "level": 2,
+                "traits": [
+                    "Alchemist",
+                    "Concentrate",
+                    "Manipulate"
+                ],
+                "prerequisites": "research field: mutagenist",
+                "benefit": "[1-action] While under a mutagen, end its duration to regain 1d6 HP per 2 item levels of the mutagen (minimum 1d6).",
+                "class": "alchemist",
+                "feat_id": "revivifying-mutagen",
+                "content_id": "revivifying-mutagen",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "smoke-bomb",
+            "name": "Smoke Bomb",
+            "level": 2,
+            "schema_data": {
+                "id": "smoke-bomb",
+                "name": "Smoke Bomb",
+                "level": 2,
+                "traits": [
+                    "Alchemist",
+                    "Additive 1"
+                ],
+                "prerequisites": "none",
+                "additive_level": 1,
+                "benefit": "[free-action] Trigger: Quick Alchemy to create a bomb of at least 1st level, at least 1 level below advanced alchemy level; frequency once/round. The bomb also creates a cloud of smoke in a 10-foot burst around its detonation point. All creatures in the smoke are concealed until the start of your next turn.",
+                "class": "alchemist",
+                "feat_id": "smoke-bomb",
+                "content_id": "smoke-bomb",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "calculated-splash",
+            "name": "Calculated Splash",
+            "level": 2,
+            "schema_data": {
+                "id": "calculated-splash",
+                "name": "Calculated Splash",
+                "level": 2,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "none",
+                "benefit": "Your bomb splash damage equals your Intelligence modifier (minimum 0) instead of the normal amount.",
+                "class": "alchemist",
+                "feat_id": "calculated-splash",
+                "content_id": "calculated-splash",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "efficient-alchemy",
+            "name": "Efficient Alchemy",
+            "level": 4,
+            "schema_data": {
+                "id": "efficient-alchemy",
+                "name": "Efficient Alchemy",
+                "level": 4,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "none",
+                "benefit": "When spending downtime to Craft alchemical items, produce twice as many in one batch without additional time and without reducing the number of items produced.",
+                "class": "alchemist",
+                "feat_id": "efficient-alchemy",
+                "content_id": "efficient-alchemy",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "enduring-alchemy",
+            "name": "Enduring Alchemy",
+            "level": 4,
+            "schema_data": {
+                "id": "enduring-alchemy",
+                "name": "Enduring Alchemy",
+                "level": 4,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "none",
+                "benefit": "Quick Alchemy tools and elixirs remain potent until the end of your next turn (instead of the start of your next turn).",
+                "class": "alchemist",
+                "feat_id": "enduring-alchemy",
+                "content_id": "enduring-alchemy",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "combine-elixirs",
+            "name": "Combine Elixirs",
+            "level": 4,
+            "schema_data": {
+                "id": "combine-elixirs",
+                "name": "Combine Elixirs",
+                "level": 4,
+                "traits": [
+                    "Alchemist",
+                    "Additive 2"
+                ],
+                "prerequisites": "none",
+                "additive_level": 2,
+                "benefit": "[free-action] Trigger: Quick Alchemy to create an elixir at least 2 levels below advanced alchemy level; frequency once/round. Add the effects of a second elixir of the same or lower level from your formula book. Consuming the combined elixir grants the effects of both.",
+                "class": "alchemist",
+                "feat_id": "combine-elixirs",
+                "content_id": "combine-elixirs",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "debilitating-bomb",
+            "name": "Debilitating Bomb",
+            "level": 4,
+            "schema_data": {
+                "id": "debilitating-bomb",
+                "name": "Debilitating Bomb",
+                "level": 4,
+                "traits": [
+                    "Alchemist",
+                    "Additive 2"
+                ],
+                "prerequisites": "none",
+                "additive_level": 2,
+                "benefit": "[free-action] Trigger: Quick Alchemy bomb at least 2 levels below advanced alchemy level; frequency once/round. On a hit, the target is also afflicted with one of: dazzled, deafened, flat-footed, or –5-foot speed penalty until the start of your next turn (your choice).",
+                "class": "alchemist",
+                "feat_id": "debilitating-bomb",
+                "content_id": "debilitating-bomb",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "directional-bombs",
+            "name": "Directional Bombs",
+            "level": 4,
+            "schema_data": {
+                "id": "directional-bombs",
+                "name": "Directional Bombs",
+                "level": 4,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "none",
+                "benefit": "You can direct bomb splash as a 15-foot cone away from you instead of affecting all adjacent squares.",
+                "class": "alchemist",
+                "feat_id": "directional-bombs",
+                "content_id": "directional-bombs",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "feral-mutagen",
+            "name": "Feral Mutagen",
+            "level": 4,
+            "schema_data": {
+                "id": "feral-mutagen",
+                "name": "Feral Mutagen",
+                "level": 4,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "access to bestial mutagen",
+                "benefit": "While under a bestial mutagen: gain the mutagen's item bonus to Intimidation; claws and jaws gain the deadly d10 trait.",
+                "class": "alchemist",
+                "feat_id": "feral-mutagen",
+                "content_id": "feral-mutagen",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "sticky-bomb",
+            "name": "Sticky Bomb",
+            "level": 4,
+            "schema_data": {
+                "id": "sticky-bomb",
+                "name": "Sticky Bomb",
+                "level": 4,
+                "traits": [
+                    "Alchemist",
+                    "Additive 2"
+                ],
+                "prerequisites": "none",
+                "additive_level": 2,
+                "benefit": "[free-action] Trigger: Quick Alchemy bomb at least 2 levels below advanced alchemy level; frequency once/round. A direct hit also deals persistent damage of the bomb's main damage type equal to the bomb's item level.",
+                "class": "alchemist",
+                "feat_id": "sticky-bomb",
+                "content_id": "sticky-bomb",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "elastic-mutagen",
+            "name": "Elastic Mutagen",
+            "level": 6,
+            "schema_data": {
+                "id": "elastic-mutagen",
+                "name": "Elastic Mutagen",
+                "level": 6,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "access to quicksilver mutagen",
+                "benefit": "While under a quicksilver mutagen: you can Step up to 10 feet and can squeeze through spaces as though one size smaller.",
+                "class": "alchemist",
+                "feat_id": "elastic-mutagen",
+                "content_id": "elastic-mutagen",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "expanded-splash",
+            "name": "Expanded Splash",
+            "level": 6,
+            "schema_data": {
+                "id": "expanded-splash",
+                "name": "Expanded Splash",
+                "level": 6,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "Calculated Splash",
+                "benefit": "Add your Intelligence modifier to splash damage; splash damage affects all creatures within 10 feet of the target instead of 5.",
+                "class": "alchemist",
+                "feat_id": "expanded-splash",
+                "content_id": "expanded-splash",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "greater-debilitating-bomb",
+            "name": "Greater Debilitating Bomb",
+            "level": 8,
+            "schema_data": {
+                "id": "greater-debilitating-bomb",
+                "name": "Greater Debilitating Bomb",
+                "level": 8,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "Debilitating Bomb",
+                "benefit": "Add to the Debilitating Bomb options: clumsy 1, enfeebled 1, stupefied 1, or –10-foot speed penalty until the start of your next turn.",
+                "class": "alchemist",
+                "feat_id": "greater-debilitating-bomb",
+                "content_id": "greater-debilitating-bomb",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "merciful-elixir",
+            "name": "Merciful Elixir",
+            "level": 8,
+            "schema_data": {
+                "id": "merciful-elixir",
+                "name": "Merciful Elixir",
+                "level": 8,
+                "traits": [
+                    "Alchemist",
+                    "Additive 2"
+                ],
+                "prerequisites": "none",
+                "additive_level": 2,
+                "benefit": "[free-action] Trigger: Quick Alchemy to create an elixir of life at least 2 levels below advanced alchemy level; frequency once/round. The elixir can also counteract one fear effect or one poison effect of the creature's choice when consumed.",
+                "class": "alchemist",
+                "feat_id": "merciful-elixir",
+                "content_id": "merciful-elixir",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "potent-poisoner",
+            "name": "Potent Poisoner",
+            "level": 8,
+            "schema_data": {
+                "id": "potent-poisoner",
+                "name": "Potent Poisoner",
+                "level": 8,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "Powerful Alchemy",
+                "benefit": "When crafting poison items, you can increase their DC by up to 4 (maximum: your class DC).",
+                "class": "alchemist",
+                "feat_id": "potent-poisoner",
+                "content_id": "potent-poisoner",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "extend-elixir",
+            "name": "Extend Elixir",
+            "level": 10,
+            "schema_data": {
+                "id": "extend-elixir",
+                "name": "Extend Elixir",
+                "level": 10,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "none",
+                "benefit": "When you drink one of your own infused elixirs (with the elixir and infused traits, and a duration of at least 1 minute), its duration is doubled.",
+                "class": "alchemist",
+                "feat_id": "extend-elixir",
+                "content_id": "extend-elixir",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "invincible-mutagen",
+            "name": "Invincible Mutagen",
+            "level": 10,
+            "schema_data": {
+                "id": "invincible-mutagen",
+                "name": "Invincible Mutagen",
+                "level": 10,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "access to juggernaut mutagen",
+                "benefit": "While under a juggernaut mutagen, gain physical damage resistance equal to your Intelligence modifier.",
+                "class": "alchemist",
+                "feat_id": "invincible-mutagen",
+                "content_id": "invincible-mutagen",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "uncanny-bombs",
+            "name": "Uncanny Bombs",
+            "level": 10,
+            "schema_data": {
+                "id": "uncanny-bombs",
+                "name": "Uncanny Bombs",
+                "level": 10,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "Far Lobber",
+                "benefit": "Bomb range increment increases to 60 feet; cover circumstance bonus to AC is reduced by 1 against your bombs; you automatically succeed at the flat check to target a concealed creature with a bomb.",
+                "class": "alchemist",
+                "feat_id": "uncanny-bombs",
+                "content_id": "uncanny-bombs",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "glib-mutagen",
+            "name": "Glib Mutagen",
+            "level": 12,
+            "schema_data": {
+                "id": "glib-mutagen",
+                "name": "Glib Mutagen",
+                "level": 12,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "access to silvertongue mutagen",
+                "benefit": "While under a silvertongue mutagen: ignore circumstance penalties to Deception, Diplomacy, Intimidation, and Performance checks; your lies become more convincing.",
+                "class": "alchemist",
+                "feat_id": "glib-mutagen",
+                "content_id": "glib-mutagen",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "greater-merciful-elixir",
+            "name": "Greater Merciful Elixir",
+            "level": 12,
+            "schema_data": {
+                "id": "greater-merciful-elixir",
+                "name": "Greater Merciful Elixir",
+                "level": 12,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "Merciful Elixir",
+                "benefit": "The Merciful Elixir can now also counteract: blinded, deafened, sickened, or slowed.",
+                "class": "alchemist",
+                "feat_id": "greater-merciful-elixir",
+                "content_id": "greater-merciful-elixir",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "true-debilitating-bomb",
+            "name": "True Debilitating Bomb",
+            "level": 12,
+            "schema_data": {
+                "id": "true-debilitating-bomb",
+                "name": "True Debilitating Bomb",
+                "level": 12,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "Greater Debilitating Bomb",
+                "benefit": "Debilitating Bomb options now include: enfeebled 2, stupefied 2, and –15-foot speed penalty until end of target's next turn.",
+                "class": "alchemist",
+                "feat_id": "true-debilitating-bomb",
+                "content_id": "true-debilitating-bomb",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "eternal-elixir",
+            "name": "Eternal Elixir",
+            "level": 14,
+            "schema_data": {
+                "id": "eternal-elixir",
+                "name": "Eternal Elixir",
+                "level": 14,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "Extend Elixir",
+                "benefit": "Once per day, consume one of your own infused elixirs of a level no more than half your level: make its duration indefinite (until your next daily preparations). Dismissing the effect is a free action.",
+                "class": "alchemist",
+                "feat_id": "eternal-elixir",
+                "content_id": "eternal-elixir",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "exploitive-bomb",
+            "name": "Exploitive Bomb",
+            "level": 14,
+            "schema_data": {
+                "id": "exploitive-bomb",
+                "name": "Exploitive Bomb",
+                "level": 14,
+                "traits": [
+                    "Alchemist",
+                    "Additive 2"
+                ],
+                "prerequisites": "none",
+                "additive_level": 2,
+                "benefit": "[free-action] Trigger: Quick Alchemy bomb at least 2 levels below advanced alchemy level; frequency once/round. The bomb reduces the target's resistance to its damage type by an amount equal to the bomb's item level until the start of your next turn.",
+                "class": "alchemist",
+                "feat_id": "exploitive-bomb",
+                "content_id": "exploitive-bomb",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "genius-mutagen",
+            "name": "Genius Mutagen",
+            "level": 14,
+            "schema_data": {
+                "id": "genius-mutagen",
+                "name": "Genius Mutagen",
+                "level": 14,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "access to cognitive mutagen",
+                "benefit": "While under a cognitive mutagen: add the mutagen's item bonus to Deception, Diplomacy, Intimidation, Medicine, Nature, Performance, Religion, and Survival checks.",
+                "class": "alchemist",
+                "feat_id": "genius-mutagen",
+                "content_id": "genius-mutagen",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "persistent-mutagen",
+            "name": "Persistent Mutagen",
+            "level": 14,
+            "schema_data": {
+                "id": "persistent-mutagen",
+                "name": "Persistent Mutagen",
+                "level": 14,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "Extend Elixir",
+                "benefit": "Once per day, when consuming one of your own infused mutagens, retain its effects until your next daily preparations.",
+                "class": "alchemist",
+                "feat_id": "persistent-mutagen",
+                "content_id": "persistent-mutagen",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "improbable-elixirs",
+            "name": "Improbable Elixirs",
+            "level": 16,
+            "schema_data": {
+                "id": "improbable-elixirs",
+                "name": "Improbable Elixirs",
+                "level": 16,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "none",
+                "benefit": "Select a number of potions of 9th level or lower equal to your Intelligence modifier (minimum 1); gain the formulas to craft them as alchemical elixirs (substituting alchemy for the usual magical process).",
+                "class": "alchemist",
+                "feat_id": "improbable-elixirs",
+                "content_id": "improbable-elixirs",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "mindblank-mutagen",
+            "name": "Mindblank Mutagen",
+            "level": 16,
+            "schema_data": {
+                "id": "mindblank-mutagen",
+                "name": "Mindblank Mutagen",
+                "level": 16,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "access to serene mutagen",
+                "benefit": "While under a serene mutagen: detection, revelation, and scrying effects of 9th level or lower detect nothing from you, as if you were under a mind blank effect.",
+                "class": "alchemist",
+                "feat_id": "mindblank-mutagen",
+                "content_id": "mindblank-mutagen",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "miracle-worker",
+            "name": "Miracle Worker",
+            "level": 16,
+            "schema_data": {
+                "id": "miracle-worker",
+                "name": "Miracle Worker",
+                "level": 16,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "none",
+                "frequency": "once per 10 minutes",
+                "benefit": "Administer a true elixir of life to a creature that has been dead for 2 rounds or fewer; the creature returns to life at 1 HP. This uses up the elixir.",
+                "class": "alchemist",
+                "feat_id": "miracle-worker",
+                "content_id": "miracle-worker",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "perfect-debilitation",
+            "name": "Perfect Debilitation",
+            "level": 18,
+            "schema_data": {
+                "id": "perfect-debilitation",
+                "name": "Perfect Debilitation",
+                "level": 18,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "True Debilitating Bomb",
+                "benefit": "Debilitating Bomb conditions can only be avoided on a critical save success (instead of a success or critical success).",
+                "class": "alchemist",
+                "feat_id": "perfect-debilitation",
+                "content_id": "perfect-debilitation",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "craft-philosophers-stone",
+            "name": "Craft Philosopher's Stone",
+            "level": 18,
+            "schema_data": {
+                "id": "craft-philosophers-stone",
+                "name": "Craft Philosopher's Stone",
+                "level": 18,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "none",
+                "benefit": "Gain the formula for the philosopher's stone and add it to your formula book.",
+                "class": "alchemist",
+                "feat_id": "craft-philosophers-stone",
+                "content_id": "craft-philosophers-stone",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "mega-bomb",
+            "name": "Mega Bomb",
+            "level": 20,
+            "schema_data": {
+                "id": "mega-bomb",
+                "name": "Mega Bomb",
+                "level": 20,
+                "traits": [
+                    "Alchemist",
+                    "Additive 3"
+                ],
+                "prerequisites": "Expanded Splash",
+                "additive_level": 3,
+                "benefit": "[1-action] Requirement: hold an infused bomb of at least 3rd level, at least 3 levels below advanced alchemy level. Throw (Interact action) as part of this activity; bomb affects all creatures within 30 feet of the detonation point (full damage + splash, not just splash). Combine the bomb's full damage and the additive's effects.",
+                "class": "alchemist",
+                "feat_id": "mega-bomb",
+                "content_id": "mega-bomb",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "perfect-mutagen",
+            "name": "Perfect Mutagen",
+            "level": 20,
+            "schema_data": {
+                "id": "perfect-mutagen",
+                "name": "Perfect Mutagen",
+                "level": 20,
+                "traits": [
+                    "Alchemist"
+                ],
+                "prerequisites": "none",
+                "benefit": "While under one of your own crafted mutagens, you do not suffer its drawback.",
+                "class": "alchemist",
+                "feat_id": "perfect-mutagen",
+                "content_id": "perfect-mutagen",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[alchemist]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "alchemist",
+                "pf2e"
+            ]
+        }
+    ]
+}

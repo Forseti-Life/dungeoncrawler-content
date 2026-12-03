@@ -1,0 +1,1949 @@
+{
+    "records": [
+        {
+            "content_type": "feat",
+            "content_id": "animal-companion",
+            "name": "Animal Companion",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "animal-companion",
+                "feat_id": "animal-companion",
+                "content_id": "animal-companion",
+                "name": "Animal Companion",
+                "level": 1,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Gain a young animal companion; it gains Hunt Prey benefits and hunter's edge when you Hunt Prey.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "crossbow-ace",
+            "name": "Crossbow Ace",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "crossbow-ace",
+                "feat_id": "crossbow-ace",
+                "content_id": "crossbow-ace",
+                "name": "Crossbow Ace",
+                "level": 1,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "With crossbow, when using Hunt Prey or reloading: +2 circumstance damage on next Strike; simple crossbow also gains +1 damage die size. Must Strike before end of next turn.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "hunted-shot",
+            "name": "Hunted Shot",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "1-action",
+                "flourish; frequency once/round"
+            ],
+            "schema_data": {
+                "id": "hunted-shot",
+                "feat_id": "hunted-shot",
+                "content_id": "hunted-shot",
+                "name": "Hunted Shot",
+                "level": 1,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "1-action",
+                    "flourish; frequency once/round"
+                ],
+                "prerequisites": "ranged reload 0",
+                "benefit": "Two Strikes vs prey; combine damage for resistances if both hit same target; MAP applies normally.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "monster-hunter",
+            "name": "Monster Hunter",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "monster-hunter",
+                "feat_id": "monster-hunter",
+                "content_id": "monster-hunter",
+                "name": "Monster Hunter",
+                "level": 1,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "As part of Hunt Prey, attempt Recall Knowledge about prey. On critical success: you and allies you tell gain +1 circumstance to next attack vs that creature (once per day per creature).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "twin-takedown",
+            "name": "Twin Takedown",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "1-action",
+                "flourish; frequency once/round"
+            ],
+            "schema_data": {
+                "id": "twin-takedown",
+                "feat_id": "twin-takedown",
+                "content_id": "twin-takedown",
+                "name": "Twin Takedown",
+                "level": 1,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "1-action",
+                    "flourish; frequency once/round"
+                ],
+                "prerequisites": "two melee weapons",
+                "benefit": "Two Strikes vs hunted prey (one each); combine damage for resistances if both hit; MAP applies normally.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "favored-terrain",
+            "name": "Favored Terrain",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "favored-terrain",
+                "feat_id": "favored-terrain",
+                "content_id": "favored-terrain",
+                "name": "Favored Terrain",
+                "level": 2,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Choose terrain type; ignore non-magical difficult terrain in it. With Wild Stride, gain additional terrain-specific benefits (swim/climb speed, speed bonus, ice/sand/etc. movement).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "hunter-s-aim",
+            "name": "Hunter's Aim",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "2-actions",
+                "concentrate"
+            ],
+            "schema_data": {
+                "id": "hunter-s-aim",
+                "feat_id": "hunter-s-aim",
+                "content_id": "hunter-s-aim",
+                "name": "Hunter's Aim",
+                "level": 2,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "2-actions",
+                    "concentrate"
+                ],
+                "prerequisites": "none",
+                "benefit": "Ranged Strike vs prey; +2 circumstance to attack; ignore concealed condition.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "monster-warden",
+            "name": "Monster Warden",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "monster-warden",
+                "feat_id": "monster-warden",
+                "content_id": "monster-warden",
+                "name": "Monster Warden",
+                "level": 2,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "Monster Hunter",
+                "benefit": "Monster Hunter bonuses also grant +1 circumstance to next save vs creature and to AC vs its next attack.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "quick-draw",
+            "name": "Quick Draw",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "1-action"
+            ],
+            "schema_data": {
+                "id": "quick-draw",
+                "feat_id": "quick-draw",
+                "content_id": "quick-draw",
+                "name": "Quick Draw",
+                "level": 2,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "1-action"
+                ],
+                "prerequisites": "none",
+                "benefit": "Interact to draw weapon + Strike in one action.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "wild-empathy",
+            "name": "Wild Empathy",
+            "level": 2,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "wild-empathy",
+                "feat_id": "wild-empathy",
+                "content_id": "wild-empathy",
+                "name": "Wild Empathy",
+                "level": 2,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Can use Diplomacy to Make an Impression on and make simple Requests of animals.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "companion-s-cry",
+            "name": "Companion's Cry",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "companion-s-cry",
+                "feat_id": "companion-s-cry",
+                "content_id": "companion-s-cry",
+                "name": "Companion's Cry",
+                "level": 4,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "animal companion",
+                "benefit": "Spend 2 actions to Command Animal; companion uses one additional action.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "disrupt-prey",
+            "name": "Disrupt Prey",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "reaction"
+            ],
+            "schema_data": {
+                "id": "disrupt-prey",
+                "feat_id": "disrupt-prey",
+                "content_id": "disrupt-prey",
+                "name": "Disrupt Prey",
+                "level": 4,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "reaction"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: hunted prey in reach uses manipulate/move action or leaves square) \u2014 Melee Strike; crit hit disrupts triggering action.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "far-shot",
+            "name": "Far Shot",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "far-shot",
+                "feat_id": "far-shot",
+                "content_id": "far-shot",
+                "name": "Far Shot",
+                "level": 4,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Double all weapon range increments.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "favored-enemy",
+            "name": "Favored Enemy",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "favored-enemy",
+                "feat_id": "favored-enemy",
+                "content_id": "favored-enemy",
+                "name": "Favored Enemy",
+                "level": 4,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Choose animals/beasts/dragons/fungi+plants; when rolling initiative and can see that enemy type, Hunt Prey as free action against one.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "running-reload",
+            "name": "Running Reload",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "1-action"
+            ],
+            "schema_data": {
+                "id": "running-reload",
+                "feat_id": "running-reload",
+                "content_id": "running-reload",
+                "name": "Running Reload",
+                "level": 4,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "1-action"
+                ],
+                "prerequisites": "none",
+                "benefit": "Stride, Step, or Sneak, then Interact to reload.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "scout-s-warning",
+            "name": "Scout's Warning",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "free-action"
+            ],
+            "schema_data": {
+                "id": "scout-s-warning",
+                "feat_id": "scout-s-warning",
+                "content_id": "scout-s-warning",
+                "name": "Scout's Warning",
+                "level": 4,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "free-action"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: about to roll Perception/Survival for initiative) \u2014 Allies gain +1 circumstance bonus to initiative rolls.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "snare-specialist",
+            "name": "Snare Specialist",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "snare-specialist",
+                "feat_id": "snare-specialist",
+                "content_id": "snare-specialist",
+                "name": "Snare Specialist",
+                "level": 4,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "expert Crafting + Snare Crafting",
+                "benefit": "Gain 3/6/9 snare formulas at expert/master/legendary. Daily prep: 4/6/8 snares at expert/master/legendary, each craftable with 3 Interact actions, no cost.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "twin-parry",
+            "name": "Twin Parry",
+            "level": 4,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "1-action"
+            ],
+            "schema_data": {
+                "id": "twin-parry",
+                "feat_id": "twin-parry",
+                "content_id": "twin-parry",
+                "name": "Twin Parry",
+                "level": 4,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "1-action"
+                ],
+                "prerequisites": "two melee weapons",
+                "benefit": "+1 circumstance AC (+2 with parry weapon) until start of next turn.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "mature-animal-companion",
+            "name": "Mature Animal Companion",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "mature-animal-companion",
+                "feat_id": "mature-animal-companion",
+                "content_id": "mature-animal-companion",
+                "name": "Mature Animal Companion",
+                "level": 6,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "Animal Companion",
+                "benefit": "Companion becomes mature; can autonomously Stride toward or Strike your prey using 1 action per turn without Command.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "quick-snares",
+            "name": "Quick Snares",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "quick-snares",
+                "feat_id": "quick-snares",
+                "content_id": "quick-snares",
+                "name": "Quick Snares",
+                "level": 6,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "expert Crafting + Snare Specialist",
+                "benefit": "Can Craft snares with 3 Interact actions even without having prepared them.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "skirmish-strike",
+            "name": "Skirmish Strike",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "1-action",
+                "flourish"
+            ],
+            "schema_data": {
+                "id": "skirmish-strike",
+                "feat_id": "skirmish-strike",
+                "content_id": "skirmish-strike",
+                "name": "Skirmish Strike",
+                "level": 6,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "1-action",
+                    "flourish"
+                ],
+                "prerequisites": "none",
+                "benefit": "Either Step then Strike, or Strike then Step.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "snap-shot",
+            "name": "Snap Shot",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "snap-shot",
+                "feat_id": "snap-shot",
+                "content_id": "snap-shot",
+                "name": "Snap Shot",
+                "level": 6,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Can use reactions that require melee Strike to instead make ranged Strike vs adjacent target.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "swift-tracker",
+            "name": "Swift Tracker",
+            "level": 6,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "swift-tracker",
+                "feat_id": "swift-tracker",
+                "content_id": "swift-tracker",
+                "name": "Swift Tracker",
+                "level": 6,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "expert Survival + Experienced Tracker",
+                "benefit": "Track at full Speed; master Survival: no hourly Tracking check; legendary Survival: can do another exploration activity while Tracking.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "blind-fight",
+            "name": "Blind-Fight",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "blind-fight",
+                "feat_id": "blind-fight",
+                "content_id": "blind-fight",
+                "name": "Blind-Fight",
+                "level": 8,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "master Perception",
+                "benefit": "Same as Fighter version: no flat check vs concealed; DC 5 vs hidden; adjacent undetected of same level \u2192 merely hidden.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "deadly-aim",
+            "name": "Deadly Aim",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "1-action",
+                "open"
+            ],
+            "schema_data": {
+                "id": "deadly-aim",
+                "feat_id": "deadly-aim",
+                "content_id": "deadly-aim",
+                "name": "Deadly Aim",
+                "level": 8,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "1-action",
+                    "open"
+                ],
+                "prerequisites": "weapon specialization",
+                "benefit": "Ranged Strike vs prey at \u20132 penalty; +4/6/8 circumstance damage at 8th/11th/15th levels.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "hazard-finder",
+            "name": "Hazard Finder",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "hazard-finder",
+                "feat_id": "hazard-finder",
+                "content_id": "hazard-finder",
+                "name": "Hazard Finder",
+                "level": 8,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "+1 circumstance to find traps/hazards and to saves/AC vs them; can find hazards without actively Searching.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "powerful-snares",
+            "name": "Powerful Snares",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "powerful-snares",
+                "feat_id": "powerful-snares",
+                "content_id": "powerful-snares",
+                "name": "Powerful Snares",
+                "level": 8,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "master Crafting + Snare Specialist",
+                "benefit": "Snare save DC = max of normal or class DC.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "terrain-master",
+            "name": "Terrain Master",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "terrain-master",
+                "feat_id": "terrain-master",
+                "content_id": "terrain-master",
+                "name": "Terrain Master",
+                "level": 8,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "master Survival + Favored Terrain",
+                "benefit": "Spend 1 hour in new terrain to temporarily make it favored terrain; reverts after a full day away.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "warden-s-boon",
+            "name": "Warden's Boon",
+            "level": 8,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "1-action"
+            ],
+            "schema_data": {
+                "id": "warden-s-boon",
+                "feat_id": "warden-s-boon",
+                "content_id": "warden-s-boon",
+                "name": "Warden's Boon",
+                "level": 8,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "1-action"
+                ],
+                "prerequisites": "none",
+                "benefit": "Grant Hunt Prey + hunter's edge benefits to one ally until end of their next turn.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "camouflage",
+            "name": "Camouflage",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "camouflage",
+                "feat_id": "camouflage",
+                "content_id": "camouflage",
+                "name": "Camouflage",
+                "level": 10,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "master Stealth",
+                "benefit": "In natural terrain, can Hide and Sneak without cover or concealment.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "incredible-companion",
+            "name": "Incredible Companion",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "incredible-companion",
+                "feat_id": "incredible-companion",
+                "content_id": "incredible-companion",
+                "name": "Incredible Companion",
+                "level": 10,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "Mature Animal Companion",
+                "benefit": "Companion becomes nimble or savage; gains additional capabilities.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "master-monster-hunter",
+            "name": "Master Monster Hunter",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "master-monster-hunter",
+                "feat_id": "master-monster-hunter",
+                "content_id": "master-monster-hunter",
+                "name": "Master Monster Hunter",
+                "level": 10,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "master Nature + Monster Hunter",
+                "benefit": "Use Nature to Recall Knowledge about any creature; Monster Hunter benefits on success (not just crit success).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "penetrating-shot",
+            "name": "Penetrating Shot",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "2-actions",
+                "open"
+            ],
+            "schema_data": {
+                "id": "penetrating-shot",
+                "feat_id": "penetrating-shot",
+                "content_id": "penetrating-shot",
+                "name": "Penetrating Shot",
+                "level": 10,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "2-actions",
+                    "open"
+                ],
+                "prerequisites": "ranged weapon",
+                "benefit": "Strike target providing lesser cover and hunted prey in a single attack; ignores that cover; roll damage once and apply to both.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "twin-riposte",
+            "name": "Twin Riposte",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "reaction"
+            ],
+            "schema_data": {
+                "id": "twin-riposte",
+                "feat_id": "twin-riposte",
+                "content_id": "twin-riposte",
+                "name": "Twin Riposte",
+                "level": 10,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "reaction"
+                ],
+                "prerequisites": "Twin Parry; Trigger: creature in reach crit fails vs you",
+                "benefit": "Melee Strike or Disarm triggering creature.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "warden-s-step",
+            "name": "Warden's Step",
+            "level": 10,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "warden-s-step",
+                "feat_id": "warden-s-step",
+                "content_id": "warden-s-step",
+                "name": "Warden's Step",
+                "level": 10,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "master Stealth",
+                "benefit": "When you Avoid Notice during exploration in natural terrain, allies you designate benefit as if they were doing the same without action cost.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "distracting-shot",
+            "name": "Distracting Shot",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "distracting-shot",
+                "feat_id": "distracting-shot",
+                "content_id": "distracting-shot",
+                "name": "Distracting Shot",
+                "level": 12,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "On ranged weapon crit hit or two hits in same turn vs prey: prey is flat-footed until start of your next turn.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "double-prey",
+            "name": "Double Prey",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "double-prey",
+                "feat_id": "double-prey",
+                "content_id": "double-prey",
+                "name": "Double Prey",
+                "level": 12,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "Hunt Prey can designate two creatures at once.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "lightning-snares",
+            "name": "Lightning Snares",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "lightning-snares",
+                "feat_id": "lightning-snares",
+                "content_id": "lightning-snares",
+                "name": "Lightning Snares",
+                "level": 12,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "master Crafting + Quick Snares + Snare Specialist",
+                "benefit": "Craft snares normally requiring 1 min with 1 Interact action.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "second-sting",
+            "name": "Second Sting",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "1-action",
+                "press"
+            ],
+            "schema_data": {
+                "id": "second-sting",
+                "feat_id": "second-sting",
+                "content_id": "second-sting",
+                "name": "Second Sting",
+                "level": 12,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "1-action",
+                    "press"
+                ],
+                "prerequisites": "two melee weapons vs hunted prey",
+                "benefit": "Melee Strike vs prey; on failure: deal non-dice damage from the other weapon.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "side-by-side",
+            "name": "Side by Side",
+            "level": 12,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "side-by-side",
+                "feat_id": "side-by-side",
+                "content_id": "side-by-side",
+                "name": "Side by Side",
+                "level": 12,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "animal companion",
+                "benefit": "You and companion count as flanking any foe adjacent to both, regardless of positioning.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "sense-the-unseen",
+            "name": "Sense the Unseen",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "reaction"
+            ],
+            "schema_data": {
+                "id": "sense-the-unseen",
+                "feat_id": "sense-the-unseen",
+                "content_id": "sense-the-unseen",
+                "name": "Sense the Unseen",
+                "level": 14,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "reaction"
+                ],
+                "prerequisites": "none",
+                "benefit": "(Trigger: fail Seek check) \u2014 Automatically sense all undetected creatures in area you sought (they become hidden to you).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "shared-prey",
+            "name": "Shared Prey",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "shared-prey",
+                "feat_id": "shared-prey",
+                "content_id": "shared-prey",
+                "name": "Shared Prey",
+                "level": 14,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "Double Prey + Warden's Boon",
+                "benefit": "Hunt Prey on one target and share benefits + hunter's edge to one ally; persists until next Hunt Prey use.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "stealthy-companion",
+            "name": "Stealthy Companion",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "stealthy-companion",
+                "feat_id": "stealthy-companion",
+                "content_id": "stealthy-companion",
+                "name": "Stealthy Companion",
+                "level": 14,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "Animal Companion + Camouflage",
+                "benefit": "Companion gains Camouflage benefit; specialized ambusher companion's Stealth \u2192 master (or legendary).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "targeting-shot",
+            "name": "Targeting Shot",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "1-action",
+                "concentrate",
+                "press"
+            ],
+            "schema_data": {
+                "id": "targeting-shot",
+                "feat_id": "targeting-shot",
+                "content_id": "targeting-shot",
+                "name": "Targeting Shot",
+                "level": 14,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "1-action",
+                    "concentrate",
+                    "press"
+                ],
+                "prerequisites": "Hunter's Aim",
+                "benefit": "Ranged Strike vs prey; ignore concealed and all cover.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "warden-s-guidance",
+            "name": "Warden's Guidance",
+            "level": 14,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "warden-s-guidance",
+                "feat_id": "warden-s-guidance",
+                "content_id": "warden-s-guidance",
+                "name": "Warden's Guidance",
+                "level": 14,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "none",
+                "benefit": "As long as you observe hunted prey, allies who fail/crit fail Seeking it get a success instead.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "greater-distracting-shot",
+            "name": "Greater Distracting Shot",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "greater-distracting-shot",
+                "feat_id": "greater-distracting-shot",
+                "content_id": "greater-distracting-shot",
+                "name": "Greater Distracting Shot",
+                "level": 16,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "Distracting Shot",
+                "benefit": "Hit on prey = flat-footed until start of your next turn; crit hit or two hits = flat-footed until end of your next turn.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "improved-twin-riposte",
+            "name": "Improved Twin Riposte",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "improved-twin-riposte",
+                "feat_id": "improved-twin-riposte",
+                "content_id": "improved-twin-riposte",
+                "name": "Improved Twin Riposte",
+                "level": 16,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "Twin Riposte",
+                "benefit": "Extra reaction per turn for Twin Riposte against hunted prey; usable without Twin Parry.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "legendary-monster-hunter",
+            "name": "Legendary Monster Hunter",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "legendary-monster-hunter",
+                "feat_id": "legendary-monster-hunter",
+                "content_id": "legendary-monster-hunter",
+                "name": "Legendary Monster Hunter",
+                "level": 16,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "legendary Nature + Master Monster Hunter",
+                "benefit": "Monster Hunter/Warden bonuses increase from +1 to +2.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "specialized-companion",
+            "name": "Specialized Companion",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "specialized-companion",
+                "feat_id": "specialized-companion",
+                "content_id": "specialized-companion",
+                "name": "Specialized Companion",
+                "level": 16,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "Incredible Companion",
+                "benefit": "Animal companion gains one specialization.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "ubiquitous-snares",
+            "name": "Ubiquitous Snares",
+            "level": 16,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "ubiquitous-snares",
+                "feat_id": "ubiquitous-snares",
+                "content_id": "ubiquitous-snares",
+                "name": "Ubiquitous Snares",
+                "level": 16,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "Snare Specialist",
+                "benefit": "Double the number of prepared snares from Snare Specialist.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "impossible-flurry",
+            "name": "Impossible Flurry",
+            "level": 18,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "3-actions",
+                "flourish",
+                "open"
+            ],
+            "schema_data": {
+                "id": "impossible-flurry",
+                "feat_id": "impossible-flurry",
+                "content_id": "impossible-flurry",
+                "name": "Impossible Flurry",
+                "level": 18,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "3-actions",
+                    "flourish",
+                    "open"
+                ],
+                "prerequisites": "two melee weapons",
+                "benefit": "Three Strikes with each weapon at maximum MAP (treated as 3rd+ attack).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "impossible-volley",
+            "name": "Impossible Volley",
+            "level": 18,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "3-actions",
+                "flourish",
+                "open"
+            ],
+            "schema_data": {
+                "id": "impossible-volley",
+                "feat_id": "impossible-volley",
+                "content_id": "impossible-volley",
+                "name": "Impossible Volley",
+                "level": 18,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "3-actions",
+                    "flourish",
+                    "open"
+                ],
+                "prerequisites": "volley ranged weapon reload 0",
+                "benefit": "Strike vs each enemy in 10-ft burst at/beyond volley range at \u20132; roll damage once; MAP after all attacks.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "manifold-edge",
+            "name": "Manifold Edge",
+            "level": 18,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "manifold-edge",
+                "feat_id": "manifold-edge",
+                "content_id": "manifold-edge",
+                "name": "Manifold Edge",
+                "level": 18,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "hunter's edge + masterful hunter",
+                "benefit": "When Hunt Prey, can choose a different hunter's edge benefit (but forgo masterful hunter upgrade).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "masterful-companion",
+            "name": "Masterful Companion",
+            "level": 18,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "masterful-companion",
+                "feat_id": "masterful-companion",
+                "content_id": "masterful-companion",
+                "name": "Masterful Companion",
+                "level": 18,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "masterful hunter + Animal Companion",
+                "benefit": "Companion gains masterful hunter benefit for hunter's edge.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "perfect-shot",
+            "name": "Perfect Shot",
+            "level": 18,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e",
+                "3-actions",
+                "flourish"
+            ],
+            "schema_data": {
+                "id": "perfect-shot",
+                "feat_id": "perfect-shot",
+                "content_id": "perfect-shot",
+                "name": "Perfect Shot",
+                "level": 18,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [
+                    "3-actions",
+                    "flourish"
+                ],
+                "prerequisites": "loaded ranged weapon reload 1+, not reloaded since last turn",
+                "benefit": "Ranged Strike vs prey; on hit, deal maximum damage; turn ends after.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "shadow-hunter",
+            "name": "Shadow Hunter",
+            "level": 18,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "shadow-hunter",
+                "feat_id": "shadow-hunter",
+                "content_id": "shadow-hunter",
+                "name": "Shadow Hunter",
+                "level": 18,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "Camouflage",
+                "benefit": "In natural terrain, always concealed from all foes except hunted prey (at will).",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "legendary-shot",
+            "name": "Legendary Shot",
+            "level": 20,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "legendary-shot",
+                "feat_id": "legendary-shot",
+                "content_id": "legendary-shot",
+                "name": "Legendary Shot",
+                "level": 20,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "masterful hunter + legendary Perception + Far Shot",
+                "benefit": "With master proficiency ranged weapon, ignore penalty for up to 5 range increments against prey.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "to-the-ends-of-the-earth",
+            "name": "To the Ends of the Earth",
+            "level": 20,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "to-the-ends-of-the-earth",
+                "feat_id": "to-the-ends-of-the-earth",
+                "content_id": "to-the-ends-of-the-earth",
+                "name": "To the Ends of the Earth",
+                "level": 20,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "legendary Survival",
+                "benefit": "When Hunt Prey within 100 ft, can track creature's exact location indefinitely. If legendary in Nature, tracks through teleportation/planar travel.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "triple-threat",
+            "name": "Triple Threat",
+            "level": 20,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "triple-threat",
+                "feat_id": "triple-threat",
+                "content_id": "triple-threat",
+                "name": "Triple Threat",
+                "level": 20,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "Shared Prey",
+                "benefit": "Hunt Prey can designate 3 creatures, or 2 creatures + share to 1 ally, or 1 creature + share to 2 allies.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "ultimate-skirmisher",
+            "name": "Ultimate Skirmisher",
+            "level": 20,
+            "rarity": "common",
+            "tags": [
+                "ranger",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "ultimate-skirmisher",
+                "feat_id": "ultimate-skirmisher",
+                "content_id": "ultimate-skirmisher",
+                "name": "Ultimate Skirmisher",
+                "level": 20,
+                "type": "class",
+                "class": "ranger",
+                "class_id": "ranger",
+                "traits": [],
+                "prerequisites": "wild stride",
+                "benefit": "Ignore all difficult/greater difficult/hazardous terrain; don't trigger movement-triggered hazards/traps unless you want to.",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#ranger-class-feats",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared-ranger-runtime"
+                ]
+            },
+            "source_file": "feats/ranger-pf2e-approved.json",
+            "version": "ranger-pf2e-approved-v1"
+        }
+    ]
+}

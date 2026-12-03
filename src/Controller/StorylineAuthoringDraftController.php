@@ -110,11 +110,12 @@ class StorylineAuthoringDraftController extends ControllerBase {
       if (!is_array($body['payload'] ?? NULL)) {
         throw new \InvalidArgumentException('storyline_draft_payload_required');
       }
-      return new JsonResponse(['data' => $this->drafts->saveDraft(
+      $this->drafts->saveDraft(
         $draft_id,
         (int) $body['expected_revision'],
         $body['payload']
-      )]);
+      );
+      return new JsonResponse(['data' => $this->drafts->getDraftForViewing($draft_id)]);
     }
     catch (\Throwable $exception) {
       return $this->errorResponse($exception);

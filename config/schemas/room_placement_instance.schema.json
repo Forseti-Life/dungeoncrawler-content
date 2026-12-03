@@ -32,12 +32,23 @@
         "payload_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
       }
     },
+    "actor_quest_defaults_snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "actor_id", "quests"],
+      "properties": {
+        "schema_version": {"const": "actor-quest-defaults-v1"},
+        "actor_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"},
+        "quests": {"$ref": "#/$defs/quest_defaults"},
+        "starter_quests": {"$ref": "#/$defs/quest_defaults"}
+      }
+    },
     "room_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"},
     "anchor_hex": {"$ref": "#/$defs/coordinate"},
     "footprint": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 25,
+      "maxItems": 500,
       "uniqueItems": true,
       "items": {"$ref": "#/$defs/coordinate"}
     },
@@ -47,6 +58,19 @@
     "overrides": {"type": "object"}
   },
   "$defs": {
+    "quest_defaults": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["quest_id", "title", "description"],
+        "properties": {
+          "quest_id": {"type": "string", "minLength": 1},
+          "title": {"type": "string"},
+          "description": {"type": "string"}
+        }
+      }
+    },
     "coordinate": {
       "type": "object",
       "additionalProperties": false,

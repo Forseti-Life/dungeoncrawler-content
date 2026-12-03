@@ -16,14 +16,21 @@ class AfflictionManager {
   protected $database;
   protected $calculator;
   protected $conditionManager;
+  protected ?UnifiedStateEffectEngine $stateEffectEngine;
 
   /**
    * Constructor.
    */
-  public function __construct(Connection $database, Calculator $calculator, ConditionManager $condition_manager) {
+  public function __construct(
+    Connection $database,
+    Calculator $calculator,
+    ConditionManager $condition_manager,
+    ?UnifiedStateEffectEngine $state_effect_engine = NULL
+  ) {
     $this->database = $database;
     $this->calculator = $calculator;
     $this->conditionManager = $condition_manager;
+    $this->stateEffectEngine = $state_effect_engine;
   }
 
   /**
@@ -365,13 +372,36 @@ class AfflictionManager {
       if (preg_match('/^([a-z_]+)\s*(\d+)?$/i', $part, $m)) {
         $cond_type = strtolower($m[1]);
         $cond_value = isset($m[2]) ? (int) $m[2] : 1;
-        $this->conditionManager->applyCondition(
+        if ($this->stateEffectEngine === NULL) {
+          throw new \RuntimeException(
+            'Affliction effects require the unified state effect engine.'
+          );
+        }
+        $this->stateEffectEngine->applyConditionMutation(
           $participant_id,
-          $cond_type,
-          $cond_value,
-          ['type' => 'affliction', 'remaining' => NULL],
-          ['affliction' => $affliction_def['name'] ?? 'affliction'],
-          $encounter_id
+          [
+            'kind' => 'condition_apply',
+            'condition' => $cond_type,
+            'value' => $cond_value,
+            'duration' => [
+              'type' => 'affliction',
+              'remaining' => NULL,
+            ],
+            'source' => [
+              'affliction' => $affliction_def['name'] ?? 'affliction',
+            ],
+          ],
+          [
+            'encounter_id' => $encounter_id,
+            'action_id' => 'affliction:' . (
+              $affliction_def['name'] ?? 'affliction'
+            ),
+            'target' => [
+              'scope' => 'participant',
+              'id' => (string) $participant_id,
+              'participant_id' => $participant_id,
+            ],
+          ]
         );
       }
     }

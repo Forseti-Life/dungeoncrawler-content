@@ -7,6 +7,7 @@
 
 import { collectCharacterSkillEntries, normalizeInventoryState } from '../utils/inventory-utils.js';
 import { normalizeSpellcastingData, collectSpellRankGroups, normalizeDisplayedSpellSlots, formatSpellRankLabel } from '../utils/spell-utils.js';
+import { isLevelUpAvailable, levelUpLabel } from '../utils/level-up-ui-utils.js';
 import { escapeQuestHtml } from '../utils/quest-utils.js';
 import { escapeTooltipAttr, flattenTooltipBuckets, formatTooltipActionCost, slugifyTooltipKey, tooltipSourceMatches, uniqueTooltipStrings } from '../utils/dom-utils.js';
 import { normalizeAuthoritativeStateActorRef, shouldRequestAuthoritativeStateForActorRef as shouldRequestAuthoritativeStateForActorRefShared } from '../utils/authoritative-state-utils.js';
@@ -147,6 +148,8 @@ export class CharacterPanel {
       characterBackstory:      id('char-backstory'),
       characterAncestry:       id('char-ancestry'),
       characterLevel:          id('char-level'),
+      characterLevelUpStatus:  id('char-level-up-status'),
+      characterLevelUpBanner:  id('char-level-up-banner'),
       characterConditions:     id('char-conditions'),
       characterFullSheetLink:  id('char-full-sheet-link'),
       partyActorSelectWrap:    id('party-actor-select-wrap'),
@@ -4533,6 +4536,12 @@ export class CharacterPanel {
     const heroMax = Number(resources.heroPoints?.max ?? 3);
     const armorClass = Number(defenses.armorClass?.base ?? defenses.armorClass ?? state.armor_class ?? launchCharacter.armor_class ?? 0);
     const xp = Number(basicInfo.experiencePoints ?? state.experience_points ?? 0);
+    const progressionStatus = state.progressionStatus || state.progression_status || {};
+    const levelUpAvailable = Boolean(
+      state.levelUpAvailable
+      ?? launchCharacter.levelUpAvailable
+      ?? progressionStatus.levelUpAvailable
+    );
   
     // Perception
     const perception = Number(defenses.perception?.base ?? state.perception ?? launchCharacter.perception ?? 0);
@@ -4624,6 +4633,62 @@ export class CharacterPanel {
     }
     if (this._el.characterXp) {
       this._el.characterXp.textContent = xp;
+    }
+    if (this._el.characterLevelUpStatus) {
+      this._el.characterLevelUpStatus.hidden = !levelUpAvailable;
+    }
+    if (this._el.characterLevelUpBanner) {
+      this._el.characterLevelUpBanner.hidden = !levelUpAvailable;
+      this._el.characterLevelUpBanner.textContent = levelUpAvailable
+        ? 'Level up available'
+        : '';
+    }
+    this.bus.emit('character:level-up-readiness', {
+      available: isLevelUpAvailable(state)
+        || Boolean(levelUpAvailable),
+      actorRef: String(
+        state.instanceId
+        || state.instance_id
+        || launchCharacter.instance_id
+        || ''
+      ),
+      characterId: Number(sheetCharacterId || 0) || 0,
+      actorName: String(name || basicInfo.name || '').trim(),
+      sheetHref: Number(sheetCharacterId || 0) > 0
+        ? this.buildCharacterSheetHref(sheetCharacterId)
+        : '',
+    });
+    if (this._el.characterPortraitWrap) {
+      const wrap = this._el.characterPortraitWrap;
+      const characterId = Number(sheetCharacterId || 0);
+      wrap.dataset.levelUpCharacterId = levelUpAvailable && characterId > 0
+        ? String(characterId)
+        : '';
+      wrap.classList.toggle(
+        'character-sheet__portrait--level-up-link',
+        levelUpAvailable && characterId > 0
+      );
+      wrap.tabIndex = levelUpAvailable && characterId > 0 ? 0 : -1;
+      wrap.setAttribute(
+        'aria-label',
+        levelUpAvailable && characterId > 0
+          ? 'Level up available. Open character sheet.'
+          : ''
+      );
+      if (!wrap.dataset.levelUpClickBound) {
+        wrap.dataset.levelUpClickBound = '1';
+        wrap.addEventListener('click', () => {
+          const id = Number(wrap.dataset.levelUpCharacterId || 0);
+          if (id > 0) window.open(`/characters/${id}`, '_blank', 'noopener');
+        });
+        wrap.addEventListener('keydown', (event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          const id = Number(wrap.dataset.levelUpCharacterId || 0);
+          if (id <= 0) return;
+          event.preventDefault();
+          wrap.click();
+        });
+      }
     }
 
     // Update ability scores

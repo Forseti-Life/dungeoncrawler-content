@@ -183,6 +183,77 @@ class SpellFeatActionDataValidatorService {
         }
       }
     }
+    if (isset($spell['target_selection_policy'])) {
+          if (!is_array($spell['target_selection_policy'])) {
+            $errors[] = 'Spell target_selection_policy must be an object/array.';
+          }
+          else {
+            $selection_mode = strtolower(trim((string) (
+              $spell['target_selection_policy']['mode'] ?? ''
+            )));
+            if (!in_array(
+              $selection_mode,
+              EffectMutationContractService::SELECTION_MODES,
+              TRUE
+            )) {
+              $errors[] = 'Spell target selection mode is invalid.';
+            }
+            foreach ((array) (
+              $spell['target_selection_policy']['allowed_scopes'] ?? []
+            ) as $scope) {
+              if (!in_array(
+                strtolower((string) $scope),
+                EffectMutationContractService::TARGET_SCOPES,
+                TRUE
+              )) {
+                $errors[] = sprintf(
+                  'Spell target selection scope "%s" is invalid.',
+                  (string) $scope
+                );
+              }
+            }
+          }
+        }
+    if (isset($spell['mutations'])) {
+          if (!is_array($spell['mutations'])) {
+            $errors[] = 'Spell mutations must be an array when provided.';
+          }
+          else {
+            foreach ($spell['mutations'] as $index => $mutation) {
+              if (!is_array($mutation)) {
+                $errors[] = sprintf(
+                  'Spell mutations[%d] must be an object/array.',
+                  (int) $index
+                );
+                continue;
+              }
+              $kind = strtolower(trim((string) ($mutation['kind'] ?? '')));
+              if (!in_array(
+                $kind,
+                EffectMutationContractService::MUTATION_KINDS,
+                TRUE
+              )) {
+                $errors[] = sprintf(
+                  'Spell mutations[%d].kind is invalid.',
+                  (int) $index
+                );
+              }
+              foreach ((array) ($mutation['target_scopes'] ?? []) as $scope) {
+                if (!in_array(
+                  strtolower((string) $scope),
+                  EffectMutationContractService::TARGET_SCOPES,
+                  TRUE
+                )) {
+                  $errors[] = sprintf(
+                    'Spell mutations[%d] target scope "%s" is invalid.',
+                    (int) $index,
+                    (string) $scope
+                  );
+            }
+          }
+        }
+      }
+    }
     $narrative = $this->firstNonEmptyString(
       $spell['description'] ?? NULL,
       $spell['description_snippet'] ?? NULL,

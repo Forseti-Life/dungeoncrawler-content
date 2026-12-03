@@ -1,0 +1,87 @@
+<?php
+
+namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
+
+use Drupal\Core\KeyValueStore\KeyValueMemoryFactory;
+use Drupal\Core\Session\AccountProxyInterface;
+use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
+use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmHarnessService;
+use Drupal\dungeoncrawler_content\Service\EditorGm\EditorWarningReview;
+use Drupal\dungeoncrawler_content\Service\EditorGm\StorylineBuilderGmToolContext;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\StorylineWarningReviewTool;
+use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
+use Drupal\Tests\UnitTestCase;
+
+/**
+ * @group dungeoncrawler_content
+ */
+final class StorylineWarningReviewToolTest extends UnitTestCase {
+
+  public function testInspectAcceptAndReopenCurrentWarning(): void {
+    [$inspect, $decide, $context] = $this->fixture();
+    $inspection = $inspect->execute([], $context);
+    $id = array_key_first($inspection['warnings']);
+    $this->assertSame(3, $inspection['revision']);
+    $this->assertSame('A warning.', $inspection['warnings'][$id]['message']);
+    $this->assertFalse($inspection['warnings'][$id]['accepted']);
+    $this->assertSame(['An error.'], $inspection['errors']);
+
+    $arguments = ['expected_revision' => 3, 'warning_id' => $id, 'decision' => 'accept'];
+    $this->assertSame('accept', $decide->execute($arguments, $context)['decision']);
+    $this->assertTrue($inspect->execute([], $context)['warnings'][$id]['accepted']);
+    $arguments['decision'] = 'reopen';
+    $this->assertSame('reopen', $decide->execute($arguments, $context)['decision']);
+    $this->assertFalse($inspect->execute([], $context)['warnings'][$id]['accepted']);
+  }
+
+  /**
+   * @dataProvider rejectedDecisions
+   */
+  public function testInvalidDecisionsAreRejected(array $arguments, bool $allowed, string $status, string $error): void {
+    [$inspect, $decide, $context] = $this->fixture($allowed, $status);
+    $this->expectExceptionMessage($error);
+    $decide->execute($arguments, $context);
+  }
+
+  public static function rejectedDecisions(): array {
+    $valid = ['expected_revision' => 3, 'warning_id' => hash('sha256', json_encode(['message' => 'A warning.'])), 'decision' => 'accept'];
+    return [
+      'permission' => [$valid, FALSE, 'editing', 'storyline_warning_review_access_denied'],
+      'published' => [$valid, TRUE, 'published', 'storyline_draft_not_editable'],
+      'revision' => [array_replace($valid, ['expected_revision' => 2]), TRUE, 'editing', 'storyline_draft_revision_conflict'],
+      'missing warning' => [array_replace($valid, ['warning_id' => '']), TRUE, 'editing', 'argument_required:warning_id'],
+      'stale warning' => [array_replace($valid, ['warning_id' => str_repeat('a', 64)]), TRUE, 'editing', 'storyline_warning_changed_or_missing'],
+      'error is not a warning' => [array_replace($valid, ['warning_id' => hash('sha256', json_encode(['message' => 'An error.']))]), TRUE, 'editing', 'storyline_warning_changed_or_missing'],
+      'invalid decision' => [array_replace($valid, ['decision' => 'ignore']), TRUE, 'editing', 'storyline_warning_decision_invalid'],
+    ];
+  }
+
+  public function testNaturalLanguageDecisionRequiresExactIdAndMatchingExplicitDecision(): void {
+    $method = new \ReflectionMethod(EditorGmHarnessService::class, 'isExplicitWarningDecision');
+    $id = str_repeat('a', 64);
+    $this->assertTrue($method->invoke(NULL, "Accept warning $id", 'accept', $id));
+    $this->assertTrue($method->invoke(NULL, "Reopen warning $id", 'reopen', $id));
+    $this->assertFalse($method->invoke(NULL, 'Fix all warnings', 'accept', $id));
+    $this->assertFalse($method->invoke(NULL, 'Accept the warning', 'accept', $id));
+    $this->assertFalse($method->invoke(NULL, "Reopen warning $id", 'accept', $id));
+    $this->assertFalse($method->invoke(NULL, "Accept warning $id if it is safe", 'accept', $id));
+  }
+
+  private function fixture(bool $allowed = TRUE, string $status = 'editing'): array {
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('hasPermission')->willReturn($allowed);
+    $account->method('id')->willReturn(7);
+    $drafts = $this->createMock(StorylineAuthoringDraftService::class);
+    $drafts->method('getDraft')->willReturn(['draft_id' => 'draft-1', 'revision' => 3, 'status' => $status]);
+    $drafts->method('validateDraft')->willReturn(['warnings' => ['A warning.'], 'errors' => ['An error.']]);
+    $drafts->method('summarizeDraftStatus')->willReturn(['completion_percent' => 50]);
+    $review = new EditorWarningReview(new KeyValueMemoryFactory());
+    $context = new StorylineBuilderGmToolContext('draft-1', 'editing', $drafts, $this->createMock(CanonicalDefinitionService::class));
+    return [
+      new StorylineWarningReviewTool($review, $account, FALSE),
+      new StorylineWarningReviewTool($review, $account, TRUE),
+      $context,
+    ];
+  }
+
+}

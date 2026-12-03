@@ -44,6 +44,7 @@ class CampaignInitializationService {
   private const STARTER_CITY_DUNGEON_NAME = 'Absalom';
   private const STARTER_CITY_DUNGEON_DESCRIPTION = 'City hub containing The Gilded Tankard and nearby starter routes.';
   private const STARTER_CITY_STREETS_ROOM_ID = 'tpl_room_absalom_streets';
+  private const STARTER_CITY_STREETS_CANONICAL_ROOM_ID = 'absalom-city-district-streets';
   private const STARTER_DEFAULT_SOURCE_ROOM_ID = 'tavern_entrance';
   private const STARTER_DEFAULT_RUNTIME_ROOM_ID = 'tavern_entrance';
   private const STARTER_UNDEAD_SOURCE_ROOM_ID = 'tpl_room_crypt_anteroom';
@@ -543,6 +544,12 @@ class CampaignInitializationService {
    * @return array<string,mixed>
    *   Published source, runtime dungeon id, dungeon_data, rooms, connections.
    */
+  /**
+   * Projects a published dungeon, optionally using an exact snapshot pin.
+   *
+   * The exact_published_version option requires the publication-time connector
+   * snapshot. Ordinary campaign sources continue to require the current version.
+   */
   public function instantiatePublishedDungeonIntoCampaign(
     int $campaign_id,
     array $source,
@@ -552,8 +559,20 @@ class CampaignInitializationService {
     if ($campaign_id <= 0) {
       throw new \RuntimeException('campaign_source_invalid: campaign_id is required for published dungeon instantiation.');
     }
+    if (isset($options['exact_published_version']) && !is_bool($options['exact_published_version'])) {
+      throw new \InvalidArgumentException('campaign_source_exact_version_option_invalid');
+    }
     $now = $this->time->getRequestTime();
-    $published = $this->resolvePublishedDungeonSource($source);
+    $exact = ($options['exact_published_version'] ?? FALSE) === TRUE;
+    $published = $exact
+      ? $this->runtimeCanonicalContentResolver()->resolvePinnedPublishedDungeonSource($source)
+      : $this->resolvePublishedDungeonSource($source);
+    $connector_rows = $exact
+      ? (new DungeonConnectorSnapshotStorage($this->database))->load(
+        (string) $published['source']['dungeon_id'],
+        (string) $published['source']['version_id']
+      )
+      : NULL;
     $runtime_dungeon_id = trim((string) ($runtime_dungeon_id ?? ''));
     if ($runtime_dungeon_id === '') {
       $runtime_dungeon_id = $this->uuid->generate();
@@ -562,7 +581,7 @@ class CampaignInitializationService {
     $transaction = $this->database->startTransaction('published_dungeon_campaign_projection');
     try {
       $room_context = $this->canonicalRoomProjection()->instantiatePublishedDungeonCampaignRooms($campaign_id, $published, $now);
-      $connections = $this->seedPublishedDungeonCampaignConnectors($campaign_id, $runtime_dungeon_id, $published, $room_context);
+      $connections = $this->seedPublishedDungeonCampaignConnectors($campaign_id, $runtime_dungeon_id, $published, $room_context, $connector_rows);
       $dungeon_data = $this->buildPublishedCampaignDungeonData($campaign_id, $runtime_dungeon_id, $published, $room_context['rooms'], $connections, $now);
 
       if (($options['persist_dungeon'] ?? TRUE) !== FALSE) {
@@ -989,12 +1008,12 @@ class CampaignInitializationService {
   /**
    * Seed runtime campaign connectors from the published connector projection.
    */
-  private function seedPublishedDungeonCampaignConnectors(int $campaign_id, string $runtime_dungeon_id, array $published, array $room_context): array {
+  private function seedPublishedDungeonCampaignConnectors(int $campaign_id, string $runtime_dungeon_id, array $published, array $room_context, ?array $connector_rows = NULL): array {
     if (!$this->connectorDefinitionService) {
       throw new \RuntimeException('campaign_source_invalid: ConnectorDefinitionService is required for published_dungeon connector instantiation.');
     }
     $source_dungeon_id = (string) $published['source']['dungeon_id'];
-    $rows = $this->database->select('dungeoncrawler_content_connections', 'c')
+    $rows = $connector_rows ?? $this->database->select('dungeoncrawler_content_connections', 'c')
       ->fields('c')
       ->condition('dungeon_id', $source_dungeon_id)
       ->execute()
@@ -2202,6 +2221,24 @@ class CampaignInitializationService {
       $canonical_match = $this->matchCanonicalStarterConnector($canonical_connectors, $source_from_room_id, $source_to_room_id);
     }
     if ($canonical_match === NULL) {
+      $canonical_from_room_id = $this->resolveStarterCanonicalRoomAlias(
+        $source_from_room_id
+      );
+      $canonical_to_room_id = $this->resolveStarterCanonicalRoomAlias(
+        $source_to_room_id
+      );
+      if (
+        $canonical_from_room_id !== $source_from_room_id
+        || $canonical_to_room_id !== $source_to_room_id
+      ) {
+        $canonical_match = $this->matchCanonicalStarterConnector(
+          $canonical_connectors,
+          $canonical_from_room_id,
+          $canonical_to_room_id
+        );
+      }
+    }
+    if ($canonical_match === NULL) {
       throw new \RuntimeException(sprintf(
         'Starter connector authority contract violation: canonical connector missing for runtime %s <-> %s (source %s <-> %s) in %s.',
         $runtime_from_room_id,
@@ -2217,6 +2254,17 @@ class CampaignInitializationService {
     $canonical_match['from_room_id'] = $runtime_from_room_id;
     $canonical_match['to_room_id'] = $runtime_to_room_id;
     return $canonical_match;
+  }
+
+  /**
+   * Map authored starter-room aliases to the published topology identity.
+   */
+  private function resolveStarterCanonicalRoomAlias(string $room_id): string {
+    return match (trim($room_id)) {
+      self::STARTER_CITY_STREETS_ROOM_ID =>
+        self::STARTER_CITY_STREETS_CANONICAL_ROOM_ID,
+      default => trim($room_id),
+    };
   }
 
   /**
@@ -2970,11 +3018,22 @@ class CampaignInitializationService {
     if ($canonical === NULL) {
       return;
     }
-    $canonical['template_id'] = $normalized;
-    $canonical['created_at'] = $canonical['updated_at'] ?? $this->time->getRequestTime();
-    $this->database->insert('dc_canonical_quests')
-      ->fields($canonical)
-      ->execute();
+    if ($this->canonicalQuestTemplateService === NULL) {
+      throw new \LogicException('Campaign initialization requires the canonical quest template service.');
+    }
+    $serialized = [];
+    foreach (['tags', 'prerequisites', 'rewards_schema'] as $field) {
+      $serialized[$field] = json_encode($canonical[$field], JSON_THROW_ON_ERROR);
+    }
+    $serialized['objectives_schema'] = json_encode($canonical['objectives_schema'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    $transaction = $this->database->startTransaction();
+    try {
+      $this->canonicalQuestTemplateService->saveImportedQuestRecord($canonical, $serialized, TRUE);
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
   }
 
   /**
@@ -3894,19 +3953,7 @@ class CampaignInitializationService {
    * Canonicalize room-management NPC content IDs.
    */
   private function canonicalizeRoomNpcContentId(string $content_id): string {
-    $normalized = strtolower(trim($content_id));
-    if ($normalized === '') {
-      return '';
-    }
-
-    if (str_starts_with($normalized, 'npc_')) {
-      $normalized = substr($normalized, 4);
-    }
-    elseif (str_starts_with($normalized, 'npc-')) {
-      $normalized = substr($normalized, 4);
-    }
-
-    return trim($normalized);
+    return CanonicalRoomProjectionService::canonicalizeStarterActorId($content_id);
   }
 
   /**
@@ -3971,23 +4018,19 @@ class CampaignInitializationService {
       (int) $npc['stats']['currentHp'],
       (int) ($npc['stats']['maxHp'] ?? $canonical_definition['stats']['maxHp'] ?? 0)
     );
-    if (empty($npc['quests']) || !is_array($npc['quests'])) {
-      $npc['quests'] = match ($content_id) {
-        'tavern_keeper' => [
-          ['quest_id' => 'gather_wine', 'title' => 'Collect Wine Bottles', 'description' => 'Eldric needs wine bottles for the evening service'],
-          ['quest_id' => 'gather_torch_components', 'title' => 'Gather Torch Materials', 'description' => 'Help brighten the tavern by collecting torch components'],
-          ['quest_id' => 'tavern_storyline_leads', 'title' => 'Ask About Storyline Leads', 'description' => 'Get Eldric\'s latest actionable leads and choose which thread to pursue.'],
-        ],
-        'scholar_npc' => [
-          ['quest_id' => 'collect_spellbooks', 'title' => 'Recover Lost Spellbook', 'description' => 'Marta seeks a missing spellbook in the tavern'],
-          ['quest_id' => 'stabilize_arcane_resonance', 'title' => 'Stabilize Arcane Resonance', 'description' => 'Help Marta collect resonance samples and stabilize the codex\'s ambient magical feedback.'],
-        ],
-        'gribbles_rindsworth' => [
-          ['quest_id' => 'follow_the_whispers', 'title' => 'Follow the Whispers', 'description' => 'Track suspicious tavern rumors to identify who is moving contraband arcana through town.'],
-          ['quest_id' => 'recover_blackmail_ledger', 'title' => 'Recover Blackmail Ledger', 'description' => 'Retrieve Gribbles\' stolen ledger before rival brokers weaponize its secrets.'],
-        ],
-        default => [],
-      };
+    if (array_key_exists('actor_quest_defaults_snapshot', $npc)) {
+      $source_id = $npc['content_id'] ?? NULL;
+      if (!is_string($source_id) || $this->canonicalizeRoomNpcContentId($source_id) !== $content_id) {
+        throw new \UnexpectedValueException('room_actor_quest_defaults_identity_invalid:' . $content_id);
+      }
+      $captured = CanonicalRoomProjectionService::requireActorQuestDefaultsSnapshot($source_id, $npc['actor_quest_defaults_snapshot']);
+      if (($npc['quests'] ?? NULL) !== $captured) {
+        throw new \UnexpectedValueException('room_actor_quest_defaults_projection_mismatch:' . $source_id);
+      }
+      $npc['quests'] = $npc['actor_quest_defaults_snapshot']['starter_quests'] ?? $captured;
+    }
+    elseif (empty($npc['quests']) || !is_array($npc['quests'])) {
+      $npc['quests'] = CanonicalRoomProjectionService::describeActorQuestDefaults($content_id);
     }
 
     return $npc;
@@ -4102,17 +4145,10 @@ class CampaignInitializationService {
         ->execute()
         ->fetchField();
 
-      $canonical = $this->loadCanonicalQuestTemplateDefinition((string) $template_id);
       if (!$existing) {
         $this->logger->error('Required starter quest template missing from canonical asset library: {template_id}', [
           'template_id' => $template_id,
         ]);
-      }
-      elseif ($canonical !== NULL) {
-        $this->database->update('dc_canonical_quests')
-          ->fields($canonical)
-          ->condition('id', (int) $existing)
-          ->execute();
       }
     }
   }
@@ -4137,18 +4173,18 @@ class CampaignInitializationService {
       }
 
       return [
+        'template_id' => $template_id,
         'name' => (string) ($entry['name'] ?? ''),
         'description' => (string) ($entry['description'] ?? ''),
         'quest_type' => (string) ($entry['quest_type'] ?? 'side_quest'),
         'level_min' => (int) ($entry['level_min'] ?? 1),
         'level_max' => (int) ($entry['level_max'] ?? 20),
-        'tags' => json_encode($entry['tags'] ?? []),
-        'objectives_schema' => json_encode($entry['objectives_schema'] ?? []),
-        'rewards_schema' => json_encode($entry['rewards_schema'] ?? []),
-        'prerequisites' => json_encode($entry['prerequisites'] ?? []),
-        'story_impact' => json_encode($entry['story_impact'] ?? []),
+        'tags' => $entry['tags'] ?? [],
+        'objectives_schema' => $entry['objectives_schema'] ?? [],
+        'rewards_schema' => $entry['rewards_schema'] ?? [],
+        'prerequisites' => $entry['prerequisites'] ?? [],
+        'story_impact' => $entry['story_impact'] ?? [],
         'estimated_duration_minutes' => isset($entry['estimated_duration_minutes']) ? (int) $entry['estimated_duration_minutes'] : NULL,
-        'updated_at' => $this->time->getRequestTime(),
         'version' => (string) ($entry['version'] ?? '1.0.0'),
       ];
     }

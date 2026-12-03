@@ -722,10 +722,6 @@ class CharacterManager {
         'benefit' => 'You make a dazzling series of attacks with both weapons, using the first attack to throw your foe off guard against a second attack. Make one Strike with each of your two melee weapons, both against the same target. The target is automatically flat-footed against the second attack.'],
       ['id' => 'you-re-next', 'name' => 'You\'re Next', 'level' => 1, 'traits' => ['Rogue', 'Emotion', 'Fear', 'Mental'], 'prerequisites' => '',
         'benefit' => 'Trigger: You reduce an enemy to 0 Hit Points. After downing a foe, you menace another to sow fear. Attempt an Intimidation check with a +2 circumstance bonus to Demoralize a single creature that you can see and that can see you. This creature doesn\'t need to be within 30 feet, but it must be able to perceive the creature you just killed.'],
-      ['id' => 'eldritch-trickster-racket', 'name' => 'Eldritch Trickster Racket', 'level' => 1, 'traits' => ['Rogue'], 'prerequisites' => '', 'racket' => TRUE,
-        'benefit' => 'You blend arcane power with criminal cunning. You gain a free multiclass spellcasting archetype dedication at 1st level. You can select the Magical Trickster feat at 2nd level (instead of 4th). Intelligence is your key ability score.'],
-      ['id' => 'mastermind-racket', 'name' => 'Mastermind Racket', 'level' => 1, 'traits' => ['Rogue'], 'prerequisites' => '', 'racket' => TRUE,
-        'benefit' => 'You use cunning deduction rather than brute force. Intelligence is your key ability score. You gain training in Society and one additional knowledge skill. When you successfully Recall Knowledge about a creature, it is flat-footed against your attacks until the start of your next turn. On a critical success, it is flat-footed for 1 minute.'],
     ],
     'wizard' => [
       ['id' => 'counterspell', 'name' => 'Counterspell', 'level' => 1, 'traits' => ['Wizard'], 'prerequisites' => '',
@@ -2891,6 +2887,16 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           ['id' => 'mark-quarry', 'name' => 'Mark Quarry',
            'description' => 'Companion may designate one creature as its quarry (1 action). The character gains +1 circumstance bonus to Perception checks and attack rolls against that quarry. Ends if the quarry dies or the companion designates a new one.'],
         ],
+      ],
+
+      'auspice' => [
+        'id' => 'auspice',
+        'name' => 'Auspice',
+        'description' => 'A celestial mount gains expert Religion, divine language, and enhanced mental traits.',
+        'save_bonus' => 1,
+        'skill_bonuses' => ['Religion' => 2],
+        'mental_bonuses' => ['intelligence' => 2, 'wisdom' => 1],
+        'granted_languages' => ['celestial'],
       ],
 
     ],
@@ -6414,45 +6420,165 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       ]],
       3  => ['auto_features' => [
         ['id' => 'bravery', 'name' => 'Bravery',
-          'description' => 'You gain a +1 circumstance bonus to Will saves against fear effects and to your Will DC against attempts to Demoralize you.'],
+          'description' => 'Your Will proficiency increases to Expert and fear effects are reduced when gained.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'will', 'rank' => 'expert'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'perception', 'rank' => 'expert'],
+        ['key' => 'spell_attack', 'rank' => 'expert'],
+        ['key' => 'spell_dc', 'rank' => 'expert'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'fortitude', 'rank' => 'expert'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'expert'],
       ]],
       5  => ['auto_features' => [
         ['id' => 'fighter-weapon-mastery', 'name' => 'Fighter Weapon Mastery',
           'description' => 'Your proficiency rank with your chosen weapon group increases to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'selected_weapon_group', 'rank' => 'master'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'expert'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'expert'],
+        ['key' => 'light_armor', 'rank' => 'expert'],
+        ['key' => 'medium_armor', 'rank' => 'expert'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'expert'],
+        ['key' => 'spell_dc', 'rank' => 'expert'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'fortitude', 'rank' => 'expert'],
       ]],
       7  => ['auto_features' => [
         ['id' => 'battlefield-surveyor', 'name' => 'Battlefield Surveyor',
           'description' => 'You gain a +2 circumstance bonus to Perception checks for Initiative.'],
         ['id' => 'weapon-specialization', 'name' => 'Weapon Specialization',
           'description' => 'You deal additional damage equal to half your weapon proficiency rank (minimum 1) with any weapon you are trained in.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'perception', 'rank' => 'master'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'expert'],
+        ['key' => 'spell_dc', 'rank' => 'expert'],
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'will', 'rank' => 'master'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'expert'],
+        ['key' => 'spell_dc', 'rank' => 'expert'],
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
       ]],
       9  => ['auto_features' => [
         ['id' => 'combat-flexibility', 'name' => 'Combat Flexibility',
           'description' => 'Once per day when you prepare, you can gain a fighter feat of 8th level or lower that you don\'t already have.'],
         ['id' => 'juggernaut', 'name' => 'Juggernaut',
           'description' => 'Your Fortitude saving throw proficiency increases to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'fortitude', 'rank' => 'master'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'fortitude', 'rank' => 'expert'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'master'],
+        ['key' => 'spell_dc', 'rank' => 'master'],
+        ['key' => 'fortitude', 'rank' => 'expert'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'perception', 'rank' => 'expert'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'perception', 'rank' => 'expert'],
+        ['key' => 'will', 'rank' => 'master'],
       ]],
       11 => ['auto_features' => [
         ['id' => 'armor-expertise', 'name' => 'Armor Expertise',
           'description' => 'Your armor proficiency increases to Expert for all armor and unarmored defense.'],
         ['id' => 'fighter-expertise', 'name' => 'Fighter Expertise',
           'description' => 'Your class DC and attack rolls with all weapons increase to Expert proficiency.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'unarmored', 'rank' => 'expert'],
+        ['key' => 'light_armor', 'rank' => 'expert'],
+        ['key' => 'medium_armor', 'rank' => 'expert'],
+        ['key' => 'heavy_armor', 'rank' => 'expert'],
+        ['key' => 'class_dc', 'rank' => 'expert'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'master'],
+        ['key' => 'spell_dc', 'rank' => 'master'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'class_dc', 'rank' => 'expert'],
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
+        ['key' => 'unarmored', 'rank' => 'expert'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'master'],
+        ['key' => 'spell_dc', 'rank' => 'master'],
+        ['key' => 'will', 'rank' => 'master'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'master'],
+        ['key' => 'unarmed', 'rank' => 'master'],
+        ['key' => 'perception', 'rank' => 'master'],
       ]],
       13 => ['auto_features' => [
         ['id' => 'weapon-legend', 'name' => 'Weapon Legend',
           'description' => 'Your proficiency with your chosen weapon group increases to Legendary, and simple/martial weapons increase to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'selected_weapon_group', 'rank' => 'legendary'],
+        ['key' => 'simple_weapons', 'rank' => 'master'],
+        ['key' => 'martial_weapons', 'rank' => 'master'],
+        ['key' => 'advanced_weapons', 'rank' => 'expert'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'light_armor', 'rank' => 'master'],
+        ['key' => 'medium_armor', 'rank' => 'master'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'unarmored', 'rank' => 'expert'],
       ]],
       15 => ['auto_features' => [
+        ['id' => 'evasion', 'name' => 'Evasion',
+          'description' => 'Your Reflex proficiency increases to Master.'],
         ['id' => 'greater-weapon-specialization', 'name' => 'Greater Weapon Specialization',
           'description' => 'Your additional damage from Weapon Specialization increases to your full proficiency rank.'],
+        ['id' => 'improved-flexibility', 'name' => 'Improved Flexibility',
+          'description' => 'Combat Flexibility can prepare two temporary Fighter feats during daily preparation.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'master'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'legendary'],
+        ['key' => 'spell_dc', 'rank' => 'legendary'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'expert'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'master'],
+        ['key' => 'spell_dc', 'rank' => 'master'],
       ]],
       17 => ['auto_features' => [
         ['id' => 'armor-mastery', 'name' => 'Armor Mastery',
           'description' => 'Your armor proficiency increases to Master for all armor and unarmored defense.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'unarmored', 'rank' => 'master'],
+        ['key' => 'light_armor', 'rank' => 'master'],
+        ['key' => 'medium_armor', 'rank' => 'master'],
+        ['key' => 'heavy_armor', 'rank' => 'master'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'will', 'rank' => 'master'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'class_dc', 'rank' => 'master'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'legendary'],
+        ['key' => 'spell_dc', 'rank' => 'legendary'],
       ]],
       19 => ['auto_features' => [
         ['id' => 'versatile-legend', 'name' => 'Versatile Legend',
           'description' => 'Your proficiency with simple and martial weapons increases to Legendary.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'legendary'],
+        ['key' => 'martial_weapons', 'rank' => 'legendary'],
+        ['key' => 'unarmed', 'rank' => 'legendary'],
+        ['key' => 'class_dc', 'rank' => 'master'],
+        ['key' => 'advanced_weapons', 'rank' => 'master'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'legendary'],
+        ['key' => 'spell_dc', 'rank' => 'legendary'],
       ]],
     ],
     'wizard' => [
@@ -6471,22 +6597,34 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       5  => ['auto_features' => [
         ['id' => 'lightning-reflexes', 'name' => 'Lightning Reflexes',
           'description' => 'Your Reflex saving throw proficiency increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'expert'],
       ]],
       7  => ['auto_features' => [
         ['id' => 'expert-spellcaster', 'name' => 'Expert Spellcaster',
           'description' => 'Your proficiency ranks for spell attack rolls and spell DCs increase to Expert.'],
         ['id' => 'wizard-weapon-expertise', 'name' => 'Wizard Weapon Expertise',
           'description' => 'Your proficiency rank for your wizard weapons (club, crossbow, dagger, heavy crossbow, staff) increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'expert'],
+        ['key' => 'spell_dc', 'rank' => 'expert'],
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
       ]],
       9  => ['auto_features' => [
         ['id' => 'magical-fortitude', 'name' => 'Magical Fortitude',
           'description' => 'Your Fortitude saving throw proficiency increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'fortitude', 'rank' => 'expert'],
       ]],
       11 => ['auto_features' => [
         ['id' => 'wizard-expertise', 'name' => 'Wizard Expertise',
           'description' => 'Your proficiency ranks for spell attack rolls and spell DCs increase to Master.'],
         ['id' => 'spell-penetration', 'name' => 'Spell Penetration',
           'description' => 'Your spells ignore some amount of spell resistance. Targets take a -2 circumstance penalty to counteract checks against your spells.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'master'],
+        ['key' => 'spell_dc', 'rank' => 'master'],
       ]],
       13 => ['auto_features' => [
         ['id' => 'weapon-specialization-wizard', 'name' => 'Weapon Specialization',
@@ -6495,10 +6633,15 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       15 => ['auto_features' => [
         ['id' => 'master-spellcaster', 'name' => 'Master Spellcaster',
           'description' => 'Your proficiency ranks for spell attack rolls and spell DCs increase to Legendary.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'legendary'],
+        ['key' => 'spell_dc', 'rank' => 'legendary'],
       ]],
       17 => ['auto_features' => [
         ['id' => 'resolve', 'name' => 'Resolve',
           'description' => 'Your Will saving throw proficiency increases to Master. When you critically fail a Will save, you fail instead.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'will', 'rank' => 'master'],
       ]],
       19 => ['auto_features' => [
         ['id' => 'archwizards-spellcraft', 'name' => "Archwizard's Spellcraft",
@@ -6521,48 +6664,87 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       5  => ['auto_features' => [
         ['id' => 'sneak-attack-2d6', 'name' => 'Sneak Attack Upgrade (2d6)',
           'description' => 'Your Sneak Attack increases to 2d6 precision damage.'],
+        ['id' => 'rogue-weapon-expertise', 'name' => 'Weapon Tricks',
+          'description' => 'Simple weapons, rogue weapons, and unarmed attacks increase to Expert; qualifying flat-footed critical hits apply critical specialization.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
+        ['key' => 'rapier', 'rank' => 'expert'],
+        ['key' => 'sap', 'rank' => 'expert'],
+        ['key' => 'shortbow', 'rank' => 'expert'],
+        ['key' => 'shortsword', 'rank' => 'expert'],
       ]],
       7  => ['auto_features' => [
         ['id' => 'evasion', 'name' => 'Evasion',
-          'description' => 'Your Reflex save proficiency increases to Master. When you critically fail a Reflex save, you fail instead.'],
-        ['id' => 'rogue-weapon-expertise', 'name' => 'Weapon Expertise',
-          'description' => 'Your proficiency with simple weapons and the rogue weapons (rapier, sap, shortbow, shortsword) increases to Expert.'],
+          'description' => 'Reflex save proficiency increases to Master; successes become critical successes.'],
         ['id' => 'vigilant-senses-rogue', 'name' => 'Vigilant Senses',
           'description' => 'Perception proficiency increases to Master.'],
+        ['id' => 'weapon-specialization-rogue', 'name' => 'Weapon Specialization',
+          'description' => '+2 damage with Expert weapons/unarmed, +3 at Master, +4 at Legendary.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'master'],
+        ['key' => 'perception', 'rank' => 'master'],
       ]],
       9  => ['auto_features' => [
         ['id' => 'debilitating-strike', 'name' => 'Debilitating Strike',
           'description' => 'When you hit a flat-footed target with a Strike, apply one debilitation (enfeebled 1, clumsy 1, or flat-footed) until start of your next turn. Mutually exclusive — new debilitation replaces old.'],
-        ['id' => 'rogue-expertise', 'name' => 'Rogue Expertise',
-          'description' => 'Your class DC increases to Expert proficiency.'],
+        ['id' => 'great-fortitude-rogue', 'name' => 'Great Fortitude',
+          'description' => 'Fortitude save proficiency increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'fortitude', 'rank' => 'expert'],
       ]],
       11 => ['auto_features' => [
         ['id' => 'sneak-attack-3d6', 'name' => 'Sneak Attack Upgrade (3d6)',
           'description' => 'Your Sneak Attack increases to 3d6 precision damage.'],
-        ['id' => 'rogue-perception-master', 'name' => 'Improved Evasion',
-          'description' => 'When you fail a Reflex save, you get a success instead (critical failure becomes a failure); previously on success you got critical success — both effects now apply together.'],
+        ['id' => 'rogue-expertise', 'name' => 'Rogue Expertise',
+          'description' => 'Rogue class DC increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'class_dc', 'rank' => 'expert'],
       ]],
       13 => ['auto_features' => [
+        ['id' => 'improved-evasion-rogue', 'name' => 'Improved Evasion',
+          'description' => 'Reflex proficiency increases to Legendary; critical failures become failures and damaging failures deal half damage.'],
+        ['id' => 'incredible-senses-rogue', 'name' => 'Incredible Senses',
+          'description' => 'Perception proficiency increases to Legendary.'],
         ['id' => 'light-armor-expertise-rogue', 'name' => 'Light Armor Expertise',
           'description' => 'Light armor and unarmored defense proficiency increases to Expert.'],
-        ['id' => 'weapon-specialization-rogue', 'name' => 'Weapon Specialization',
-          'description' => '+2 damage with Expert weapons/unarmed, +3 at Master, +4 at Legendary.'],
+        ['id' => 'master-tricks', 'name' => 'Master Tricks',
+          'description' => 'Simple weapons, rogue weapons, and unarmed attacks increase to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'legendary'],
+        ['key' => 'perception', 'rank' => 'legendary'],
+        ['key' => 'light_armor', 'rank' => 'expert'],
+        ['key' => 'unarmored', 'rank' => 'expert'],
+        ['key' => 'simple_weapons', 'rank' => 'master'],
+        ['key' => 'unarmed', 'rank' => 'master'],
+        ['key' => 'rapier', 'rank' => 'master'],
+        ['key' => 'sap', 'rank' => 'master'],
+        ['key' => 'shortbow', 'rank' => 'master'],
+        ['key' => 'shortsword', 'rank' => 'master'],
       ]],
       15 => ['auto_features' => [
-        ['id' => 'slippery-mind', 'name' => 'Slippery Mind',
-          'description' => 'Will save proficiency increases to Master. Successes on Will saves become critical successes.'],
+        ['id' => 'double-debilitation', 'name' => 'Double Debilitation',
+          'description' => 'Apply two Debilitating Strike options simultaneously.'],
+        ['id' => 'greater-weapon-specialization-rogue', 'name' => 'Greater Weapon Specialization',
+          'description' => '+4 damage with Expert weapons, +6 at Master, +8 at Legendary.'],
       ]],
       17 => ['auto_features' => [
         ['id' => 'sneak-attack-4d6', 'name' => 'Sneak Attack Upgrade (4d6)',
           'description' => 'Your Sneak Attack increases to 4d6 precision damage.'],
-        ['id' => 'greater-weapon-specialization-rogue', 'name' => 'Greater Weapon Specialization',
-          'description' => '+4 damage with Expert weapons, +6 at Master, +8 at Legendary.'],
-        ['id' => 'light-armor-mastery-rogue', 'name' => 'Light Armor Mastery',
-          'description' => 'Light armor and unarmored defense proficiency increases to Master.'],
+        ['id' => 'slippery-mind', 'name' => 'Slippery Mind',
+          'description' => 'Will save proficiency increases to Master. Successes on Will saves become critical successes.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'will', 'rank' => 'master'],
       ]],
       19 => ['auto_features' => [
         ['id' => 'master-strike', 'name' => 'Master Strike',
           'description' => 'When you Sneak Attack a flat-footed creature, after the Strike resolves, the creature must attempt a Fortitude save (class DC). Critical failure: paralyzed for 4 rounds. Failure: paralyzed for 2 rounds. Success: slowed 1 for 1 round. Critical success: unaffected.'],
+        ['id' => 'light-armor-mastery-rogue', 'name' => 'Light Armor Mastery',
+          'description' => 'Light armor and unarmored defense proficiency increases to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'class_dc', 'rank' => 'master'],
+        ['key' => 'light_armor', 'rank' => 'master'],
+        ['key' => 'unarmored', 'rank' => 'master'],
       ]],
     ],
     'cleric' => [
@@ -6581,12 +6763,16 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'Cloistered: divine spell attack rolls and DCs increase to Expert. Warpriest: gain trained in light armor and shields (if not already); deity\'s favored weapon proficiency increases to Expert.'],
         ['id' => 'lightning-reflexes-cleric', 'name' => 'Lightning Reflexes',
           'description' => 'Reflex save proficiency increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'expert'],
       ]],
       5  => ['auto_features' => [
         ['id' => 'alertness-cleric', 'name' => 'Alertness',
           'description' => 'Perception proficiency increases to Expert.'],
         ['id' => 'expert-spellcaster-cleric', 'name' => 'Expert Spellcaster',
           'description' => 'Warpriest: divine spell attack rolls and DCs increase to Expert (Cloistered already received this at L3).'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'perception', 'rank' => 'expert'],
       ]],
       7  => ['auto_features' => [
         ['id' => 'third-doctrine', 'name' => 'Third Doctrine',
@@ -6595,6 +6781,8 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       9  => ['auto_features' => [
         ['id' => 'resolve-cleric', 'name' => 'Resolve',
           'description' => 'Will save proficiency increases to Master (if not already). Successes on Will saves become critical successes.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'will', 'rank' => 'master'],
       ]],
       11 => ['auto_features' => [
         ['id' => 'fourth-doctrine', 'name' => 'Fourth Doctrine',
@@ -6605,6 +6793,8 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'Light armor and unarmored defense proficiency increases to Expert.'],
         ['id' => 'weapon-specialization-cleric', 'name' => 'Weapon Specialization',
           'description' => '+2 damage with Expert weapons/unarmed, +3 at Master, +4 at Legendary.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'unarmored', 'rank' => 'expert'],
       ]],
       15 => ['auto_features' => [
         ['id' => 'fifth-doctrine', 'name' => 'Fifth Doctrine',
@@ -6613,6 +6803,8 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       17 => ['auto_features' => [
         ['id' => 'greater-resolve-cleric', 'name' => 'Greater Resolve',
           'description' => 'Will save proficiency increases to Legendary. Critical failures become failures; failures against damaging effects halve the damage.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'will', 'rank' => 'legendary'],
       ]],
       19 => ['auto_features' => [
         ['id' => 'miraculous-spell', 'name' => 'Miraculous Spell',
@@ -6629,12 +6821,18 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       3  => ['auto_features' => [
         ['id' => 'iron-will-ranger', 'name' => 'Iron Will',
           'description' => 'Will save proficiency increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'will', 'rank' => 'expert'],
       ]],
       5  => ['auto_features' => [
         ['id' => 'ranger-weapon-expertise', 'name' => 'Ranger Weapon Expertise',
           'description' => 'Proficiency with simple weapons, martial weapons, and unarmed attacks increases to Expert.'],
         ['id' => 'trackless-step', 'name' => 'Trackless Step',
           'description' => 'When moving through natural environments you leave no tracks and cannot be tracked.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'martial_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
       ]],
       7  => ['auto_features' => [
         ['id' => 'evasion-ranger', 'name' => 'Evasion',
@@ -6643,40 +6841,65 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'Perception proficiency increases to Master.'],
         ['id' => 'weapon-specialization-ranger', 'name' => 'Weapon Specialization',
           'description' => '+2 damage with Expert weapons/unarmed, +3 at Master, +4 at Legendary.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'master'],
+        ['key' => 'perception', 'rank' => 'master'],
       ]],
       9  => ['auto_features' => [
-        ['id' => 'swift-prey', 'name' => 'Swift Prey',
-          'description' => 'You can Hunt Prey as a free action once per turn on your turn.'],
         ['id' => 'nature-s-edge', 'name' => "Nature's Edge",
           'description' => 'Enemies are flat-footed against your attacks in natural terrain and in difficult terrain you created.'],
+        ['id' => 'ranger-expertise', 'name' => 'Ranger Expertise',
+          'description' => 'Ranger class DC proficiency increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'class_dc', 'rank' => 'expert'],
       ]],
       11 => ['auto_features' => [
-        ['id' => 'hunter-s-edge-mastery', 'name' => "Hunter's Edge Mastery",
-          'description' => "Precision: first hit vs prey now deals +2d8 precision damage (up from +1d8). Flurry: MAP reduction vs prey now extends to all attacks in the round (not just first two). Outwit: circumstance bonus to AC vs prey's attacks increases to +2."],
-        ['id' => 'ranger-weapon-mastery', 'name' => 'Ranger Weapon Mastery',
-          'description' => 'Proficiency with simple weapons, martial weapons, and unarmed attacks increases to Master.'],
+        ['id' => 'juggernaut-ranger', 'name' => 'Juggernaut',
+          'description' => 'Fortitude save proficiency increases to Master.'],
+        ['id' => 'medium-armor-expertise-ranger', 'name' => 'Medium Armor Expertise',
+          'description' => 'Light, medium, and unarmored defense increase to Expert.'],
+        ['id' => 'wild-stride', 'name' => 'Wild Stride',
+          'description' => 'Ignore non-magical difficult terrain movement effects.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'fortitude', 'rank' => 'master'],
+        ['key' => 'light_armor', 'rank' => 'expert'],
+        ['key' => 'medium_armor', 'rank' => 'expert'],
+        ['key' => 'unarmored', 'rank' => 'expert'],
       ]],
       13 => ['auto_features' => [
-        ['id' => 'medium-armor-expertise-ranger', 'name' => 'Medium Armor Expertise',
-          'description' => 'Light armor, medium armor, and unarmored defense proficiency increases to Expert.'],
-        ['id' => 'greater-weapon-specialization-ranger', 'name' => 'Greater Weapon Specialization',
-          'description' => '+4 damage at Expert, +6 at Master, +8 at Legendary.'],
+        ['id' => 'ranger-weapon-mastery', 'name' => 'Weapon Mastery',
+          'description' => 'Simple weapons, martial weapons, and unarmed attacks increase to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'master'],
+        ['key' => 'martial_weapons', 'rank' => 'master'],
+        ['key' => 'unarmed', 'rank' => 'master'],
       ]],
       15 => ['auto_features' => [
+        ['id' => 'greater-weapon-specialization-ranger', 'name' => 'Greater Weapon Specialization',
+          'description' => '+4 damage at Expert, +6 at Master, +8 at Legendary.'],
         ['id' => 'improved-evasion-ranger', 'name' => 'Improved Evasion',
           'description' => 'Critical failures on Reflex saves become regular failures.'],
         ['id' => 'incredible-senses-ranger', 'name' => 'Incredible Senses',
           'description' => 'Perception proficiency increases to Legendary.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'legendary'],
+        ['key' => 'perception', 'rank' => 'legendary'],
       ]],
       17 => ['auto_features' => [
         ['id' => 'masterful-hunter', 'name' => 'Masterful Hunter',
           'description' => "Precision: first hit vs prey now deals +3d8 precision damage (up from +2d8). Flurry and Outwit also receive final-tier upgrades per their tracks."],
-        ['id' => 'medium-armor-mastery-ranger', 'name' => 'Medium Armor Mastery',
-          'description' => 'Light armor, medium armor, and unarmored defense proficiency increases to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'class_dc', 'rank' => 'master'],
       ]],
       19 => ['auto_features' => [
         ['id' => 'swift-prey-free', 'name' => 'Surge of Pursuit',
-          'description' => 'You can use Hunt Prey as a free action even on reactions and off-turn triggers (as well as on your turn).'],
+          'description' => 'If your first action on your turn is Hunt Prey, use it as a free action.'],
+        ['id' => 'second-skin', 'name' => 'Second Skin',
+          'description' => 'Light armor, medium armor, and unarmored defense increase to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'light_armor', 'rank' => 'master'],
+        ['key' => 'medium_armor', 'rank' => 'master'],
+        ['key' => 'unarmored', 'rank' => 'master'],
       ]],
     ],
     'bard' => [
@@ -6693,42 +6916,65 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'Reflex save proficiency increases to Expert.'],
         ['id' => 'signature-spells', 'name' => 'Signature Spells',
           'description' => 'Designate one known spell per spell rank as a signature spell; can be spontaneously heightened to any rank you have a slot for without learning each rank separately.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'expert'],
       ]],
       7  => ['auto_features' => [
         ['id' => 'expert-spellcaster-bard', 'name' => 'Expert Spellcaster',
           'description' => 'Occult spell attack rolls and spell DCs increase to Expert proficiency.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'expert'],
+        ['key' => 'spell_dc', 'rank' => 'expert'],
       ]],
       9  => ['auto_features' => [
         ['id' => 'great-fortitude-bard', 'name' => 'Great Fortitude',
           'description' => 'Fortitude save proficiency increases to Expert.'],
         ['id' => 'resolve-bard', 'name' => 'Resolve',
           'description' => 'Will save proficiency increases to Master. Successes on Will saves become critical successes.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'fortitude', 'rank' => 'expert'],
+        ['key' => 'will', 'rank' => 'master'],
       ]],
       11 => ['auto_features' => [
         ['id' => 'bard-weapon-expertise', 'name' => 'Bard Weapon Expertise',
           'description' => 'Proficiency in simple weapons, unarmed attacks, longsword, rapier, sap, shortbow, shortsword, and whip increases to Expert. While a composition spell is active, critical hits with these weapons apply critical specialization effects.'],
         ['id' => 'vigilant-senses-bard', 'name' => 'Vigilant Senses',
           'description' => 'Perception proficiency increases to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
+        ['key' => 'perception', 'rank' => 'master'],
       ]],
       13 => ['auto_features' => [
         ['id' => 'light-armor-expertise-bard', 'name' => 'Light Armor Expertise',
           'description' => 'Proficiency in light armor and unarmored defense increases to Expert.'],
         ['id' => 'weapon-specialization-bard', 'name' => 'Weapon Specialization',
           'description' => '+2 damage with Expert weapons/unarmed, +3 at Master, +4 at Legendary.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'light_armor', 'rank' => 'expert'],
+        ['key' => 'unarmored', 'rank' => 'expert'],
       ]],
       15 => ['auto_features' => [
         ['id' => 'master-spellcaster-bard', 'name' => 'Master Spellcaster',
           'description' => 'Occult spell attack rolls and spell DCs increase to Master proficiency.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'master'],
+        ['key' => 'spell_dc', 'rank' => 'master'],
       ]],
       17 => ['auto_features' => [
         ['id' => 'greater-resolve-bard', 'name' => 'Greater Resolve',
           'description' => 'Will save proficiency increases to Legendary. Successes become critical successes. Critical failures become failures. Failures against damage effects halve the damage.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'will', 'rank' => 'legendary'],
       ]],
       19 => ['auto_features' => [
         ['id' => 'legendary-spellcaster-bard', 'name' => 'Legendary Spellcaster',
           'description' => 'Occult spell attack rolls and spell DCs increase to Legendary proficiency.'],
         ['id' => 'magnum-opus', 'name' => 'Magnum Opus',
           'description' => 'Add 2 common 10th-level occult spells to your repertoire. Gain one unique 10th-level spell slot; cannot be used with slot-manipulation features (such as Quickened Casting).'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'legendary'],
+        ['key' => 'spell_dc', 'rank' => 'legendary'],
       ]],
     ],
     'barbarian' => [
@@ -6745,48 +6991,70 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       5  => ['auto_features' => [
         ['id' => 'brutality', 'name' => 'Brutality',
           'description' => 'Proficiency in simple weapons, martial weapons, and unarmed attacks increases to Master. You gain the critical specialization effects of your weapons while raging.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'master'],
+        ['key' => 'martial_weapons', 'rank' => 'master'],
+        ['key' => 'unarmed', 'rank' => 'master'],
       ]],
       7  => ['auto_features' => [
         ['id' => 'juggernaut-barbarian', 'name' => 'Juggernaut',
           'description' => 'Fortitude save proficiency increases to Master. Successes on Fortitude saves become critical successes.'],
         ['id' => 'weapon-specialization-barbarian', 'name' => 'Weapon Specialization',
           'description' => '+2 damage with Expert weapons/unarmed, +3 at Master, +4 at Legendary; instinct specialization ability unlocked (instinct-specific bonus damage or effect).'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'fortitude', 'rank' => 'master'],
       ]],
       9  => ['auto_features' => [
         ['id' => 'raging-resistance', 'name' => 'Raging Resistance',
           'description' => 'While raging, gain damage resistance = 3 + CON modifier. Type by instinct — Animal: piercing+slashing; Dragon: piercing+breath-type; Fury: bludgeoning+chosen (cold/electricity/fire); Giant: physical; Spirit: negative+undead attacks.'],
         ['id' => 'lightning-reflexes-barbarian', 'name' => 'Lightning Reflexes',
           'description' => 'Reflex save proficiency increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'expert'],
       ]],
       11 => ['auto_features' => [
         ['id' => 'mighty-rage', 'name' => 'Mighty Rage',
           'description' => 'Class DC proficiency increases to Expert. Gain the Mighty Rage free-action: trigger is Rage activation; immediately use a single rage-trait action or begin a 2-action rage-trait activity (using 2-action Rage).'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'class_dc', 'rank' => 'expert'],
       ]],
       13 => ['auto_features' => [
         ['id' => 'greater-juggernaut', 'name' => 'Greater Juggernaut',
           'description' => 'Fortitude save proficiency increases to Legendary. Critical Fortitude failures become failures; failures against effects that deal damage halve the damage taken.'],
         ['id' => 'medium-armor-expertise-barbarian', 'name' => 'Medium Armor Expertise',
           'description' => 'Proficiency in light armor, medium armor, and unarmored defense increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'fortitude', 'rank' => 'legendary'],
+        ['key' => 'light_armor', 'rank' => 'expert'],
+        ['key' => 'medium_armor', 'rank' => 'expert'],
+        ['key' => 'unarmored', 'rank' => 'expert'],
       ]],
       15 => ['auto_features' => [
         ['id' => 'greater-weapon-specialization-barbarian', 'name' => 'Greater Weapon Specialization',
           'description' => 'Weapon Specialization damage bonus increases: +4 (Expert) / +6 (Master) / +8 (Legendary).'],
         ['id' => 'indomitable-will', 'name' => 'Indomitable Will',
           'description' => 'Will save proficiency increases to Master. Successes on Will saves become critical successes.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'will', 'rank' => 'master'],
       ]],
       17 => ['auto_features' => [
         ['id' => 'heightened-senses-barbarian', 'name' => 'Heightened Senses',
           'description' => 'Perception proficiency increases to Master.'],
         ['id' => 'quick-rage', 'name' => 'Quick Rage',
           'description' => 'The 1-minute Rage cooldown is removed. After 1 full turn without raging, you can Rage again immediately.'],
-        ['id' => 'instinct-ability-17', 'name' => 'Instinct Ability (Level 17)',
-          'description' => 'Second instinct-specific ability unlocked based on chosen instinct.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'perception', 'rank' => 'master'],
       ]],
       19 => ['auto_features' => [
         ['id' => 'armor-of-fury', 'name' => 'Armor of Fury',
           'description' => 'Proficiency in light armor, medium armor, and unarmored defense increases to Master.'],
         ['id' => 'devastator', 'name' => 'Devastator',
           'description' => 'Class DC proficiency increases to Master. Your melee Strikes ignore 10 points of resistance to physical damage types.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'light_armor', 'rank' => 'master'],
+        ['key' => 'medium_armor', 'rank' => 'master'],
+        ['key' => 'unarmored', 'rank' => 'master'],
+        ['key' => 'class_dc', 'rank' => 'master'],
       ]],
     ],
     'alchemist' => [
@@ -6817,6 +7085,11 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'Your Will saving throw proficiency increases to Expert.'],
         ['id' => 'perpetual-infusions', 'name' => 'Perpetual Infusions',
           'description' => 'Choose 2 items from your research field eligible list (in formula book) that can be created via Quick Alchemy for free (no reagent cost). Bomber: 2 1st-level bombs. Chirurgeon: 2 1st-level healing elixirs (10-min immunity to HP healing from perpetual infusions after use). Mutagenist: 2 1st-level mutagens. Items may be swapped at each level-up.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'alchemical_bombs', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
+        ['key' => 'will', 'rank' => 'expert'],
       ]],
       9  => ['auto_features' => [
         ['id' => 'alchemical-expertise', 'name' => 'Alchemical Expertise',
@@ -6825,12 +7098,17 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'Perception proficiency increases to Expert.'],
         ['id' => 'double-brew', 'name' => 'Double Brew',
           'description' => 'Quick Alchemy: spend up to 2 reagent batches to create up to 2 alchemical items in 1 action; items need not be identical. Both expire at start of your next turn.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'class_dc', 'rank' => 'expert'],
+        ['key' => 'perception', 'rank' => 'expert'],
       ]],
       11 => ['auto_features' => [
         ['id' => 'juggernaut-alchemist', 'name' => 'Juggernaut',
           'description' => 'Fortitude save proficiency increases to Master. Successes on Fortitude saves become critical successes.'],
         ['id' => 'perpetual-potency', 'name' => 'Perpetual Potency',
           'description' => 'Perpetual Infusions eligible item level increases: Bomber → 3rd-level bombs, Chirurgeon → 6th-level healing elixirs, Mutagenist → 3rd-level mutagens.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'fortitude', 'rank' => 'master'],
       ]],
       13 => ['auto_features' => [
         ['id' => 'greater-field-discovery', 'name' => 'Greater Field Discovery',
@@ -6839,22 +7117,34 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'Light armor, medium armor, and unarmored defense proficiency increases to Expert.'],
         ['id' => 'weapon-specialization-alchemist', 'name' => 'Weapon Specialization',
           'description' => '+2 damage with Expert weapons/unarmed, +3 at Master, +4 at Legendary.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'light_armor', 'rank' => 'expert'],
+        ['key' => 'medium_armor', 'rank' => 'expert'],
+        ['key' => 'unarmored', 'rank' => 'expert'],
       ]],
       15 => ['auto_features' => [
         ['id' => 'alchemical-alacrity', 'name' => 'Alchemical Alacrity',
           'description' => 'Quick Alchemy: spend up to 3 reagent batches to create up to 3 items in 1 action; one item is automatically stowed.'],
         ['id' => 'evasion-alchemist', 'name' => 'Evasion',
           'description' => 'Reflex save proficiency increases to Master. Successes on Reflex saves become critical successes.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'master'],
       ]],
       17 => ['auto_features' => [
         ['id' => 'alchemical-mastery', 'name' => 'Alchemical Mastery',
           'description' => 'Class DC proficiency increases to Master.'],
         ['id' => 'perpetual-perfection', 'name' => 'Perpetual Perfection',
           'description' => 'Perpetual Potency eligible level increases to 11th for all research fields.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'class_dc', 'rank' => 'master'],
       ]],
       19 => ['auto_features' => [
         ['id' => 'medium-armor-mastery', 'name' => 'Medium Armor Mastery',
           'description' => 'Light armor, medium armor, and unarmored defense proficiency increases to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'light_armor', 'rank' => 'master'],
+        ['key' => 'medium_armor', 'rank' => 'master'],
+        ['key' => 'unarmored', 'rank' => 'master'],
       ]],
     ],
     'witch' => [
@@ -6871,10 +7161,15 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       3  => ['auto_features' => [
         ['id' => 'witch-magical-fortitude', 'name' => 'Magical Fortitude',
           'description' => 'Your Fortitude saving throw proficiency increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'fortitude', 'rank' => 'expert'],
       ]],
       5  => ['auto_features' => [
         ['id' => 'witch-expert-spellcaster', 'name' => 'Expert Spellcaster',
           'description' => 'Your spell attack rolls and spell DCs increase to Expert proficiency.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'expert'],
+        ['key' => 'spell_dc', 'rank' => 'expert'],
       ]],
       6  => ['auto_features' => [
         ['id' => 'familiar-witch-l6', 'name' => 'Familiar (Bonus Abilities)',
@@ -6883,12 +7178,18 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       9  => ['auto_features' => [
         ['id' => 'witch-alertness', 'name' => 'Alertness',
           'description' => 'Your Perception proficiency increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'perception', 'rank' => 'expert'],
       ]],
       11 => ['auto_features' => [
         ['id' => 'witch-master-spellcaster', 'name' => 'Master Spellcaster',
           'description' => 'Your spell attack rolls and spell DCs increase to Master proficiency.'],
         ['id' => 'witch-resolve', 'name' => 'Resolve',
           'description' => 'Your Will saving throw proficiency increases to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'master'],
+        ['key' => 'spell_dc', 'rank' => 'master'],
+        ['key' => 'will', 'rank' => 'master'],
       ]],
       12 => ['auto_features' => [
         ['id' => 'familiar-witch-l12', 'name' => 'Familiar (Bonus Abilities)',
@@ -6897,14 +7198,22 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       13 => ['auto_features' => [
         ['id' => 'witch-weapon-expertise', 'name' => 'Weapon Expertise',
           'description' => 'Your proficiency rank with simple weapons and unarmed attacks increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
       ]],
       15 => ['auto_features' => [
         ['id' => 'witch-evasion', 'name' => 'Evasion',
           'description' => 'Your Reflex saving throw proficiency increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'expert'],
       ]],
       17 => ['auto_features' => [
         ['id' => 'witch-legendary-spellcaster', 'name' => 'Legendary Spellcaster',
           'description' => 'Your spell attack rolls and spell DCs increase to Legendary proficiency.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'legendary'],
+        ['key' => 'spell_dc', 'rank' => 'legendary'],
       ]],
       18 => ['auto_features' => [
         ['id' => 'familiar-witch-l18', 'name' => 'Familiar (Bonus Abilities)',
@@ -6937,20 +7246,31 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'Your Strategic Strike precision damage increases to 2d6.'],
         ['id' => 'investigator-weapon-expertise', 'name' => 'Weapon Expertise',
           'description' => 'Your proficiency rank with simple weapons, martial weapons, and unarmed attacks increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'martial_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
       ]],
       7  => ['auto_features' => [
         ['id' => 'investigator-vigilant-senses', 'name' => 'Vigilant Senses',
           'description' => 'Your Perception proficiency increases to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'perception', 'rank' => 'master'],
       ]],
       9  => ['auto_features' => [
         ['id' => 'strategic-strike-3d6', 'name' => 'Strategic Strike (3d6)',
           'description' => 'Your Strategic Strike precision damage increases to 3d6.'],
         ['id' => 'investigator-master-investigator', 'name' => 'Master Investigator',
           'description' => 'Your Society and Lore (all) proficiencies increase to Master. You can deduce weaknesses of creatures by attempting a Recall Knowledge check (Nature, Arcana, Occultism, Religion, or Society) against that creature\'s Recall Knowledge DC.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'society', 'rank' => 'master'],
+        ['key' => 'lore', 'rank' => 'master'],
       ]],
       11 => ['auto_features' => [
         ['id' => 'investigator-deductive-improvisation', 'name' => 'Deductive Improvisation',
           'description' => 'You are at least Trained in every skill, even skills you have not invested any skill ranks in.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'all_skills', 'rank' => 'trained'],
       ]],
       13 => ['auto_features' => [
         ['id' => 'strategic-strike-4d6', 'name' => 'Strategic Strike (4d6)',
@@ -6959,6 +7279,10 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'Your proficiency rank with simple weapons, martial weapons, and unarmed attacks increases to Master.'],
         ['id' => 'investigator-weapon-specialization', 'name' => 'Weapon Specialization',
           'description' => 'You deal 2 additional damage with weapons and unarmed attacks in which you are an Expert, 3 additional damage if you are a Master, and 4 additional damage if you are Legendary.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'master'],
+        ['key' => 'martial_weapons', 'rank' => 'master'],
+        ['key' => 'unarmed', 'rank' => 'master'],
       ]],
       17 => ['auto_features' => [
         ['id' => 'strategic-strike-5d6', 'name' => 'Strategic Strike (5d6)',
@@ -6969,12 +7293,20 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'Bonus damage from Weapon Specialization doubles: 4 (Expert), 6 (Master), 8 (Legendary).'],
         ['id' => 'investigator-light-armor-expertise', 'name' => 'Light Armor Expertise',
           'description' => 'Your proficiency rank with light armor and unarmored defense increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'master'],
+        ['key' => 'light_armor', 'rank' => 'expert'],
+        ['key' => 'unarmored', 'rank' => 'expert'],
       ]],
       19 => ['auto_features' => [
         ['id' => 'investigator-resolve', 'name' => 'Resolve',
           'description' => 'Your Will saving throw proficiency increases to Master.'],
         ['id' => 'investigator-light-armor-mastery', 'name' => 'Light Armor Mastery',
           'description' => 'Your proficiency rank with light armor and unarmored defense increases to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'will', 'rank' => 'master'],
+        ['key' => 'light_armor', 'rank' => 'master'],
+        ['key' => 'unarmored', 'rank' => 'master'],
       ]],
     ],
     'oracle' => [
@@ -6997,42 +7329,64 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       5  => ['auto_features' => [
         ['id' => 'oracle-lightning-reflexes', 'name' => 'Lightning Reflexes',
           'description' => 'Your Reflex saving throw proficiency increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'expert'],
       ]],
       7  => ['auto_features' => [
         ['id' => 'oracle-weapon-expertise', 'name' => 'Weapon Expertise',
           'description' => 'Your proficiency with simple weapons and unarmed attacks increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
       ]],
       9  => ['auto_features' => [
         ['id' => 'oracle-magical-fortitude', 'name' => 'Magical Fortitude',
           'description' => 'Your Fortitude saving throw proficiency increases to Expert.'],
         ['id' => 'oracle-alertness', 'name' => 'Alertness',
           'description' => 'Your Perception proficiency increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'fortitude', 'rank' => 'expert'],
+        ['key' => 'perception', 'rank' => 'expert'],
       ]],
       11 => ['auto_features' => [
         ['id' => 'oracle-major-curse', 'name' => 'Major Curse',
           'description' => 'You unlock the major stage of your oracular curse. Casting a revelation spell at moderate now advances to major (instead of directly to overwhelmed); casting at major triggers overwhelmed.'],
         ['id' => 'oracle-expert-spellcaster', 'name' => 'Expert Spellcaster',
           'description' => 'Your spell attack roll and spell DC proficiency for divine spells increase to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'expert'],
+        ['key' => 'spell_dc', 'rank' => 'expert'],
       ]],
       13 => ['auto_features' => [
         ['id' => 'oracle-medium-armor-expertise', 'name' => 'Medium Armor Expertise',
           'description' => 'Your armor proficiency for light and medium armor increases to Expert.'],
         ['id' => 'oracle-weapon-specialization', 'name' => 'Weapon Specialization',
           'description' => 'You deal additional damage equal to half your proficiency rank with weapons you are an expert in or better.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'light_armor', 'rank' => 'expert'],
+        ['key' => 'medium_armor', 'rank' => 'expert'],
       ]],
       15 => ['auto_features' => [
         ['id' => 'oracle-extreme-curse', 'name' => 'Extreme Curse',
           'description' => 'You unlock the extreme stage of your oracular curse. Casting a revelation spell at major now advances to extreme (instead of directly to overwhelmed); casting at extreme triggers overwhelmed.'],
         ['id' => 'oracle-master-spellcaster', 'name' => 'Master Spellcaster',
           'description' => 'Your spell attack roll and spell DC proficiency increase to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'master'],
+        ['key' => 'spell_dc', 'rank' => 'master'],
       ]],
       17 => ['auto_features' => [
         ['id' => 'oracle-resolve', 'name' => 'Resolve',
           'description' => 'Your Will saving throw proficiency increases to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'will', 'rank' => 'master'],
       ]],
       19 => ['auto_features' => [
         ['id' => 'oracle-legendary-spellcaster', 'name' => 'Legendary Spellcaster',
           'description' => 'Your spell attack roll and spell DC proficiency increase to Legendary.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'legendary'],
+        ['key' => 'spell_dc', 'rank' => 'legendary'],
       ]],
     ],
     'swashbuckler' => [
@@ -7053,26 +7407,37 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'While you have panache, you gain a +10-foot status bonus to all movement speeds (replaces the basic +5). Without panache, you still gain half this bonus (+5 ft, rounded down to nearest 5 ft) passively.'],
         ['id' => 'opportune-riposte', 'name' => 'Opportune Riposte',
           'description' => 'Reaction. Trigger: a foe critically fails a Strike against you. Effect: make a melee Strike against the foe OR Disarm the weapon that missed.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'fortitude', 'rank' => 'expert'],
       ]],
       5  => ['auto_features' => [
         ['id' => 'precise-strike-flat-3', 'name' => 'Precise Strike (+3 flat / 3d6)',
           'description' => 'Precise Strike increases: +3 flat precision on non-Finisher Strikes; 3d6 precision on Finisher Strikes.'],
         ['id' => 'swashbuckler-weapon-expertise', 'name' => 'Weapon Expertise',
           'description' => 'Your proficiency with simple weapons, martial weapons, and unarmed attacks increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'martial_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
       ]],
       7  => ['auto_features' => [
         ['id' => 'vivacious-speed-15', 'name' => 'Vivacious Speed (+15 ft)',
           'description' => 'Panache speed bonus increases to +15 ft. Without panache: +7 ft → rounded to +5 ft (nearest 5).'],
         ['id' => 'swashbuckler-armor-expertise', 'name' => 'Armor Expertise',
           'description' => 'Your proficiency with light armor and unarmored defense increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'light_armor', 'rank' => 'expert'],
+        ['key' => 'unarmored', 'rank' => 'expert'],
       ]],
       9  => ['auto_features' => [
         ['id' => 'precise-strike-flat-4', 'name' => 'Precise Strike (+4 flat / 4d6)',
           'description' => 'Precise Strike increases: +4 flat precision on non-Finisher Strikes; 4d6 precision on Finisher Strikes.'],
         ['id' => 'exemplary-finisher', 'name' => 'Exemplary Finisher',
-          'description' => 'When a Finisher Strike hits, apply a style-specific bonus effect: Battledancer — target is fascinated until start of your next turn; Braggart — target is frightened 1; Fencer — target is flat-footed against your next attack before end of your next turn; Gymnast — target is grabbed or shoved (your choice) without a roll; Wit — target takes −2 penalty to all skills until end of its next turn.'],
+          'description' => 'When a Finisher Strike hits, apply the selected style effect: Battledancer — free Step; Braggart — end the foe\'s temporary Demoralize immunity; Fencer — foe is flat-footed until your next turn; Gymnast — circumstance damage bonus equal to twice the weapon damage dice if the foe is grabbed, restrained, or prone; Wit — foe takes -2 circumstance penalty to attack rolls against you until the start of your next turn.'],
         ['id' => 'swashbuckler-lightning-reflexes', 'name' => 'Lightning Reflexes',
           'description' => 'Your Reflex saving throw proficiency increases to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'master'],
       ]],
       11 => ['auto_features' => [
         ['id' => 'swashbuckler-perception-master', 'name' => 'Perception Master',
@@ -7081,6 +7446,11 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'Your proficiency with simple and martial weapons and unarmed attacks increases to Master.'],
         ['id' => 'vivacious-speed-20', 'name' => 'Vivacious Speed (+20 ft)',
           'description' => 'Panache speed bonus increases to +20 ft. Without panache: +10 ft.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'perception', 'rank' => 'master'],
+        ['key' => 'simple_weapons', 'rank' => 'master'],
+        ['key' => 'martial_weapons', 'rank' => 'master'],
+        ['key' => 'unarmed', 'rank' => 'master'],
       ]],
       13 => ['auto_features' => [
         ['id' => 'precise-strike-flat-5', 'name' => 'Precise Strike (+5 flat / 5d6)',
@@ -7089,6 +7459,9 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'Your proficiency with light armor and unarmored defense increases to Master.'],
         ['id' => 'swashbuckler-weapon-specialization', 'name' => 'Greater Weapon Specialization',
           'description' => 'You deal additional damage equal to your proficiency rank with weapons you are expert in or better.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'light_armor', 'rank' => 'master'],
+        ['key' => 'unarmored', 'rank' => 'master'],
       ]],
       15 => ['auto_features' => [
         ['id' => 'vivacious-speed-25', 'name' => 'Vivacious Speed (+25 ft)',
@@ -7099,12 +7472,273 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'Precise Strike increases: +6 flat precision on non-Finisher Strikes; 6d6 precision on Finisher Strikes.'],
         ['id' => 'swashbuckler-resolve', 'name' => 'Resolve',
           'description' => 'Your Will saving throw proficiency increases to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'will', 'rank' => 'master'],
       ]],
       19 => ['auto_features' => [
         ['id' => 'vivacious-speed-30', 'name' => 'Vivacious Speed (+30 ft)',
           'description' => 'Panache speed bonus increases to +30 ft. Without panache: +15 ft.'],
         ['id' => 'swashbuckler-evasion', 'name' => 'Evasion',
           'description' => 'When you succeed at a Reflex save, you get a critical success instead.'],
+      ]],
+    ],
+    'summoner' => [
+      1  => ['auto_features' => [
+        ['id' => 'eidolon', 'name' => 'Eidolon',
+          'description' => 'Manifest one permanently bound eidolon.'],
+        ['id' => 'act-together', 'name' => 'Act Together',
+          'description' => 'Spend one action for one eidolon action and one Summoner action.'],
+        ['id' => 'share-resonance', 'name' => 'Share Resonance',
+          'description' => 'The Summoner and eidolon share one HP pool and manifestation state.'],
+      ]],
+      3  => ['auto_features' => [
+        ['id' => 'summoner-eidolon-evolution-1', 'name' => 'Eidolon Evolution',
+          'description' => 'Choose an available eidolon evolution.'],
+      ]],
+      5  => ['auto_features' => [
+        ['id' => 'eidolon-unarmed-expertise', 'name' => 'Eidolon Unarmed Expertise',
+          'description' => 'The eidolon attacks increase to Expert proficiency.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'unarmed', 'rank' => 'expert'],
+      ]],
+      7  => ['auto_features' => [
+        ['id' => 'summoner-weapon-specialization', 'name' => 'Weapon Specialization',
+          'description' => 'Summoner and eidolon attacks gain specialization damage.'],
+      ]],
+      9  => ['auto_features' => [
+        ['id' => 'summoner-alertness', 'name' => 'Alertness',
+          'description' => 'Perception proficiency increases to Expert.'],
+        ['id' => 'summoner-eidolon-evolution-2', 'name' => 'Eidolon Evolution',
+          'description' => 'Choose another available eidolon evolution.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'perception', 'rank' => 'expert'],
+      ]],
+      11 => ['auto_features' => [
+        ['id' => 'summoner-expertise', 'name' => 'Summoner Expertise',
+          'description' => 'Spell attack and spell DC proficiency increase to Expert.'],
+        ['id' => 'eidolon-expertise', 'name' => 'Eidolon Expertise',
+          'description' => 'Eidolon combat defenses and attacks increase to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'expert'],
+        ['key' => 'spell_dc', 'rank' => 'expert'],
+      ]],
+      13 => ['auto_features' => [
+        ['id' => 'summoner-eidolon-evolution-3', 'name' => 'Eidolon Evolution',
+          'description' => 'Choose another available eidolon evolution.'],
+        ['id' => 'summoner-medium-armor-expertise', 'name' => 'Medium Armor Expertise',
+          'description' => 'Light armor, medium armor, and unarmored defense increase to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'light_armor', 'rank' => 'expert'],
+        ['key' => 'medium_armor', 'rank' => 'expert'],
+        ['key' => 'unarmored', 'rank' => 'expert'],
+      ]],
+      15 => ['auto_features' => [
+        ['id' => 'summoner-greater-weapon-specialization', 'name' => 'Greater Weapon Specialization',
+          'description' => 'Weapon specialization damage doubles.'],
+      ]],
+      17 => ['auto_features' => [
+        ['id' => 'summoner-eidolon-evolution-4', 'name' => 'Eidolon Evolution',
+          'description' => 'Choose another available eidolon evolution.'],
+      ]],
+      19 => ['auto_features' => [
+        ['id' => 'primal-evolution', 'name' => 'Primal Evolution',
+          'description' => 'The eidolon reaches its final evolution tier.'],
+      ]],
+    ],
+    'magus' => [
+      1  => ['auto_features' => [
+        ['id' => 'magus-arcane-spellcasting', 'name' => 'Arcane Spellcasting',
+          'description' => 'Prepare bounded arcane spells from a spellbook.'],
+        ['id' => 'magus-hybrid-study', 'name' => 'Hybrid Study',
+          'description' => 'Choose and permanently apply one hybrid study.'],
+        ['id' => 'spellstrike', 'name' => 'Spellstrike',
+          'description' => 'Charge a spell and deliver it through a weapon Strike.'],
+        ['id' => 'recharge-spellstrike', 'name' => 'Recharge Spellstrike',
+          'description' => 'Recharge Spellstrike with a prepared arcane spell.'],
+        ['id' => 'arcane-cascade', 'name' => 'Arcane Cascade',
+          'description' => 'Enter a stance after casting to add arcane force to weapon damage.'],
+      ]],
+      3  => ['auto_features' => [
+        ['id' => 'magus-alertness', 'name' => 'Alertness',
+          'description' => 'Perception proficiency increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'perception', 'rank' => 'expert'],
+      ]],
+      5  => ['auto_features' => [
+        ['id' => 'magus-weapon-expertise', 'name' => 'Weapon Expertise',
+          'description' => 'Simple weapons, martial weapons, and unarmed attacks increase to Expert.'],
+        ['id' => 'magus-lightning-reflexes', 'name' => 'Lightning Reflexes',
+          'description' => 'Reflex saving throw proficiency increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'martial_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
+        ['key' => 'reflex', 'rank' => 'expert'],
+      ]],
+      7  => ['auto_features' => [
+        ['id' => 'magus-weapon-specialization', 'name' => 'Weapon Specialization',
+          'description' => 'Deal additional damage with Expert or better weapons.'],
+        ['id' => 'magus-medium-armor-expertise', 'name' => 'Medium Armor Expertise',
+          'description' => 'Light armor, medium armor, and unarmored defense increase to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'light_armor', 'rank' => 'expert'],
+        ['key' => 'medium_armor', 'rank' => 'expert'],
+        ['key' => 'unarmored', 'rank' => 'expert'],
+      ]],
+      9  => ['auto_features' => [
+        ['id' => 'magus-mastery', 'name' => 'Magus Mastery',
+          'description' => 'Arcane spell attack and spell DC proficiency increase to Expert.'],
+        ['id' => 'magus-resolve', 'name' => 'Resolve',
+          'description' => 'Will saving throw proficiency increases to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'expert'],
+        ['key' => 'spell_dc', 'rank' => 'expert'],
+        ['key' => 'will', 'rank' => 'master'],
+      ]],
+      11 => ['auto_features' => [
+        ['id' => 'magus-greater-weapon-specialization', 'name' => 'Greater Weapon Specialization',
+          'description' => 'Weapon specialization damage doubles.'],
+      ]],
+      13 => ['auto_features' => [
+        ['id' => 'magus-medium-armor-mastery', 'name' => 'Medium Armor Mastery',
+          'description' => 'Light armor, medium armor, and unarmored defense increase to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'light_armor', 'rank' => 'master'],
+        ['key' => 'medium_armor', 'rank' => 'master'],
+        ['key' => 'unarmored', 'rank' => 'master'],
+      ]],
+      15 => ['auto_features' => [
+        ['id' => 'magus-expertise', 'name' => 'Magus Expertise',
+          'description' => 'Arcane spell attack and spell DC proficiency increase to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'master'],
+        ['key' => 'spell_dc', 'rank' => 'master'],
+      ]],
+      19 => ['auto_features' => [
+        ['id' => 'true-magus', 'name' => 'True Magus',
+          'description' => 'The Magus gains bounded 10th-level arcane casting mastery.'],
+      ]],
+    ],
+    'inventor' => [
+      1  => ['auto_features' => [
+        ['id' => 'overdrive', 'name' => 'Overdrive',
+          'description' => 'Use Crafting to gain a temporary weapon-damage bonus.'],
+        ['id' => 'innovation', 'name' => 'Innovation',
+          'description' => 'Choose a construct, weapon, or armor innovation.'],
+      ]],
+      3  => ['auto_features' => [
+        ['id' => 'inventions-expertise', 'name' => "Inventor's Expertise",
+          'description' => 'Expertise unlocks improved innovation modification paths.'],
+      ]],
+      5  => ['auto_features' => [
+        ['id' => 'inventor-weapon-expertise', 'name' => 'Inventor Weapon Expertise',
+          'description' => 'Simple weapons and unarmed attacks increase to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
+      ]],
+      7  => ['auto_features' => [
+        ['id' => 'breakthrough-innovation', 'name' => 'Breakthrough Innovation',
+          'description' => 'Gain the next innovation modification tier.'],
+      ]],
+      9  => ['auto_features' => [
+        ['id' => 'inventor-weapon-specialization', 'name' => 'Weapon Specialization',
+          'description' => 'Deal additional weapon specialization damage.'],
+      ]],
+      11 => ['auto_features' => [
+        ['id' => 'inventor-medium-armor-expertise', 'name' => 'Medium Armor Expertise',
+          'description' => 'Light armor, medium armor, and unarmored defense increase to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'light_armor', 'rank' => 'expert'],
+        ['key' => 'medium_armor', 'rank' => 'expert'],
+        ['key' => 'unarmored', 'rank' => 'expert'],
+      ]],
+      13 => ['auto_features' => [
+        ['id' => 'revolutionary-innovation', 'name' => 'Revolutionary Innovation',
+          'description' => 'Apply the revolutionary innovation upgrade.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'master'],
+        ['key' => 'unarmed', 'rank' => 'master'],
+      ]],
+      15 => ['auto_features' => [
+        ['id' => 'inventor-armor-mastery', 'name' => 'Armor Mastery',
+          'description' => 'Light armor, medium armor, and unarmored defense increase to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'light_armor', 'rank' => 'master'],
+        ['key' => 'medium_armor', 'rank' => 'master'],
+        ['key' => 'unarmored', 'rank' => 'master'],
+      ]],
+      17 => ['auto_features' => [
+        ['id' => 'inventor-greater-weapon-specialization', 'name' => 'Greater Weapon Specialization',
+          'description' => 'Weapon specialization damage doubles for expert-or-better attacks.'],
+      ]],
+      19 => ['auto_features' => [
+        ['id' => 'inventive-mastery', 'name' => 'Inventive Mastery',
+          'description' => 'Your inventive class and innovation paths reach mastery.'],
+      ]],
+    ],
+    'gunslinger' => [
+      1  => ['auto_features' => [
+        ['id' => 'singular-expertise', 'name' => 'Singular Expertise',
+          'description' => 'Firearms and crossbows use Expert proficiency at level 1.'],
+        ['id' => 'slingers-reload', 'name' => "Slinger's Reload",
+          'description' => 'Use the reload deed granted by your Gunslinger Way.'],
+        ['id' => 'initial-deed', 'name' => 'Initial Deed',
+          'description' => 'Gain the initial deed and any bonus feat granted by your Way.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'weapon_group:firearm', 'rank' => 'expert'],
+        ['key' => 'weapon_group:crossbow', 'rank' => 'expert'],
+      ]],
+      3  => ['auto_features' => [
+        ['id' => 'gunslinger-stubborn', 'name' => 'Stubborn',
+          'description' => 'Will saving throw proficiency increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'will', 'rank' => 'expert'],
+      ]],
+      5  => ['auto_features' => [
+        ['id' => 'gunslinger-weapon-expertise', 'name' => 'Weapon Expertise',
+          'description' => 'Simple weapons, martial weapons, and unarmed attacks increase to Expert; firearms and crossbows increase to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'martial_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
+        ['key' => 'weapon_group:firearm', 'rank' => 'master'],
+        ['key' => 'weapon_group:crossbow', 'rank' => 'master'],
+      ]],
+      7  => ['auto_features' => [
+        ['id' => 'gunslinger-vigilant-senses', 'name' => 'Vigilant Senses',
+          'description' => 'Perception proficiency increases to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'perception', 'rank' => 'master'],
+      ]],
+      11 => ['auto_features' => [
+        ['id' => 'gunslinger-medium-armor-expertise', 'name' => 'Medium Armor Expertise',
+          'description' => 'Light armor, medium armor, and unarmored defense increase to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'light_armor', 'rank' => 'expert'],
+        ['key' => 'medium_armor', 'rank' => 'expert'],
+        ['key' => 'unarmored', 'rank' => 'expert'],
+      ]],
+      13 => ['auto_features' => [
+        ['id' => 'gunslinger-improved-weapon-expertise', 'name' => 'Improved Weapon Expertise',
+          'description' => 'Firearms and crossbows increase to Legendary.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'weapon_group:firearm', 'rank' => 'legendary'],
+        ['key' => 'weapon_group:crossbow', 'rank' => 'legendary'],
+      ]],
+      15 => ['auto_features' => [
+        ['id' => 'gunslinger-evasion', 'name' => 'Evasion',
+          'description' => 'Reflex saves increase to Master and successful saves become critical successes.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'master'],
+      ]],
+      17 => ['auto_features' => [
+        ['id' => 'gunslinger-greater-weapon-specialization', 'name' => 'Greater Weapon Specialization',
+          'description' => 'Weapon specialization damage doubles for expert-or-better weapon attacks.'],
+      ]],
+      19 => ['auto_features' => [
+        ['id' => 'gunslinger-legendary-shot', 'name' => 'Legendary Shot',
+          'description' => 'Your precision and firearm mastery grant the Legendary Shot class feature.'],
       ]],
     ],
     'champion' => [
@@ -7127,12 +7761,21 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       5  => ['auto_features' => [
         ['id' => 'champion-weapon-expertise', 'name' => 'Weapon Expertise',
           'description' => 'Proficiency with simple weapons, martial weapons, and unarmed attacks increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'martial_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
       ]],
       7  => ['auto_features' => [
         ['id' => 'champion-armor-expertise', 'name' => 'Armor Expertise',
           'description' => 'All armor categories and unarmored defense increase to Expert. Armor specialization effects for medium and heavy armor are unlocked.'],
         ['id' => 'weapon-specialization-champion', 'name' => 'Weapon Specialization',
           'description' => '+2 damage with Expert weapons/unarmed, +3 at Master, +4 at Legendary.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'unarmored', 'rank' => 'expert'],
+        ['key' => 'light_armor', 'rank' => 'expert'],
+        ['key' => 'medium_armor', 'rank' => 'expert'],
+        ['key' => 'heavy_armor', 'rank' => 'expert'],
       ]],
       9  => ['auto_features' => [
         ['id' => 'champion-expertise', 'name' => 'Champion Expertise',
@@ -7143,6 +7786,12 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'Fortitude save proficiency increases to Master. Successes on Fortitude saves become critical successes.'],
         ['id' => 'champion-reflex-expertise', 'name' => 'Reflex Expertise',
           'description' => 'Reflex save proficiency increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'class_dc', 'rank' => 'expert'],
+        ['key' => 'divine_spell_attack', 'rank' => 'expert'],
+        ['key' => 'divine_spell_dc', 'rank' => 'expert'],
+        ['key' => 'fortitude', 'rank' => 'master'],
+        ['key' => 'reflex', 'rank' => 'expert'],
       ]],
       11 => ['auto_features' => [
         ['id' => 'champion-perception-expertise', 'name' => 'Perception Expertise',
@@ -7151,12 +7800,23 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'Will save proficiency increases to Master. Successes on Will saves become critical successes.'],
         ['id' => 'exalt', 'name' => 'Exalt',
           'description' => "Champion's Reaction now affects nearby allies. Retributive Strike: allies within 15 ft can use a reaction to Strike at –5 penalty. Glimpse of Redemption: resistance applies to all allies within 15 ft (reduced by 2 per ally). Liberating Step: all allies within 15 ft can Step as a free action."],
+      ], 'proficiency_deltas' => [
+        ['key' => 'perception', 'rank' => 'expert'],
+        ['key' => 'will', 'rank' => 'master'],
       ]],
       13 => ['auto_features' => [
         ['id' => 'champion-armor-mastery', 'name' => 'Armor Mastery',
           'description' => 'All armor categories and unarmored defense increase to Master.'],
         ['id' => 'champion-weapon-mastery', 'name' => 'Weapon Mastery',
           'description' => 'Proficiency with simple weapons, martial weapons, and unarmed attacks increases to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'unarmored', 'rank' => 'master'],
+        ['key' => 'light_armor', 'rank' => 'master'],
+        ['key' => 'medium_armor', 'rank' => 'master'],
+        ['key' => 'heavy_armor', 'rank' => 'master'],
+        ['key' => 'simple_weapons', 'rank' => 'master'],
+        ['key' => 'martial_weapons', 'rank' => 'master'],
+        ['key' => 'unarmed', 'rank' => 'master'],
       ]],
       15 => ['auto_features' => [
         ['id' => 'greater-weapon-specialization-champion', 'name' => 'Greater Weapon Specialization',
@@ -7165,6 +7825,14 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       17 => ['auto_features' => [
         ['id' => 'champion-mastery', 'name' => 'Champion Mastery',
           'description' => 'Champion class DC and divine spell attack rolls/DCs increase to Master. All armor categories and unarmored defense increase to Legendary.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'class_dc', 'rank' => 'master'],
+        ['key' => 'divine_spell_attack', 'rank' => 'master'],
+        ['key' => 'divine_spell_dc', 'rank' => 'master'],
+        ['key' => 'unarmored', 'rank' => 'legendary'],
+        ['key' => 'light_armor', 'rank' => 'legendary'],
+        ['key' => 'medium_armor', 'rank' => 'legendary'],
+        ['key' => 'heavy_armor', 'rank' => 'legendary'],
       ]],
       19 => ['auto_features' => [
         ['id' => 'heros-defiance', 'name' => "Hero's Defiance",
@@ -7180,59 +7848,86 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
         ['id' => 'monk-unarmored-mastery', 'name' => 'Unarmored Defense (Expert)',
           'description' => 'Monk begins with Expert proficiency in unarmored defense. Cannot wear armor without explicit feat training.'],
         ['id' => 'monk-ki-spells-note', 'name' => 'Ki Spells (Feat-Gated)',
-          'description' => 'Ki spells are Wisdom-based focus spells. Focus pool starts at 0; each ki spell feat (Ki Rush, Ki Strike, etc.) grants +1 Focus Point (max 3). Casting with 0 FP is blocked.'],
+          'description' => 'Ki spells are Wisdom-based focus spells. Focus pool starts at 1; each ki spell feat increases it by 1 to a maximum of 3.'],
         ['id' => 'monk-stance-note', 'name' => 'Stances (Feat-Gated)',
           'description' => 'Stance feats (1 action each) provide unique unarmed attack profiles and bonuses while active. Only one stance active at a time; entering a new stance ends the previous. Example: Mountain Stance grants +4 item AC, +2 vs Shove/Trip, DEX cap +0, –5 ft Speed; requires touching ground.'],
       ]],
       3  => ['auto_features' => [
         ['id' => 'monk-mystic-strikes', 'name' => 'Mystic Strikes',
           'description' => 'Unarmed attacks are treated as magical for the purpose of overcoming physical resistance.'],
+        ['id' => 'monk-incredible-movement', 'name' => 'Incredible Movement (+10 ft)',
+          'description' => 'Speed increases by 10 feet while unarmored and increases by 5 feet every four levels.'],
       ]],
       5  => ['auto_features' => [
         ['id' => 'alertness-monk', 'name' => 'Alertness',
           'description' => 'Perception proficiency increases to Expert.'],
         ['id' => 'expert-strikes', 'name' => 'Expert Strikes',
           'description' => 'Proficiency with simple weapons and unarmed attacks increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'perception', 'rank' => 'expert'],
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
       ]],
       7  => ['auto_features' => [
         ['id' => 'monk-path-to-perfection', 'name' => 'Path to Perfection',
           'description' => 'Choose one of: Fortitude, Reflex, or Will save proficiency increases to Master. Successes become critical successes on the chosen save.'],
         ['id' => 'weapon-specialization-monk', 'name' => 'Weapon Specialization',
           'description' => '+2 damage with Expert weapons/unarmed, +3 at Master, +4 at Legendary.'],
+        ['id' => 'monk-incredible-movement-15', 'name' => 'Incredible Movement (+15 ft)',
+          'description' => 'Unarmored Speed bonus increases to 15 feet.'],
       ]],
       9  => ['auto_features' => [
         ['id' => 'monk-metal-strikes', 'name' => 'Metal Strikes',
           'description' => 'Unarmed attacks are treated as cold iron and silver for the purpose of overcoming resistance.'],
-        ['id' => 'monk-second-path', 'name' => 'Second Path to Perfection',
-          'description' => 'Choose a second save (from the remaining two). That save proficiency increases to Master; successes become critical successes.'],
+        ['id' => 'monk-expertise', 'name' => 'Monk Expertise',
+          'description' => 'Monk class DC and ki spell attack/DC proficiency increase to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'class_dc', 'rank' => 'expert'],
+        ['key' => 'ki_spell_attack', 'rank' => 'expert'],
+        ['key' => 'ki_spell_dc', 'rank' => 'expert'],
       ]],
       11 => ['auto_features' => [
+        ['id' => 'monk-second-path', 'name' => 'Second Path to Perfection',
+          'description' => 'Choose a second save (from the remaining two). That save proficiency increases to Master; successes become critical successes.'],
+        ['id' => 'monk-incredible-movement-20', 'name' => 'Incredible Movement (+20 ft)',
+          'description' => 'Unarmored Speed bonus increases to 20 feet.'],
+      ]],
+      13 => ['auto_features' => [
         ['id' => 'monk-graceful-mastery', 'name' => 'Graceful Mastery',
           'description' => 'Unarmored defense proficiency increases to Master.'],
         ['id' => 'monk-master-strikes', 'name' => 'Master Strikes',
           'description' => 'Proficiency with simple weapons and unarmed attacks increases to Master.'],
-      ]],
-      13 => ['auto_features' => [
-        ['id' => 'monk-third-path', 'name' => 'Third Path to Perfection',
-          'description' => 'The third remaining save proficiency increases to Master; successes become critical successes. All three saves now at Master (or higher) with success→crit.'],
-        ['id' => 'greater-weapon-specialization-monk', 'name' => 'Greater Weapon Specialization',
-          'description' => '+4 damage at Expert, +6 at Master, +8 at Legendary.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'unarmored', 'rank' => 'master'],
+        ['key' => 'simple_weapons', 'rank' => 'master'],
+        ['key' => 'unarmed', 'rank' => 'master'],
       ]],
       15 => ['auto_features' => [
-        ['id' => 'monk-adamantine-strikes', 'name' => 'Adamantine Strikes',
-          'description' => 'Unarmed attacks are treated as adamantine for the purpose of overcoming hardness and resistance.'],
-        ['id' => 'monk-incredible-movement', 'name' => 'Incredible Movement (+20 ft)',
-          'description' => 'Speed increases by +20 ft while unarmored (does not apply in armor or when wearing anything more than explorer\'s clothing).'],
+        ['id' => 'greater-weapon-specialization-monk', 'name' => 'Greater Weapon Specialization',
+          'description' => '+4 damage at Expert, +6 at Master, +8 at Legendary.'],
+        ['id' => 'monk-third-path', 'name' => 'Third Path to Perfection',
+          'description' => 'Upgrade one Path to Perfection save to Legendary with the normal third-path failure protections.'],
+        ['id' => 'monk-incredible-movement-25', 'name' => 'Incredible Movement (+25 ft)',
+          'description' => 'Unarmored Speed bonus increases to 25 feet.'],
       ]],
       17 => ['auto_features' => [
+        ['id' => 'monk-adamantine-strikes', 'name' => 'Adamantine Strikes',
+          'description' => 'Unarmed attacks are treated as adamantine for the purpose of overcoming hardness and resistance.'],
         ['id' => 'monk-graceful-legend', 'name' => 'Graceful Legend',
           'description' => 'Unarmored defense proficiency increases to Legendary.'],
-        ['id' => 'monk-apex-strike', 'name' => 'Apex Strike',
-          'description' => 'Proficiency with simple weapons and unarmed attacks increases to Legendary.'],
+        ['id' => 'monk-mastery', 'name' => 'Monk Mastery',
+          'description' => 'Class DC and ki spell attack/DC proficiency increase to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'unarmored', 'rank' => 'legendary'],
+        ['key' => 'class_dc', 'rank' => 'master'],
+        ['key' => 'ki_spell_attack', 'rank' => 'master'],
+        ['key' => 'ki_spell_dc', 'rank' => 'master'],
       ]],
       19 => ['auto_features' => [
         ['id' => 'monk-perfected-form', 'name' => 'Perfected Form',
           'description' => 'On the first unarmed Strike each turn, treat a natural roll of 9 or lower as a 10.'],
+        ['id' => 'monk-incredible-movement-30', 'name' => 'Incredible Movement (+30 ft)',
+          'description' => 'Unarmored Speed bonus increases to 30 feet.'],
       ]],
     ],
     // ── Druid Class Advancement (PF2e CRB ch03) ──────────────────────────────
@@ -7256,44 +7951,71 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'Primal spell attack rolls and spell DC proficiency increase to Expert.'],
         ['id' => 'druid-nature-expertise', 'name' => 'Great Nature\'s Lore',
           'description' => 'Nature skill proficiency increases to Expert. You apply the item bonus from any primal-tradition items to Knowledge checks about nature.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'perception', 'rank' => 'expert'],
+        ['key' => 'spell_attack', 'rank' => 'expert'],
+        ['key' => 'spell_dc', 'rank' => 'expert'],
       ]],
       5  => ['auto_features' => [
         ['id' => 'druid-lightning-reflexes', 'name' => 'Lightning Reflexes',
           'description' => 'Reflex save proficiency increases to Expert.'],
         ['id' => 'druid-armor-expertise', 'name' => 'Armor Expertise',
           'description' => 'Light and medium armor proficiency increases to Expert. You gain the armor specialization effects of medium armor (where applicable).'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'expert'],
+        ['key' => 'light_armor', 'rank' => 'expert'],
+        ['key' => 'medium_armor', 'rank' => 'expert'],
       ]],
       7  => ['auto_features' => [
         ['id' => 'druid-weapon-specialization', 'name' => 'Weapon Specialization',
           'description' => '+2 damage with weapons/unarmed you are Expert in, +3 at Master, +4 at Legendary.'],
         ['id' => 'druid-resolve', 'name' => 'Resolve',
           'description' => 'Will save proficiency increases to Master. When you succeed at a Will save, you get a critical success instead.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'will', 'rank' => 'master'],
       ]],
       9  => ['auto_features' => [
         ['id' => 'druid-master-spellcaster', 'name' => 'Druidic Mastery',
           'description' => 'Primal spell attack rolls and spell DC proficiency increase to Master.'],
         ['id' => 'druid-magical-fortitude', 'name' => 'Magical Fortitude',
           'description' => 'Fortitude save proficiency increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'master'],
+        ['key' => 'spell_dc', 'rank' => 'master'],
+        ['key' => 'fortitude', 'rank' => 'expert'],
       ]],
       11 => ['auto_features' => [
         ['id' => 'druid-expertise', 'name' => 'Druid Expertise',
           'description' => 'Class DC proficiency increases to Expert.'],
         ['id' => 'druid-medium-armor-expertise', 'name' => 'Medium Armor Expertise',
           'description' => 'Light and medium armor proficiency increases to Expert (if not already). Unarmored defense increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'class_dc', 'rank' => 'expert'],
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
+        ['key' => 'unarmored', 'rank' => 'expert'],
       ]],
       13 => ['auto_features' => [
         ['id' => 'druid-greater-weapon-specialization', 'name' => 'Greater Weapon Specialization',
           'description' => 'Weapon Specialization damage increases: +4 (Expert) / +6 (Master) / +8 (Legendary).'],
         ['id' => 'druid-medium-armor-mastery', 'name' => 'Medium Armor Mastery',
           'description' => 'Light and medium armor proficiency increases to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'light_armor', 'rank' => 'master'],
+        ['key' => 'medium_armor', 'rank' => 'master'],
       ]],
       15 => ['auto_features' => [
         ['id' => 'druid-legendary-spellcaster', 'name' => 'Legendary Spellcaster',
           'description' => 'Primal spell attack rolls and spell DC proficiency increase to Legendary.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'legendary'],
+        ['key' => 'spell_dc', 'rank' => 'legendary'],
       ]],
       17 => ['auto_features' => [
         ['id' => 'druid-master-spellcaster-2', 'name' => 'Druid Mastery',
           'description' => 'Class DC proficiency increases to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'class_dc', 'rank' => 'master'],
       ]],
       19 => ['auto_features' => [
         ['id' => 'primal-hierophant', 'name' => 'Primal Hierophant',
@@ -7312,38 +8034,59 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'Reflex save proficiency increases to Expert.'],
         ['id' => 'signature-spells-sorcerer', 'name' => 'Signature Spells',
           'description' => 'Designate one spell per spell rank in your repertoire as a signature spell. A signature spell can be freely heightened to any rank for which you have a slot without adding each heightened version separately to your repertoire.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'reflex', 'rank' => 'expert'],
       ]],
       5  => ['auto_features' => [
         ['id' => 'magical-fortitude', 'name' => 'Magical Fortitude',
           'description' => 'Fortitude save proficiency increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'fortitude', 'rank' => 'expert'],
       ]],
       7  => ['auto_features' => [
         ['id' => 'expert-spellcaster-sorcerer', 'name' => 'Expert Spellcaster',
           'description' => 'Spell attack rolls and spell DC proficiency increases to Expert (applies to your bloodline tradition).'],
         ['id' => 'sorcerer-weapon-expertise', 'name' => 'Weapon Expertise',
           'description' => 'Proficiency in simple weapons and unarmed attacks increases to Expert.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'expert'],
+        ['key' => 'spell_dc', 'rank' => 'expert'],
+        ['key' => 'simple_weapons', 'rank' => 'expert'],
+        ['key' => 'unarmed', 'rank' => 'expert'],
       ]],
       9  => ['auto_features' => [
         ['id' => 'alertness-sorcerer', 'name' => 'Alertness',
           'description' => 'Perception proficiency increases to Expert.'],
         ['id' => 'resolve-sorcerer', 'name' => 'Resolve',
           'description' => 'Will save proficiency increases to Master. Successes on Will saves become critical successes.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'perception', 'rank' => 'expert'],
+        ['key' => 'will', 'rank' => 'master'],
       ]],
       11 => ['auto_features' => [
         ['id' => 'simple-weapon-mastery', 'name' => 'Simple Weapon Mastery',
           'description' => 'Proficiency in simple weapons and unarmed attacks increases to Master.'],
         ['id' => 'vigilant-senses-sorcerer', 'name' => 'Vigilant Senses',
           'description' => 'Perception proficiency increases to Master.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'simple_weapons', 'rank' => 'master'],
+        ['key' => 'unarmed', 'rank' => 'master'],
+        ['key' => 'perception', 'rank' => 'master'],
       ]],
       13 => ['auto_features' => [
         ['id' => 'defensive-robes', 'name' => 'Defensive Robes',
           'description' => 'Unarmored defense proficiency increases to Expert.'],
         ['id' => 'weapon-specialization-sorcerer', 'name' => 'Weapon Specialization',
           'description' => '+2 damage with Expert weapons/unarmed, +3 at Master, +4 at Legendary.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'unarmored', 'rank' => 'expert'],
       ]],
       15 => ['auto_features' => [
         ['id' => 'master-spellcaster-sorcerer', 'name' => 'Master Spellcaster',
           'description' => 'Spell attack rolls and spell DC proficiency increases to Master (applies to your bloodline tradition).'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'master'],
+        ['key' => 'spell_dc', 'rank' => 'master'],
       ]],
       17 => ['auto_features' => [
         ['id' => 'bloodline-paragon', 'name' => 'Bloodline Paragon',
@@ -7354,6 +8097,9 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
           'description' => 'Spell attack rolls and spell DC proficiency increases to Legendary (applies to your bloodline tradition).'],
         ['id' => 'bloodline-perfection', 'name' => 'Bloodline Perfection',
           'description' => 'You gain 1 additional 10th-level spell slot. You can use this slot to heighten any spell in your repertoire to 10th level without needing a 10th-level version in your repertoire.'],
+      ], 'proficiency_deltas' => [
+        ['key' => 'spell_attack', 'rank' => 'legendary'],
+        ['key' => 'spell_dc', 'rank' => 'legendary'],
       ]],
     ],
   ];
@@ -7377,7 +8123,7 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
     // Universal PF2e advancement by level (applying to all classes).
     // Ancestry feats: 1, 5, 9, 13, 17
     // Skill feats: 2, 4, 6, 8, 10, 12, 14, 16, 18, 20
-    // Class feats: every level 1+
+    // Class feats: every even level for the supported core cadence.
     // General feats: 3, 7, 11, 15, 19
     // Skill increases: 3, 7, 11, 15, 19
     // Ability boosts: 5, 10, 15, 20
@@ -7388,27 +8134,35 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
 
     $universal = [
       2  => ['feat_slots' => [$class_feat, $skill_feat],  'skill_increases' => 0, 'ability_boosts' => 0],
-      3  => ['feat_slots' => [$class_feat, $general_feat], 'skill_increases' => 1, 'ability_boosts' => 0],
+      3  => ['feat_slots' => [$general_feat], 'skill_increases' => 1, 'ability_boosts' => 0],
       4  => ['feat_slots' => [$class_feat, $skill_feat],  'skill_increases' => 0, 'ability_boosts' => 0],
-      5  => ['feat_slots' => [$class_feat, $skill_feat, $ancestry_feat], 'skill_increases' => 0, 'ability_boosts' => 4],
+      5  => ['feat_slots' => [$ancestry_feat], 'skill_increases' => 0, 'ability_boosts' => 4],
       6  => ['feat_slots' => [$class_feat, $skill_feat],  'skill_increases' => 0, 'ability_boosts' => 0],
-      7  => ['feat_slots' => [$class_feat, $general_feat], 'skill_increases' => 1, 'ability_boosts' => 0],
+      7  => ['feat_slots' => [$general_feat], 'skill_increases' => 1, 'ability_boosts' => 0],
       8  => ['feat_slots' => [$class_feat, $skill_feat],  'skill_increases' => 0, 'ability_boosts' => 0],
-      9  => ['feat_slots' => [$class_feat, $skill_feat, $ancestry_feat], 'skill_increases' => 0, 'ability_boosts' => 0],
+      9  => ['feat_slots' => [$ancestry_feat], 'skill_increases' => 0, 'ability_boosts' => 0],
       10 => ['feat_slots' => [$class_feat, $skill_feat],  'skill_increases' => 0, 'ability_boosts' => 4],
-      11 => ['feat_slots' => [$class_feat, $general_feat], 'skill_increases' => 1, 'ability_boosts' => 0],
+      11 => ['feat_slots' => [$general_feat], 'skill_increases' => 1, 'ability_boosts' => 0],
       12 => ['feat_slots' => [$class_feat, $skill_feat],  'skill_increases' => 0, 'ability_boosts' => 0],
-      13 => ['feat_slots' => [$class_feat, $skill_feat, $ancestry_feat], 'skill_increases' => 0, 'ability_boosts' => 0],
+      13 => ['feat_slots' => [$ancestry_feat], 'skill_increases' => 0, 'ability_boosts' => 0],
       14 => ['feat_slots' => [$class_feat, $skill_feat],  'skill_increases' => 0, 'ability_boosts' => 0],
-      15 => ['feat_slots' => [$class_feat, $general_feat], 'skill_increases' => 1, 'ability_boosts' => 4],
+      15 => ['feat_slots' => [$general_feat], 'skill_increases' => 1, 'ability_boosts' => 4],
       16 => ['feat_slots' => [$class_feat, $skill_feat],  'skill_increases' => 0, 'ability_boosts' => 0],
-      17 => ['feat_slots' => [$class_feat, $skill_feat, $ancestry_feat], 'skill_increases' => 0, 'ability_boosts' => 0],
+      17 => ['feat_slots' => [$ancestry_feat], 'skill_increases' => 0, 'ability_boosts' => 0],
       18 => ['feat_slots' => [$class_feat, $skill_feat],  'skill_increases' => 0, 'ability_boosts' => 0],
-      19 => ['feat_slots' => [$class_feat, $general_feat], 'skill_increases' => 1, 'ability_boosts' => 0],
+      19 => ['feat_slots' => [$general_feat], 'skill_increases' => 1, 'ability_boosts' => 0],
       20 => ['feat_slots' => [$class_feat, $skill_feat],  'skill_increases' => 0, 'ability_boosts' => 4],
     ];
 
     $lvl_universal = $universal[$level] ?? ['feat_slots' => [$class_feat], 'skill_increases' => 0, 'ability_boosts' => 0];
+    $class_data = self::CLASSES[$class_name] ?? [];
+    if (($class_data['skill_increases_per_level'] ?? NULL) === 'every_level_from_2' && $level >= 2) {
+      $lvl_universal['skill_increases'] = 1;
+    }
+    if (($class_data['skill_feats_per_level'] ?? NULL) === 'every_level'
+      && !in_array('skill_feat', array_column($lvl_universal['feat_slots'], 'slot_type'), TRUE)) {
+      $lvl_universal['feat_slots'][] = $skill_feat;
+    }
     $class_specific = self::CLASS_ADVANCEMENT[$class_name][$level] ?? [];
 
     return [
@@ -7416,6 +8170,7 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       'feat_slots' => $lvl_universal['feat_slots'],
       'skill_increases' => $lvl_universal['skill_increases'],
       'ability_boosts' => $lvl_universal['ability_boosts'],
+      'proficiency_deltas' => $class_specific['proficiency_deltas'] ?? [],
       'auto_features' => $class_specific['auto_features'] ?? [],
     ];
   }
@@ -10275,6 +11030,8 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
     $class_key = strtolower(trim($class_name));
     $focus_pool_start = (int) ($spells['focus_pool_start']
       ?? SpellcastingTables::CLASSES[$class_key]['focus_pool_start']
+      ?? CharacterRulesCatalog::CLASSES[$class_key]['devotion_spells']['focus_pool_start']
+      ?? CharacterRulesCatalog::CLASSES[$class_key]['ki_spells']['focus_pool_start']
       ?? 0);
     $existing_focus = is_array($resources['focusPoints'] ?? NULL) ? $resources['focusPoints'] : [];
     $focus_max = (int) ($existing_focus['max'] ?? $focus_pool_start);
@@ -11668,6 +12425,23 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       $feats[$current_class_id] = self::getClassFeats($current_class_id);
     }
     return $feats;
+  }
+
+  /**
+   * Canonical weapon-group choices from the PF2e weapon catalog.
+   *
+   * @return array<string,string>
+   */
+  public static function getWeaponGroupOptions(): array {
+    $groups = [];
+    foreach (self::WEAPON_CATALOG as $weapon) {
+      $group = strtolower(trim((string) ($weapon['weapon_group'] ?? $weapon['group'] ?? '')));
+      if ($group !== '') {
+        $groups[$group] = ucwords(str_replace(['-', '_'], ' ', $group));
+      }
+    }
+    ksort($groups, SORT_STRING);
+    return $groups;
   }
 
   /**

@@ -17,6 +17,35 @@ use PHPUnit\Framework\TestCase;
 class CanonicalDefinitionAuthorityTest extends TestCase {
 
   /**
+   * City building silhouettes are valid connected canonical obstacles.
+   */
+  public function testCityBuildingDefinitionsValidateAndRejectBrokenFootprints(): void {
+    $service = new \Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService(
+      $this->createMock(\Drupal\Core\Database\Connection::class),
+      new \Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator(),
+    );
+    $definitions = \Drupal\dungeoncrawler_content\Service\CityBuildingCatalog::definitions();
+    $this->assertGreaterThan(25, count($definitions[2]['footprint']));
+    foreach ($definitions as $definition) {
+      $this->assertSame([], $service->validateDefinition('obstacle', $definition), $definition['object_id']);
+    }
+    $invalid = $definitions[0];
+    $invalid['footprint'] = [['q' => 1, 'r' => 0]];
+    $this->assertSame('footprint_anchor_missing', $service->validateDefinition('obstacle', $invalid)[0]['code']);
+    $invalid['footprint'] = [['q' => 0, 'r' => 0], ['q' => 2, 'r' => 0]];
+    $this->assertSame('footprint_disconnected', $service->validateDefinition('obstacle', $invalid)[0]['code']);
+    $invalid = $definitions[0];
+    $invalid['movable'] = TRUE;
+    $this->assertSame('footprint_requires_fixed_blocking', $service->validateDefinition('obstacle', $invalid)[0]['code']);
+    $invalid['movable'] = FALSE;
+    $invalid['movement']['blocks_movement'] = FALSE;
+    $this->assertSame('footprint_requires_fixed_blocking', $service->validateDefinition('obstacle', $invalid)[0]['code']);
+    $invalid = $definitions[0];
+    $invalid['footprint'][] = ['r' => 0, 'q' => 0];
+    $this->assertSame('footprint_duplicate', $service->validateDefinition('obstacle', $invalid)[0]['code']);
+  }
+
+  /**
    * Definition methods that belong to exactly one class.
    */
   private const DEFINITION_METHODS = [

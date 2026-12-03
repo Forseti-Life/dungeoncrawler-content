@@ -215,6 +215,16 @@ dungeoncrawler_content.module_manager:
     _user_is_logged_in: 'TRUE'
     _permission: 'access dungeoncrawler module manager'
 
+dungeoncrawler_content.module_manager_wizard:
+  path: '/dungeoncrawler/module-manager/wizard'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\ModuleManagerController::wizardPage'
+    _title: 'Module Import Wizard'
+  methods: [GET]
+  requirements:
+    _user_is_logged_in: 'TRUE'
+    _permission: 'access dungeoncrawler module manager'
+
 dungeoncrawler_content.module_explorer:
   path: '/dungeoncrawler/module-explorer'
   defaults:
@@ -303,6 +313,16 @@ dungeoncrawler_content.module_manager_local_archive_overview:
     _user_is_logged_in: 'TRUE'
     _permission: 'access dungeoncrawler module manager'
 
+dungeoncrawler_content.module_manager_stage_installed:
+  path: '/api/module-manager/installed/{module_id}/stage'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\ModuleManagerController::stageInstalledModule'
+  methods: [POST]
+  requirements:
+    _user_is_logged_in: 'TRUE'
+    _permission: 'access dungeoncrawler module manager'
+    module_id: '[A-Za-z0-9][A-Za-z0-9._-]{0,199}'
+
 dungeoncrawler_content.module_manager_inspect:
   path: '/api/module-manager/intake/inspect'
   defaults:
@@ -326,6 +346,15 @@ dungeoncrawler_content.module_manager_releases:
   defaults:
     _controller: '\Drupal\dungeoncrawler_content\Controller\ModuleManagerController::releases'
   methods: [GET]
+  requirements:
+    _user_is_logged_in: 'TRUE'
+    _permission: 'access dungeoncrawler module manager'
+
+dungeoncrawler_content.module_manager_gm_chat:
+  path: '/api/module-manager/gm-chat'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\ModuleManagerController::gmChat'
+  methods: [POST]
   requirements:
     _user_is_logged_in: 'TRUE'
     _permission: 'access dungeoncrawler module manager'
@@ -2479,10 +2508,69 @@ dungeoncrawler_content.api.character_level_up_skill_increase:
   options:
     _format: json
 
+dungeoncrawler_content.api.character_level_up_skill_options:
+  path: '/api/character/{character_id}/level-up/skills'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\CharacterLevelingController::getSkillIncreaseOptions'
+    _format: 'json'
+  methods: [GET]
+  requirements:
+    _character_access: 'TRUE'
+    character_id: '\d+'
+  options:
+    _format: json
+
+dungeoncrawler_content.api.character_spell_management:
+  path: '/api/character/{character_id}/spell-management'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\CharacterLevelingController::getSpellManagementState'
+  methods: [GET]
+  requirements:
+    _character_access: 'TRUE'
+    character_id: '\d+'
+  options:
+    _format: json
+
+dungeoncrawler_content.api.character_spell_management_submit:
+  path: '/api/character/{character_id}/spell-management'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\CharacterLevelingController::submitSpellManagement'
+  methods: [POST]
+  requirements:
+    _csrf_request_header_mode: TRUE
+    _character_access: 'TRUE'
+    character_id: '\d+'
+  options:
+    _format: json
+
+dungeoncrawler_content.api.character_level_up_reset:
+  path: '/api/character/{character_id}/level-up/reset-to-level'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\CharacterLevelingController::resetToLevel'
+  methods: [POST]
+  requirements:
+    _csrf_request_header_mode: TRUE
+    _character_access: 'TRUE'
+    character_id: '\d+'
+  options:
+    _format: json
+
 dungeoncrawler_content.api.character_level_up_feat:
   path: '/api/character/{character_id}/level-up/feat'
   defaults:
     _controller: '\Drupal\dungeoncrawler_content\Controller\CharacterLevelingController::submitFeat'
+  methods: [POST]
+  requirements:
+    _csrf_request_header_mode: TRUE
+    _character_access: 'TRUE'
+    character_id: '\d+'
+  options:
+    _format: json
+
+dungeoncrawler_content.api.character_level_up_branch_choice:
+  path: '/api/character/{character_id}/level-up/branch-choice'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\CharacterLevelingController::submitBranchChoice'
   methods: [POST]
   requirements:
     _csrf_request_header_mode: TRUE

@@ -13,6 +13,63 @@ use Drupal\Tests\UnitTestCase;
  */
 class ActorActionAvailabilityServiceTest extends UnitTestCase {
 
+  public function testOffTurnActorReceivesReactionFromOpenWindow(): void {
+    $service = new ActorActionAvailabilityService();
+    $state = [
+      'turn' => [
+        'entity' => 'attacker',
+        'actions_remaining' => 3,
+        'reaction_available' => FALSE,
+      ],
+      'reaction_window' => [
+        'status' => 'open',
+        'window_id' => 'window-reaction',
+        'trigger' => ['type' => 'move'],
+        'actors' => [
+          'defender' => [
+            'status' => 'pending',
+            'options' => [['id' => 'attack-of-opportunity', 'label' => 'Attack of Opportunity']],
+          ],
+        ],
+      ],
+    ];
+
+    $availability = $service->resolveEncounterAvailability($state, [], 'defender');
+
+    $this->assertContains('reaction', $availability['available_actions']);
+    $this->assertSame(
+      'attack-of-opportunity',
+      $availability['availability_envelope']['reaction_window']['reaction_options'][0]['id']
+    );
+    $this->assertSame(
+      'window-reaction',
+      $availability['action_contract']['action_option_families']['reaction']['context']['window_id']
+    );
+  }
+
+  public function testRestrictedStrikePoolKeepsOnlyStrikeAvailableAfterOrdinaryActions(): void {
+    $service = new ActorActionAvailabilityService();
+    $availability = $service->resolveEncounterAvailability([
+      'turn' => [
+        'entity' => 'fighter',
+        'actions_remaining' => 0,
+        'reaction_available' => FALSE,
+        'restricted_action_pools' => [[
+          'source_id' => 'weapon-supremacy',
+          'allowed_scope' => 'strike',
+          'remaining' => 1,
+        ]],
+      ],
+    ], [], 'fighter');
+
+    $this->assertContains('strike', $availability['available_actions']);
+    $this->assertNotContains('cast_spell', $availability['available_actions']);
+    $this->assertSame(
+      1,
+      $availability['availability_envelope']['restricted_action_pools'][0]['remaining']
+    );
+  }
+
   /**
    * @covers ::resolveEncounterAvailability
    */

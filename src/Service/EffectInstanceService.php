@@ -128,6 +128,358 @@ class EffectInstanceService {
   }
 
   /**
+   * Upsert one runtime effect against any canonical target scope.
+   *
+   * @param array<string, mixed> $target
+   * @param array<string, mixed> $source
+   * @param array<string, mixed> $mutation
+   * @param array<string, mixed> $context
+   *
+   * @return array<string, mixed>
+   */
+  public function upsertTargetEffectInstance(
+    array $target,
+    array $source,
+    array $mutation,
+    array $context
+  ): array {
+    if (!$this->hasStorage()) {
+      throw new \RuntimeException(
+        'Canonical target effect storage missing: dc_effect_instances.'
+      );
+    }
+    $scope = strtolower(trim((string) ($target['scope'] ?? '')));
+    $target_id = trim((string) ($target['id'] ?? ''));
+    $definition_id = strtolower(trim((string) (
+      $mutation['definition_id']
+      ?? $mutation['effect_name']
+      ?? $mutation['condition']
+      ?? $mutation['kind']
+      ?? ''
+    )));
+    if ($scope === '' || $target_id === '' || $definition_id === '') {
+      throw new \InvalidArgumentException(
+        'Target effect instance requires scope, target id, and definition id.'
+      );
+    }
+    $source_id = trim((string) (
+      $source['id']
+      ?? $context['action_id']
+      ?? 'system'
+    ));
+    $source_scope = strtolower(trim((string) (
+      $source['scope'] ?? 'actor'
+    )));
+    $campaign_id = isset($context['campaign_id'])
+      ? (int) $context['campaign_id']
+      : NULL;
+    $encounter_id = isset($context['encounter_id'])
+      ? (int) $context['encounter_id']
+      : NULL;
+    $source_key = implode(':', [
+      $source_scope,
+      $source_id,
+      (string) ($mutation['instance_key'] ?? $definition_id),
+    ]);
+    $scope_key = substr(hash('sha256', implode('|', [
+      (string) ($campaign_id ?? 0),
+      (string) ($encounter_id ?? 0),
+      $scope,
+      $target_id,
+      $definition_id,
+      $source_key,
+    ])), 0, 255);
+    $expiration_policy = is_array($mutation['duration'] ?? NULL)
+      ? ['duration' => $mutation['duration']]
+      : (is_array($mutation['expiration_policy'] ?? NULL)
+        ? $mutation['expiration_policy']
+        : []);
+    $now = time();
+    $expires = is_numeric($mutation['expires_at'] ?? NULL)
+      ? (int) $mutation['expires_at']
+      : NULL;
+    $payload = [
+      'scope_key' => $scope_key,
+      'definition_id' => $definition_id,
+      'character_id' => $scope === 'actor'
+        ? $target_id
+        : (string) ($source['id'] ?? $target_id),
+      'campaign_id' => $campaign_id,
+      'instance_id' => $scope === 'actor'
+        ? (string) ($target['instance_id'] ?? '')
+        : NULL,
+      'source_type' => (string) ($mutation['source_type'] ?? 'action'),
+      'source_id' => $source_id,
+      'source_scope' => $source_scope,
+      'target_scope_type' => $scope,
+      'target_scope_id' => $target_id,
+      'target_subscope' => (string) (
+        $mutation['target_subscope'] ?? $definition_id
+      ),
+      'phase_scope' => (string) (
+        $mutation['phase_scope']
+        ?? (($encounter_id ?? 0) > 0 ? 'encounter' : 'runtime')
+      ),
+      'stacking_type' => (string) (
+        $mutation['stacking_type'] ?? 'untyped'
+      ),
+      'value_payload_json' => json_encode(
+        $mutation['value_payload'] ?? $mutation,
+        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+      ),
+      'application_policy_json' => json_encode(
+        $mutation['application_policy'] ?? [],
+        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+      ),
+      'expiration_policy_json' => json_encode(
+        $expiration_policy,
+        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+      ),
+      'trigger_policy_json' => json_encode(
+        $mutation['trigger_policy'] ?? [],
+        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+      ),
+      'is_active' => 1,
+      'activated' => $now,
+      'expires' => $expires,
+      'expired' => NULL,
+      'updated' => $now,
+      'metadata_json' => json_encode(
+        array_replace(
+          (array) ($mutation['metadata'] ?? []),
+          array_filter([
+            'target_scope' => $scope,
+            'target_id' => $target_id,
+            'participant_id' => $target['participant_id'] ?? NULL,
+            'encounter_id' => $encounter_id,
+          ], static fn(mixed $value): bool => $value !== NULL)
+        ),
+        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+      ),
+    ];
+    $existing = $this->database->select('dc_effect_instances', 'ei')
+      ->fields('ei', ['id'])
+      ->condition('scope_key', $scope_key)
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    if (is_array($existing)) {
+      $this->database->update('dc_effect_instances')
+        ->fields($payload)
+        ->condition('id', (int) $existing['id'])
+        ->execute();
+      return $this->loadEffectInstanceById((int) $existing['id']) ?? [];
+    }
+    $payload['effect_instance_id'] = $this->generateEffectInstanceId();
+    $payload['created'] = $now;
+    $id = $this->database->insert('dc_effect_instances')
+      ->fields($payload)
+      ->execute();
+    return $this->loadEffectInstanceById((int) $id) ?? [];
+  }
+
+  /**
+   * Expire all active runtime instances matching a target and definition.
+   */
+  public function expireTargetEffectDefinition(
+    string $scope,
+    string $target_id,
+    string $definition_id
+  ): int {
+    return (int) $this->database->update('dc_effect_instances')
+      ->fields([
+        'is_active' => 0,
+        'expired' => time(),
+        'updated' => time(),
+      ])
+      ->condition('target_scope_type', strtolower(trim($scope)))
+      ->condition('target_scope_id', trim($target_id))
+      ->condition('definition_id', strtolower(trim($definition_id)))
+      ->condition('is_active', 1)
+      ->execute();
+  }
+
+  /**
+   * List active instances for one target scope and id.
+   *
+   * @return array<int, array<string, mixed>>
+   */
+  public function listActiveTargetEffectInstances(
+    string $scope,
+    string $target_id
+  ): array {
+    if (!$this->hasStorage()) {
+      return [];
+    }
+    $rows = $this->database->select('dc_effect_instances', 'ei')
+      ->fields('ei')
+      ->condition('target_scope_type', strtolower(trim($scope)))
+      ->condition('target_scope_id', trim($target_id))
+      ->condition('is_active', 1)
+      ->orderBy('activated')
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    return array_values(array_filter(array_map(
+      fn(array $row): array => $this->normalizeStoredRow($row),
+      $rows ?: []
+    ), static function (array $instance): bool {
+      $expires = $instance['expires'] ?? NULL;
+      return $expires === NULL || (int) $expires > time();
+    }));
+  }
+
+  /**
+   * Expire target effects matching one lifecycle trigger.
+   *
+   * @return array{expired_count:int,effect_instance_ids:array<int,string>,definition_ids:array<int,string>}
+   */
+  public function expireTargetEffectsByTrigger(
+    string $scope,
+    string $target_id,
+    string $trigger
+  ): array {
+    $expired_instance_ids = [];
+    $definition_ids = [];
+    foreach ($this->listActiveTargetEffectInstances(
+      $scope,
+      $target_id
+    ) as $instance) {
+      $policy = is_array($instance['expiration_policy'] ?? NULL)
+        ? $instance['expiration_policy']
+        : [];
+      $duration = is_array($policy['duration'] ?? NULL)
+        ? $policy['duration']
+        : $policy;
+      $configured = strtolower(trim((string) (
+        $duration['trigger'] ?? $policy['trigger'] ?? ''
+      )));
+      if ($configured !== strtolower(trim($trigger))) {
+        continue;
+      }
+      $this->database->update('dc_effect_instances')
+        ->fields([
+          'is_active' => 0,
+          'expired' => time(),
+          'updated' => time(),
+        ])
+        ->condition('id', (int) $instance['id'])
+        ->execute();
+      $expired_instance_ids[] = (string) (
+        $instance['effect_instance_id'] ?? ''
+      );
+      $definition_ids[] = (string) ($instance['definition_id'] ?? '');
+    }
+    return [
+      'expired_count' => count($expired_instance_ids),
+      'effect_instance_ids' => array_values(array_unique(
+        array_filter($expired_instance_ids)
+      )),
+      'definition_ids' => array_values(array_unique(
+        array_filter($definition_ids)
+      )),
+    ];
+  }
+
+  /**
+   * Expire effects whose absolute timestamp has elapsed.
+   */
+  public function expireElapsedTargetEffects(int $now): int {
+    return (int) $this->database->update('dc_effect_instances')
+      ->fields([
+        'is_active' => 0,
+        'expired' => $now,
+        'updated' => $now,
+      ])
+      ->condition('is_active', 1)
+      ->condition('expires', $now, '<=')
+      ->condition('expires', NULL, 'IS NOT NULL')
+      ->execute();
+  }
+
+  /**
+   * Advance round/turn duration policies for one target.
+   *
+   * @return array{
+   *   advanced:int,
+   *   expired:int,
+   *   expired_definition_ids:array<int,string>,
+   *   expired_participant_ids:array<int,int>
+   * }
+   */
+  public function advanceTargetEffectDurations(
+    string $scope,
+    string $target_id,
+    string $event
+  ): array {
+    $advanced = 0;
+    $expired = 0;
+    $expired_definitions = [];
+    $expired_participants = [];
+    $event = strtolower(trim($event));
+    foreach ($this->listActiveTargetEffectInstances(
+      $scope,
+      $target_id
+    ) as $instance) {
+      $policy = is_array($instance['expiration_policy'] ?? NULL)
+        ? $instance['expiration_policy']
+        : [];
+      $duration = is_array($policy['duration'] ?? NULL)
+        ? $policy['duration']
+        : [];
+      $type = strtolower((string) ($duration['type'] ?? ''));
+      $ticks_on = in_array($event, ['end_of_turn', 'end_of_round'], TRUE);
+      if (!$ticks_on
+        || !in_array($type, ['rounds', 'turns'], TRUE)) {
+        continue;
+      }
+      $remaining = max(0, (int) ($duration['remaining'] ?? 1));
+      if ($remaining <= 1) {
+        $this->database->update('dc_effect_instances')
+          ->fields([
+            'is_active' => 0,
+            'expired' => time(),
+            'updated' => time(),
+          ])
+          ->condition('id', (int) $instance['id'])
+          ->execute();
+        $expired++;
+        $expired_definitions[] = (string) (
+          $instance['definition_id'] ?? ''
+        );
+        $metadata = is_array($instance['metadata'] ?? NULL)
+          ? $instance['metadata']
+          : [];
+        if (isset($metadata['participant_id'])) {
+          $expired_participants[] = (int) $metadata['participant_id'];
+        }
+        continue;
+      }
+      $policy['duration']['remaining'] = $remaining - 1;
+      $this->database->update('dc_effect_instances')
+        ->fields([
+          'expiration_policy_json' => json_encode(
+            $policy,
+            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+          ),
+          'updated' => time(),
+        ])
+        ->condition('id', (int) $instance['id'])
+        ->execute();
+      $advanced++;
+    }
+    return [
+      'advanced' => $advanced,
+      'expired' => $expired,
+      'expired_definition_ids' => array_values(array_unique(
+        array_filter($expired_definitions)
+      )),
+      'expired_participant_ids' => array_values(array_unique(
+        array_filter($expired_participants)
+      )),
+    ];
+  }
+
+  /**
    * Lists active actor-scoped effect instances.
    */
   public function listActivePersistentActorEffectInstances(

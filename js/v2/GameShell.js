@@ -25,22 +25,22 @@
  * @see systems/EncounterSystem
  */
 import { GameEventBus } from './GameEventBus.js';
-import { HexCanvas } from './canvas/HexCanvas.js?v=20261009-module-background-1';
+import { HexCanvas } from './canvas/HexCanvas.js?v=20261202-building-footprints-2';
 import { HexTokenRenderer } from './canvas/HexTokenRenderer.js';
 import { HexFogOfWar } from './canvas/HexFogOfWar.js';
 import { HexInputHandler } from './canvas/HexInputHandler.js';
-import { EncounterSystem } from './systems/EncounterSystem.js?v=20261124-search-actor-1';
+import { EncounterSystem } from './systems/EncounterSystem.js?v=20261203-ui-workflows-1';
 import { NavigationSystem } from './systems/NavigationSystem.js?v=20261109-navigation-sync-1';
 import { PlayerAutomation } from './systems/PlayerAutomation.js?v=20260608-v2-chat-persistence-dev-1';
 import { QuestSystem } from './systems/QuestSystem.js?v=20260608-v2-quest-summary-merge-2';
 import { MerchantPanel } from './panels/MerchantPanel.js?v=20260909-tab-runtime-consistency-1';
 import { CombatPanel } from './panels/CombatPanel.js?v=20260827-v2-bootstrap-status-12';
-import { ActionRailPanel } from './panels/ActionRailPanel.js?v=20261024-campaign-storylines-1';
-import { ChatPanel } from './panels/ChatPanel.js?v=20261025-search-narrator-1';
+import { ActionRailPanel } from './panels/ActionRailPanel.js?v=20261203-level-up-indicators-1';
+import { ChatPanel } from './panels/ChatPanel.js?v=20261203-level-up-indicators-1';
 import { QuestPanel } from './panels/QuestPanel.js?v=20261115-quest-goals-4';
 import { InventoryPanel } from './panels/InventoryPanel.js?v=20260909-tab-runtime-consistency-1';
-import { CharacterPanel } from './panels/CharacterPanel.js?v=20261115-marching-tab-1';
-import { RoomViewPanel } from './panels/RoomViewPanel.js?v=20261009-module-background-1';
+import { CharacterPanel } from './panels/CharacterPanel.js?v=20261203-level-up-indicators-1';
+import { RoomViewPanel } from './panels/RoomViewPanel.js?v=20261203-level-up-indicators-1';
 import { StatusPanel } from './panels/StatusPanel.js?v=20261109-visible-runtime-sync-1';
 import { normalizeInventoryState } from './utils/inventory-utils.js';
 import { normalizeQuestSummaryPayload } from './utils/quest-utils.js?v=20261115-quest-goals-4';

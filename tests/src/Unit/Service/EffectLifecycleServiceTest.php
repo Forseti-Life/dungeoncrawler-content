@@ -2,6 +2,7 @@
 
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
+use Drupal\dungeoncrawler_content\Service\ConditionManager;
 use Drupal\dungeoncrawler_content\Service\EffectInstanceService;
 use Drupal\dungeoncrawler_content\Service\EffectLifecycleService;
 use Drupal\Tests\UnitTestCase;
@@ -33,6 +34,37 @@ class EffectLifecycleServiceTest extends UnitTestCase {
 
     $this->assertSame(1, $result['expired_count']);
     $this->assertSame(['mage_armor'], $result['expired_definition_ids']);
+  }
+
+  public function testTargetTriggerExpiryRemovesConditionProjection(): void {
+    $instances = $this->createMock(EffectInstanceService::class);
+    $instances->method('listActiveTargetEffectInstances')->willReturn([[
+      'definition_id' => 'frightened',
+      'metadata' => [
+        'participant_id' => 9,
+        'encounter_id' => 44,
+      ],
+    ]]);
+    $instances->method('expireTargetEffectsByTrigger')->willReturn([
+      'expired_count' => 1,
+      'effect_instance_ids' => ['eff_1'],
+      'definition_ids' => ['frightened'],
+    ]);
+    $conditions = $this->createMock(ConditionManager::class);
+    $conditions->method('getActiveConditions')->willReturn([[
+      'id' => 12,
+      'condition_type' => 'frightened',
+    ]]);
+    $conditions->expects($this->once())
+      ->method('removeCondition')
+      ->with(9, 12, 44);
+    $lifecycle = new EffectLifecycleService($instances, $conditions);
+    $result = $lifecycle->expireTargetEffectsForTrigger(
+      'participant',
+      'enemy',
+      'end_of_turn'
+    );
+    $this->assertSame(1, $result['expired_count']);
   }
 
 }

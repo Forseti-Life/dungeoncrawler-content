@@ -22,7 +22,7 @@ final class PlanStorylineRemediationTool implements EditorGmToolInterface {
     return new EditorGmToolDefinition(
       'plan_storyline_remediation',
       EditorGmToolDefinition::FAMILY_PLANNING,
-      'Plan missing canonical assets and their draft bindings, or repair stale linked-quest metadata with scope=quest_storyline_references. This does not update existing canonical item definitions. To edit quest content or objectives, use plan_storyline_draft_operations instead.',
+      'Plan missing canonical assets and their draft bindings, or repair stale linked-quest metadata with scope=quest_storyline_references. Quest repairs cannot claim an unowned quest or transfer it from another storyline. This does not update existing canonical item definitions. To edit quest content or objectives, use plan_storyline_draft_operations instead.',
       FALSE,
       'CanonicalDefinitionGenerationService + RoomEditorService + StorylineAuthoringDraftService',
       [
@@ -58,11 +58,20 @@ final class PlanStorylineRemediationTool implements EditorGmToolInterface {
     if (!in_array($scope, ['all', 'quest_storyline_references'], TRUE)) {
       throw new \InvalidArgumentException('storyline_remediation_scope_invalid');
     }
-    $reference_repairs = $this->planLinkedQuestReferenceRepairs($context, $planned_draft['payload']);
+    if ($scope === 'quest_storyline_references' && ($operations !== [] || $explicit_definitions !== [])) {
+      throw new \InvalidArgumentException('storyline_reference_repair_scope_disallows_other_changes');
+    }
+    $quest_assessment = $this->assessLinkedQuestReferenceRepairs($context, $planned_draft['payload']);
+    if ($quest_assessment['blocked'] !== []) {
+      return [
+        'has_changes' => FALSE,
+        'blocked' => TRUE,
+        'ownership_conflicts' => $quest_assessment['blocked'],
+        'message' => 'No changes were planned because a linked quest has an ownership conflict. Quest-reference repair cannot claim or transfer ownership.',
+      ];
+    }
+    $reference_repairs = $quest_assessment['repairs'];
     if ($scope === 'quest_storyline_references') {
-      if ($operations !== [] || $explicit_definitions !== []) {
-        throw new \InvalidArgumentException('storyline_reference_repair_scope_disallows_other_changes');
-      }
       $definitions = [];
     }
     else {
@@ -100,11 +109,18 @@ final class PlanStorylineRemediationTool implements EditorGmToolInterface {
   }
 
   /**
-   * Grounds exact quest-reference repair plans from current validator findings.
+   * Assesses exact quest-reference repairs against current validator findings.
    */
-  public function planLinkedQuestReferenceRepairs(StorylineBuilderGmToolContext $context, ?array $payload = NULL): array {
-    $ids = [];
+  public function assessLinkedQuestReferenceRepairs(StorylineBuilderGmToolContext $context, ?array $payload = NULL): array {
     $payload ??= $context->draft()['payload'];
+    $ids = $this->linkedQuestReferenceRepairIds($context, $payload);
+    return $ids === []
+      ? ['repairs' => [], 'blocked' => []]
+      : $this->questTemplates->assessStorylineReferenceRepairs($ids, (string) $payload['storyline_id']);
+  }
+
+  private function linkedQuestReferenceRepairIds(StorylineBuilderGmToolContext $context, array $payload): array {
+    $ids = [];
     $tasks = array_column($payload['process_flow']['tasks'] ?? [], NULL, 'task_id');
     foreach (array_merge($context->validation()['errors'] ?? [], $context->validation()['warnings'] ?? []) as $finding) {
       if (is_string($finding)
@@ -113,10 +129,7 @@ final class PlanStorylineRemediationTool implements EditorGmToolInterface {
         $ids[] = $match[1];
       }
     }
-    if ($ids === []) {
-      return [];
-    }
-    return $this->questTemplates->planStorylineReferenceRepairs($ids, (string) $payload['storyline_id']);
+    return $ids;
   }
 
   private function listArgument(array $arguments, string $name): array {

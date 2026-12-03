@@ -70,7 +70,8 @@ class RelationshipManagerService {
             'seeded_from_library' => TRUE,
             'notes' => (string) ($row['notes'] ?? ''),
           ],
-        ]
+        ],
+        TRUE
       );
     }
 
@@ -150,7 +151,7 @@ class RelationshipManagerService {
         'attitude' => (string) ($contact['attitude'] ?? 'indifferent'),
         'status' => (string) ($contact['availability'] ?? 'available'),
         'relationship_state' => $contact_state,
-      ]);
+      ], TRUE);
 
       if ($role === 'broker') {
         $this->upsertCampaignRelationship($campaign_id, [
@@ -164,7 +165,7 @@ class RelationshipManagerService {
           'relationship_state' => $contact_state + [
             'campaign_character_id' => (int) ($context['default_broker_campaign_character_id'] ?? 0),
           ],
-        ]);
+        ], TRUE);
       }
 
       foreach (array_values(is_array($contact['introduces_to'] ?? NULL) ? $contact['introduces_to'] : []) as $introduction) {
@@ -217,7 +218,7 @@ class RelationshipManagerService {
           'attitude' => (string) ($introduction['attitude'] ?? $contact['attitude'] ?? 'indifferent'),
           'status' => (string) ($contact['availability'] ?? 'available'),
           'relationship_state' => $intro_state,
-        ]);
+        ], TRUE);
       }
 
       $seeded[] = $contact;
@@ -391,7 +392,7 @@ class RelationshipManagerService {
   /**
    * Creates or updates one campaign relationship edge.
    */
-  protected function upsertCampaignRelationship(int $campaign_id, array $relationship): int {
+  protected function upsertCampaignRelationship(int $campaign_id, array $relationship, bool $insert_only = FALSE): int {
     $source_type = $this->normalizeIdentifier((string) ($relationship['source_type'] ?? ''));
     $source_id = trim((string) ($relationship['source_id'] ?? ''));
     $target_type = $this->normalizeIdentifier((string) ($relationship['target_type'] ?? ''));
@@ -406,6 +407,23 @@ class RelationshipManagerService {
       $relationship_id = $this->composeRelationshipId($source_type, $source_id, $relationship_type, $target_type, $target_id);
     }
 
+    if ($insert_only) {
+      $existing_edge = $this->database->select('dc_campaign_relationships', 'r')
+        ->fields('r', ['id'])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('source_type', $source_type)
+        ->condition('source_id', $source_id)
+        ->condition('target_type', $target_type)
+        ->condition('target_id', $target_id)
+        ->condition('relationship_type', $relationship_type)
+        ->range(0, 1)
+        ->execute()
+        ->fetchField();
+      if ($existing_edge !== FALSE && $existing_edge !== NULL) {
+        return 0;
+      }
+    }
+
     $state = is_array($relationship['relationship_state'] ?? NULL) ? $relationship['relationship_state'] : [];
     $existing = $this->database->select('dc_campaign_relationships', 'r')
       ->fields('r', ['id', 'relationship_state'])
@@ -414,6 +432,10 @@ class RelationshipManagerService {
       ->range(0, 1)
       ->execute()
       ->fetchAssoc();
+
+    if ($insert_only && $existing) {
+      return 0;
+    }
 
     $fields = [
       'campaign_id' => $campaign_id,

@@ -306,8 +306,18 @@ class NpcService {
    */
   public function updateNpc(int $campaign_id, int $npc_id, array $data): array {
     $this->validateCampaignAccess($campaign_id);
+    $transaction = $this->database->startTransaction();
+    try {
+      return $this->writeNpcUpdate($campaign_id, $npc_id, $data);
+    }
+    catch (\Throwable $e) {
+      $transaction->rollBack();
+      throw $e;
+    }
+  }
 
-    $existing_actor = $this->loadNpcActorRow($campaign_id, $npc_id);
+  private function writeNpcUpdate(int $campaign_id, int $npc_id, array $data): array {
+    $existing_actor = $this->loadNpcActorRow($campaign_id, $npc_id, TRUE);
     if ($existing_actor === NULL) {
       throw new \InvalidArgumentException("NPC {$npc_id} not found in campaign {$campaign_id}", 404);
     }
@@ -331,6 +341,9 @@ class NpcService {
     }
 
     if (!empty($update)) {
+      if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked($npc_id, $existing_actor['state_data'] ?? NULL)) {
+        throw new \DomainException('storyline_actor_npc_replacement_forbidden:' . $npc_id);
+      }
       $now = time();
       $merged = array_merge($existing, $update);
       $merged['entity_ref'] = $this->allocateUniqueNpcInstanceId(
@@ -367,9 +380,23 @@ class NpcService {
    */
   public function deleteNpc(int $campaign_id, int $npc_id): void {
     $this->validateCampaignAccess($campaign_id);
+    $transaction = $this->database->startTransaction();
+    try {
+      $this->writeNpcDeletion($campaign_id, $npc_id);
+    }
+    catch (\Throwable $e) {
+      $transaction->rollBack();
+      throw $e;
+    }
+  }
 
-    if ($this->loadNpcActorRow($campaign_id, $npc_id) === NULL) {
+  private function writeNpcDeletion(int $campaign_id, int $npc_id): void {
+    $actor = $this->loadNpcActorRow($campaign_id, $npc_id, TRUE);
+    if ($actor === NULL) {
       throw new \InvalidArgumentException("NPC {$npc_id} not found", 404);
+    }
+    if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked($npc_id, $actor['state_data'] ?? NULL)) {
+      throw new \DomainException('storyline_actor_npc_deletion_forbidden:' . $npc_id);
     }
 
     $this->database->delete('dc_actor_history')
@@ -969,15 +996,17 @@ class NpcService {
   /**
    * Load canonical actor row for a campaign-scoped NPC id.
    */
-  private function loadNpcActorRow(int $campaign_id, int $npc_id): ?array {
-    $row = $this->database->select('dc_campaign_characters', 'c')
+  private function loadNpcActorRow(int $campaign_id, int $npc_id, bool $lock = FALSE): ?array {
+    $query = $this->database->select('dc_campaign_characters', 'c')
       ->fields('c')
       ->condition('id', $npc_id)
       ->condition('campaign_id', $campaign_id)
       ->condition('type', 'npc')
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
+      ->range(0, 1);
+    if ($lock) {
+      $query->forUpdate();
+    }
+    $row = $query->execute()->fetchAssoc();
     return $row ?: NULL;
   }
 

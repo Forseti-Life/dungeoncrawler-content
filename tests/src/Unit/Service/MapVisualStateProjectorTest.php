@@ -14,6 +14,32 @@ use Drupal\Tests\UnitTestCase;
  */
 class MapVisualStateProjectorTest extends UnitTestCase {
 
+  /**
+   * Projects every rotated building cell into the map's hexes.
+   */
+  public function testBuildingFootprintAppearsOnEveryOccupiedHex(): void {
+    $room = [
+      'room_id' => 'street',
+      'hexes' => [
+        ['q' => 0, 'r' => 0, 'terrain_type' => 'stone_floor'],
+        ['q' => 0, 'r' => 1, 'terrain_type' => 'stone_floor'],
+        ['q' => 1, 'r' => 0, 'terrain_type' => 'stone_floor'],
+      ],
+      'obstacles' => [[
+        'position' => ['q' => 0, 'r' => 0],
+        'orientation' => 1,
+        'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+        'definition_snapshot' => ['payload' => [
+          'movable' => FALSE,
+          'movement' => ['blocks_movement' => TRUE],
+        ]],
+      ]],
+    ];
+    $state = (new MapVisualStateProjector())->project(['active_room_id' => 'street', 'rooms' => ['street' => $room]]);
+    $hexes = $state['topology']['rooms']['street']['hexes'];
+    $this->assertSame([TRUE, TRUE, FALSE], array_column($hexes, 'building_footprint'));
+  }
+
   public function testSourceMapProjectionRequiresStagedAssetsAndKeepsPlacement(): void {
     $projector = new MapVisualStateProjector();
     $room = [

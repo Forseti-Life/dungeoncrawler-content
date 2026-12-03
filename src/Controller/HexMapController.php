@@ -3399,6 +3399,7 @@ class HexMapController extends ControllerBase {
         'name' => (string) ($room['name'] ?? ''),
         'description' => (string) ($room['description'] ?? ''),
         'hexes' => $normalized_hexes,
+        'obstacles' => is_array($room['obstacles'] ?? NULL) ? $room['obstacles'] : [],
         'exits' => $this->normalizeRoomExits(
           is_array($room['exits'] ?? NULL) ? $room['exits'] : [],
           (string) $room['room_id']

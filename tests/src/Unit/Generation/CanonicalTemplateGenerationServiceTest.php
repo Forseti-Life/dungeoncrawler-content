@@ -4,11 +4,14 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Generation;
 
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalGenerationException;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalGenerationService;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalTemplateGenerationService;
+use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
+use Drupal\dungeoncrawler_content\Service\CanonicalQuestTemplateService;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
@@ -21,10 +24,17 @@ use Psr\Log\LoggerInterface;
 final class CanonicalTemplateGenerationServiceTest extends TestCase {
 
   public function testConformingTemplateBundlePublishesCanonicalTemplates(): void {
-    $merge_count = 0;
-    $database = $this->database($merge_count);
+    $database = $this->database();
     $ai = $this->ai([$this->bundle()]);
-    $service = $this->service($ai, $database);
+    $manager = $this->createMock(StorylineManagerService::class);
+    $manager->expects($this->once())->method('saveGeneratedTemplate')
+      ->with($this->callback(static fn(array $template): bool => $template['template_id'] === 'runtime-generated'
+        && $template['schema_version'] === 'storyline-template-v1'));
+    $quests = $this->createMock(CanonicalQuestTemplateService::class);
+    $quests->expects($this->once())->method('saveGeneratedQuestRecord')
+      ->with($this->callback(static fn(array $quest): bool => $quest['storyline_template_id'] === 'runtime-generated'))
+      ->willReturn([]);
+    $service = $this->service($ai, $database, $manager, $quests);
 
     $result = $service->generateStorylineBundle(55, [
       'prompt' => 'bootstrap a sewer informant storyline',
@@ -36,7 +46,6 @@ final class CanonicalTemplateGenerationServiceTest extends TestCase {
     $this->assertSame('fixture-model', $result['storyline_definition']['metadata']['generated_by']['model']);
     $this->assertSame('fixture-provider', $result['storyline_definition']['metadata']['generated_by']['provider']);
     $this->assertSame('runtime-generated', $result['published_templates']['storyline']['template_id']);
-    $this->assertSame(2, $merge_count);
     $this->assertSame('disabled', $ai->options[0]['thinking']);
   }
 
@@ -53,6 +62,38 @@ final class CanonicalTemplateGenerationServiceTest extends TestCase {
     $this->assertSame('canonical_generation', $result['generation_source']);
     $this->assertSame(2, $ai->calls);
     $this->assertStringContainsString('/quest_templates', $ai->prompts[1]);
+  }
+
+  public function testQuestOwnershipConflictRollsBackGeneratedStoryline(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {test_generated_storylines} (template_id TEXT)');
+    $database->query('CREATE TABLE {dc_canonical_quests} (id INTEGER PRIMARY KEY, template_id TEXT, version TEXT, storyline_template_id TEXT, name TEXT)');
+    $database->query('CREATE TABLE {dc_canonical_quest_owners} (template_id TEXT PRIMARY KEY, lock_marker INTEGER NOT NULL DEFAULT 0, initialized INTEGER NOT NULL DEFAULT 0, storyline_template_id TEXT)');
+    $database->insert('dc_canonical_quests')->fields([
+      'template_id' => 'runtime-generated-first-quest',
+      'version' => '1.0.0',
+      'storyline_template_id' => 'owner',
+      'name' => 'Original quest',
+    ])->execute();
+    $manager = $this->createMock(StorylineManagerService::class);
+    $manager->method('saveGeneratedTemplate')->willReturnCallback(static function (array $template) use ($database): array {
+      $database->insert('test_generated_storylines')->fields(['template_id' => $template['template_id']])->execute();
+      return [];
+    });
+    $quests = new CanonicalQuestTemplateService($database);
+    try {
+      $this->service($this->ai([$this->bundle()]), $database, $manager, $quests)->generateStorylineBundle(55, [
+        'prompt' => 'bootstrap a sewer informant storyline', 'seed' => 42,
+      ], TRUE);
+      $this->fail('Quest ownership conflicts must abort publication.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('storyline_quest_record_owned_elsewhere:runtime-generated-first-quest:owner', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {test_generated_storylines}')->fetchField());
+    $this->assertSame('Original quest', $database->select('dc_canonical_quests', 'q')
+      ->fields('q', ['name'])->condition('template_id', 'runtime-generated-first-quest')->execute()->fetchField());
   }
 
   public function testNonconformingTwiceHardFails(): void {
@@ -86,8 +127,9 @@ final class CanonicalTemplateGenerationServiceTest extends TestCase {
   }
 
   public function testReviewedOriginalQuestUsesCanonicalPublicationPath(): void {
-    $merge_count = 0;
-    $service = $this->service(NULL, $this->database($merge_count));
+    $quests = $this->createMock(CanonicalQuestTemplateService::class);
+    $quests->expects($this->once())->method('saveGeneratedQuestRecord')->willReturn([]);
+    $service = $this->service(NULL, $this->database(), NULL, $quests);
     $template = [
       'schema_version' => 'quest-template-v1',
       'template_id' => 'original-island-exploration',
@@ -122,7 +164,6 @@ final class CanonicalTemplateGenerationServiceTest extends TestCase {
       ],
     ];
     $this->assertSame('original-island-exploration', $service->publishQuestTemplate($template)['template_id']);
-    $this->assertSame(1, $merge_count);
 
     $template['metadata']['rights_status'] = 'unreviewed';
     $this->expectException(CanonicalGenerationException::class);
@@ -130,22 +171,15 @@ final class CanonicalTemplateGenerationServiceTest extends TestCase {
     $service->publishQuestTemplate($template);
   }
 
-  private function service(?object $ai, Connection $database): CanonicalTemplateGenerationService {
+  private function service(?object $ai, Connection $database, ?StorylineManagerService $manager = NULL, ?CanonicalQuestTemplateService $quests = NULL): CanonicalTemplateGenerationService {
     $core = new CanonicalGenerationService($ai, $this->time(), $this->loggerFactory());
-    return new CanonicalTemplateGenerationService($database, $core, new DefinitionSchemaValidator());
+    return new CanonicalTemplateGenerationService($database, $core, new DefinitionSchemaValidator(), $manager ?? $this->createMock(StorylineManagerService::class), $quests ?? $this->createMock(CanonicalQuestTemplateService::class));
   }
 
-  private function database(?int &$merge_count = NULL): Connection {
-    $merge_count = 0;
+  private function database(): Connection {
     $database = $this->createMock(Connection::class);
-    $database->method('merge')->willReturnCallback(static function () use (&$merge_count): object {
-      $merge_count++;
-      return new class {
-        public function keys(array $keys): self { return $this; }
-        public function fields(array $fields): self { return $this; }
-        public function expression($field, $expression, array $arguments = NULL): self { return $this; }
-        public function execute(): int { return 1; }
-      };
+    $database->method('startTransaction')->willReturn(new class {
+      public function rollBack(): void {}
     });
     return $database;
   }

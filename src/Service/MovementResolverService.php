@@ -2,6 +2,7 @@
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\dungeoncrawler_content\Geometry\PlacementRules;
 use Drupal\dungeoncrawler_content\Service\HexUtilityService;
 
 /**
@@ -126,6 +127,20 @@ class MovementResolverService {
       // Non-land speeds stored in entity_ref['speeds'][type] or entity_ref[type.'_speed'].
       $speeds = $entity['speeds'] ?? [];
       $base = (int) ($speeds[$movement_type] ?? $entity[$movement_type . '_speed'] ?? 0);
+      $rage_modes = is_array($entity['rage_state']['movement_modes'] ?? NULL)
+        ? $entity['rage_state']['movement_modes']
+        : [];
+      $rage_source = strtolower((string) ($rage_modes[$movement_type] ?? ''));
+      if ($base <= 0 && $rage_source === 'land') {
+        $base = (int) ($participant['speed'] ?? $entity['speed'] ?? 25);
+      }
+      $celestial_form = $entity['features']['featEffects']['feat_overrides']['celestial-form'] ?? [];
+      if ($movement_type === 'fly'
+        && is_array($celestial_form)
+        && !empty($celestial_form['fly_speed_equals_speed'])
+        && $base <= 0) {
+        $base = (int) ($participant['speed'] ?? $entity['speed'] ?? 25);
+      }
     }
 
     if ($base <= 0) {
@@ -138,6 +153,31 @@ class MovementResolverService {
     $circ_bonus = (int) ($entity['speed_circumstance_bonus'] ?? 0);
     $item_bonus = (int) ($entity['speed_item_bonus'] ?? 0);
     $penalty = (int) ($entity['speed_penalty'] ?? 0);
+    $class_id = strtolower((string) (
+      $entity['basicInfo']['class'] ?? $entity['class'] ?? ''
+    ));
+    $level = max(1, (int) (
+      $entity['basicInfo']['level'] ?? $entity['level'] ?? 1
+    ));
+    if ($class_id === 'monk' && $level >= 3 && empty($entity['armor_worn'])) {
+      $status_bonus = max(
+        $status_bonus,
+        10 + (int) floor(max(0, $level - 3) / 4) * 5
+      );
+    }
+    if ($class_id === 'swashbuckler') {
+      $status_bonus = max(
+        $status_bonus,
+        (new SwashbucklerRuntimeService())->movementBonus($entity)
+      );
+    }
+    foreach ((array) ($entity['stance_state']['active_stances'] ?? []) as $stance) {
+      $stance_id = strtolower((string) (
+        is_array($stance) ? ($stance['stance_id'] ?? '') : $stance
+      ));
+      $action = ClassFeatEffects::EFFECTS[$stance_id]['actions'][0] ?? [];
+      $penalty += (int) ($action['effects']['speed_penalty_feet'] ?? 0);
+    }
     $total = $base + $status_bonus + $circ_bonus + $item_bonus - $penalty;
 
     return max(5, $total);
@@ -197,6 +237,25 @@ class MovementResolverService {
         }
       }
     }
+    if ($terrain_cost > 0 && is_array($participant = $dungeon_data['participant'] ?? NULL)) {
+      $entity = json_decode((string) ($participant['entity_ref'] ?? '{}'), TRUE);
+      $entity = is_array($entity) ? $entity : [];
+      $overrides = $entity['features']['featEffects']['feat_overrides'] ?? [];
+      $favored = array_map(
+        'strtolower',
+        (array) ($entity['ranger_state']['favored_terrains'] ?? [])
+      );
+      if (!empty($overrides['wild-stride']['ignore_nonmagical_difficult_terrain'])
+        || !empty($overrides['light-step']['ignore_difficult_terrain_on_stride_or_step'])
+        || (!empty($overrides['favored-terrain']) && in_array(
+          strtolower($terrain_type),
+          $favored,
+          TRUE
+        ))
+        || !empty($overrides['ultimate-skirmisher']['ignore_difficult_terrain'])) {
+        $terrain_cost = 0;
+      }
+    }
 
     return [
       'cost'               => $base_cost + $terrain_cost,
@@ -222,7 +281,11 @@ class MovementResolverService {
    * Determine if a hex is passable (not void/wall).
    */
   public function isPassable(array $hex, array $dungeon_data): bool {
-    $hex_data = $this->findHex($hex, $dungeon_data);
+    $scope = $this->normalizeMovementScope($dungeon_data);
+    if (isset($scope['blocked_hexes'][$hex['q'] . ':' . $hex['r']])) {
+      return FALSE;
+    }
+    $hex_data = $this->findHex($hex, $scope);
     if (!$hex_data) {
       return FALSE;
     }
@@ -384,6 +447,7 @@ class MovementResolverService {
         $reach_ft = max($reach_ft, (int) $matches[1]);
       }
     }
+    $reach_ft += max(0, (int) ($weapon['reach_bonus_ft'] ?? 0));
 
     return max(0, $reach_ft);
   }
@@ -397,6 +461,13 @@ class MovementResolverService {
     }
     $hex_reach = (int) ceil($reach_feet / 5);
     return $this->hexUtility->distance($attacker_hex, $target_hex) <= $hex_reach;
+  }
+
+  /**
+   * Resolve axial distance in canonical five-foot combat units.
+   */
+  public function distanceFeet(array $from_hex, array $to_hex): int {
+    return (int) ($this->hexUtility->distance($from_hex, $to_hex) * 5);
   }
 
   /**
@@ -592,15 +663,19 @@ class MovementResolverService {
    *   Room hex payloads.
    */
   protected function resolveRoomHexes(array $dungeon_data, string $room_id): array {
+    return $this->resolveMovementRoom($dungeon_data, $room_id)['hexes'] ?? [];
+  }
+
+  private function resolveMovementRoom(array $dungeon_data, string $room_id): array {
     if ($room_id === '') {
       return [];
     }
 
     if (is_array($dungeon_data['rooms'][$room_id]['hexes'] ?? NULL)) {
-      return $dungeon_data['rooms'][$room_id]['hexes'];
+      return $dungeon_data['rooms'][$room_id];
     }
     if (is_array($dungeon_data['hex_map']['rooms'][$room_id]['hexes'] ?? NULL)) {
-      return $dungeon_data['hex_map']['rooms'][$room_id]['hexes'];
+      return $dungeon_data['hex_map']['rooms'][$room_id];
     }
 
     foreach ([
@@ -611,7 +686,7 @@ class MovementResolverService {
         if (($room['room_id'] ?? $room['id'] ?? '') !== $room_id || !is_array($room['hexes'] ?? NULL)) {
           continue;
         }
-        return $room['hexes'];
+        return $room;
       }
     }
 
@@ -641,6 +716,7 @@ class MovementResolverService {
         'active_room_id' => (string) ($payload['active_room_id'] ?? ''),
         'room_hexes' => $payload['room_hexes'],
         'hexes' => $payload['hexes'],
+        'blocked_hexes' => $payload['blocked_hexes'] ?? [],
         'is_underwater' => !empty($payload['is_underwater']),
       ];
     }
@@ -654,7 +730,9 @@ class MovementResolverService {
       ?? ''
     ));
 
-    $room_hexes = $active_room_id !== '' ? $this->resolveRoomHexes($payload, $active_room_id) : [];
+    $room = $this->resolveMovementRoom($payload, $active_room_id);
+    $room_hexes = $this->resolveRoomHexes($payload, $active_room_id);
+    $blocked_hexes = PlacementRules::fixedObstacleOccupancy((array) ($room['obstacles'] ?? []));
     $hexes = [];
     if (is_array($payload['hexes'] ?? NULL)) {
       $hexes = $payload['hexes'];
@@ -668,6 +746,7 @@ class MovementResolverService {
       'active_room_id' => $active_room_id,
       'room_hexes' => $room_hexes,
       'hexes' => $hexes,
+      'blocked_hexes' => $blocked_hexes,
       'is_underwater' => !empty($payload['is_underwater']),
     ];
   }

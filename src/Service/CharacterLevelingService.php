@@ -18,7 +18,9 @@ class CharacterLevelingService {
   const ABILITIES = ['strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'charisma'];
 
   protected readonly CharacterProgressionRegistry $progressionRegistry;
-  protected readonly FeatLibraryService $featLibrary;
+  protected readonly ?FeatLibraryService $featLibrary;
+  protected readonly ?CharacterCreationValidationService $characterCreationValidation;
+  protected readonly ?SpellCatalogService $spellCatalog;
 
   public function __construct(
     protected readonly Connection $database,
@@ -26,9 +28,273 @@ class CharacterLevelingService {
     protected readonly ?DeityService $deityService = NULL,
     ?CharacterProgressionRegistry $progression_registry = NULL,
     ?FeatLibraryService $feat_library = NULL,
+    ?CharacterCreationValidationService $character_creation_validation = NULL,
+    ?SpellCatalogService $spell_catalog = NULL,
   ) {
     $this->progressionRegistry = $progression_registry ?? new CharacterProgressionRegistry();
-    $this->featLibrary = $feat_library ?? new FeatLibraryService($database);
+    $this->featLibrary = $feat_library;
+    $this->characterCreationValidation = $character_creation_validation;
+    $this->spellCatalog = $spell_catalog;
+  }
+
+  private function applyOracleFeatState(
+    array &$char_data,
+    string $feat_id,
+    array $feat_params
+  ): void {
+    if (strtolower((string) (
+      $char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''
+    )) !== 'oracle') {
+      return;
+    }
+    $runtime = new OracleRuntimeService();
+    $char_data = $runtime->initialize($char_data);
+    if ($feat_id === 'reach-spell-oracle'
+      || $feat_id === 'widen-spell-oracle'
+      || $feat_id === 'glean-lore') {
+      return;
+    }
+    if ($feat_id === 'advanced-revelation') {
+      $char_data = $runtime->grantMysteryRevelation(
+        $char_data,
+        'advanced'
+      );
+    }
+    elseif ($feat_id === 'greater-revelation') {
+      $char_data = $runtime->grantMysteryRevelation(
+        $char_data,
+        'greater'
+      );
+    }
+  }
+
+  private function applyBardFeatState(
+    array &$char_data,
+    string $feat_id,
+    array $feat_params
+  ): void {
+    if (strtolower((string) (
+      $char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''
+    )) !== 'bard') {
+      return;
+    }
+    $runtime = new BardRuntimeService();
+    $char_data = $runtime->initialize($char_data);
+    if ($feat_id === 'versatile-signature') {
+      $char_data = $runtime->selectSignatureSpell(
+        $char_data,
+        (int) ($feat_params['rank'] ?? 1),
+        (string) ($feat_params['spell_id'] ?? '')
+      );
+    }
+  }
+
+  private function applySorcererFeatState(
+    array &$char_data,
+    string $feat_id,
+    array $feat_params
+  ): void {
+    if (strtolower((string) (
+      $char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''
+    )) !== 'sorcerer') {
+      return;
+    }
+    $runtime = new SorcererRuntimeService();
+    $char_data = $runtime->initialize($char_data);
+    if ($feat_id === 'bloodline-breadth'
+      || $feat_id === 'greater-bloodline') {
+      foreach ((array) ($feat_params['spell_ids'] ?? []) as $spell_id) {
+        $char_data = $runtime->addRepertoireSpell(
+          $char_data,
+          (string) $spell_id
+        );
+      }
+    }
+    if ($feat_id === 'arcane-evolution'
+      || $feat_id === 'crossblooded-evolution'
+      || $feat_id === 'greater-mental-evolution') {
+      $spell = (string) (
+        $feat_params['selected_spell']
+        ?? $feat_params['spell_id']
+        ?? ''
+      );
+      if ($spell !== '') {
+        $char_data = $runtime->addRepertoireSpell($char_data, $spell);
+      }
+    }
+  }
+
+  private function applyWitchFeatState(
+    array &$char_data,
+    string $feat_id,
+    array $feat_params
+  ): void {
+    if (strtolower((string) (
+      $char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''
+    )) !== 'witch'
+      || !str_starts_with($feat_id, 'lesson-of-')) {
+      return;
+    }
+    $lesson = substr($feat_id, strlen('lesson-of-'));
+    $hex = strtolower(trim((string) (
+      $feat_params['hex_id'] ?? $feat_params['hex'] ?? ''
+    )));
+    $spell = strtolower(trim((string) (
+      $feat_params['spell_id'] ?? $feat_params['spell'] ?? ''
+    )));
+    if ($hex !== '' && $spell !== '') {
+      $char_data = (new WitchRuntimeService())->addLesson(
+        $char_data,
+        $lesson,
+        $hex,
+        $spell
+      );
+    }
+  }
+
+  /**
+   * Apply Wizard-owned spellbook, focus, familiar, and thesis state.
+   */
+  private function applyWizardFeatState(
+    array &$char_data,
+    string $feat_id,
+    array $feat_params
+  ): void {
+    if (strtolower((string) (
+      $char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''
+    )) !== 'wizard') {
+      return;
+    }
+    $runtime = new WizardRuntimeService();
+    $char_data = $runtime->initialize($char_data);
+    if (in_array($feat_id, ['familiar', 'enhanced-familiar'], TRUE)
+      || ($char_data['wizard_state']['arcane_thesis'] ?? '')
+        === 'improved-familiar-attunement') {
+      $char_data = $runtime->selectBond($char_data, 'familiar');
+    }
+    if (in_array(
+      $feat_id,
+      ['advanced-school-spell', 'linked-focus'],
+      TRUE
+    )) {
+      $focus = is_array($char_data['resources']['focusPoints'] ?? NULL)
+        ? $char_data['resources']['focusPoints']
+        : ['current' => 0, 'max' => 0];
+      $focus['max'] = min(3, (int) ($focus['max'] ?? 0) + 1);
+      $focus['current'] = $focus['max'];
+      $char_data['resources'] = is_array(
+        $char_data['resources'] ?? NULL
+      ) ? $char_data['resources'] : [];
+      $char_data['resources']['focusPoints'] = $focus;
+    }
+    if ($feat_id === 'cantrip-expansion-wizard') {
+      $char_data['spells']['prepared_cantrips_extra'] = max(
+        2,
+        (int) ($char_data['spells']['prepared_cantrips_extra'] ?? 0)
+      );
+    }
+    if ($feat_id === 'staff-nexus') {
+      $char_data['wizard_state']['staff_nexus'] = [
+        'active' => TRUE,
+        'charges' => 0,
+        'spells' => (array) (
+          $feat_params['staff_spells']
+          ?? $feat_params['spells']
+          ?? []
+        ),
+      ];
+    }
+  }
+
+  /**
+   * Apply Druid order, shape, and companion feat state.
+   */
+  private function applyDruidFeatState(
+    array &$char_data,
+    string $feat_id,
+    array $feat_params
+  ): void {
+    if (strtolower((string) (
+      $char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''
+    )) !== 'druid') {
+      return;
+    }
+    $runtime = new DruidRuntimeService();
+    $char_data = $runtime->initialize($char_data);
+    $form_map = [
+      'ferocious-shape' => 'dinosaur',
+      'soaring-shape' => 'aerial',
+      'insect-shape' => 'insect',
+      'plant-shape' => 'plant',
+      'elemental-shape' => 'elemental',
+      'dragon-shape' => 'dragon',
+      'monstrosity-shape' => 'monstrosity',
+      'thousand-faces' => 'humanoid',
+      'aerial-form' => 'aerial',
+    ];
+    if (isset($form_map[$feat_id])) {
+      $char_data = $runtime->unlockForm(
+        $char_data,
+        $form_map[$feat_id]
+      );
+    }
+    if ($feat_id === 'order-explorer') {
+      $order = strtolower(trim((string) (
+        $feat_params['selected_order'] ?? $feat_params['order'] ?? ''
+      )));
+      if ($order !== '') {
+        $char_data = $runtime->exploreOrder($char_data, $order);
+      }
+    }
+    if ($feat_id === 'wild-shape-druid') {
+      $char_data = $runtime->unlockForm($char_data, 'animal');
+    }
+  }
+
+  /**
+   * Apply Cleric domain and font feat state.
+   */
+  private function applyClericFeatState(
+    array &$char_data,
+    string $feat_id,
+    array $feat_params
+  ): void {
+    if (strtolower((string) (
+      $char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''
+    )) !== 'cleric') {
+      return;
+    }
+    $runtime = new ClericRuntimeService();
+    $char_data = $runtime->initialize($char_data);
+    if ($feat_id === 'domain-initiate' || $feat_id === 'advanced-domain') {
+      $domain = strtolower(trim((string) (
+        $feat_params['selected_domain'] ?? $feat_params['domain'] ?? ''
+      )));
+      $initial = strtolower(trim((string) (
+        $feat_params['initial_spell'] ?? ($domain !== ''
+          ? $domain . '-domain' : '')
+      )));
+      $advanced = $feat_id === 'advanced-domain'
+        ? strtolower(trim((string) (
+          $feat_params['advanced_spell'] ?? ($domain !== ''
+            ? $domain . '-advanced-domain' : '')
+        )))
+        : NULL;
+      if ($domain !== '') {
+        $char_data = $runtime->grantDomain(
+          $char_data,
+          $domain,
+          $initial,
+          $advanced
+        );
+      }
+    }
+    if ($feat_id === 'cantrip-expansion-cleric') {
+      $char_data['spells']['prepared_cantrips_extra'] = max(
+        2,
+        (int) ($char_data['spells']['prepared_cantrips_extra'] ?? 0)
+      );
+    }
   }
 
   // ── Public API ─────────────────────────────────────────────────────────────
@@ -43,6 +309,21 @@ class CharacterLevelingService {
     $this->syncProgressionSummary($char_data, $advancement);
 
     return $this->buildStatusResponse($char_data, $character_id, $advancement);
+  }
+
+  /**
+   * Resolve XP readiness for every character-state and sheet consumer.
+   *
+   * @return array{experiencePoints:int,levelUpAvailable:bool,xpToNextLevel:int}
+   */
+  public static function xpStatus(int $level, int $xp): array {
+    $level = max(1, $level);
+    $xp = max(0, $xp);
+    return [
+      'experiencePoints' => $xp,
+      'levelUpAvailable' => $level < self::MAX_LEVEL && $xp >= (1000 * $level),
+      'xpToNextLevel' => $level < self::MAX_LEVEL ? max(0, (1000 * $level) - $xp) : 0,
+    ];
   }
 
   /**
@@ -211,6 +492,190 @@ class CharacterLevelingService {
   }
 
   /**
+   * Resolve a class branch choice exposed by the progression plan.
+   */
+  public function submitBranchChoice(
+    string $character_id,
+    string $branch_field,
+    string $choice
+  ): array {
+    $record = $this->loadRecord($character_id);
+    $char_data = $this->decodeCharacterData($record);
+    $advancement = $this->requireActiveAdvancement($record, $char_data);
+    $slot_idx = -1;
+    foreach ((array) ($char_data['levelUpState']['pendingChoices'] ?? []) as $idx => $slot) {
+      if (($slot['type'] ?? '') === 'branch_choice'
+        && ($slot['branch_field'] ?? '') === $branch_field
+        && empty($slot['resolved'])) {
+        $slot_idx = (int) $idx;
+        break;
+      }
+    }
+    if ($slot_idx === -1) {
+      throw new \InvalidArgumentException(
+        "No open {$branch_field} branch choice is pending",
+        400
+      );
+    }
+    $options = (array) (
+      $char_data['levelUpState']['pendingChoices'][$slot_idx]['options'] ?? []
+    );
+    $choice = strtolower(trim($choice));
+    if (!in_array($choice, array_map('strtolower', $options), TRUE)) {
+      throw new \InvalidArgumentException('Invalid class branch choice', 400);
+    }
+    $class = strtolower((string) (
+      $char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''
+    ));
+    if ($class === 'cleric' && $branch_field === 'doctrine') {
+      $char_data = (new ClericRuntimeService())->selectDoctrine(
+        $char_data,
+        $choice
+      );
+    }
+    elseif ($class === 'oracle' && $branch_field === 'mystery') {
+      $char_data = (new OracleRuntimeService())->selectMystery(
+        $char_data,
+        $choice
+      );
+    }
+    elseif ($class === 'investigator' && $branch_field === 'methodology') {
+      $char_data = (new InvestigatorRuntimeService())->selectMethodology(
+        $char_data,
+        $choice
+      );
+    }
+    elseif ($class === 'alchemist' && $branch_field === 'research_field') {
+      $char_data = (new AlchemistRuntimeService())->selectResearchField(
+        $char_data,
+        $choice
+      );
+    }
+    elseif ($class === 'sorcerer' && $branch_field === 'bloodline') {
+      $char_data = (new SorcererRuntimeService())->selectBloodline(
+        $char_data,
+        $choice
+      );
+    }
+    elseif ($class === 'bard' && $branch_field === 'muse') {
+      $char_data = (new BardRuntimeService())->selectMuse(
+        $char_data,
+        $choice
+      );
+    }
+    elseif ($class === 'witch' && $branch_field === 'patron') {
+      $char_data = (new WitchRuntimeService())->selectPatron(
+        $char_data,
+        $choice
+      );
+    }
+    elseif ($class === 'druid' && $branch_field === 'druid_order') {
+      $char_data = (new DruidRuntimeService())->selectOrder(
+        $char_data,
+        $choice
+      );
+    }
+    elseif ($class === 'wizard' && $branch_field === 'arcane_school') {
+      $char_data = (new WizardRuntimeService())->selectSchool(
+        $char_data,
+        $choice
+      );
+    }
+    elseif ($class === 'wizard' && $branch_field === 'arcane_thesis') {
+      $char_data = (new WizardRuntimeService())->selectThesis(
+        $char_data,
+        $choice
+      );
+    }
+    elseif ($class === 'wizard' && $branch_field === 'arcane_bond') {
+      $char_data = (new WizardRuntimeService())->selectBond(
+        $char_data,
+        $choice
+      );
+    }
+    elseif ($class === 'ranger' && in_array(
+      $branch_field,
+      ['hunters_edge', 'edge'],
+      TRUE
+    )) {
+      $char_data = (new RangerRuntimeService())->selectEdge(
+        $char_data,
+        $choice
+      );
+    }
+    elseif ($class === 'rogue' && in_array(
+      $branch_field,
+      ['rackets', 'racket'],
+      TRUE
+    )) {
+      $char_data = (new RogueRuntimeService())->selectRacket(
+        $char_data,
+        $choice
+      );
+    }
+    elseif ($class === 'swashbuckler' && $branch_field === 'style') {
+      $char_data = (new SwashbucklerRuntimeService())->selectStyle(
+        $char_data,
+        $choice
+      );
+    }
+    elseif ($class === 'gunslinger' && $branch_field === 'subclass') {
+      $char_data = (new GunslingerRuntimeService())->selectWay(
+        $char_data,
+        $choice
+      );
+    }
+    elseif ($class === 'inventor' && $branch_field === 'subclass') {
+      $char_data = (new InventorRuntimeService())->selectInnovation(
+        $char_data,
+        $choice
+      );
+    }
+    elseif ($class === 'magus' && $branch_field === 'subclass') {
+      $char_data = (new MagusRuntimeService())->selectStudy(
+        $char_data,
+        $choice
+      );
+    }
+    elseif ($class === 'summoner' && $branch_field === 'subclass') {
+      $char_data = (new SummonerRuntimeService())->selectEidolon(
+        $char_data,
+        $choice
+      );
+    }
+    elseif (str_starts_with($branch_field, 'monk_save_path_')) {
+      $char_data = (new MonkRuntimeService())->selectSavePath(
+        $char_data,
+        $choice,
+        $branch_field === 'monk_save_path_legendary'
+      );
+    }
+    elseif ($branch_field === 'divine_ally') {
+      $char_data = (new ChampionRuntimeService())->selectDivineAlly(
+        $char_data,
+        $choice
+      );
+    }
+    elseif (in_array(
+      $branch_field,
+      ['subclass', 'weapon_groups', 'instincts', 'instinct', 'causes'],
+      TRUE
+    )) {
+      $char_data['subclass'] = $choice;
+      $char_data['basicInfo']['subclass'] = $choice;
+    }
+    $char_data['levelUpState']['pendingChoices'][$slot_idx]['resolved'] = TRUE;
+    $char_data['levelUpState']['pendingChoices'][$slot_idx]['choice'] = $choice;
+    $advancement['plan']['choice_slots'] = $char_data['levelUpState']['pendingChoices'];
+    $this->updateAdvancementPlan(
+      (int) $advancement['id'],
+      $advancement['plan'],
+      $this->resolvePlanStatus($char_data)
+    );
+    return $this->persistOrFinalize($record, $char_data, (int) $advancement['id']);
+  }
+
+  /**
    * Admin: bypass the XP gate for one draft/apply.
    */
   public function adminForceLevelUp(string $character_id): array {
@@ -222,22 +687,34 @@ class CharacterLevelingService {
    */
   public function adminResetLevelUp(string $character_id): array {
     $record = $this->loadRecord($character_id);
+    $canonical_id = (string) $record->id;
     $char_data = $this->decodeCharacterData($record);
     $active_advancement = $this->loadActiveAdvancement((int) $record->id);
 
     if ($active_advancement !== NULL) {
+      $draft_target_level = (int) (
+        $active_advancement['target_level']
+        ?? $char_data['levelUpState']['transitionTo']
+        ?? $char_data['basicInfo']['level']
+        ?? 1
+      );
       $this->cancelAdvancement((int) $active_advancement['id']);
       $char_data['levelUpState'] = [
         'milestoneReady' => FALSE,
         'inProgress' => FALSE,
         'transitionTo' => 0,
         'pendingChoices' => [],
-        'completedChoices' => is_array($char_data['levelUpState']['completedChoices'] ?? NULL)
-          ? $char_data['levelUpState']['completedChoices']
-          : [],
+        'completedChoices' => array_values(array_filter(
+          is_array($char_data['levelUpState']['completedChoices'] ?? NULL)
+            ? $char_data['levelUpState']['completedChoices']
+            : [],
+          static fn(array $batch): bool => (int) (
+            $batch['level'] ?? 0
+          ) < $draft_target_level
+        )),
       ];
       $char_data['progression']['pendingAdvancementId'] = NULL;
-      $this->persistCharacterData($character_id, $char_data);
+      $this->persistCharacterData($canonical_id, $char_data);
       return [
         'success' => TRUE,
         'message' => 'Active level-up draft cancelled',
@@ -257,6 +734,11 @@ class CharacterLevelingService {
     $char_data['basicInfo']['level'] = $previous_level;
     $char_data['level'] = $previous_level;
     $this->applyAbilityAdjustments($char_data, (array) ($summary['ability_adjustments'] ?? []), TRUE);
+    $this->revertProficiencyChanges(
+      $char_data,
+      (array) ($summary['proficiency_changes'] ?? []),
+      $previous_level
+    );
     $this->revertSkillChanges($char_data, (array) ($summary['skill_changes'] ?? []));
     $this->revertGrantedFeatures($char_data, (array) ($summary['auto_grant_ids'] ?? []), (array) ($summary['feat_ids'] ?? []));
     $this->revertHitPointGrant($char_data, (int) ($summary['hp_granted'] ?? 0));
@@ -267,20 +749,25 @@ class CharacterLevelingService {
       'inProgress' => FALSE,
       'transitionTo' => 0,
       'pendingChoices' => [],
-      'completedChoices' => is_array($char_data['levelUpState']['completedChoices'] ?? NULL)
-        ? $char_data['levelUpState']['completedChoices']
-        : [],
+      'completedChoices' => array_values(array_filter(
+        is_array($char_data['levelUpState']['completedChoices'] ?? NULL)
+          ? $char_data['levelUpState']['completedChoices']
+          : [],
+        static fn(array $batch): bool => (int) (
+          $batch['level'] ?? 0
+        ) < $target_level
+      )),
     ];
     $char_data['progression']['pendingAdvancementId'] = NULL;
 
     $this->database->update('dc_campaign_characters')
       ->fields(['level' => $previous_level])
-      ->condition('id', $character_id)
+      ->condition('id', $canonical_id)
       ->condition('campaign_id', 0)
       ->execute();
 
     $this->markAdvancementCancelled((int) $applied_advancement['id']);
-    $this->persistCharacterData($character_id, $char_data);
+    $this->persistCharacterData($canonical_id, $char_data);
 
     return [
       'success' => TRUE,
@@ -290,11 +777,87 @@ class CharacterLevelingService {
   }
 
   /**
+   * Reset canonical progression and feat/skill choices to a prior level.
+   *
+   * The same reversal path used for the latest level-up is repeated so all
+   * automatic grants, resources, spell slots, proficiencies, feats, and skills
+   * remain one authoritative transaction at each level.
+   */
+  public function resetProgressionToLevel(
+    string $character_id,
+    int $target_level
+  ): array {
+    $record = $this->loadRecord($character_id);
+    $char_data = $this->decodeCharacterData($record);
+    $current_level = (int) (
+      $char_data['basicInfo']['level'] ?? $record->level ?? 1
+    );
+    if ($target_level < 1 || $target_level > $current_level) {
+      throw new \InvalidArgumentException(
+        "Reset level must be between 1 and {$current_level}",
+        400
+      );
+    }
+
+    $active = $this->loadActiveAdvancement((int) $record->id);
+    if ($active !== NULL) {
+      $this->adminResetLevelUp($character_id);
+      $record = $this->loadRecord($character_id);
+      $char_data = $this->decodeCharacterData($record);
+      $current_level = (int) (
+        $char_data['basicInfo']['level'] ?? $record->level ?? 1
+      );
+    }
+
+    while ($current_level > $target_level) {
+      $applied = $this->loadLatestAppliedAdvancement((int) $record->id);
+      if ($applied === NULL) {
+        throw new \InvalidArgumentException(
+          "No reversible progression history remains at level {$current_level}",
+          409
+        );
+      }
+      $this->adminResetLevelUp($character_id);
+      $record = $this->loadRecord($character_id);
+      $char_data = $this->decodeCharacterData($record);
+      $next_level = (int) (
+        $char_data['basicInfo']['level'] ?? $record->level ?? 1
+      );
+      if ($next_level >= $current_level) {
+        throw new \RuntimeException(
+          "Progression reset made no progress at level {$current_level}"
+        );
+      }
+      $current_level = $next_level;
+    }
+
+    $status = $this->getStatus($character_id);
+    $status['message'] =
+      "Progression reset to level {$target_level}. "
+      . 'The affected feat and skill choices are now available again.';
+    return $status;
+  }
+
+  /**
    * Get feats eligible for a given character and slot type.
    */
   public function getEligibleFeats(string $character_id, string $slot_type): array {
+    return $this->getFeatEligibilityReport($character_id, $slot_type)['eligible'];
+  }
+
+  /**
+   * Explain eligible and excluded feat options for one level-up slot.
+   *
+   * @return array{
+   *   eligible: array<int,array<string,mixed>>,
+   *   excluded: array<int,array{id:string,name:string,reasons:array<int,string>}>
+   * }
+   */
+  public function getFeatEligibilityReport(string $character_id, string $slot_type): array {
     $record = $this->loadRecord($character_id);
     $char_data = $this->decodeCharacterData($record);
+    $active_advancement = $this->loadActiveAdvancement((int) $record->id);
+    $this->syncProgressionSummary($char_data, $active_advancement);
     $level = (int) ($char_data['levelUpState']['transitionTo'] ?? $char_data['basicInfo']['level'] ?? 1);
     $class_name = strtolower((string) ($char_data['basicInfo']['class'] ?? 'fighter'));
     $owned_ids = $this->getTakenFeatIds($char_data);
@@ -313,22 +876,1012 @@ class CharacterLevelingService {
     }
     $deityService = $this->deityService;
 
-    return array_values(array_filter($catalog, static function (array $feat) use ($level, $owned_ids, $gm_unlocked, $deity_domains, $deityService): bool {
+    $eligible = [];
+    $excluded = [];
+    foreach ($catalog as $feat) {
+      $reasons = [];
       if (isset($feat['level']) && (int) $feat['level'] > $level) {
-        return FALSE;
+        $reasons[] = 'Requires level ' . (int) $feat['level'] . '.';
       }
       if (in_array($feat['id'] ?? '', $owned_ids, TRUE)) {
-        return FALSE;
+        $reasons[] = 'Already owned.';
       }
       $is_uncommon = !empty($feat['uncommon']) || (($feat['rarity'] ?? 'common') === 'uncommon');
       if ($is_uncommon && !in_array($feat['id'] ?? '', $gm_unlocked, TRUE)) {
-        return FALSE;
+        $reasons[] = 'GM unlock required.';
       }
       if (!empty($feat['requires_domain']) && $deityService !== NULL && !in_array($feat['requires_domain'], $deity_domains, TRUE)) {
-        return FALSE;
+        $reasons[] = 'Required deity domain is not selected.';
       }
-      return TRUE;
-    }));
+      if ($this->characterCreationValidation !== NULL) {
+        $evaluation = $this->characterCreationValidation->evaluateFeatEligibilityAtLevel(
+          $feat,
+          $char_data,
+          $level
+        );
+        if (!$evaluation['eligible']) {
+          $reasons = array_merge($reasons, $evaluation['reasons']);
+        }
+      }
+      $reasons = array_values(array_unique($reasons));
+      if ($reasons === []) {
+        $feat['ui_schema'] = $this->buildFeatUiSchema(
+          (string) ($feat['id'] ?? ''),
+          $char_data
+        );
+        $eligible[] = $feat;
+        continue;
+      }
+      $excluded[] = [
+        'id' => (string) ($feat['id'] ?? ''),
+        'name' => (string) ($feat['name'] ?? $feat['id'] ?? ''),
+        'level' => isset($feat['level']) ? (int) $feat['level'] : NULL,
+        'traits' => array_values((array) ($feat['traits'] ?? [])),
+        'prerequisites' => (string) ($feat['prerequisites'] ?? ''),
+        'benefit' => (string) (
+          $feat['benefit'] ?? $feat['description'] ?? ''
+        ),
+        'reasons' => $reasons,
+      ];
+    }
+
+    return ['eligible' => $eligible, 'excluded' => $excluded];
+  }
+
+  /**
+   * Explain legal skill increases for the active progression draft.
+   *
+   * @return array<int,array{id:string,name:string,current_rank:string,next_rank:?string,eligible:bool,reasons:array<int,string>}>
+   */
+  public function getSkillIncreaseOptions(string $character_id): array {
+    $record = $this->loadRecord($character_id);
+    $char_data = $this->decodeCharacterData($record);
+    $this->requireActiveAdvancement($record, $char_data);
+    if ($this->findPendingSlot(
+      $char_data['levelUpState']['pendingChoices'] ?? [],
+      'skill_increase'
+    ) === -1) {
+      throw new \InvalidArgumentException(
+        'No skill increase is pending at this level',
+        400
+      );
+    }
+    $options = [];
+    foreach (CharacterCalculator::SKILLS as $skill => $ability) {
+      $current = $this->getSkillRank($char_data, $skill);
+      $next = NULL;
+      $reasons = [];
+      try {
+        $resolution = $this->resolveSkillIncreaseChoice(
+          $char_data,
+          $skill
+        );
+        $next = (string) $resolution['newRank'];
+      }
+      catch (\InvalidArgumentException $exception) {
+        $reasons[] = $exception->getMessage();
+      }
+      $options[] = [
+        'id' => $skill,
+        'name' => ucfirst(str_replace('_', ' ', $skill)),
+        'ability' => $ability,
+        'current_rank' => $current,
+        'next_rank' => $next,
+        'eligible' => $reasons === [],
+        'reasons' => $reasons,
+      ];
+    }
+    return $options;
+  }
+
+  /**
+   * Build the canonical spell-management view for the character UI.
+   *
+   * @return array<string,mixed>
+   */
+  public function getSpellManagementState(string $character_id): array {
+    $record = $this->loadRecord($character_id);
+    $char_data = $this->decodeCharacterData($record);
+    $class = strtolower((string) (
+      $char_data['basicInfo']['class'] ?? $record->class ?? ''
+    ));
+    $spells = is_array($char_data['spells'] ?? NULL)
+      ? $char_data['spells']
+      : [];
+    $caster = SpellcastingTables::isCaster($class)
+      ? SpellcastingTables::forClass($class)
+      : [];
+    if ($caster === [] && in_array(
+      $class,
+      ['champion', 'monk', 'ranger'],
+      TRUE
+    )) {
+      $caster = [
+        'tradition' => $class === 'ranger' ? 'primal' : (
+          $class === 'monk' ? 'focus' : 'divine'
+        ),
+        'casting' => 'focus',
+      ];
+    }
+    $tradition = strtolower(trim((string) (
+      $spells['tradition']
+      ?? $caster['tradition']
+      ?? ''
+    )));
+    $casting_type = strtolower(trim((string) (
+      $caster['casting'] ?? $spells['casting_type'] ?? ''
+    )));
+    $level = max(1, (int) (
+      $char_data['basicInfo']['level'] ?? $record->level ?? 1
+    ));
+    if ($caster === []) {
+      return [
+        'success' => TRUE,
+        'casting' => FALSE,
+        'tradition' => NULL,
+        'casting_type' => NULL,
+        'operations' => [],
+        'catalog' => [],
+        'known' => [],
+        'prepared' => [],
+        'signature' => [],
+        'focus' => [],
+        'message' => 'This class does not use the spell-management workflow.',
+      ];
+    }
+    $known = $this->collectManagedKnownSpells($char_data, $class);
+    $prepared = $this->normalizeRankedSpellCollection(
+      $spells['prepared_spells'] ?? []
+    );
+    $signature = $this->normalizeRankedSpellCollection(
+      $spells['signature_spells']
+      ?? $char_data[$class . '_state']['signature_spells']
+      ?? []
+    );
+    $focus = $this->collectManagedFocusSpells($char_data, $spells);
+    $catalog = [];
+    if ($this->spellCatalog !== NULL
+      && $tradition !== ''
+      && $tradition !== 'focus') {
+      $catalog = $this->spellCatalog->getSpells([
+        'tradition' => $tradition,
+      ]);
+    }
+    elseif ($tradition !== '') {
+      foreach ((array) (CharacterManager::SPELLS[$tradition] ?? []) as $rank => $entries) {
+        foreach ((array) $entries as $entry) {
+          if (!is_array($entry)) {
+            continue;
+          }
+          $catalog[] = $entry;
+        }
+      }
+    }
+    $highest_rank = min(10, (int) floor(($level + 1) / 2));
+    $catalog = array_values(array_filter(
+      $catalog,
+      static function (mixed $entry) use ($highest_rank): bool {
+        if (!is_array($entry)) {
+          return FALSE;
+        }
+        return (int) ($entry['level'] ?? $entry['rank'] ?? 0)
+          <= $highest_rank;
+      }
+    ));
+    $catalog_ids = array_map(
+      static fn(array $entry): string => strtolower(
+        (string) ($entry['id'] ?? '')
+      ),
+      $catalog
+    );
+    foreach ($this->flattenRankedSpellCollection($known) as $known_id) {
+      if (in_array($known_id, $catalog_ids, TRUE)) {
+        continue;
+      }
+      $catalog[] = [
+        'id' => $known_id,
+        'name' => ucwords(str_replace(
+          ['-', '_'],
+          ' ',
+          $known_id
+        )),
+        'level' => $this->resolveManagedSpellRank(
+          $known_id,
+          $catalog
+        ),
+        'description' => '',
+      ];
+      $catalog_ids[] = $known_id;
+    }
+    $slots = SpellcastingTables::isCaster($class)
+      ? SpellcastingTables::slots(
+          $class,
+          $level,
+          strtolower((string) (
+            $char_data['subclass']
+            ?? $char_data['basicInfo']['subclass']
+            ?? ''
+          ))
+        )
+      : [];
+    $operations = [];
+    if ($casting_type === 'prepared') {
+      $operations[] = 'prepare';
+      $operations[] = 'unprepare';
+      $operations[] = 'learn';
+    }
+    else {
+      $operations[] = 'learn';
+      $operations[] = 'swap';
+      $operations[] = 'signature';
+    }
+    return [
+      'success' => TRUE,
+      'casting' => TRUE,
+      'class' => $class,
+      'tradition' => $tradition,
+      'casting_type' => $casting_type,
+      'level' => $level,
+      'operations' => $operations,
+      'catalog' => array_values($catalog),
+      'known' => $known,
+      'prepared' => $prepared,
+      'signature' => $signature,
+      'focus' => $focus,
+      'slots' => $slots,
+      'focus_points' => $char_data['resources']['focusPoints'] ?? [],
+    ];
+  }
+
+  /**
+   * Apply one spell-management command through the canonical character state.
+   *
+   * @param array<string,mixed> $payload
+   *
+   * @return array<string,mixed>
+   */
+  public function submitSpellManagement(
+    string $character_id,
+    array $payload
+  ): array {
+    $record = $this->loadRecord($character_id);
+    $char_data = $this->decodeCharacterData($record);
+    $class = strtolower((string) (
+      $char_data['basicInfo']['class'] ?? $record->class ?? ''
+    ));
+    $state = $this->getSpellManagementState($character_id);
+    if (empty($state['casting'])) {
+      throw new \InvalidArgumentException(
+        "Class '{$class}' does not support spell management",
+        400
+      );
+    }
+    $operation = strtolower(trim((string) ($payload['operation'] ?? '')));
+    if (!in_array($operation, $state['operations'], TRUE)) {
+      throw new \InvalidArgumentException(
+        "Spell operation '{$operation}' is not valid for {$class}",
+        400
+      );
+    }
+    $spell_id = strtolower(trim((string) (
+      $payload['spell_id'] ?? ''
+    )));
+    $old_id = strtolower(trim((string) ($payload['old_spell_id'] ?? '')));
+    $rank = max(0, (int) (
+      $payload['rank']
+      ?? $this->resolveManagedSpellRank(
+        $spell_id,
+        (array) $state['catalog']
+      )
+    ));
+    if ($operation !== 'unprepare' && $spell_id === '') {
+      throw new \InvalidArgumentException(
+        'A spell_id is required for this operation',
+        400
+      );
+    }
+    if (!$this->managedSpellExists(
+      $spell_id,
+      (array) $state['catalog']
+    ) && $operation !== 'unprepare') {
+      throw new \InvalidArgumentException(
+        "Spell '{$spell_id}' is not available to this character",
+        400
+      );
+    }
+    if ($rank > (int) floor(((int) $state['level'] + 1) / 2)) {
+      throw new \InvalidArgumentException(
+        "Spell '{$spell_id}' exceeds the character's available rank",
+        400
+      );
+    }
+
+    $spells = is_array($char_data['spells'] ?? NULL)
+      ? $char_data['spells']
+      : [];
+    if ($operation === 'learn') {
+      $key = $this->spellRankKey($rank);
+      if ($class !== 'wizard'
+        && ($state['casting_type'] ?? '') !== 'prepared') {
+        $known = $this->collectManagedKnownSpells($char_data, $class);
+        $capacity = (int) (
+          $state['slots'][$key]
+          ?? $state['slots'][(string) $rank]
+          ?? 0
+        );
+        if ($capacity > 0
+          && count((array) ($known[$key] ?? [])) >= $capacity) {
+          throw new \InvalidArgumentException(
+            "The rank {$rank} repertoire is full; swap an existing spell instead",
+            400
+          );
+        }
+      }
+      $this->addManagedSpell(
+        $char_data,
+        $class,
+        $rank,
+        $spell_id
+      );
+    }
+    elseif ($operation === 'swap') {
+      if ($old_id === '') {
+        throw new \InvalidArgumentException(
+          'old_spell_id is required when swapping spells',
+          400
+        );
+      }
+      $this->removeManagedSpell($char_data, $class, $old_id);
+      $this->addManagedSpell($char_data, $class, $rank, $spell_id);
+    }
+    elseif ($operation === 'prepare') {
+      if ($class === 'wizard') {
+        $known_ids = $this->flattenRankedSpellCollection(
+          $this->collectManagedKnownSpells($char_data, $class)
+        );
+        if (!in_array($spell_id, $known_ids, TRUE)) {
+          throw new \InvalidArgumentException(
+            "Spell '{$spell_id}' is not in the Wizard spellbook",
+            400
+          );
+        }
+      }
+      $prepared = $this->normalizeRankedSpellCollection(
+        $spells['prepared_spells'] ?? []
+      );
+      $key = $this->spellRankKey($rank);
+      $capacity = (int) (
+        $state['slots'][$key]
+        ?? $state['slots'][(string) $rank]
+        ?? 0
+      );
+      if ($capacity <= count((array) ($prepared[$key] ?? []))) {
+        throw new \InvalidArgumentException(
+          "No rank {$rank} spell slot remains available",
+          400
+        );
+      }
+      $prepared[$key] = array_values(array_unique(array_merge(
+        (array) ($prepared[$key] ?? []),
+        [$spell_id]
+      )));
+      $char_data['spells']['prepared_spells'] = $prepared;
+    }
+    elseif ($operation === 'unprepare') {
+      if ($spell_id === '') {
+        throw new \InvalidArgumentException(
+          'A spell_id is required to unprepare a spell',
+          400
+        );
+      }
+      $prepared = $this->normalizeRankedSpellCollection(
+        $spells['prepared_spells'] ?? []
+      );
+      foreach ($prepared as $key => $ids) {
+        $prepared[$key] = array_values(array_filter(
+          (array) $ids,
+          static fn(mixed $id): bool => strtolower((string) $id)
+            !== $spell_id
+        ));
+      }
+      $char_data['spells']['prepared_spells'] = $prepared;
+    }
+    elseif ($operation === 'signature') {
+      $known_ids = $this->flattenRankedSpellCollection(
+        $this->collectManagedKnownSpells($char_data, $class)
+      );
+      if (!in_array($spell_id, $known_ids, TRUE)) {
+        throw new \InvalidArgumentException(
+          "Signature spell '{$spell_id}' is not in the repertoire",
+          400
+        );
+      }
+      $signature = $this->normalizeRankedSpellCollection(
+        $spells['signature_spells'] ?? []
+      );
+      $signature[$this->spellRankKey($rank)] = [$spell_id];
+      $char_data['spells']['signature_spells'] = $signature;
+      $state_key = $class . '_state';
+      if (is_array($char_data[$state_key] ?? NULL)) {
+        $char_data[$state_key]['signature_spells'][(string) $rank] = $spell_id;
+      }
+    }
+
+    $this->persistCharacterData((string) $record->id, $char_data);
+    return array_merge(
+      $this->getSpellManagementState((string) $record->id),
+      ['message' => ucfirst($operation) . ' completed.']
+    );
+  }
+
+  /**
+   * Build server-owned controls for feats with selection-bearing parameters.
+   *
+   * @param array<string, mixed> $char_data
+   *
+   * @return array<int,array<string,mixed>>
+   */
+  private function buildFeatUiSchema(
+    string $feat_id,
+    array $char_data
+  ): array {
+    $field = static function (
+      string $name,
+      string $label,
+      array $options,
+      bool $multiple = FALSE,
+      int $min = 1,
+      ?int $max = NULL
+    ): array {
+      return array_filter([
+        'name' => $name,
+        'label' => $label,
+        'type' => $multiple ? 'multi_select' : 'select',
+        'required' => TRUE,
+        'min' => $multiple ? $min : NULL,
+        'max' => $multiple ? ($max ?? $min) : NULL,
+        'options' => array_values($options),
+      ], static fn(mixed $value): bool => $value !== NULL);
+    };
+    $optionsFromAssoc = static function (array $values): array {
+      return array_map(
+        static fn(string $id, mixed $value): array => [
+          'id' => $id,
+          'name' => is_array($value)
+            ? (string) ($value['name'] ?? ucfirst(str_replace('-', ' ', $id)))
+            : (string) $value,
+        ],
+        array_keys($values),
+        array_values($values)
+      );
+    };
+    $spellOptions = function (
+      array $traditions,
+      int $min_rank = 0,
+      int $max_rank = 10
+    ) use ($optionsFromAssoc): array {
+      $options = [];
+      $catalog = [];
+      if ($this->spellCatalog !== NULL) {
+        foreach ($traditions as $tradition) {
+          $catalog = array_merge(
+            $catalog,
+            $this->spellCatalog->getSpells([
+              'tradition' => $tradition,
+            ])
+          );
+        }
+      }
+      else {
+        foreach ($traditions as $tradition) {
+          foreach (
+            (array) (CharacterManager::SPELLS[$tradition] ?? [])
+            as $entries
+          ) {
+            $catalog = array_merge($catalog, (array) $entries);
+          }
+        }
+      }
+      foreach ($catalog as $entry) {
+        if (!is_array($entry)) {
+          continue;
+        }
+        $id = strtolower(trim((string) ($entry['id'] ?? '')));
+        $rank = (int) ($entry['level'] ?? $entry['rank'] ?? 0);
+        if ($id !== ''
+          && $rank >= $min_rank
+          && $rank <= $max_rank) {
+          $options[$id] = (string) ($entry['name'] ?? $id);
+        }
+      }
+      return $optionsFromAssoc($options);
+    };
+    return match ($feat_id) {
+      'assurance' => [$field(
+        'skill',
+        'Assurance skill',
+        array_map(
+          static fn(string $id): array => [
+            'id' => $id,
+            'name' => ucfirst(str_replace('_', ' ', $id)),
+          ],
+          array_keys(CharacterCalculator::SKILLS)
+        )
+      )],
+      'lesson-of-elements' => [$field(
+        'selected_spell',
+        'Lesson spell',
+        [
+          ['id' => 'burning-hands', 'name' => 'Burning Hands'],
+          ['id' => 'gust-of-wind', 'name' => 'Gust of Wind'],
+          ['id' => 'hydraulic-push', 'name' => 'Hydraulic Push'],
+          ['id' => 'pummeling-rubble', 'name' => 'Pummeling Rubble'],
+        ]
+      )],
+      'weapon-proficiency' => [$field(
+        'selected_weapon_id',
+        'Advanced weapon',
+        $optionsFromAssoc(CharacterRulesCatalog::ADVANCED_WEAPON_OPTIONS)
+      )],
+      'unconventional-weaponry' => [$field(
+        'selected_weapon_id',
+        'Uncommon weapon',
+        $optionsFromAssoc(CharacterRulesCatalog::UNCONVENTIONAL_WEAPON_OPTIONS)
+      )],
+      'adopted-ancestry' => [$field(
+        'selected_ancestry',
+        'Adopted ancestry',
+        array_values(array_filter(
+          $optionsFromAssoc(CharacterRulesCatalog::ANCESTRIES),
+          fn(array $option): bool => strcasecmp(
+            (string) $option['id'],
+            $this->resolveCharacterAncestryName($char_data)
+          ) !== 0
+        ))
+      )],
+      'domain-initiate', 'deity-s-domain',
+      'advanced-domain', 'advanced-deity-s-domain' => [$field(
+        'selected_domain',
+        'Divine domain',
+        $this->deityService !== NULL
+          ? array_map(
+              static fn(string $id): array => [
+                'id' => $id,
+                'name' => ucfirst(str_replace('-', ' ', $id)),
+              ],
+              $this->deityService->getDomainsForInput((string) (
+                $char_data['personality']['deity']
+                ?? $char_data['basicInfo']['deity']
+                ?? ''
+              ))
+            )
+          : []
+      )],
+      'second-ally' => [$field(
+        'selected_divine_ally',
+        'Divine ally',
+        array_values(array_filter(
+          [
+            ['id' => 'blade', 'name' => 'Blade'],
+            ['id' => 'shield', 'name' => 'Shield'],
+            ['id' => 'steed', 'name' => 'Steed'],
+          ],
+          fn(array $option): bool => !in_array(
+            $option['id'],
+            (array) ($char_data['champion_state']['divine_allies'] ?? []),
+            TRUE
+          )
+        ))
+      )],
+      'cantrip-expansion-wizard' => [$field(
+        'selected_cantrips',
+        'Two arcane cantrips',
+        $spellOptions(['arcane'], 0, 0),
+        TRUE,
+        2,
+        2
+      )],
+      'cantrip-expansion' => [$field(
+        'selected_cantrips',
+        'Two occult cantrips',
+        $spellOptions(['occult'], 0, 0),
+        TRUE,
+        2,
+        2
+      )],
+      'cantrip-expansion-sorcerer' => [$field(
+        'selected_cantrips',
+        'Two bloodline-tradition cantrips',
+        $spellOptions(
+          array_filter([(string) $this->resolveSorcererTradition($char_data)]),
+          0,
+          0
+        ),
+        TRUE,
+        2,
+        2
+      )],
+      'arcane-evolution' => [$field(
+        'selected_spell',
+        'Arcane evolution spell',
+        $spellOptions(
+          ['arcane'],
+          1,
+          $this->resolveHighestSpellRank($char_data)
+        )
+      )],
+      'crossblooded-evolution' => [
+        $field(
+          'selected_bloodline',
+          'Related bloodline',
+          array_values(array_filter(
+            $optionsFromAssoc(CharacterManager::SORCERER_BLOODLINES),
+            fn(array $option): bool => (
+              ($option['id'] ?? '') !== $this->resolveSorcererBloodline($char_data)
+              && (CharacterManager::SORCERER_BLOODLINES[$option['id']]['tradition'] ?? '')
+                === $this->resolveSorcererTradition($char_data)
+            )
+          ))
+        ),
+        $field(
+          'selected_spell',
+          'Crossblooded spell',
+          $spellOptions(
+            array_filter([(string) $this->resolveSorcererTradition($char_data)]),
+            1,
+            $this->resolveHighestSpellRank($char_data)
+          )
+        ),
+      ],
+      'greater-mental-evolution', 'studious-capacity' => [$field(
+        'selected_spell',
+        'Selected spell',
+        $spellOptions(
+          $feat_id === 'studious-capacity'
+            ? ['occult']
+            : ['arcane', 'divine', 'occult', 'primal'],
+          1,
+          $this->resolveHighestSpellRank($char_data)
+        )
+      )],
+      'greater-vital-evolution' => [$field(
+        'selected_spells',
+        'Two arcane spells',
+        $spellOptions(['arcane'], 1, 10),
+        TRUE,
+        2,
+        2
+      )],
+      'spell-mastery' => [$field(
+        'selected_spells',
+        'Four arcane spells',
+        $spellOptions(['arcane'], 1, 9),
+        TRUE,
+        4,
+        4
+      )],
+      'infinite-possibilities' => [$field(
+        'selected_spells',
+        'One to three common spells',
+        $spellOptions(['arcane', 'divine', 'occult', 'primal'], 1, 10),
+        TRUE,
+        1,
+        3
+      )],
+      'scroll-savant' => [$field(
+        'selected_spells',
+        'Two arcane spells',
+        $spellOptions(['arcane'], 1, 10),
+        TRUE,
+        2,
+        2
+      )],
+      default => [],
+    };
+  }
+
+  /**
+   * Collect the class-owned known, repertoire, or spellbook collection.
+   *
+   * @param array<string,mixed> $char_data
+   *
+   * @return array<string,array<int,string>>
+   */
+  private function collectManagedKnownSpells(
+    array $char_data,
+    string $class
+  ): array {
+    $spells = is_array($char_data['spells'] ?? NULL)
+      ? $char_data['spells']
+      : [];
+    $state = is_array($char_data[$class . '_state'] ?? NULL)
+      ? $char_data[$class . '_state']
+      : [];
+    $collections = [
+      $spells['spell_repertoire'] ?? NULL,
+      $spells['repertoire'] ?? NULL,
+      $spells['spellbook'] ?? NULL,
+      ['cantrips' => $spells['cantrips'] ?? []],
+      ['first' => $spells['first_level'] ?? []],
+      $state['repertoire'] ?? NULL,
+      $state['spellbook'] ?? NULL,
+    ];
+    $known = [];
+    foreach ($collections as $collection) {
+      foreach ($this->normalizeRankedSpellCollection($collection) as $rank => $ids) {
+        $known[$rank] = array_values(array_unique(array_merge(
+          (array) ($known[$rank] ?? []),
+          $ids
+        )));
+      }
+    }
+    return $known;
+  }
+
+  /**
+   * @param array<string,mixed> $char_data
+   * @param array<string,mixed> $spells
+   *
+   * @return list<string>
+   */
+  private function collectManagedFocusSpells(
+    array $char_data,
+    array $spells
+  ): array {
+    $class = strtolower((string) (
+      $char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''
+    ));
+    $state = is_array($char_data[$class . '_state'] ?? NULL)
+      ? $char_data[$class . '_state']
+      : [];
+    $focus = [];
+    foreach ([
+      $spells['focus_spells'] ?? [],
+      $state['focus_spells'] ?? [],
+      $state['revelations'] ?? [],
+      $state['bloodline_spells'] ?? [],
+      $state['hexes'] ?? [],
+      $state['compositions'] ?? [],
+      array_filter([$state['school_focus_spell'] ?? NULL]),
+    ] as $collection) {
+      $focus = array_merge(
+        $focus,
+        $this->flattenRankedSpellCollection(
+          $this->normalizeRankedSpellCollection($collection)
+        )
+      );
+    }
+    return array_values(array_unique(array_filter($focus)));
+  }
+
+  /**
+   * @param mixed $collection
+   *
+   * @return array<string,array<int,string>>
+   */
+  private function normalizeRankedSpellCollection(
+    mixed $collection
+  ): array {
+    if (!is_array($collection)) {
+      return [];
+    }
+    $ranked = [];
+    if (array_is_list($collection)) {
+      foreach ($collection as $entry) {
+        $id = is_array($entry)
+          ? (string) ($entry['id'] ?? $entry['spell_id'] ?? '')
+          : (string) $entry;
+        $id = strtolower(trim($id));
+        if ($id === '') {
+          continue;
+        }
+        $entry_rank = is_array($entry)
+          ? (int) ($entry['rank'] ?? $entry['level'] ?? 0)
+          : $this->resolveManagedSpellRank($id, []);
+        $rank = $this->spellRankKey($entry_rank);
+        $ranked[$rank][] = $id;
+      }
+    }
+    else {
+      foreach ($collection as $key => $entries) {
+        $rank = is_numeric($key)
+          ? $this->spellRankKey((int) $key)
+          : strtolower((string) $key);
+        foreach ((array) $entries as $entry) {
+          $id = is_array($entry)
+            ? (string) ($entry['id'] ?? $entry['spell_id'] ?? '')
+            : (string) $entry;
+          $id = strtolower(trim($id));
+          if ($id !== '') {
+            $ranked[$rank][] = $id;
+          }
+        }
+      }
+    }
+    foreach ($ranked as &$ids) {
+      $ids = array_values(array_unique($ids));
+    }
+    unset($ids);
+    return $ranked;
+  }
+
+  /**
+   * @param array<string,array<int,string>> $ranked
+   *
+   * @return list<string>
+   */
+  private function flattenRankedSpellCollection(array $ranked): array {
+    $ids = [];
+    foreach ($ranked as $entries) {
+      $ids = array_merge($ids, array_values($entries));
+    }
+    return array_values(array_unique($ids));
+  }
+
+  private function spellRankKey(int $rank): string {
+    return [
+      0 => 'cantrips',
+      1 => 'first',
+      2 => 'second',
+      3 => 'third',
+      4 => 'fourth',
+      5 => 'fifth',
+      6 => 'sixth',
+      7 => 'seventh',
+      8 => 'eighth',
+      9 => 'ninth',
+      10 => 'tenth',
+    ][$rank] ?? 'first';
+  }
+
+  /**
+   * @param array<int,array<string,mixed>> $catalog
+   */
+  private function resolveManagedSpellRank(
+    string $spell_id,
+    array $catalog
+  ): int {
+    foreach ($catalog as $entry) {
+      if (strtolower((string) ($entry['id'] ?? '')) !== $spell_id) {
+        continue;
+      }
+      return (int) ($entry['level'] ?? $entry['rank'] ?? 0);
+    }
+    foreach (CharacterManager::SPELLS as $tradition_spells) {
+      foreach ($tradition_spells as $rank_key => $entries) {
+        foreach ((array) $entries as $entry) {
+          if (!is_array($entry)
+            || strtolower((string) ($entry['id'] ?? '')) !== $spell_id) {
+            continue;
+          }
+          return (int) ($entry['level'] ?? $entry['rank'] ?? match (
+            strtolower((string) $rank_key)
+          ) {
+            'cantrips' => 0,
+            'first', '1' => 1,
+            'second', '2' => 2,
+            'third', '3' => 3,
+            'fourth', '4' => 4,
+            'fifth', '5' => 5,
+            'sixth', '6' => 6,
+            'seventh', '7' => 7,
+            'eighth', '8' => 8,
+            'ninth', '9' => 9,
+            'tenth', '10' => 10,
+            default => 0,
+          });
+        }
+      }
+    }
+    $spell = $this->loadSpellRegistryEntry($spell_id);
+    return (int) ($spell['level'] ?? $spell['rank'] ?? 0);
+  }
+
+  /**
+   * @param array<int,array<string,mixed>> $catalog
+   */
+  private function managedSpellExists(
+    string $spell_id,
+    array $catalog
+  ): bool {
+    foreach ($catalog as $entry) {
+      if (strtolower((string) ($entry['id'] ?? '')) === $spell_id) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * @param array<string,mixed> $char_data
+   */
+  private function addManagedSpell(
+    array &$char_data,
+    string $class,
+    int $rank,
+    string $spell_id
+  ): void {
+    $known = $this->collectManagedKnownSpells($char_data, $class);
+    $key = $this->spellRankKey($rank);
+    if (in_array(
+      $spell_id,
+      $this->flattenRankedSpellCollection($known),
+      TRUE
+    )) {
+      throw new \InvalidArgumentException(
+        "Spell '{$spell_id}' is already known",
+        400
+      );
+    }
+    $state_key = $class . '_state';
+    if ($class === 'wizard') {
+      $char_data[$state_key]['spellbook'] = array_values(array_unique(
+        array_merge(
+          (array) ($char_data[$state_key]['spellbook'] ?? []),
+          [$spell_id]
+        )
+      ));
+      $char_data['spells']['spellbook'][$key] = array_values(array_unique(
+        array_merge(
+          (array) ($char_data['spells']['spellbook'][$key] ?? []),
+          [$spell_id]
+        )
+      ));
+      return;
+    }
+    $char_data[$state_key]['repertoire'] = array_values(array_unique(
+      array_merge(
+        (array) ($char_data[$state_key]['repertoire'] ?? []),
+        [$spell_id]
+      )
+    ));
+    $char_data['spells']['spell_repertoire'][$key] = array_values(
+      array_unique(array_merge(
+        (array) ($char_data['spells']['spell_repertoire'][$key] ?? []),
+        [$spell_id]
+      ))
+    );
+  }
+
+  /**
+   * @param array<string,mixed> $char_data
+   */
+  private function removeManagedSpell(
+    array &$char_data,
+    string $class,
+    string $spell_id
+  ): void {
+    $known = $this->flattenRankedSpellCollection(
+      $this->collectManagedKnownSpells($char_data, $class)
+    );
+    if (!in_array($spell_id, $known, TRUE)) {
+      throw new \InvalidArgumentException(
+        "Spell '{$spell_id}' is not in the current repertoire",
+        400
+      );
+    }
+    $state_key = $class . '_state';
+    foreach (['repertoire', 'spellbook'] as $collection) {
+      if (is_array($char_data[$state_key][$collection] ?? NULL)) {
+        $char_data[$state_key][$collection] = array_values(array_filter(
+          $char_data[$state_key][$collection],
+          static fn(mixed $id): bool => strtolower((string) $id)
+            !== $spell_id
+        ));
+      }
+    }
+    foreach (['spell_repertoire', 'spellbook'] as $collection) {
+      $char_data['spells'][$collection] = $this->normalizeRankedSpellCollection(
+        $char_data['spells'][$collection] ?? []
+      );
+      foreach ($char_data['spells'][$collection] as $key => $ids) {
+        $char_data['spells'][$collection][$key] = array_values(array_filter(
+          $ids,
+          static fn(mixed $id): bool => strtolower((string) $id)
+            !== $spell_id
+        ));
+      }
+    }
   }
 
   // ── Private helpers ─────────────────────────────────────────────────────────
@@ -340,7 +1893,6 @@ class CharacterLevelingService {
     $record = $this->database->select('dc_campaign_characters', 'c')
       ->fields('c')
       ->condition('id', $character_id)
-      ->condition('campaign_id', 0)
       ->execute()
       ->fetchObject();
 
@@ -348,7 +1900,29 @@ class CharacterLevelingService {
       throw new \InvalidArgumentException("Character not found: {$character_id}", 404);
     }
 
-    return $record;
+    if ((int) ($record->campaign_id ?? 0) === 0) {
+      return $record;
+    }
+
+    $source_id = (int) ($record->source_character_id ?? 0);
+    if ($source_id <= 0) {
+      $source_id = (int) ($record->character_id ?? 0);
+    }
+    if ($source_id <= 0) {
+      throw new \InvalidArgumentException("Character is not linked to a library progression record: {$character_id}", 422);
+    }
+
+    $source = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c')
+      ->condition('id', $source_id)
+      ->condition('campaign_id', 0)
+      ->execute()
+      ->fetchObject();
+    if (!$source) {
+      throw new \InvalidArgumentException("Library character not found for runtime character: {$character_id}", 404);
+    }
+
+    return $source;
   }
 
   /**
@@ -440,6 +2014,20 @@ class CharacterLevelingService {
       }
       if (isset($char_data['spells']) && is_array($char_data['spells'])) {
         $runtime_state['spells'] = $char_data['spells'];
+      }
+      if (isset($char_data['class_proficiencies']) && is_array($char_data['class_proficiencies'])) {
+        $runtime_state['class_proficiencies'] = $char_data['class_proficiencies'];
+      }
+      if (isset($char_data['weapon_group_proficiencies']) && is_array($char_data['weapon_group_proficiencies'])) {
+        $runtime_state['weapon_group_proficiencies'] = $char_data['weapon_group_proficiencies'];
+      }
+      if (isset($char_data['subclass'])) {
+        $runtime_state['subclass'] = $char_data['subclass'];
+        $runtime_state['basicInfo']['subclass'] = $char_data['subclass'];
+      }
+      if (isset($char_data['class_key_ability'])) {
+        $runtime_state['class_key_ability'] = $char_data['class_key_ability'];
+        $runtime_state['basicInfo']['keyAbility'] = $char_data['class_key_ability'];
       }
 
       $runtime_state['progression'] = is_array($char_data['progression'] ?? NULL) ? $char_data['progression'] : [];
@@ -562,12 +2150,7 @@ class CharacterLevelingService {
    * Resolve XP-driven level-up availability using the same math as CharacterStateService.
    */
   private function buildXpStatus(int $level, int $xp): array {
-    $xp_to_next_level = max(0, (1000 * $level) - $xp);
-    return [
-      'experiencePoints' => $xp,
-      'levelUpAvailable' => $xp >= (1000 * $level),
-      'xpToNextLevel' => $xp_to_next_level,
-    ];
+    return self::xpStatus($level, $xp);
   }
 
   /**
@@ -575,10 +2158,10 @@ class CharacterLevelingService {
    */
   private function requireActiveAdvancement(object $record, array &$char_data): array {
     $advancement = $this->loadActiveAdvancement((int) $record->id);
+    $this->syncProgressionSummary($char_data, $advancement);
     if ($advancement === NULL || empty($char_data['levelUpState']['transitionTo'])) {
       throw new \InvalidArgumentException('No level-up in progress', 400);
     }
-    $this->syncProgressionSummary($char_data, $advancement);
     return $advancement;
   }
 
@@ -627,11 +2210,25 @@ class CharacterLevelingService {
     }
 
     $previous_level = (int) ($char_data['basicInfo']['level'] ?? 1);
+    $previous_constitution_modifier = (int) floor((((int) ($char_data['abilities']['constitution'] ?? 10)) - 10) / 2);
     $ability_adjustments = $this->applyResolvedAbilityBoosts($char_data, $char_data['levelUpState']['pendingChoices'] ?? []);
+    $next_constitution_modifier = (int) floor((((int) ($char_data['abilities']['constitution'] ?? 10)) - 10) / 2);
     $skill_changes = $this->applyResolvedSkillIncreases($char_data, $char_data['levelUpState']['pendingChoices'] ?? [], $target_level);
     $feat_ids = $this->applyResolvedFeatChoices($char_data, $char_data['levelUpState']['pendingChoices'] ?? [], $target_level);
+    $this->applyResolvedBranchChoices(
+      $char_data,
+      $char_data['levelUpState']['pendingChoices'] ?? []
+    );
     $auto_grant_ids = $this->applyAutoGrants($char_data, (array) ($plan['auto_grants'] ?? []));
-    $hp_granted = $this->applyHitPointGrant($char_data, (int) ($plan['hp_bonus'] ?? 0));
+    $proficiency_changes = $this->applyProficiencyDeltas(
+      $char_data,
+      (array) ($plan['proficiency_deltas'] ?? []),
+      $target_level
+    );
+    $hp_granted = $this->applyHitPointGrant(
+      $char_data,
+      (int) ($plan['hp_bonus'] ?? 0) + (($next_constitution_modifier - $previous_constitution_modifier) * $target_level)
+    );
     $spellcasting_before = $this->applySpellcastingDeltas($char_data, (array) ($plan['spellcasting_deltas'] ?? []), (string) ($char_data['basicInfo']['class'] ?? ''));
 
     $char_data['basicInfo']['level'] = $target_level;
@@ -661,6 +2258,7 @@ class CharacterLevelingService {
       'skill_changes' => $skill_changes,
       'feat_ids' => $feat_ids,
       'auto_grant_ids' => $auto_grant_ids,
+      'proficiency_changes' => $proficiency_changes,
       'spellcasting_before' => $spellcasting_before,
     ];
 
@@ -694,6 +2292,146 @@ class CharacterLevelingService {
   }
 
   /**
+   * Apply structured proficiency-rank changes granted by the class plan.
+   */
+  private function applyProficiencyDeltas(array &$char_data, array $deltas, int $target_level): array {
+    if ($deltas === []) {
+      return [];
+    }
+    $class_name = strtolower((string) ($char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''));
+    $class_proficiencies = is_array($char_data['class_proficiencies'] ?? NULL)
+      ? $char_data['class_proficiencies']
+      : (is_array(CharacterRulesCatalog::CLASSES[$class_name]['proficiencies'] ?? NULL)
+        ? CharacterRulesCatalog::CLASSES[$class_name]['proficiencies']
+        : []);
+    $changes = [];
+    foreach ($deltas as $delta) {
+      if (!is_array($delta)) {
+        continue;
+      }
+      $key = strtolower(trim((string) ($delta['key'] ?? '')));
+      $rank = strtolower(trim((string) ($delta['rank'] ?? '')));
+      if ($key === '' || !in_array($rank, self::RANK_ORDER, TRUE)) {
+        throw new \InvalidArgumentException('Invalid structured proficiency delta in advancement plan.');
+      }
+      if ($class_name === 'rogue'
+        && ($key === 'light_armor')
+        && strtolower((string) (
+          $char_data['subclass'] ?? $char_data['basicInfo']['subclass'] ?? ''
+        )) === 'ruffian') {
+        $class_proficiencies['medium_armor'] = $rank;
+        $char_data['proficiencies']['medium_armor'] = $rank;
+      }
+      if ($key === 'selected_weapon_group') {
+        $selected_group = strtolower(trim((string) (
+          $char_data['subclass']
+          ?? $char_data['basicInfo']['subclass']
+          ?? ''
+        )));
+        if (!array_key_exists($selected_group, CharacterManager::getWeaponGroupOptions())) {
+          throw new \InvalidArgumentException(
+            'Fighter weapon group is required before applying weapon mastery.',
+            422
+          );
+        }
+        $char_data['weapon_group_proficiencies'] = is_array(
+          $char_data['weapon_group_proficiencies'] ?? NULL
+        ) ? $char_data['weapon_group_proficiencies'] : [];
+        $key = 'weapon_group:' . $selected_group;
+      }
+      $is_weapon_group = str_starts_with($key, 'weapon_group:');
+      $group = $is_weapon_group ? substr($key, strlen('weapon_group:')) : '';
+      $previous = strtolower((string) (
+        $is_weapon_group
+          ? ($char_data['weapon_group_proficiencies'][$group] ?? 'untrained')
+          : ($class_proficiencies[$key] ?? 'untrained')
+      ));
+      if (!in_array($previous, self::RANK_ORDER, TRUE)) {
+        $previous = 'untrained';
+      }
+      if (array_search($rank, self::RANK_ORDER, TRUE) <= array_search($previous, self::RANK_ORDER, TRUE)) {
+        continue;
+      }
+      if ($is_weapon_group) {
+        $char_data['weapon_group_proficiencies'][$group] = $rank;
+      }
+      else {
+        $class_proficiencies[$key] = $rank;
+      }
+      $changes[] = ['key' => $key, 'previous_rank' => $previous, 'new_rank' => $rank];
+    }
+    $char_data['class_proficiencies'] = $class_proficiencies;
+    $this->refreshDerivedProficiencyModifiers($char_data, $target_level, $changes);
+    return $changes;
+  }
+
+  /**
+   * Refresh numeric save/perception modifiers after rank changes.
+   */
+  private function refreshDerivedProficiencyModifiers(array &$char_data, int $target_level, array $changes): void {
+    $calculator = new CharacterCalculator();
+    $ability_for_key = [
+      'perception' => 'wisdom',
+      'fortitude' => 'constitution',
+      'reflex' => 'dexterity',
+      'will' => 'wisdom',
+    ];
+    foreach ($changes as $change) {
+      $key = (string) ($change['key'] ?? '');
+      if (!isset($ability_for_key[$key])) {
+        continue;
+      }
+      $ability = $ability_for_key[$key];
+      $score = (int) ($char_data['abilities'][$ability] ?? 10);
+      $modifier = $calculator->calculateAbilityModifier($score)
+        + $calculator->calculateProficiencyBonus((string) $change['new_rank'], $target_level);
+      if ($key === 'perception') {
+        $char_data['perception'] = is_array($char_data['perception'] ?? NULL)
+          ? array_replace($char_data['perception'], ['modifier' => $modifier, 'proficiency' => $change['new_rank']])
+          : ['modifier' => $modifier, 'proficiency' => $change['new_rank']];
+        continue;
+      }
+      $char_data['saves'] = is_array($char_data['saves'] ?? NULL) ? $char_data['saves'] : [];
+      $char_data['saves'][$key] = array_replace(
+        is_array($char_data['saves'][$key] ?? NULL) ? $char_data['saves'][$key] : [],
+        ['modifier' => $modifier, 'proficiency' => $change['new_rank']]
+      );
+    }
+  }
+
+  /**
+   * Revert structured proficiency changes captured by an advancement.
+   */
+  private function revertProficiencyChanges(array &$char_data, array $changes, int $level): void {
+    $char_data['class_proficiencies'] = is_array($char_data['class_proficiencies'] ?? NULL)
+      ? $char_data['class_proficiencies']
+      : [];
+    $restored = [];
+    foreach ($changes as $change) {
+      $key = strtolower((string) ($change['key'] ?? ''));
+      $rank = strtolower((string) ($change['previous_rank'] ?? 'untrained'));
+      if ($key === '' || !in_array($rank, self::RANK_ORDER, TRUE)) {
+        continue;
+      }
+      if (str_starts_with($key, 'weapon_group:')) {
+        $group = substr($key, strlen('weapon_group:'));
+        if ($rank === 'untrained') {
+          unset($char_data['weapon_group_proficiencies'][$group]);
+        }
+        else {
+          $char_data['weapon_group_proficiencies'][$group] = $rank;
+        }
+        unset($char_data['class_proficiencies'][$key]);
+        $restored[] = ['key' => $key, 'new_rank' => $rank];
+        continue;
+      }
+      $char_data['class_proficiencies'][$key] = $rank;
+      $restored[] = ['key' => $key, 'new_rank' => $rank];
+    }
+    $this->refreshDerivedProficiencyModifiers($char_data, $level, $restored);
+  }
+
+  /**
    * Apply the HP gain for the level and return the actual bonus granted.
    */
   private function applyHitPointGrant(array &$char_data, int $hp_bonus): int {
@@ -722,10 +2460,14 @@ class CharacterLevelingService {
     $char_data['resources']['hitPoints'] = is_array($char_data['resources']['hitPoints'] ?? NULL)
       ? $char_data['resources']['hitPoints']
       : ['current' => 0, 'max' => 0];
-    $char_data['resources']['hitPoints']['max'] = max(0, (int) ($char_data['resources']['hitPoints']['max'] ?? 0) - $hp_bonus);
-    $char_data['resources']['hitPoints']['current'] = min(
-      (int) ($char_data['resources']['hitPoints']['current'] ?? 0),
-      (int) ($char_data['resources']['hitPoints']['max'] ?? 0)
+    $new_max = max(0, (int) ($char_data['resources']['hitPoints']['max'] ?? 0) - $hp_bonus);
+    $char_data['resources']['hitPoints']['max'] = $new_max;
+    $char_data['resources']['hitPoints']['current'] = max(
+      0,
+      min(
+        $new_max,
+        (int) ($char_data['resources']['hitPoints']['current'] ?? 0) - $hp_bonus
+      )
     );
   }
 
@@ -744,7 +2486,7 @@ class CharacterLevelingService {
           continue;
         }
         $current = (int) ($char_data['abilities'][$ability] ?? 10);
-        $delta = $current >= 18 ? 1 : 2;
+        $delta = 2;
         $char_data['abilities'][$ability] = $current + $delta;
         $adjustments[$ability] = ($adjustments[$ability] ?? 0) + $delta;
       }
@@ -941,9 +2683,508 @@ class CharacterLevelingService {
       $char_data['features']['feats'][] = $entry;
       $existing_ids[] = $feat_id;
       $added[] = $feat_id;
+      $this->applyChampionFeatState($char_data, $feat_id, (array) ($choice['feat_params'] ?? []));
+      $this->applyMonkFeatState($char_data, $feat_id);
+      $this->applyRangerFeatState(
+        $char_data,
+        $feat_id,
+        (array) ($choice['feat_params'] ?? [])
+      );
+      $this->applyOracleFeatState(
+        $char_data,
+        $feat_id,
+        (array) ($choice['feat_params'] ?? [])
+      );
+      $this->applySorcererFeatState(
+        $char_data,
+        $feat_id,
+        (array) ($choice['feat_params'] ?? [])
+      );
+      $this->applyBardFeatState(
+        $char_data,
+        $feat_id,
+        (array) ($choice['feat_params'] ?? [])
+      );
+      $this->applyWitchFeatState(
+        $char_data,
+        $feat_id,
+        (array) ($choice['feat_params'] ?? [])
+      );
+      $this->applyDruidFeatState(
+        $char_data,
+        $feat_id,
+        (array) ($choice['feat_params'] ?? [])
+      );
+      $this->applyWizardFeatState(
+        $char_data,
+        $feat_id,
+        (array) ($choice['feat_params'] ?? [])
+      );
+      $this->applyGunslingerFeatState($char_data, $feat_id);
+      $this->applyInventorFeatState(
+        $char_data,
+        $feat_id,
+        (array) ($choice['feat_params'] ?? [])
+      );
+      $this->applySummonerFeatState($char_data, $feat_id);
+      $this->applyClericFeatState(
+        $char_data,
+        $feat_id,
+        (array) ($choice['feat_params'] ?? [])
+      );
     }
 
     return $added;
+  }
+
+  /**
+   * Apply Gunslinger-owned ammunition and feat grants.
+   */
+  private function applyGunslingerFeatState(array &$char_data, string $feat_id): void {
+    if (strtolower((string) (
+      $char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''
+    )) !== 'gunslinger') {
+      return;
+    }
+    $char_data = (new GunslingerRuntimeService())->initialize($char_data);
+    if ($feat_id !== 'munitions-crafter') {
+      return;
+    }
+    $char_data['trained_skills'] = array_values(array_unique(array_merge(
+      (array) ($char_data['trained_skills'] ?? []),
+      ['Crafting']
+    )));
+    $char_data['resources']['infusedReagents'] = [
+      'current' => (int) (
+        $char_data['basicInfo']['level'] ?? $char_data['level'] ?? 1
+      ),
+      'maximum' => (int) (
+        $char_data['basicInfo']['level'] ?? $char_data['level'] ?? 1
+      ),
+      'allowed' => ['bomb', 'alchemical_ammunition'],
+    ];
+    $char_data['resources']['alchemicalFormulas'] = [
+      'bonus_count' => 4,
+      'bonus_level' => 1,
+    ];
+    $char_data['features']['feats'][] = [
+      'id' => 'alchemical-crafting',
+      'name' => 'Alchemical Crafting',
+      'slot_type' => 'granted',
+      'gained_at_level' => 1,
+    ];
+  }
+
+  /**
+   * Apply Inventor innovation/tool selections.
+   */
+  private function applyInventorFeatState(
+    array &$char_data,
+    string $feat_id,
+    array $feat_params
+  ): void {
+    if (strtolower((string) (
+      $char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''
+    )) !== 'inventor') {
+      return;
+    }
+    $runtime = new InventorRuntimeService();
+    $char_data = $runtime->initialize($char_data);
+    if ($feat_id === 'built-in-tools') {
+      $char_data = $runtime->attachBuiltInTools(
+        $char_data,
+        (array) ($feat_params['tools'] ?? []),
+        (int) ($feat_params['bulk'] ?? 0)
+      );
+    }
+  }
+
+  /**
+   * Apply Summoner-owned eidolon senses and focus resources.
+   */
+  private function applySummonerFeatState(
+    array &$char_data,
+    string $feat_id
+  ): void {
+    if (strtolower((string) (
+      $char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''
+    )) !== 'summoner') {
+      return;
+    }
+    $runtime = new SummonerRuntimeService();
+    $char_data = $runtime->initialize($char_data);
+    if ($feat_id === 'expanded-senses') {
+      $char_data = $runtime->expandSenses($char_data);
+    }
+    if (!in_array($feat_id, ['extend-boost', 'unfetter-eidolon'], TRUE)) {
+      return;
+    }
+    $focus = is_array($char_data['resources']['focusPoints'] ?? NULL)
+      ? $char_data['resources']['focusPoints']
+      : ['current' => 0, 'max' => 0];
+    $focus['max'] = min(3, (int) ($focus['max'] ?? 0) + 1);
+    $focus['current'] = $focus['max'];
+    $char_data['resources']['focusPoints'] = $focus;
+    $char_data['som_state']['focus_spells'] = array_values(array_unique(
+      array_merge(
+        (array) ($char_data['som_state']['focus_spells'] ?? []),
+        [$feat_id]
+      )
+    ));
+  }
+
+  /**
+   * Persist resolved subclass feature branches.
+   */
+  private function applyResolvedBranchChoices(array &$char_data, array $pending_choices): void {
+    foreach ($pending_choices as $slot) {
+      if (($slot['type'] ?? '') !== 'branch_choice' || empty($slot['resolved'])) {
+        continue;
+      }
+      $field = strtolower((string) ($slot['branch_field'] ?? ''));
+      $choice = strtolower(trim((string) ($slot['choice'] ?? '')));
+      if ($field === 'subclass') {
+        $class = strtolower((string) (
+          $char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''
+        ));
+        if ($class === 'gunslinger') {
+          $char_data = (new GunslingerRuntimeService())->selectWay(
+            $char_data,
+            $choice
+          );
+        }
+        elseif ($class === 'inventor') {
+          $char_data = (new InventorRuntimeService())->selectInnovation(
+            $char_data,
+            $choice
+          );
+        }
+        elseif ($class === 'magus') {
+          $char_data = (new MagusRuntimeService())->selectStudy(
+            $char_data,
+            $choice
+          );
+        }
+        elseif ($class === 'summoner') {
+          $char_data = (new SummonerRuntimeService())->selectEidolon(
+            $char_data,
+            $choice
+          );
+        }
+        elseif ($class === 'cleric') {
+          $char_data = (new ClericRuntimeService())->selectDoctrine(
+            $char_data,
+            $choice
+          );
+        }
+        else {
+          $char_data['subclass'] = $choice;
+          $char_data['basicInfo']['subclass'] = $choice;
+        }
+        continue;
+      }
+      if ($field === 'style') {
+        $runtime = new SwashbucklerRuntimeService();
+        $char_data = $runtime->selectStyle($char_data, $choice);
+        continue;
+      }
+      if ($field === 'doctrine') {
+        $char_data = (new ClericRuntimeService())->selectDoctrine(
+          $char_data,
+          $choice
+        );
+        continue;
+      }
+      if ($field === 'methodology') {
+        $char_data = (new InvestigatorRuntimeService())->selectMethodology(
+          $char_data,
+          $choice
+        );
+        continue;
+      }
+      if ($field === 'research_field') {
+        $char_data = (new AlchemistRuntimeService())->selectResearchField(
+          $char_data,
+          $choice
+        );
+        continue;
+      }
+      if ($field === 'arcane_school') {
+        $char_data = (new WizardRuntimeService())->selectSchool(
+          $char_data,
+          $choice
+        );
+        continue;
+      }
+      if ($field === 'arcane_thesis') {
+        $char_data = (new WizardRuntimeService())->selectThesis(
+          $char_data,
+          $choice
+        );
+        continue;
+      }
+      if ($field === 'arcane_bond') {
+        $char_data = (new WizardRuntimeService())->selectBond(
+          $char_data,
+          $choice
+        );
+        continue;
+      }
+      if (str_starts_with($field, 'monk_save_path_')) {
+        $monk = new MonkRuntimeService();
+        if (!is_array($char_data['monk_state'] ?? NULL)) {
+          $char_data = $monk->initialize($char_data);
+        }
+        $legendary = $field === 'monk_save_path_legendary';
+        $char_data = $monk->selectSavePath(
+          $char_data,
+          $choice,
+          $legendary
+        );
+        $char_data['class_proficiencies'][$choice] =
+          $legendary ? 'legendary' : 'master';
+        $char_data['proficiencies'][$choice] =
+          $legendary ? 'legendary' : 'master';
+        continue;
+      }
+      if (strtolower($field) === 'subclass'
+        && strtolower((string) (
+          $char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''
+        )) === 'ranger') {
+        $ranger = new RangerRuntimeService();
+        $char_data = $ranger->selectEdge($char_data, $choice);
+        continue;
+      }
+      if ($field === 'racket') {
+        $runtime = new RogueRuntimeService();
+        $char_data = $runtime->selectRacket($char_data, $choice);
+        $racket = CharacterRulesCatalog::CLASSES['rogue']['racket']['options'][$choice] ?? [];
+        $skill = trim((string) ($racket['trained_skill'] ?? ''));
+        if ($skill !== '') {
+          $char_data['trained_skills'] = array_values(array_unique(array_merge(
+            (array) ($char_data['trained_skills'] ?? []),
+            [$skill]
+          )));
+        }
+        if ($choice === 'ruffian') {
+          $char_data['class_proficiencies']['medium_armor'] = 'trained';
+        }
+        continue;
+      }
+      if ($field !== 'divine_ally') {
+        continue;
+      }
+      $char_data['divine_ally'] = $choice;
+      $runtime = new ChampionRuntimeService();
+      if (!is_array($char_data['champion_state'] ?? NULL)) {
+        $char_data = $runtime->initialize($char_data);
+      }
+      $char_data = $runtime->selectDivineAlly($char_data, $choice);
+    }
+  }
+
+  /**
+   * Apply Champion-owned oath, devotion, and focus state for a selected feat.
+   */
+  private function applyChampionFeatState(array &$char_data, string $feat_id, array $feat_params): void {
+    if (strtolower((string) ($char_data['basicInfo']['class'] ?? $char_data['class'] ?? '')) !== 'champion') {
+      return;
+    }
+    $spec = ClassFeatEffects::EFFECTS[$feat_id] ?? NULL;
+    $override = is_array($spec['override'] ?? NULL) ? $spec['override'] : [];
+    $runtime = new ChampionRuntimeService();
+    if (!is_array($char_data['champion_state'] ?? NULL)) {
+      $char_data = $runtime->initialize($char_data);
+    }
+    if (!empty($override['oath'])) {
+      $char_data = $runtime->selectOath($char_data, $feat_id);
+    }
+    if ($feat_id === 'second-ally') {
+      $selected_ally = strtolower(trim((string) (
+        $feat_params['selected_divine_ally']
+        ?? $feat_params['divine_ally']
+        ?? ''
+      )));
+      if ($selected_ally === '') {
+        throw new \InvalidArgumentException(
+          "Feat 'second-ally' requires feat_params['selected_divine_ally']",
+          400
+        );
+      }
+      $char_data = $runtime->selectDivineAlly(
+        $char_data,
+        $selected_ally,
+        TRUE
+      );
+    }
+    $spell_id = strtolower(trim((string) (
+      $override['grant_devotion_spell']
+      ?? ($feat_params['selected_domain_spell'] ?? '')
+    )));
+    if ($spell_id !== '') {
+      $char_data = $runtime->grantDevotionSpell(
+        $char_data,
+        $spell_id,
+        (int) ($override['focus_pool_bonus'] ?? 0) > 0
+      );
+    }
+    if (in_array($feat_id, ['deity-s-domain', 'advanced-deity-s-domain'], TRUE)
+      && (int) ($override['focus_pool_bonus'] ?? 0) > 0) {
+      $spell_id = 'domain:' . strtolower(trim((string) (
+        $feat_params['selected_domain'] ?? $feat_params['domain'] ?? ''
+      )));
+      if ($spell_id !== 'domain:') {
+        $char_data = $runtime->grantDevotionSpell(
+          $char_data,
+          $spell_id,
+          FALSE
+        );
+      }
+    }
+    if ($feat_id === 'imposing-destrier') {
+      $advancement = strtolower(trim((string) (
+        $feat_params['advancement']
+        ?? $feat_params['specialization']
+        ?? ''
+      )));
+      if (!in_array($advancement, ['nimble', 'savage'], TRUE)) {
+        throw new \InvalidArgumentException(
+          "Feat 'imposing-destrier' requires feat_params['advancement'] to be nimble or savage",
+          400
+        );
+      }
+    }
+    if (in_array($feat_id, ['incredible-companion'], TRUE)) {
+      $advancement = strtolower(trim((string) (
+        $feat_params['advancement']
+        ?? $feat_params['specialization']
+        ?? ''
+      )));
+      if (!in_array($advancement, ['nimble', 'savage'], TRUE)) {
+        throw new \InvalidArgumentException(
+          "Feat '{$feat_id}' requires feat_params['advancement'] to be nimble or savage",
+          400
+        );
+      }
+    }
+    if ($feat_id === 'specialized-companion') {
+      $specialization = strtolower(trim((string) (
+        $feat_params['specialization']
+        ?? $feat_params['selected_specialization']
+        ?? ''
+      )));
+      if (!isset(CharacterManager::ANIMAL_COMPANIONS['specializations'][$specialization])) {
+        throw new \InvalidArgumentException(
+          "Feat 'specialized-companion' requires a valid feat_params['specialization']",
+          400
+        );
+      }
+    }
+    if ($feat_id === 'favored-terrain') {
+      $terrain = trim((string) (
+        $feat_params['terrain'] ?? $feat_params['selected_terrain'] ?? ''
+      ));
+      if ($terrain === '') {
+        throw new \InvalidArgumentException(
+          "Feat 'favored-terrain' requires feat_params['terrain']",
+          400
+        );
+      }
+    }
+    $focus = is_array($char_data['champion_state']['focus_pool'] ?? NULL)
+      ? $char_data['champion_state']['focus_pool']
+      : ['current' => 1, 'maximum' => 1];
+    $char_data['resources']['focusPoints'] = [
+      'current' => (int) ($focus['current'] ?? 0),
+      'max' => (int) ($focus['maximum'] ?? 0),
+    ];
+  }
+
+  /**
+   * Apply Monk-owned Ki spell and Focus Point state for a selected feat.
+   */
+  private function applyMonkFeatState(array &$char_data, string $feat_id): void {
+    if (strtolower((string) (
+      $char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''
+    )) !== 'monk') {
+      return;
+    }
+    $override = ClassFeatEffects::EFFECTS[$feat_id]['override'] ?? [];
+    $spell_id = strtolower(trim((string) (
+      $override['grants_ki_spell']
+      ?? $override['grants_focus_spell']
+      ?? ''
+    )));
+    if ($spell_id === '') {
+      return;
+    }
+    $runtime = new MonkRuntimeService();
+    $char_data = $runtime->grantKiSpell($char_data, $spell_id);
+    $focus = $char_data['monk_state']['focus_pool'];
+    $char_data['resources']['focusPoints'] = [
+      'current' => (int) $focus['current'],
+      'max' => (int) $focus['maximum'],
+    ];
+  }
+
+  /**
+   * Apply Ranger prey capacity and terrain selections.
+   */
+  private function applyRangerFeatState(
+    array &$char_data,
+    string $feat_id,
+    array $feat_params
+  ): void {
+    if (strtolower((string) (
+      $char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''
+    )) !== 'ranger') {
+      return;
+    }
+    $runtime = new RangerRuntimeService();
+    $char_data = $runtime->initialize($char_data);
+    $maximum = (int) (
+      ClassFeatEffects::EFFECTS[$feat_id]['override']['maximum_prey'] ?? 0
+    );
+    if ($maximum > 0) {
+      $char_data['ranger_state']['max_prey'] = max(
+        (int) ($char_data['ranger_state']['max_prey'] ?? 1),
+        $maximum
+      );
+    }
+    if ($feat_id === 'triple-threat') {
+      $char_data['ranger_state']['shared_ally_limit'] = 2;
+    }
+    if ($feat_id === 'snare-specialist') {
+      $char_data['resources']['rangerSnares'] = [
+        'formulas' => [],
+        'prepared_current' => 4,
+        'prepared_max' => 4,
+        'craft_interact_actions' => 3,
+      ];
+    }
+    if ($feat_id === 'quick-snares') {
+      $char_data['resources']['rangerSnares']['craft_interact_actions'] = 3;
+      $char_data['resources']['rangerSnares']['requires_daily_preparation'] = FALSE;
+    }
+    if ($feat_id === 'lightning-snares') {
+      $char_data['resources']['rangerSnares']['one_minute_craft_interact_actions'] = 1;
+    }
+    if ($feat_id === 'ubiquitous-snares') {
+      $char_data['resources']['rangerSnares']['prepared_max'] = max(
+        4,
+        (int) ($char_data['resources']['rangerSnares']['prepared_max'] ?? 4) * 2
+      );
+      $char_data['resources']['rangerSnares']['prepared_current'] =
+        (int) $char_data['resources']['rangerSnares']['prepared_max'];
+    }
+    if ($feat_id === 'favored-terrain') {
+      $char_data['ranger_state']['favored_terrains'][] = strtolower(trim((string) (
+        $feat_params['terrain'] ?? $feat_params['selected_terrain'] ?? ''
+      )));
+      $char_data['ranger_state']['favored_terrains'] = array_values(array_unique(
+        array_filter($char_data['ranger_state']['favored_terrains'])
+      ));
+    }
   }
 
   /**
@@ -991,6 +3232,11 @@ class CharacterLevelingService {
     }
     if (!empty($spellcasting_deltas['spellbook_size_delta'])) {
       $spells['spellbook_size'] = max(0, (int) ($spells['spellbook_size'] ?? 0) + (int) $spellcasting_deltas['spellbook_size_delta']);
+    }
+    if ((int) ($spellcasting_deltas['school_slot_bonus'] ?? 0) > 0) {
+      $spells['school_slot_bonus'] = (int) (
+        $spellcasting_deltas['school_slot_bonus']
+      );
     }
     if (!empty($spellcasting_deltas['focus_pool_start'])) {
       $resources['focusPoints'] = [
@@ -1213,6 +3459,53 @@ class CharacterLevelingService {
     $char_data['progression']['pendingAdvancementId'] = ($advancement !== NULL && !empty($advancement['is_active']))
       ? (int) ($advancement['id'] ?? 0)
       : NULL;
+    if ($advancement === NULL || empty($advancement['is_active'])) {
+      return;
+    }
+    $plan = is_array($advancement['plan'] ?? NULL)
+      ? $advancement['plan']
+      : [];
+    $choice_slots = is_array($plan['choice_slots'] ?? NULL)
+      ? array_values($plan['choice_slots'])
+      : [];
+    $char_data['levelUpState'] = is_array(
+      $char_data['levelUpState'] ?? NULL
+    ) ? $char_data['levelUpState'] : [];
+    $stored_choices = is_array(
+      $char_data['levelUpState']['pendingChoices'] ?? NULL
+    ) ? $char_data['levelUpState']['pendingChoices'] : [];
+    $char_data['levelUpState']['pendingChoices'] =
+      $stored_choices !== [] ? $stored_choices : $choice_slots;
+    $char_data['levelUpState']['pendingChoices'] =
+      $this->progressionRegistry->hydrateBranchChoiceDetails(
+        strtolower((string) (
+          $char_data['basicInfo']['class']
+          ?? $char_data['class']
+          ?? ''
+        )),
+        $char_data['levelUpState']['pendingChoices']
+      );
+    $char_data['levelUpState']['transitionTo'] = (int) (
+      $char_data['levelUpState']['transitionTo']
+      ?? $plan['target_level']
+      ?? $advancement['target_level']
+      ?? 0
+    );
+    $char_data['levelUpState']['draftPlan'] = $plan;
+    $char_data['levelUpState']['inProgress'] = $this->resolvePlanStatus(
+      $char_data
+    ) === 'draft';
+    $char_data['levelUpState']['autoApplied'] = array_values(
+      array_filter(array_map(
+        static fn(array $feature): string => (string) (
+          $feature['name'] ?? ''
+        ),
+        (array) ($plan['auto_grants'] ?? [])
+      ))
+    );
+    $char_data['levelUpState']['hpGranted'] = (int) (
+      $plan['hp_bonus'] ?? 0
+    );
   }
 
   /**
@@ -1278,6 +3571,9 @@ class CharacterLevelingService {
       'inProgress' => (bool) ($lus['inProgress'] ?? FALSE),
       'transitionTo' => (int) ($lus['transitionTo'] ?? 0),
       'pendingChoices' => $lus['pendingChoices'] ?? [],
+      'completedChoices' => (array) (
+        $lus['completedChoices'] ?? []
+      ),
       'autoApplied' => $lus['autoApplied'] ?? [],
       'hpGranted' => (int) ($lus['hpGranted'] ?? 0),
       'canTrigger' => $current_level < self::MAX_LEVEL && $xp_status['levelUpAvailable'] && empty($lus['inProgress']),
@@ -1343,18 +3639,24 @@ class CharacterLevelingService {
         "Unknown feat '{$feat_id}' for slot type '{$slot_type}' and class '{$class_name}'", 400
       );
     }
+    if ($this->characterCreationValidation !== NULL) {
+      $eligibility = $this->characterCreationValidation->evaluateFeatEligibilityAtLevel(
+        $feat,
+        $char_data,
+        $level
+      );
+      if (!$eligibility['eligible']) {
+        throw new \InvalidArgumentException(
+          "Feat '{$feat_id}' prerequisites are not met: " . implode(' ', $eligibility['reasons']),
+          400
+        );
+      }
+    }
 
     // Level prerequisite check.
     if (isset($feat['level']) && (int) $feat['level'] > $level) {
       throw new \InvalidArgumentException(
         "Feat '{$feat_id}' requires level {$feat['level']}; character is level {$level}", 400
-      );
-    }
-
-    // AC-001/AC-006: skill_feat slots require the feat to have the Skill trait.
-    if ($slot_type === 'skill_feat' && !in_array('Skill', $feat['traits'] ?? [], TRUE)) {
-      throw new \InvalidArgumentException(
-        "Feat '{$feat_id}' does not have the Skill trait and cannot fill a skill_feat slot", 400
       );
     }
 
@@ -1480,14 +3782,35 @@ class CharacterLevelingService {
         );
       }
     }
-    if ($feat_id === 'domain-initiate') {
-      $this->validateDomainFeatSelection($char_data, $feat_params, 'domain-initiate');
+    if (in_array($feat_id, ['domain-initiate', 'deity-s-domain'], TRUE)) {
+      $this->validateDomainFeatSelection($char_data, $feat_params, $feat_id);
     }
-    if ($feat_id === 'advanced-domain') {
-      $selected_domain = $this->validateDomainFeatSelection($char_data, $feat_params, 'advanced-domain');
+    if ($feat_id === 'second-ally') {
+      $ally = strtolower(trim((string) (
+        $feat_params['selected_divine_ally']
+        ?? $feat_params['divine_ally']
+        ?? ''
+      )));
+      $existing = array_map(
+        'strtolower',
+        (array) (
+          $char_data['champion_state']['divine_allies']
+          ?? [$char_data['divine_ally'] ?? '']
+        )
+      );
+      if (!in_array($ally, ['blade', 'shield', 'steed'], TRUE)
+        || in_array($ally, $existing, TRUE)) {
+        throw new \InvalidArgumentException(
+          "Feat 'second-ally' requires a distinct blade, shield, or steed selection",
+          400
+        );
+      }
+    }
+    if (in_array($feat_id, ['advanced-domain', 'advanced-deity-s-domain'], TRUE)) {
+      $selected_domain = $this->validateDomainFeatSelection($char_data, $feat_params, $feat_id);
       if (!in_array($selected_domain, $this->getOwnedDomainInitiateDomains($char_data), TRUE)) {
         throw new \InvalidArgumentException(
-          "Feat 'advanced-domain' requires feat_params['selected_domain'] to match a domain already granted by Domain Initiate",
+          "Feat '{$feat_id}' requires feat_params['selected_domain'] to match a previously selected domain",
           400
         );
       }
@@ -1857,6 +4180,8 @@ class CharacterLevelingService {
     foreach ([
       $char_data['feat_selections']['domain-initiate'] ?? NULL,
       $char_data['features']['featSelections']['domain-initiate'] ?? NULL,
+      $char_data['feat_selections']['deity-s-domain'] ?? NULL,
+      $char_data['features']['featSelections']['deity-s-domain'] ?? NULL,
     ] as $selection) {
       if (!is_array($selection)) {
         continue;
@@ -1868,7 +4193,7 @@ class CharacterLevelingService {
     }
 
     foreach ($char_data['features']['feats'] ?? [] as $feat) {
-      if (($feat['id'] ?? '') !== 'domain-initiate') {
+      if (!in_array($feat['id'] ?? '', ['domain-initiate', 'deity-s-domain'], TRUE)) {
         continue;
       }
       $selected_domain = trim((string) (($feat['feat_params']['selected_domain'] ?? $feat['feat_params']['domain'] ?? '')));
@@ -1909,9 +4234,10 @@ class CharacterLevelingService {
       );
     }
 
-    $valid_cantrip_ids = array_map(
-      static fn(array $spell): string => (string) ($spell['id'] ?? ''),
-      CharacterManager::SPELLS[$tradition]['cantrips'] ?? []
+    $valid_cantrip_ids = $this->collectValidSpellIds(
+      [$tradition],
+      0,
+      0
     );
     foreach ($normalized as $cantrip_id) {
       if (!in_array($cantrip_id, $valid_cantrip_ids, TRUE)) {
@@ -2064,6 +4390,23 @@ class CharacterLevelingService {
    */
   private function collectValidSpellIds(array $traditions, int $min_rank, int $max_rank): array {
     $valid_spell_ids = [];
+    if ($this->spellCatalog !== NULL) {
+      foreach ($traditions as $tradition) {
+        foreach ($this->spellCatalog->getSpells([
+          'tradition' => $tradition,
+        ]) as $spell) {
+          $rank = (int) ($spell['level'] ?? $spell['rank'] ?? 0);
+          if ($rank < $min_rank || $rank > $max_rank) {
+            continue;
+          }
+          $spell_id = trim((string) ($spell['id'] ?? ''));
+          if ($spell_id !== '') {
+            $valid_spell_ids[] = $spell_id;
+          }
+        }
+      }
+      return array_values(array_unique($valid_spell_ids));
+    }
     foreach ($traditions as $tradition) {
       for ($rank = $min_rank; $rank <= $max_rank; $rank++) {
         foreach ($this->getCharacterManager()->getSpellsByTradition($tradition, $rank) as $spell) {

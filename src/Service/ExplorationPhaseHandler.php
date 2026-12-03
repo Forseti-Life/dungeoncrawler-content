@@ -880,14 +880,61 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
         if ($fp_max_rf <= 0) {
           return ['success' => FALSE, 'result' => ['error' => 'This character has no Focus Points to restore.'], 'mutations' => [], 'events' => [], 'phase_transition' => NULL, 'narration' => NULL];
         }
+        if (!empty($canonical_state_rf['champion_state']['code_suspended'])) {
+          return ['success' => FALSE, 'result' => ['error' => 'Champion code violation suspends Refocus until atonement.'], 'mutations' => [], 'events' => [], 'phase_transition' => NULL, 'narration' => NULL];
+        }
 
         if ($fp_current_rf >= $fp_max_rf) {
           $result = ['focus_points' => $fp_current_rf, 'restored' => 0, 'message' => 'Focus pool already full.'];
         }
         else {
-          $fp_new_rf = min($fp_max_rf, $fp_current_rf + 1);
+          $refocus_restore = 1;
+          $devoted_focus = $canonical_state_rf['features']['featEffects']['feat_overrides']['devoted-focus'] ?? NULL;
+          if (is_array($devoted_focus)
+            && (int) ($canonical_state_rf['champion_state']['focus_points_spent_since_refocus'] ?? 0)
+              >= (int) ($devoted_focus['refocus_minimum_spent'] ?? 2)) {
+            $refocus_restore = (int) ($devoted_focus['refocus_recovery'] ?? 2);
+          }
+          $meditative_wellspring = $canonical_state_rf['features']['featEffects']['feat_overrides']['meditative-wellspring'] ?? NULL;
+          $meditative_focus = $canonical_state_rf['features']['featEffects']['feat_overrides']['meditative-focus'] ?? NULL;
+          $monk_spent = (int) (
+            $canonical_state_rf['monk_state']['focus_points_spent_since_refocus'] ?? 0
+          );
+          if (is_array($meditative_wellspring)
+            && $monk_spent >= (int) (
+              $meditative_wellspring['refocus_minimum_spent'] ?? 3
+            )) {
+            $refocus_restore = max(
+              $refocus_restore,
+              (int) ($meditative_wellspring['refocus_recovery'] ?? 3)
+            );
+          }
+          elseif (is_array($meditative_focus)
+            && $monk_spent >= (int) (
+              $meditative_focus['refocus_minimum_spent'] ?? 2
+            )) {
+            $refocus_restore = max(
+              $refocus_restore,
+              (int) ($meditative_focus['refocus_recovery'] ?? 2)
+            );
+          }
+          $fp_new_rf = min($fp_max_rf, $fp_current_rf + $refocus_restore);
           $canonical_state_rf['resources']['focusPoints']['max'] = $fp_max_rf;
           $canonical_state_rf['resources']['focusPoints']['current'] = $fp_new_rf;
+          if (is_array($canonical_state_rf['champion_state'] ?? NULL)) {
+            $canonical_state_rf['champion_state']['focus_pool'] = [
+              'current' => $fp_new_rf,
+              'maximum' => $fp_max_rf,
+            ];
+            $canonical_state_rf['champion_state']['focus_points_spent_since_refocus'] = 0;
+          }
+          if (is_array($canonical_state_rf['monk_state'] ?? NULL)) {
+            $canonical_state_rf['monk_state']['focus_pool'] = [
+              'current' => $fp_new_rf,
+              'maximum' => $fp_max_rf,
+            ];
+            $canonical_state_rf['monk_state']['focus_points_spent_since_refocus'] = 0;
+          }
           $canonical_state_rf = $this->characterStateService->setState(
             $canonical_character_id_rf,
             $canonical_state_rf,
@@ -897,7 +944,7 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
           );
           $this->applyCanonicalSpellcastingProjectionToEntity($entity_rf, $canonical_state_rf);
           $this->persistDungeonData($campaign_id, $dungeon_data);
-          $result = ['focus_points' => $fp_new_rf, 'restored' => 1];
+          $result = ['focus_points' => $fp_new_rf, 'restored' => $refocus_restore];
         }
 
         // Refocus takes 10 minutes.

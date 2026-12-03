@@ -26,6 +26,7 @@ final class LoadExistingQuestsTool implements EditorGmToolInterface {
       'CanonicalQuestTemplateService::describeQuests()',
       [
         EditorGmToolDefinition::argument('task_id', 'string', FALSE, 'One task ID of this draft. Omit for every task that shares an ID with a published quest.'),
+        EditorGmToolDefinition::argument('version', 'string', FALSE, 'Exact current quest version to inspect; requires task_id. Inspection does not pin the version.'),
       ],
     );
   }
@@ -44,11 +45,16 @@ final class LoadExistingQuestsTool implements EditorGmToolInterface {
     if ($wanted !== '' && !in_array($wanted, $task_ids, TRUE)) {
       throw new \DomainException(sprintf("storyline_task_unknown: '%s' is not a task of this draft.", $wanted));
     }
+    $version = $arguments['version'] ?? NULL;
+    if (array_key_exists('version', $arguments) && (!is_string($version) || $version === '' || trim($version) !== $version || $wanted === '')) {
+      throw new \InvalidArgumentException('argument_invalid:version');
+    }
     $rows_per_task = array_count_values(array_filter(array_map(
       static fn(mixed $row): string => is_array($row) ? trim((string) ($row['task_id'] ?? '')) : '',
       (array) ($flow['objective_completion_criteria'] ?? []),
     )));
-    $quests = $this->quests->describeQuests($wanted !== '' ? [$wanted] : $task_ids);
+    $described = $this->quests->describeQuests($wanted !== '' ? [$wanted] : $task_ids, $version);
+    $quests = $described['quests'];
     $storyline_id = trim((string) ($payload['storyline_id'] ?? ''));
     foreach ($quests as &$quest) {
       $quest['objective_rows_in_this_draft'] = $rows_per_task[$quest['task_id']] ?? 0;
@@ -57,9 +63,18 @@ final class LoadExistingQuestsTool implements EditorGmToolInterface {
     unset($quest);
     return [
       'tasks_checked' => $wanted !== '' ? 1 : count($task_ids),
-      'tasks_without_a_published_quest' => array_values(array_diff($wanted !== '' ? [$wanted] : $task_ids, array_column($quests, 'task_id'))),
+      'tasks_without_a_published_quest' => $version === NULL ? array_values(array_diff($wanted !== '' ? [$wanted] : $task_ids, array_column($quests, 'task_id'), $described['ambiguous_ids'])) : [],
+      'requested_version_not_found' => $version !== NULL && $quests === [] && $described['ambiguous_ids'] === [],
       'published_quests' => $quests,
-      'note' => 'Publishing this draft writes each task\'s quest from the objective rows in this draft. A published quest shown here is replaced by its task when the draft is published, including one that belongs to another storyline.',
+      'quests_requiring_version_selection' => array_map(
+        static fn(string $id): array => [
+          'task_id' => $id,
+          'available_versions' => $described['versions_by_id'][$id],
+          'issue' => 'Multiple canonical quest rows match; select an exact version and resolve any duplicate rows before use.',
+        ],
+        $described['ambiguous_ids'],
+      ),
+      'note' => 'Current version rows can change; inspecting one does not pin it. Publishing this draft writes each task\'s quest from the objective rows in this draft. An existing quest belonging to another storyline cannot be overwritten.',
     ];
   }
 

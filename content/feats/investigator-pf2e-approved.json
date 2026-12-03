@@ -1,0 +1,148 @@
+{
+  "records": [
+    {
+      "content_type": "feat",
+      "content_id": "trap-finder-investigator",
+      "name": "Trap Finder",
+      "level": 1,
+      "schema_data": {
+        "id": "trap-finder-investigator",
+        "name": "Trap Finder",
+        "level": 1,
+        "traits": ["Investigator"],
+        "prerequisites": "none",
+        "benefit": "You gain a +1 circumstance bonus to Perception checks to find traps, to AC against attacks made by traps, and to saves against traps. You get a check to find traps that normally require Searching even when you are not Searching, and you can disable traps that require master proficiency in Thievery.",
+        "class": "investigator",
+        "feat_id": "trap-finder-investigator",
+        "content_id": "trap-finder-investigator",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[investigator]",
+        "implementation_status": "implemented",
+        "effects": ["shared_runtime"]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": ["investigator", "pf2e"]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "flexible-studies",
+      "name": "Flexible Studies",
+      "level": 1,
+      "schema_data": {
+        "id": "flexible-studies",
+        "name": "Flexible Studies",
+        "level": 1,
+        "traits": ["Investigator"],
+        "prerequisites": "none",
+        "benefit": "During your daily preparations, choose one skill. You are trained in it until your next daily preparations. This temporary training cannot satisfy a prerequisite or a skill increase.",
+        "class": "investigator",
+        "feat_id": "flexible-studies",
+        "content_id": "flexible-studies",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[investigator]",
+        "implementation_status": "implemented",
+        "effects": ["shared_runtime"]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": ["investigator", "pf2e"]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "known-weaknesses",
+      "name": "Known Weaknesses",
+      "level": 1,
+      "schema_data": {
+        "id": "known-weaknesses",
+        "name": "Known Weaknesses",
+        "level": 1,
+        "traits": ["Investigator"],
+        "prerequisites": "none",
+        "benefit": "When you Devise a Stratagem, you can also Recall Knowledge as part of the action. On a critical success you gain a +1 circumstance bonus to that stratagem's attack roll, and if you share what you learned, each ally gains a +1 circumstance bonus to their next attack against the subject before your next turn begins.",
+        "class": "investigator",
+        "feat_id": "known-weaknesses",
+        "content_id": "known-weaknesses",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[investigator]",
+        "implementation_status": "implemented",
+        "effects": ["shared_runtime"]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": ["investigator", "pf2e"]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "takedown-expert",
+      "name": "Takedown Expert",
+      "level": 1,
+      "schema_data": {
+        "id": "takedown-expert",
+        "name": "Takedown Expert",
+        "level": 1,
+        "traits": ["Investigator"],
+        "prerequisites": "none",
+        "benefit": "When you Devise a Stratagem you can use Intelligence for the attack roll with a club-group weapon held in one hand, and those Strikes qualify for strategic strike. You can make any Strike nonlethal without the usual -2 penalty.",
+        "class": "investigator",
+        "feat_id": "takedown-expert",
+        "content_id": "takedown-expert",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[investigator]",
+        "implementation_status": "implemented",
+        "effects": ["shared_runtime"]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": ["investigator", "pf2e"]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "thats-odd",
+      "name": "That's Odd",
+      "level": 1,
+      "schema_data": {
+        "id": "thats-odd",
+        "name": "That's Odd",
+        "level": 1,
+        "traits": ["Investigator"],
+        "prerequisites": "none",
+        "benefit": "When you enter a new location, you immediately notice one thing that is out of the ordinary, if anything is. You learn only that it is unusual, not what it means, and you get no hint about whether a creature is suspicious.",
+        "class": "investigator",
+        "feat_id": "thats-odd",
+        "content_id": "thats-odd",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[investigator]",
+        "implementation_status": "implemented",
+        "effects": ["shared_runtime"]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": ["investigator", "pf2e"]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "underworld-investigator",
+      "name": "Underworld Investigator",
+      "level": 1,
+      "schema_data": {
+        "id": "underworld-investigator",
+        "name": "Underworld Investigator",
+        "level": 1,
+        "traits": ["Investigator"],
+        "prerequisites": "none",
+        "benefit": "You are trained in Underworld Lore. Your Pursue a Lead circumstance bonus also applies to Thievery checks made to investigate the subject of your lead.",
+        "class": "investigator",
+        "feat_id": "underworld-investigator",
+        "content_id": "underworld-investigator",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[investigator]",
+        "implementation_status": "implemented",
+        "effects": ["shared_runtime"]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": ["investigator", "pf2e"]
+    }
+  ]
+}

@@ -430,6 +430,16 @@ class RulesEngine {
       if ($weapon_type === 'ranged') {
         $base_range = (int) ($weapon['range_increment'] ?? $weapon_range);
         if ($base_range > 0) {
+          $attacker_entity = json_decode(
+            (string) ($attacker['entity_ref'] ?? '{}'),
+            TRUE
+          );
+          $attacker_entity = is_array($attacker_entity) ? $attacker_entity : [];
+          if (!empty(
+            $attacker_entity['features']['featEffects']['feat_overrides']['far-shot']['range_increment_multiplier']
+          )) {
+            $base_range *= (int) $attacker_entity['features']['featEffects']['feat_overrides']['far-shot']['range_increment_multiplier'];
+          }
           $max_effective_range = $base_range * 6;
           if ($distance > $max_effective_range) {
             return [
@@ -440,7 +450,31 @@ class RulesEngine {
           }
           if ($distance > $base_range) {
             $increments = (int) ceil($distance / $base_range) - 1;
-            $range_penalty = $increments * -2;
+            $target_ref = (string) (
+              $target['entity_id'] ?? $target['id'] ?? ''
+            );
+            $ignored = 0;
+            if (in_array(
+              $target_ref,
+              array_map('strval', (array) (
+                $attacker_entity['ranger_state']['prey'] ?? []
+              )),
+              TRUE
+            )) {
+              $ignored = max(0, $increments - 1);
+              $overrides = $attacker_entity['features']['featEffects']['feat_overrides'] ?? [];
+              $ignored = max(
+                $ignored,
+                min(
+                  $increments,
+                  (int) (
+                    $overrides['legendary-shot']['ignore_range_penalty_up_to_increments']
+                    ?? 1
+                  )
+                )
+              );
+            }
+            $range_penalty = max(0, $increments - $ignored) * -2;
             $modifiers['range_penalty'] = $range_penalty;
           }
         }
@@ -477,7 +511,8 @@ class RulesEngine {
         }
         $modifiers['hidden_flat_check'] = $flat;
       }
-      elseif (in_array('concealed', $target_conditions, TRUE)) {
+      elseif (empty($weapon['ignore_concealed'])
+        && in_array('concealed', $target_conditions, TRUE)) {
         $flat = $this->calculator->rollFlatCheck(5);
         if (!$flat['success']) {
           return [
@@ -488,6 +523,28 @@ class RulesEngine {
           ];
         }
         $modifiers['concealed_flat_check'] = $flat;
+      }
+
+      $weapon_type = strtolower((string) ($weapon['type'] ?? 'melee'));
+      $target_entity = json_decode((string) ($target['entity_ref'] ?? '{}'), TRUE);
+      $target_entity = is_array($target_entity) ? $target_entity : [];
+      $interference = $target_entity['features']['featEffects']['feat_overrides']['spirits-interference'] ?? [];
+      if ($weapon_type === 'ranged'
+        && !empty($target_entity['rage_state']['active'])
+        && !empty($target_entity['rage_state']['spirits_interference'])
+        && is_array($interference)
+        && (int) ($interference['flat_check_dc'] ?? 0) > 0) {
+        $flat_check_dc = (int) $interference['flat_check_dc'];
+        $flat = $this->calculator->rollFlatCheck($flat_check_dc);
+        if (!$flat['success']) {
+          return [
+            'is_valid' => FALSE,
+            'reason' => "Attack misses: Spirits' Interference flat check failed (DC {$flat_check_dc}).",
+            'modifiers' => $modifiers,
+            'flat_check' => $flat,
+          ];
+        }
+        $modifiers['spirits_interference_flat_check'] = $flat;
       }
     }
 

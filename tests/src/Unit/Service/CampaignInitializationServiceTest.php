@@ -5,6 +5,7 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Core\Database\Query\ConditionInterface;
 use Drupal\Core\Database\Query\SelectInterface;
 use Drupal\Core\Extension\ModuleExtensionList;
@@ -33,6 +34,121 @@ use Drupal\Tests\UnitTestCase;
  * @coversDefaultClass \Drupal\dungeoncrawler_content\Service\CampaignInitializationService
  */
 class CampaignInitializationServiceTest extends UnitTestCase {
+
+  public function testStarterNpcHydrationPreservesFrozenEmptyQuestDefaults(): void {
+    [$service, $database] = $this->starterQuestFixture();
+    $database->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, schema_data TEXT)');
+    $method = new \ReflectionMethod(CampaignInitializationService::class, 'hydrateStarterNpcSeedFromCanonicalRegistry');
+    $npc = [
+      'content_id' => 'tavern_keeper',
+      'name' => 'Keeper',
+      'quests' => [],
+      'actor_quest_defaults_snapshot' => [
+        'schema_version' => 'actor-quest-defaults-v1',
+        'actor_id' => 'tavern_keeper',
+        'quests' => [],
+      ],
+    ];
+    $this->assertSame([], $method->invoke($service, $npc, 'tavern_keeper')['quests']);
+    unset($npc['actor_quest_defaults_snapshot']);
+    $this->assertSame(CanonicalRoomProjectionService::describeActorQuestDefaults('tavern_keeper'), $method->invoke($service, $npc, 'tavern_keeper')['quests']);
+  }
+
+  public function testStarterNpcHydrationRejectsAlteredFrozenQuestDefaults(): void {
+    [$service, $database] = $this->starterQuestFixture();
+    $database->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, schema_data TEXT)');
+    $npc = [
+      'content_id' => 'tavern_keeper',
+      'name' => 'Keeper',
+      'quests' => [['quest_id' => 'changed']],
+      'actor_quest_defaults_snapshot' => [
+        'schema_version' => 'actor-quest-defaults-v1',
+        'actor_id' => 'tavern_keeper',
+        'quests' => [],
+      ],
+    ];
+    $this->expectExceptionMessage('room_actor_quest_defaults_projection_mismatch:tavern_keeper');
+    (new \ReflectionMethod(CampaignInitializationService::class, 'hydrateStarterNpcSeedFromCanonicalRegistry'))
+      ->invoke($service, $npc, 'tavern_keeper');
+  }
+
+  public function testStarterNpcHydrationPreservesAliasedActorDefaults(): void {
+    [$service, $database] = $this->starterQuestFixture();
+    $database->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, schema_data TEXT)');
+    $database->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'npc', 'content_id' => 'tavern_keeper', 'name' => 'Keeper', 'schema_data' => '{}',
+    ])->execute();
+    $snapshot = CanonicalRoomProjectionService::snapshotActorQuestDefaults('npc_tavern_keeper');
+    $this->assertSame([], $snapshot['quests']);
+    $payload = ['name' => 'Keeper'];
+    $placement = [
+      'instance_id' => 'keeper',
+      'definition_ref' => ['family' => 'actor', 'definition_id' => 'npc_tavern_keeper', 'version' => '1.0.0'],
+      'definition_snapshot' => [
+        'schema_version' => 'placeable-object-snapshot-v1',
+        'family' => 'actor', 'definition_id' => 'npc_tavern_keeper', 'definition_version' => '1.0.0',
+        'payload' => $payload,
+        'payload_hash' => hash('sha256', json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
+        'placeable' => ['schema_version' => 'placeable-object-v1', 'family' => 'actor', 'definition_id' => 'npc_tavern_keeper', 'definition_version' => '1.0.0'],
+      ],
+      'actor_quest_defaults_snapshot' => $snapshot,
+    ];
+    $projection = new CanonicalRoomProjectionService();
+    $contents = (new \ReflectionMethod($projection, 'buildCampaignRoomContents'))->invoke(
+      $projection,
+      ['placements' => [$placement]],
+      ['placement_id' => 'placement', 'room_id' => 'room'],
+      ['version_id' => 'version', 'version' => '1.0.0'],
+      'published_room',
+    );
+    $hydrated = (new \ReflectionMethod(CampaignInitializationService::class, 'hydrateStarterNpcSeedFromCanonicalRegistry'))
+      ->invoke($service, $contents['npcs'][0], 'tavern_keeper');
+    $this->assertSame(CanonicalRoomProjectionService::describeActorQuestDefaults('tavern_keeper'), $hydrated['quests']);
+  }
+
+  public function testCampaignInitializationDoesNotOverwriteExistingCanonicalQuest(): void {
+    [$service, $database] = $this->starterQuestFixture();
+    $database->insert('dc_canonical_quests')->fields([
+      'template_id' => 'gather_wine', 'version' => '1.0.0', 'name' => 'Authored version',
+      'storyline_template_id' => 'owner',
+    ])->execute();
+    (new \ReflectionMethod(CampaignInitializationService::class, 'ensureQuestTemplatesLoaded'))
+      ->invoke($service, ['gather_wine']);
+    $row = $database->query("SELECT * FROM {dc_canonical_quests} WHERE template_id = 'gather_wine'")->fetchAssoc();
+    $this->assertSame('Authored version', $row['name']);
+    $this->assertSame('owner', $row['storyline_template_id']);
+  }
+
+  public function testMissingStarterQuestUsesCanonicalCreateOnlyWriter(): void {
+    [$service, $database] = $this->starterQuestFixture();
+    $method = new \ReflectionMethod(CampaignInitializationService::class, 'ensureCanonicalQuestTemplateExists');
+    $method->invoke($service, 'gather_wine');
+    $row = $database->query("SELECT * FROM {dc_canonical_quests} WHERE template_id = 'gather_wine'")->fetchAssoc();
+    $this->assertSame('Collect {item_name} from the Tavern', $row['name']);
+    $this->assertNull($row['storyline_template_id']);
+    $database->update('dc_canonical_quests')->fields(['name' => 'Preserved'])->condition('template_id', 'gather_wine')->execute();
+    $method->invoke($service, 'gather_wine');
+    $this->assertSame('Preserved', $database->query("SELECT name FROM {dc_canonical_quests} WHERE template_id = 'gather_wine'")->fetchField());
+  }
+
+  private function starterQuestFixture(): array {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_canonical_quests} (id INTEGER PRIMARY KEY AUTOINCREMENT, template_id TEXT, version TEXT, name TEXT, description TEXT, quest_type TEXT, level_min INTEGER, level_max INTEGER, tags TEXT, prerequisites TEXT, estimated_duration_minutes INTEGER, storyline_template_id TEXT, entry_point_actor_id TEXT, entry_point_location_id TEXT, contract_hash TEXT, objectives_schema TEXT, rewards_schema TEXT, story_impact TEXT, created_at INTEGER, updated_at INTEGER, UNIQUE(template_id, version))');
+    $database->query('CREATE TABLE {dc_canonical_quest_owners} (template_id TEXT PRIMARY KEY, lock_marker INTEGER NOT NULL DEFAULT 0, initialized INTEGER NOT NULL DEFAULT 0, storyline_template_id TEXT)');
+    $module_list = $this->createMock(ModuleExtensionList::class);
+    $module_list->method('getPath')->willReturn(dirname(__DIR__, 4));
+    $service = (new \ReflectionClass(CampaignInitializationService::class))->newInstanceWithoutConstructor();
+    foreach ([
+      'database' => $database,
+      'moduleList' => $module_list,
+      'canonicalQuestTemplateService' => new CanonicalQuestTemplateService($database),
+      'logger' => $this->createMock(LoggerChannelInterface::class),
+    ] as $name => $value) {
+      (new \ReflectionProperty(CampaignInitializationService::class, $name))->setValue($service, $value);
+    }
+    return [$service, $database];
+  }
 
   /**
    * @covers ::loadStarterRoomSeed

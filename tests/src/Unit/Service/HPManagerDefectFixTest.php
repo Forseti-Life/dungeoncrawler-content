@@ -39,6 +39,58 @@ class HPManagerDefectFixTest extends UnitTestCase {
     $this->hpManager = new HPManager($this->db, $this->conditionManager);
   }
 
+  public function testDamageTypesHonorImmunityAndHighestResistance(): void {
+    $this->wireSelect([
+      'id' => 7,
+      'hp' => 20,
+      'max_hp' => 20,
+      'temp_hp' => 0,
+      'entity_data' => json_encode([
+        'immunities' => [['type' => 'fire']],
+        'resistances' => [
+          ['type' => 'physical', 'value' => 2],
+          ['type' => 'physical', 'value' => 5],
+        ],
+        'weaknesses' => [],
+      ]),
+      'entity_ref' => '{}',
+    ]);
+    $captured = [];
+    $this->wireUpdates($captured);
+    $this->wireConditions();
+    $fire = $this->hpManager->applyDamage(
+      7,
+      8,
+      'fire',
+      ['source' => 'test'],
+      1
+    );
+    $this->assertSame(0, $fire['final_damage']);
+
+    $this->wireSelect([
+      'id' => 7,
+      'hp' => 20,
+      'max_hp' => 20,
+      'temp_hp' => 0,
+      'entity_data' => json_encode([
+        'resistances' => [
+          ['type' => 'physical', 'value' => 2],
+          ['type' => 'physical', 'value' => 5],
+        ],
+        'weaknesses' => [],
+      ]),
+      'entity_ref' => '{}',
+    ]);
+    $slash = $this->hpManager->applyDamage(
+      7,
+      8,
+      'slashing',
+      ['damage_categories' => ['physical']],
+      1
+    );
+    $this->assertSame(3, $slash['final_damage']);
+  }
+
   // ---------------------------------------------------------------------------
   // Helpers
   // ---------------------------------------------------------------------------

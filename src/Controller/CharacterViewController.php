@@ -336,6 +336,27 @@ class CharacterViewController extends ControllerBase {
     $actor_description = trim((string) ($state['description'] ?? $char_data['description'] ?? $profile_sheet['description'] ?? ''));
     $actor_role = trim((string) ($profile['role'] ?? $state['role'] ?? $char_data['role'] ?? $record->role ?? ''));
     $default_location = is_array($state['location'] ?? NULL) ? $state['location'] : [];
+    $effective_campaign_id = max(
+      (int) ($campaign_id ?? 0),
+      (int) ($record->campaign_id ?? 0)
+    );
+    $location_ref = trim((string) (
+      $default_location['ref'] ?? ''
+    ));
+    $location_label = '';
+    if ($effective_campaign_id > 0 && $location_ref !== '') {
+      $location_label = (string) $this->database
+        ->select('dc_campaign_rooms', 'r')
+        ->fields('r', ['name'])
+        ->condition('campaign_id', $effective_campaign_id)
+        ->condition('room_id', $location_ref)
+        ->range(0, 1)
+        ->execute()
+        ->fetchField();
+      if ($location_label === '') {
+        $location_label = $this->humanizeName($location_ref);
+      }
+    }
     $quest_payload = is_array($state['quests'] ?? NULL) ? $state['quests'] : [];
 
     $type = (string) ($state['type'] ?? $record->type ?? 'pc');
@@ -403,9 +424,38 @@ class CharacterViewController extends ControllerBase {
     if ($state_spells !== []) {
       $spell_source_data['spells'] = $state_spells;
     }
+    if (is_array($state_resources ?? NULL) && $state_resources !== []) {
+      $spell_source_data['resources'] = $state_resources;
+    }
     $display_feats = is_array($state_features['feats'] ?? NULL) && $state_features['feats'] !== []
       ? $state_features['feats']
       : (is_array($char_data['feats'] ?? NULL) ? $char_data['feats'] : []);
+    $display_feats = $this->enrichFeatDisplayData($display_feats);
+    $build_choice_data = $char_data;
+    $source_character_id = (int) ($record->source_character_id ?? 0);
+    if ($source_character_id > 0 && $source_character_id !== (int) $record->id) {
+      $source_record = $this->characterManager->loadCharacter(
+        $source_character_id
+      );
+      if ($source_record) {
+        $source_data = $this->characterManager->canonicalizeCharacterData(
+          $this->characterManager->getCharacterData($source_record)
+        );
+        $build_choice_data = array_replace_recursive(
+          $char_data,
+          is_array($source_data) ? $source_data : []
+        );
+      }
+    }
+    $choice_features = is_array(
+      $build_choice_data['features'] ?? NULL
+    ) ? $build_choice_data['features'] : [];
+    $choice_feats = is_array($choice_features['feats'] ?? NULL)
+      ? $choice_features['feats']
+      : $display_feats;
+    $wizard_state = is_array($build_choice_data['wizard_state'] ?? NULL)
+      ? $build_choice_data['wizard_state']
+      : [];
 
     $effective_campaign_id = $campaign_id > 0 ? $campaign_id : (int) ($record->campaign_id ?? 0);
 
@@ -443,6 +493,37 @@ class CharacterViewController extends ControllerBase {
         'class_features' => is_array($state_features['classFeatures'] ?? NULL) ? $state_features['classFeatures'] : [],
         'class_feats' => is_array($state_features['feats'] ?? NULL) ? $state_features['feats'] : [],
       ],
+      '#build_choices' => [
+        'class_name' => $class_name,
+        'subclass_label' => (string) (
+          $build_choice_data['subclass']
+          ?? $class_subclass
+          ?? ''
+        ),
+        'school' => (string) (
+          $wizard_state['school']
+          ?? $build_choice_data['arcane_school']
+          ?? $build_choice_data['subclass']
+          ?? $class_subclass
+          ?? ''
+        ),
+        'thesis' => (string) (
+          $wizard_state['arcane_thesis']
+          ?? $build_choice_data['arcane_thesis']
+          ?? ''
+        ),
+        'bond' => (string) (
+          $wizard_state['arcane_bond']
+          ?? $build_choice_data['arcane_bond']
+          ?? ''
+        ),
+        'feats' => array_values(array_filter(array_map(
+          static fn(array $feat): string => (string) (
+            $feat['name'] ?? $feat['id'] ?? ''
+          ),
+          array_filter($choice_feats, 'is_array')
+        ))),
+      ],
       '#abilities' => $abilities,
       '#hp' => [
         'max' => $max_hp,
@@ -460,7 +541,7 @@ class CharacterViewController extends ControllerBase {
         'items' => $equipment_items,
       ],
       '#followers' => $this->buildFollowerDisplayData($char_data, (int) $record->id),
-      '#feats' => $this->enrichFeatDisplayData($display_feats),
+      '#feats' => $display_feats,
       '#spells' => $this->buildSpellsDisplayData($spell_source_data, $feat_effects),
       '#conditions' => $state_conditions !== [] ? $state_conditions : ($char_data['conditions'] ?? []),
       '#feat_effects' => $feat_effects,
@@ -490,6 +571,7 @@ class CharacterViewController extends ControllerBase {
         'role' => $actor_role,
         'description' => $actor_description,
         'default_location' => $default_location,
+        'location_label' => $location_label,
       ],
       '#npc_data' => $type === 'pc' ? NULL : (is_array($state['npcDefinition'] ?? NULL) ? $state['npcDefinition'] : NULL),
       '#relationships' => [
@@ -534,6 +616,11 @@ class CharacterViewController extends ControllerBase {
       '#back_url' => $back_url->toString(),
       '#attached' => [
         'library' => ['dungeoncrawler_content/character-sheet'],
+        'drupalSettings' => [
+          'dungeoncrawlerCharacterSheet' => [
+            'csrfToken' => \Drupal::service('csrf_token')->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY),
+          ],
+        ],
       ],
       '#cache' => [
         'max-age' => 0,
@@ -1240,11 +1327,140 @@ class CharacterViewController extends ControllerBase {
     $result = $spells_raw;
     $result['spells_known'] = $spells_known;
     $result['rank_groups'] = $rank_groups;
+    $known_ranked = $this->normalizeSpellManagementCollection(
+      $spells_raw['spell_repertoire']
+      ?? $spells_raw['repertoire']
+      ?? []
+    );
+    $prepared_ranked = $this->normalizeSpellManagementCollection(
+      $spells_raw['prepared_spells'] ?? []
+    );
+    $signature_ranked = $this->normalizeSpellManagementCollection(
+      $spells_raw['signature_spells'] ?? []
+    );
+    $known_flat = array_values(array_unique(array_merge(
+      array_map(
+        static fn(mixed $id): string => (string) $id,
+        (array) ($spells_raw['cantrips'] ?? [])
+      ),
+      array_map(
+        static fn(mixed $id): string => (string) $id,
+        (array) ($spells_raw['first_level'] ?? [])
+      ),
+      $this->flattenSpellManagementCollection($known_ranked),
+    )));
+    $prepared_flat = $this->flattenSpellManagementCollection(
+      $prepared_ranked
+    );
+    $signature_flat = $this->flattenSpellManagementCollection(
+      $signature_ranked
+    );
+    $spell_slots = is_array(
+      $char_data['resources']['spellSlots'] ?? NULL
+    ) ? $char_data['resources']['spellSlots'] : [];
+    $slot_rows = [];
+    foreach ($spell_slots as $rank => $slot) {
+      $slot_rows[] = [
+        'rank' => is_numeric($rank)
+          ? 'Rank ' . (int) $rank
+          : ucfirst((string) $rank),
+        'current' => (int) ($slot['current'] ?? 0),
+        'max' => (int) ($slot['max'] ?? 0),
+      ];
+    }
+    if ($slot_rows === []) {
+      foreach ((array) ($spells_raw['slots'] ?? []) as $rank => $count) {
+        $rank = strtolower((string) $rank);
+        if ($rank === 'cantrips') {
+          continue;
+        }
+        $maximum = (int) $count;
+        $used = (int) (
+          $spells_raw['slots_used'][$rank] ?? 0
+        );
+        $slot_rows[] = [
+          'rank' => ucfirst($rank),
+          'current' => max(0, $maximum - $used),
+          'max' => $maximum,
+        ];
+      }
+    }
+    $focus_points = is_array(
+      $char_data['resources']['focusPoints'] ?? NULL
+    ) ? $char_data['resources']['focusPoints'] : [];
+    $result['resource_summary'] = [
+      'known_count' => count($known_flat),
+      'cantrip_count' => count((array) (
+        $spells_raw['cantrips'] ?? []
+      )),
+      'prepared_count' => count($prepared_flat),
+      'signature_count' => count($signature_flat),
+      'spellbook_size' => (int) (
+        $spells_raw['spellbook_size'] ?? count($known_flat)
+      ),
+      'focus_current' => (int) ($focus_points['current'] ?? 0),
+      'focus_max' => (int) ($focus_points['max'] ?? 0),
+      'slots' => $slot_rows,
+    ];
     if (!empty($feat_effects['spell_augments']) && is_array($feat_effects['spell_augments'])) {
       $result['feat_augments'] = $feat_effects['spell_augments'];
     }
 
     return $result;
+  }
+
+  /**
+   * Normalize ranked or list spell state into a rank -> IDs map.
+   *
+   * @return array<string,array<int,string>>
+   */
+  private function normalizeSpellManagementCollection(
+    mixed $collection
+  ): array {
+    if (!is_array($collection)) {
+      return [];
+    }
+    $normalized = [];
+    if (array_is_list($collection)) {
+      foreach ($collection as $entry) {
+        $id = is_array($entry)
+          ? (string) ($entry['id'] ?? $entry['spell_id'] ?? '')
+          : (string) $entry;
+        if ($id !== '') {
+          $rank = is_array($entry)
+            ? (string) ($entry['rank'] ?? $entry['level'] ?? 'other')
+            : 'other';
+          $normalized[$rank][] = $id;
+        }
+      }
+      return $normalized;
+    }
+    foreach ($collection as $rank => $entries) {
+      foreach ((array) $entries as $entry) {
+        $id = is_array($entry)
+          ? (string) ($entry['id'] ?? $entry['spell_id'] ?? '')
+          : (string) $entry;
+        if ($id !== '') {
+          $normalized[(string) $rank][] = $id;
+        }
+      }
+    }
+    return $normalized;
+  }
+
+  /**
+   * @param array<string,array<int,string>> $ranked
+   *
+   * @return array<int,string>
+   */
+  private function flattenSpellManagementCollection(
+    array $ranked
+  ): array {
+    $ids = [];
+    foreach ($ranked as $entries) {
+      $ids = array_merge($ids, $entries);
+    }
+    return array_values(array_unique($ids));
   }
 
   /**
@@ -1772,12 +1988,29 @@ class CharacterViewController extends ControllerBase {
 
       $feat_id = (string) ($feat['feat_id'] ?? $feat['id'] ?? '');
       $description = trim((string) ($feat['description'] ?? ''));
-      if ($description === '' && $feat_id !== '') {
+      if ($feat_id !== '') {
         $canonical = $lookup[$feat_id] ?? NULL;
         if (is_array($canonical)) {
-          $resolved_description = trim((string) ($canonical['description'] ?? $canonical['benefit'] ?? ''));
-          if ($resolved_description !== '') {
+          $resolved_description = trim((string) (
+            $canonical['description'] ?? $canonical['benefit'] ?? ''
+          ));
+          if ($description === '' && $resolved_description !== '') {
             $feats[$index]['description'] = $resolved_description;
+          }
+          foreach ([
+            'id',
+            'name',
+            'prerequisites',
+            'level',
+            'traits',
+          ] as $field) {
+            if (
+              !array_key_exists($field, $feats[$index])
+              && array_key_exists($field, $canonical)
+            ) {
+              $feats[$index][$field] =
+                $canonical[$field];
+            }
           }
         }
       }

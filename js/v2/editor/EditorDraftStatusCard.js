@@ -147,6 +147,20 @@ export function renderEditorDraftStatus(card, status, options = {}) {
   const page = card.closest('.editor-page') || card;
   const part = (name) => page.querySelector(`[data-editor-status-${name}]`);
   const thing = page.classList.contains('editor-page--room-editor') ? 'room' : 'dungeon';
+  const districtRooms = (options.districtRooms || []).map((placement) => {
+    const roomId = String(placement.room_id || '');
+    if (!roomId) {
+      throw new Error('district_room_id_missing');
+    }
+    const roomLink = link(
+      `/dungeoncrawler/room-editor/${encodeURIComponent(roomId)}`,
+      placement.room?.name || placement.label || roomId,
+    );
+    const origin = placement.origin || {};
+    const details = document.createElement('small');
+    details.textContent = ` (District room · (${Number(origin.q || 0)}, ${Number(origin.r || 0)}) · ${Number(placement.rotation_steps || 0) * 60}°)`;
+    return [roomLink, details];
+  });
   renderWarningReview(page.querySelector('[data-editor-warning-review]'), status);
 
   if (!status) {
@@ -158,7 +172,7 @@ export function renderEditorDraftStatus(card, status, options = {}) {
     listItems(part('stages'), [], `Load or create a ${thing} to see its stages.`);
     listItems(part('missing'), ['Create or load a draft.'], '');
     listItems(part('links'), [], `Load a ${thing} to see what it links to.`);
-    listItems(part('contents'), [], 'Load a room to see what is placed in it.');
+    listItems(part('contents'), districtRooms, 'Load a room to see what is placed in it.');
     listItems(part('storylines'), [], 'No storyline uses this yet.');
     return;
   }
@@ -190,14 +204,17 @@ export function renderEditorDraftStatus(card, status, options = {}) {
         )),
     status.rooms ? 'No room is placed yet.' : 'No dungeon uses this room yet.',
   );
-  // A room also lists what is placed in it; each opens in the library editor.
+  // District rooms link to their Room Editors; object contents link to the library.
   listItems(
     part('contents'),
-    (status.contents || []).map((entry) => [
-      link(`/dungeoncrawler/canonical-library/${encodeURIComponent(entry.family)}/${encodeURIComponent(entry.definition_id)}`, entry.name),
-      ` (${entry.family}${entry.count > 1 ? ` ×${entry.count}` : ''}${entry.valid === false ? ' · invalid' : ''})`,
-      contentCard(entry),
-    ]),
+    [
+      ...districtRooms,
+      ...(status.contents || []).map((entry) => [
+        link(`/dungeoncrawler/canonical-library/${encodeURIComponent(entry.family)}/${encodeURIComponent(entry.definition_id)}`, entry.name),
+        ` (${entry.family}${entry.count > 1 ? ` ×${entry.count}` : ''}${entry.valid === false ? ' · invalid' : ''})`,
+        contentCard(entry),
+      ]),
+    ],
     'Nothing is placed in this room yet.',
   );
   listItems(

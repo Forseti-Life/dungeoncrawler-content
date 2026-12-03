@@ -68,6 +68,19 @@ class InstitutionDispositionMatrixServiceTest extends UnitTestCase {
     $this->assertSame(0, $service->seedAuthoredInstitutionDispositionEdge(42, self::SOURCE, self::TARGET, -100, 'storyline_authored', 'storyline-authored-stance', 'Blood-debt.'));
   }
 
+  public function testSeedAuthoredEdgeLeavesUntouchedSeedUntouched(): void {
+    $relationships = $this->createMock(RelationshipManagerService::class);
+    $relationships->method('isRelationshipStorageReady')->willReturn(TRUE);
+    $relationships->expects($this->never())->method('upsertRuntimeRelationship');
+    $service = new InstitutionDispositionMatrixService($this->buildDatabase([
+      'score' => 40,
+      'matrix_state' => 'defaulted',
+      'mutation_state' => 'seeded',
+    ]), $relationships);
+
+    $this->assertSame(0, $service->seedAuthoredInstitutionDispositionEdge(42, self::SOURCE, self::TARGET, -100, 'storyline_authored', 'storyline-authored-stance', 'Blood-debt.'));
+  }
+
   /**
    * @covers ::seedAuthoredInstitutionDispositionEdge
    */

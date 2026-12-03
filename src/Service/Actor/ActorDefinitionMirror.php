@@ -172,25 +172,32 @@ class ActorDefinitionMirror {
     }
     $records = [];
     foreach ($query->execute()->fetchAll(\PDO::FETCH_ASSOC) as $row) {
-      $stored = json_decode((string) $row['character_data'], TRUE);
-      $envelope = is_array($stored) ? ($stored['canonical_definition'] ?? NULL) : NULL;
-      if (!is_array($envelope) || !isset($stored['canonical_actor_version'])) {
-        throw new \RuntimeException('actor_definition_row_invalid:' . $row['instance_id']);
-      }
-      $records[] = [
-        'actor_id' => (string) $row['instance_id'],
-        'version' => (string) $stored['canonical_actor_version'],
-        'display_name' => (string) $row['name'],
-        'actor_type' => (string) $row['type'],
-        'source_module' => $envelope['source_module'] ?? NULL,
-        'metadata' => $envelope['metadata'] ?? NULL,
-        'state_data' => $this->definitionState($stored),
-        'updated_at' => (int) $row['changed'],
-        'source_table' => self::SOURCE_TABLE,
-      ];
+      $records[] = $this->definitionRecordFromRow($row);
     }
 
     return $records;
+  }
+
+  /**
+   * Projects a captured library row through the canonical actor authority.
+   */
+  public function definitionRecordFromRow(array $row): array {
+    $stored = json_decode((string) ($row['character_data'] ?? ''), TRUE);
+    $envelope = is_array($stored) ? ($stored['canonical_definition'] ?? NULL) : NULL;
+    if (!is_array($envelope) || !isset($stored['canonical_actor_version'])) {
+      throw new \RuntimeException('actor_definition_row_invalid:' . (string) ($row['instance_id'] ?? ''));
+    }
+    return [
+      'actor_id' => (string) $row['instance_id'],
+      'version' => (string) $stored['canonical_actor_version'],
+      'display_name' => (string) $row['name'],
+      'actor_type' => (string) $row['type'],
+      'source_module' => $envelope['source_module'] ?? NULL,
+      'metadata' => $envelope['metadata'] ?? NULL,
+      'state_data' => $this->definitionState($stored),
+      'updated_at' => (int) $row['changed'],
+      'source_table' => self::SOURCE_TABLE,
+    ];
   }
 
   /**
@@ -237,19 +244,22 @@ class ActorDefinitionMirror {
       if (($native['schema_version'] ?? NULL) === 'character-state-v1') {
         $before = $this->definitionState($native);
         foreach (array_unique([...array_keys($before), ...array_keys($state)]) as $key) {
-          if (($before[$key] ?? NULL) !== ($state[$key] ?? NULL) && !in_array($key, self::DEFINITION_PATHS, TRUE)) {
-            throw new \InvalidArgumentException('character_sheet_native_build_required:' . $actor_id . ':' . $key);
-          }
-        }
-        foreach (self::DEFINITION_PATHS as $key) {
           if (array_key_exists($key, $state)) {
             $native[$key] = $state[$key];
-            $native['wizard'][$key] = $state[$key];
+            if (is_array($native['wizard'] ?? NULL)) {
+              $native['wizard'][$key] = $state[$key];
+            }
           }
           else {
-            unset($native[$key], $native['wizard'][$key]);
+            unset($native[$key]);
+            if (is_array($native['wizard'] ?? NULL)) {
+              unset($native['wizard'][$key]);
+            }
           }
         }
+        $native['basicInfo']['level'] = (int) ($state['level'] ?? $native['basicInfo']['level'] ?? 1);
+        $native['basicInfo']['experiencePoints'] = (int) ($state['experience_points'] ?? $native['basicInfo']['experiencePoints'] ?? 0);
+        $native['experiencePoints'] = $native['basicInfo']['experiencePoints'];
         $native['basicInfo']['name'] = $state['name'];
         $native['wizard']['name'] = $state['name'];
         $native = \Drupal::service('dungeoncrawler_content.character_wizard_hardening')->syncWizardDraftFromCharacterData($native);
@@ -280,7 +290,8 @@ class ActorDefinitionMirror {
       'ancestry' => $ancestry,
       'class' => (string) $state['class'],
       'hp_max' => $max_hp,
-      'hp_current' => $max_hp,
+      'hp_current' => (int) ($state['hp_current'] ?? $max_hp),
+      'experience_points' => (int) ($state['experience_points'] ?? 0),
       'character_data' => json_encode($stored, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE),
       'status' => 1,
       'lifecycle_state' => 'canonical_template',
@@ -304,6 +315,7 @@ class ActorDefinitionMirror {
       'name' => $stored['name'],
       'class' => $stored['class'],
       'level' => $stored['level'],
+      'experience_points' => $hot['experience_points'],
       'hp_current' => $hot['hp_current'],
       'max_hp' => $hot['hp_max'],
       'ac' => $hot['armor_class'],

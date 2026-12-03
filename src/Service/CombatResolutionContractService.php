@@ -13,6 +13,48 @@ class CombatResolutionContractService {
   public const MOVEMENT_PACKET_CONTRACT_VERSION = 'combat.movement_packet.v1';
   public const STATE_EFFECT_PACKET_CONTRACT_VERSION = 'combat.state_effect_packet.v1';
   public const REACTION_PACKET_CONTRACT_VERSION = 'combat.reaction_packet.v1';
+  public const SPELL_ATTACK_PACKET_CONTRACT_VERSION = 'combat.spell_attack_result.v1';
+
+  /**
+   * Build a canonical pre-finalization spell attack result packet.
+   *
+   * @param array<string, mixed> $attack
+   * @param array<string, mixed> $successful_hit_payload
+   *
+   * @return array<string, mixed>
+   */
+  public function buildSpellAttackResultPacket(
+    int $encounter_id,
+    string $attacker_entity_ref,
+    string $target_entity_ref,
+    string $spell_id,
+    array $attack,
+    array $successful_hit_payload = []
+  ): array {
+    $attacker_entity_ref = trim($attacker_entity_ref);
+    $target_entity_ref = trim($target_entity_ref);
+    $spell_id = trim($spell_id);
+    if ($encounter_id <= 0 || $attacker_entity_ref === '' || $target_entity_ref === '' || $spell_id === '') {
+      throw new \InvalidArgumentException('Spell attack packet requires encounter, attacker, target, and spell ID.');
+    }
+    return [
+      'contract_version' => self::SPELL_ATTACK_PACKET_CONTRACT_VERSION,
+      'kind' => 'spell_attack_result',
+      'encounter_id' => $encounter_id,
+      'attacker_entity_ref' => $attacker_entity_ref,
+      'target_entity_ref' => $target_entity_ref,
+      'spell_id' => $spell_id,
+      'attack' => [
+        'roll' => is_numeric($attack['roll'] ?? NULL) ? (int) $attack['roll'] : NULL,
+        'bonus' => is_numeric($attack['bonus'] ?? NULL) ? (int) $attack['bonus'] : NULL,
+        'total' => is_numeric($attack['total'] ?? NULL) ? (int) $attack['total'] : NULL,
+        'target_ac' => is_numeric($attack['target_ac'] ?? NULL) ? (int) $attack['target_ac'] : NULL,
+        'degree' => strtolower(trim((string) ($attack['degree'] ?? ''))),
+      ],
+      'successful_hit_payload' => $successful_hit_payload,
+      'damage_finalized' => FALSE,
+    ];
+  }
 
   /**
    * Build a canonical combat execution request payload.

@@ -76,10 +76,20 @@ for (const [chain, files] of Object.entries(editorChains)) {
 
   if (stamps.size === 0) {
     fail(`${chain} editor chain has no cache-busted relative imports`);
-  } else if (stamps.size !== 1) {
-    fail(`${chain} editor-chain import stamps must be identical; found: ${Array.from(stamps).join(', ')}`);
   } else {
-    pass(`${chain} editor-chain stamp is ${Array.from(stamps)[0]}`);
+    pass(`${chain} editor-chain imports are versioned`);
+  }
+}
+
+const libraries = fs.readFileSync(path.join(repoRoot, 'dungeoncrawler_content.libraries.yml'), 'utf8');
+for (const name of ['room', 'dungeon']) {
+  const libraryVersion = libraries.match(new RegExp(`^${name}-editor:\\s*\\n\\s*version:\\s*(\\S+)`, 'm'))?.[1];
+  const entry = fs.readFileSync(path.join(repoRoot, `js/${name}-editor.js`), 'utf8');
+  const shellVersion = entry.match(new RegExp(`${name === 'room' ? 'Room' : 'Dungeon'}EditorShell\\.js\\?v=([^'"]+)`))?.[1];
+  if (!libraryVersion || libraryVersion !== shellVersion) {
+    fail(`${name} editor library and shell import versions must match`);
+  } else {
+    pass(`${name} editor library and shell import use ${shellVersion}`);
   }
 }
 

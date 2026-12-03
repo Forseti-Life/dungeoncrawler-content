@@ -7,6 +7,7 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\RoomEditorService;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -141,7 +142,7 @@ class RoomEditorStatusTest extends TestCase {
       $this->createMock(UuidInterface::class),
       $definitions,
     );
-    $validation = $service->validatePublishedPayload($draft['room']);
+    $validation = ['profile' => 'publication'] + $service->validatePublishedPayload($draft['room']);
 
     $status = $service->summarizeDraftState($draft, $validation, FALSE);
 
@@ -211,6 +212,162 @@ class RoomEditorStatusTest extends TestCase {
 
     $this->assertArrayNotHasKey('definition_snapshot', $draft['room']['placements'][0]);
     $this->assertArrayHasKey('definition_snapshot', $prepared['placements'][0]);
+  }
+
+  /**
+   * New room publications capture actor defaults, including empty lists.
+   */
+  public function testPublicationFreezesActorQuestDefaults(): void {
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('placementSnapshot')->willReturn(['definition_version' => '1.0.0']);
+    $service = new RoomEditorService(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $definitions,
+    );
+    $keeper = $this->object();
+    $keeper['definition_ref'] = ['family' => 'actor', 'definition_id' => 'tavern_keeper', 'version' => '1.0.0'];
+    $other = $keeper;
+    $other['definition_ref']['definition_id'] = 'ordinary-actor';
+    $room = $this->draft(['placements' => [$keeper, $other]])['room'];
+    $prepared = (new \ReflectionMethod($service, 'snapshotPlacementDefinitions'))->invoke($service, $room);
+    $this->assertSame('gather_wine', $prepared['placements'][0]['actor_quest_defaults_snapshot']['quests'][0]['quest_id']);
+    $this->assertSame([], $prepared['placements'][1]['actor_quest_defaults_snapshot']['quests']);
+    $this->assertArrayNotHasKey('actor_quest_defaults_snapshot', $room['placements'][0]);
+  }
+
+  /**
+   * Tests publication persistence and rollback for captured actor defaults.
+   */
+  public function testPublicationPersistsCapturedActorDefaults(): void {
+    $keeper = $this->object();
+    $keeper['definition_ref'] = ['family' => 'actor', 'definition_id' => 'tavern_keeper', 'version' => '1.0.0'];
+    $keeper['anchor_hex'] = ['q' => 0, 'r' => 0];
+    $keeper['state_defaults'] = [];
+    $draft = $this->draft(['placements' => [$keeper]]);
+    foreach ($draft['room']['hexes'] as &$hex) {
+      $hex['h3_index_res14'] = '8f28308280f18a4';
+    }
+    unset($hex);
+    $encoded = json_encode($draft['room'], JSON_THROW_ON_ERROR);
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dungeoncrawler_content_room_editor_drafts} (draft_id TEXT, room_id TEXT, base_version_id TEXT, revision INTEGER, status TEXT, room_payload TEXT, payload_hash TEXT, created_by INTEGER, updated_by INTEGER, created_at INTEGER, updated_at INTEGER, published_version_id TEXT, active_owner_key TEXT)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_room_versions} (version_id TEXT, room_id TEXT, version TEXT, schema_version TEXT, room_payload TEXT, payload_hash TEXT, catalog_version TEXT, publication_note TEXT, source TEXT, published_by INTEGER, published_at INTEGER)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_rooms} (room_id TEXT PRIMARY KEY, source_room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, published_version_id TEXT, publication_status TEXT, created_by INTEGER, created INTEGER, updated_by INTEGER, updated INTEGER)');
+    $db->insert('dungeoncrawler_content_room_editor_drafts')->fields([
+      'draft_id' => $draft['draft_id'],
+      'room_id' => 'status_room',
+      'revision' => 7,
+      'status' => 'active',
+      'room_payload' => $encoded,
+      'payload_hash' => hash('sha256', $encoded),
+      'created_by' => 1,
+      'updated_by' => 1,
+      'created_at' => 1,
+      'updated_at' => 1,
+    ])->execute();
+    $payload = ['name' => 'Keeper'];
+    $snapshot = [
+      'schema_version' => 'placeable-object-snapshot-v1',
+      'family' => 'actor',
+      'definition_id' => 'tavern_keeper',
+      'definition_version' => '1.0.0',
+      'payload' => $payload,
+      'payload_hash' => hash('sha256', json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)),
+      'placeable' => [
+        'schema_version' => 'placeable-object-v1',
+        'family' => 'actor',
+        'definition_id' => 'tavern_keeper',
+        'definition_version' => '1.0.0',
+      ],
+    ];
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('currentVersion')->willReturn('1.0.0');
+    $definitions->method('normalizeSemanticVersion')->willReturnArgument(0);
+    $definitions->method('definitionExists')->willReturn(TRUE);
+    $definitions->method('placementSnapshot')->willReturn($snapshot);
+    $definitions->method('catalogVersion')->willReturn('test');
+    $fail_projection = TRUE;
+    $definitions->method('isCreature')->willReturnCallback(static function () use (&$fail_projection): bool {
+      if ($fail_projection) {
+        throw new \RuntimeException('projection_failed');
+      }
+      return FALSE;
+    });
+    $user = $this->createMock(AccountProxyInterface::class);
+    $user->method('id')->willReturn('1');
+    $uuid = $this->createMock(UuidInterface::class);
+    $uuid->method('generate')->willReturn('33333333-3333-4333-8333-333333333333');
+    $service = new RoomEditorService($db, $user, $uuid, $definitions);
+    $prepared = $service->preparePublication($draft['draft_id'], 7);
+    $this->assertSame('gather_wine', $prepared['draft']['room']['placements'][0]['actor_quest_defaults_snapshot']['quests'][0]['quest_id']);
+    $this->assertTrue($prepared['validation']['is_valid'], json_encode($prepared['validation']['findings']));
+    $this->assertSame($encoded, $db->query('SELECT room_payload FROM {dungeoncrawler_content_room_editor_drafts}')->fetchField());
+
+    $request = [
+      'expected_revision' => 7,
+      'expected_base_version_id' => NULL,
+      'version' => '1.0.0',
+    ];
+    try {
+      $service->publish($draft['draft_id'], $request);
+      $this->fail('A failed projection must abort publication.');
+    }
+    catch (\RuntimeException $exception) {
+      $this->assertSame('projection_failed', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dungeoncrawler_content_room_versions}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dungeoncrawler_content_rooms}')->fetchField());
+    $this->assertSame('active', $db->query('SELECT status FROM {dungeoncrawler_content_room_editor_drafts}')->fetchField());
+    $this->assertSame($encoded, $db->query('SELECT room_payload FROM {dungeoncrawler_content_room_editor_drafts}')->fetchField());
+
+    $fail_projection = FALSE;
+    $result = $service->publish($draft['draft_id'], $request);
+    $version = $db->query('SELECT * FROM {dungeoncrawler_content_room_versions}')->fetchAssoc();
+    $published = json_decode($version['room_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $legacy = json_decode($db->query('SELECT contents_data FROM {dungeoncrawler_content_rooms}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $snapshot = $published['placements'][0]['actor_quest_defaults_snapshot'];
+    $this->assertSame('gather_wine', $snapshot['quests'][0]['quest_id']);
+    $this->assertSame(hash('sha256', $version['room_payload']), $version['payload_hash']);
+    $this->assertSame($version['payload_hash'], $result['payload_hash']);
+    $this->assertSame($snapshot, $legacy['npcs'][0]['actor_quest_defaults_snapshot']);
+    $this->assertSame($snapshot['quests'], $legacy['npcs'][0]['quests']);
+    $saved_draft = $db->query('SELECT status, published_version_id, room_payload FROM {dungeoncrawler_content_room_editor_drafts}')->fetchAssoc();
+    $this->assertSame('published', $saved_draft['status']);
+    $this->assertSame($result['version_id'], $saved_draft['published_version_id']);
+    $this->assertSame($version['room_payload'], $saved_draft['room_payload']);
+  }
+
+  public function testLegacyPublicationProjectionPreservesFrozenEmptyActorDefaults(): void {
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('isCreature')->willReturn(FALSE);
+    $service = new RoomEditorService(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $definitions,
+    );
+    $keeper = $this->object();
+    $keeper['definition_ref'] = ['family' => 'actor', 'definition_id' => 'tavern_keeper', 'version' => '1.0.0'];
+    $keeper['state_defaults'] = [];
+    $keeper['actor_quest_defaults_snapshot'] = [
+      'schema_version' => 'actor-quest-defaults-v1', 'actor_id' => 'tavern_keeper', 'quests' => [],
+    ];
+    $room = $this->draft(['placements' => [$keeper]])['room'];
+    foreach ($room['hexes'] as &$hex) {
+      $hex['h3_index_res14'] = '8f28308280f18a4';
+    }
+    unset($hex);
+    [, $contents] = (new \ReflectionMethod($service, 'legacyProjection'))->invoke($service, $room);
+    $this->assertSame([], $contents['npcs'][0]['quests']);
+    $this->assertSame($keeper['actor_quest_defaults_snapshot'], $contents['npcs'][0]['actor_quest_defaults_snapshot']);
+
+    unset($room['placements'][0]['actor_quest_defaults_snapshot']);
+    [, $contents] = (new \ReflectionMethod($service, 'legacyProjection'))->invoke($service, $room);
+    $this->assertSame('gather_wine', $contents['npcs'][0]['quests'][0]['quest_id']);
+    $this->assertArrayNotHasKey('actor_quest_defaults_snapshot', $contents['npcs'][0]);
   }
 
   public function testPublicationRefreshPreservesPlacementInstanceState(): void {

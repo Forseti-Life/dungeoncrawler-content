@@ -54,6 +54,7 @@
             <div class="party-rail__card-avatar action-rail__actor-avatar" aria-hidden="true">
               <img id="action-rail-actor-image" alt="" class="party-rail__card-avatar-img" loading="lazy" hidden>
               <span id="action-rail-actor-initial">?</span>
+              <span id="action-rail-level-up-banner" class="actor-level-up-banner" hidden>{{ 'Level up'|t }}</span>
             </div>
             <span id="action-rail-actor-name" class="party-rail__card-name" data-action-rail="actor-name">{{ 'No actor selected'|t }}</span>
           </div>
@@ -229,6 +230,10 @@
               <span class="channel-indicator__label" id="chat-channel-label">{{ 'Room — Everyone can hear'|t }}</span>
             </div>
             <div class="hexmap-chat__summary" id="chat-summary">{{ 'Quick summary: Jumping to the latest part of the conversation.'|t }}</div>
+            <div id="chat-level-up-pinned" class="chat-level-up-pinned" role="status" aria-live="polite" hidden>
+              <strong data-level-up-label></strong>
+              <a id="chat-level-up-sheet-link" href="#" target="_blank">{{ 'Open character sheet'|t }}</a>
+            </div>
             <div class="chat-panel-status">
               <div data-status="chat-backend-wait" class="backend-wait-banner" role="status" aria-live="polite" hidden>
                 <span class="backend-wait-banner__spinner" aria-hidden="true"></span>
@@ -388,6 +393,7 @@
     <div class="character-sheet__header">
       <div class="character-sheet__portrait" id="char-portrait-wrap" style="display:none;">
         <img id="char-portrait" src="" alt="" class="character-sheet__portrait-img" data-char="portrait" />
+        <span id="char-level-up-banner" class="actor-level-up-banner" hidden>{{ 'Level up available'|t }}</span>
       </div>
       <div class="character-sheet__header-info">
         <p class="eyebrow">

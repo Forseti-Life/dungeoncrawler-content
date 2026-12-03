@@ -3,6 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\ObjectiveTypeService;
+use Drupal\dungeoncrawler_content\Service\StateValidationService;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -12,6 +13,44 @@ use Drupal\Tests\UnitTestCase;
  * @group quest
  */
 class ObjectiveTypeServiceTest extends UnitTestCase {
+
+  /**
+   * A captured registry remains isolated and rejects content changes.
+   */
+  public function testCapturedObjectiveRegistryIsIsolatedAndRejectsTampering(): void {
+    $validation = $this->createMock(StateValidationService::class);
+    $validation->method('validateObjectiveTypeOptions')->willReturn(['valid' => TRUE]);
+    $service = new class extends ObjectiveTypeService {
+
+      /**
+       * Simulates the registry changing after capture.
+       */
+      public function replaceRegistry(array $registry): void {
+        $this->objectiveTypeRegistry = $registry;
+      }
+
+    };
+    $pin = $service->describeStorylineObjectiveTypeSource($validation);
+    $captured = $service->withStorylineObjectiveTypeSource($pin, $validation);
+    $original = $captured->getObjectiveTypeDefinition('collect');
+    $this->assertNotSame([], $original);
+    $service->replaceRegistry(['objective_options' => []]);
+    $this->assertSame([], $service->getObjectiveTypeDefinition('collect'));
+    $this->assertSame($original, $captured->getObjectiveTypeDefinition('collect'));
+    $pin['snapshot']['registry']['objective_options'][0]['type'] = 'changed';
+    $this->expectExceptionMessage('storyline_objective_type_source_integrity_invalid');
+    $service->withStorylineObjectiveTypeSource($pin, $validation);
+  }
+
+  /**
+   * Invalid objective registries cannot be captured.
+   */
+  public function testCapturedObjectiveRegistryRejectsInvalidContent(): void {
+    $validation = $this->createMock(StateValidationService::class);
+    $validation->method('validateObjectiveTypeOptions')->willReturn(['valid' => FALSE]);
+    $this->expectExceptionMessage('storyline_objective_type_source_invalid');
+    (new ObjectiveTypeService())->describeStorylineObjectiveTypeSource($validation);
+  }
 
   /**
    * Verifies the service derives stable objective types from objective payloads.

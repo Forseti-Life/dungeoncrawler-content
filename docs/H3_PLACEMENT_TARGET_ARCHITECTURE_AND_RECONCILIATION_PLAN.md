@@ -1,8 +1,27 @@
 # H3 Placement Target Architecture and Reconciliation Plan
 
-**Status:** Proposed target architecture  
+**Status:** Historical proposal; placement authority superseded by P2.2
 **Scope:** Dungeon room cells, actors, followers, objects, and connector endpoints  
 **Primary goal:** Make canonical H3 room-cell identity the system of record for placement and reduce `q/r` to a derived room-local projection
+
+**2026-12-03 reconciliation note:** This proposal contains historical
+current-state observations, not a current migration inventory. Actor and
+connector H3 fields now exist in source. Track multi-resolution scope work,
+remaining coordinate/identity decisions, and migration gates in
+[H3_RESOLUTION_SCOPE_IMPLEMENTATION_PLAN.md](H3_RESOLUTION_SCOPE_IMPLEMENTATION_PLAN.md),
+with evidence in [H3_SPATIAL_OBJECT_REGISTER.md](H3_SPATIAL_OBJECT_REGISTER.md).
+Historical fallback/default-placement suggestions below do not authorize
+repairing invalid records or overriding current strict-contract rules.
+
+**P2.2 authority decision:** The
+[coordinate contract](H3_SPATIAL_COORDINATE_CONTRACT.md) supersedes this
+proposal's H3-only tactical cell identity, H3-as-sole-placement-reference and
+res14-as-gameplay-precision statements. Five-foot tactical centers can share
+one res14 cell. Stable room-owned cell references remain authoritative;
+H3/coordinates are derived from geometry and the instance transform.
+[Coverage](H3_SPATIAL_COVERAGE_CONTRACT.md) is not inferred from anchor
+lineage. The sections below are historical evidence, not the current
+implementation contract or permission to add fallback repairs.
 
 ---
 

@@ -8,12 +8,56 @@ use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
 use Drupal\dungeoncrawler_content\Service\ImageGenerationIntegrationService;
 use Drupal\dungeoncrawler_content\Service\InstitutionLibraryService;
 use Drupal\dungeoncrawler_content\Service\StorylinePlaceImageService;
+use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
+use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
+use Drupal\dungeoncrawler_content\Service\RoomEditorService;
+use Drupal\dungeoncrawler_content\Controller\StorylinePlaceImageController;
+use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\Tests\UnitTestCase;
+use Symfony\Component\HttpFoundation\Request;
 
 /**
  * @group dungeoncrawler_content
  */
 class StorylinePlaceImageServiceTest extends UnitTestCase {
+
+  public function testDungeonEditorImageUsesCanonicalRoomPlacements(): void {
+    $images = $this->createMock(ImageGenerationIntegrationService::class);
+    $images->expects($this->once())->method('generateImage')
+      ->with($this->callback(static fn(array $request): bool =>
+        str_contains($request['prompt'], 'A busy original city.')
+        && str_contains($request['prompt'], 'market, tower')))
+      ->willReturn([
+        'success' => TRUE,
+        'output' => ['image_data_uri' => 'data:image/png;base64,eA=='],
+      ]);
+    $repository = $this->createMock(GeneratedImageRepository::class);
+    $repository->method('persistGeneratedImage')->willReturn([
+      'stored' => TRUE, 'url' => '/city.png', 'version_number' => 1,
+    ]);
+    $repository->method('loadImagesForObject')->willReturn([]);
+    $dungeons = $this->createMock(DungeonEditorService::class);
+    $dungeons->method('getDraft')->willReturn([
+      'dungeon_id' => 'city',
+      'dungeon' => [
+        'dungeon_id' => 'city',
+        'description' => 'A busy original city.',
+        'room_placements' => [['room_id' => 'market'], ['room_id' => 'tower']],
+      ],
+    ]);
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('id')->willReturn(1);
+    $controller = new StorylinePlaceImageController(
+      $this->createMock(StorylineAuthoringDraftService::class),
+      new StorylinePlaceImageService($images, $repository),
+      $account,
+      $this->createMock(RoomEditorService::class),
+      $dungeons,
+    );
+    $response = $controller->editorImage('dungeon', 'draft', Request::create('/', 'POST'));
+    $this->assertSame(200, $response->getStatusCode());
+    $this->assertSame('/city.png', json_decode((string) $response->getContent(), TRUE)['data']['preview_url']);
+  }
 
   public function testRegenerationCreatesAndReturnsASelectableImageVersion(): void {
     $images = $this->createMock(ImageGenerationIntegrationService::class);

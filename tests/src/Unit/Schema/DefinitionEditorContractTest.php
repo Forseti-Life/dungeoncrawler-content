@@ -175,6 +175,12 @@ class DefinitionEditorContractTest extends TestCase {
         'level' => 2,
         'hp_current' => 12,
         'conditions' => [['name' => 'friendly', 'value' => 2]],
+        'institution_refs' => [[
+          'domain' => 'kin',
+          'display_name' => 'Hookclaw Family',
+          'source_asset_type' => 'library_faction',
+          'source_asset_id' => 'kin_hookclaw_family',
+        ]],
       ],
     ];
     $this->assertSame([], $validator->validate($schema, $payload));

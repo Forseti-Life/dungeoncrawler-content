@@ -1,0 +1,222 @@
+{
+  "records": [
+    {
+      "content_type": "feat",
+      "content_id": "blast-lock",
+      "name": "Blast Lock",
+      "level": 1,
+      "schema_data": {
+        "id": "blast-lock",
+        "name": "Blast Lock",
+        "level": 1,
+        "traits": [
+          "Attack",
+          "Gunslinger"
+        ],
+        "prerequisites": "none",
+        "benefit": "1 action. Requirement: you wield a loaded firearm. Shoot a lock within 10 feet, making an attack roll against the DC to Pick the Lock. Critical success: the lock opens, or you gain two successes on a complex lock. Success: the lock opens, or you gain one success. Failure: later attempts to pick or blast this lock take a -2 circumstance penalty. Critical failure: the penalty is -4.",
+        "class": "gunslinger",
+        "feat_id": "blast-lock",
+        "content_id": "blast-lock",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[gunslinger]",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "gunslinger",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "cover-fire",
+      "name": "Cover Fire",
+      "level": 1,
+      "schema_data": {
+        "id": "cover-fire",
+        "name": "Cover Fire",
+        "level": 1,
+        "traits": [
+          "Gunslinger"
+        ],
+        "prerequisites": "none",
+        "benefit": "1 action, once per round. Requirement: you wield a loaded firearm or crossbow. Make a Strike; before you roll, the target chooses whether to duck. If it ducks, it gains a +2 circumstance bonus to AC against the attack (+4 if it has cover) and takes a -2 circumstance penalty to ranged attack rolls until the end of its next turn. If it does not duck, you gain a +1 circumstance bonus to the attack roll.",
+        "class": "gunslinger",
+        "feat_id": "cover-fire",
+        "content_id": "cover-fire",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[gunslinger]",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "gunslinger",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "crossbow-crack-shot",
+      "name": "Crossbow Crack Shot",
+      "level": 1,
+      "schema_data": {
+        "id": "crossbow-crack-shot",
+        "name": "Crossbow Crack Shot",
+        "level": 1,
+        "traits": [
+          "Gunslinger"
+        ],
+        "prerequisites": "none",
+        "benefit": "The first time each round you Interact to reload a crossbow you wield, your next Strike with it gains 10 feet of range increment and deals 1 extra precision damage per weapon damage die. Against a flat-footed target, a backstabber crossbow deals 2 extra precision damage per die instead of its usual backstabber damage.",
+        "class": "gunslinger",
+        "feat_id": "crossbow-crack-shot",
+        "content_id": "crossbow-crack-shot",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[gunslinger]",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "gunslinger",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "dual-weapon-reload-gunslinger",
+      "name": "Dual-Weapon Reload",
+      "level": 1,
+      "schema_data": {
+        "id": "dual-weapon-reload-gunslinger",
+        "name": "Dual-Weapon Reload",
+        "level": 1,
+        "traits": [
+          "Gunslinger"
+        ],
+        "prerequisites": "none",
+        "benefit": "While you wield two one-handed weapons, one in each hand, you do not need a free hand to reload a one-handed ranged weapon you are wielding.",
+        "class": "gunslinger",
+        "feat_id": "dual-weapon-reload-gunslinger",
+        "content_id": "dual-weapon-reload-gunslinger",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[gunslinger]",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "gunslinger",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "hit-the-dirt",
+      "name": "Hit the Dirt!",
+      "level": 1,
+      "schema_data": {
+        "id": "hit-the-dirt",
+        "name": "Hit the Dirt!",
+        "level": 1,
+        "traits": [
+          "Gunslinger"
+        ],
+        "prerequisites": "none",
+        "benefit": "Reaction. Trigger: a creature you can see makes a ranged Strike against you. You Leap and gain a +2 circumstance bonus to AC against the triggering attack. Whether or not the attack hits, you land prone.",
+        "class": "gunslinger",
+        "feat_id": "hit-the-dirt",
+        "content_id": "hit-the-dirt",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[gunslinger]",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "gunslinger",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "munitions-crafter",
+      "name": "Munitions Crafter",
+      "level": 1,
+      "schema_data": {
+        "id": "munitions-crafter",
+        "name": "Munitions Crafter",
+        "level": 1,
+        "traits": [
+          "Gunslinger"
+        ],
+        "prerequisites": "none",
+        "benefit": "You are trained in Crafting and gain Alchemical Crafting with four additional 1st-level alchemical formulas. Each day you gain batches of infused reagents equal to your level, usable through advanced alchemy (level 1) to make only bombs and alchemical ammunition. A batch spent on level-0 ammunition makes 10 rounds.",
+        "class": "gunslinger",
+        "feat_id": "munitions-crafter",
+        "content_id": "munitions-crafter",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[gunslinger]",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "gunslinger",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "sword-and-pistol",
+      "name": "Sword and Pistol",
+      "level": 1,
+      "schema_data": {
+        "id": "sword-and-pistol",
+        "name": "Sword and Pistol",
+        "level": 1,
+        "traits": [
+          "Gunslinger"
+        ],
+        "prerequisites": "none",
+        "benefit": "When you hit an enemy within your reach with a one-handed firearm or crossbow, it is flat-footed against your next melee attack with a one-handed melee weapon. When you hit an enemy with a one-handed melee weapon, your next ranged Strike against it with a one-handed firearm or crossbow does not trigger reactions that ranged attacks would. Each benefit lasts until the end of your next turn.",
+        "class": "gunslinger",
+        "feat_id": "sword-and-pistol",
+        "content_id": "sword-and-pistol",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[gunslinger]",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "gunslinger",
+        "pf2e"
+      ]
+    }
+  ]
+}

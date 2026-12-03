@@ -104,6 +104,7 @@ final class RoomEditorGmContextAssembler implements EditorGmContextAssemblerInte
         'exit_ports' => array_values((array) ($room['exit_ports'] ?? [])),
       ],
       'current_state' => $context->status(),
+      'district_drafts' => array_values((array) ($draft['district_drafts'] ?? [])),
       'furnishing_recommendations' => $furnishing_recommendations,
       'empty_room_recommendations' => $placements === []
         ? $context->roomEditor->emptyRoomRecommendations($room, $furnishing_recommendations)

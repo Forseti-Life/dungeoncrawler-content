@@ -20,6 +20,7 @@ final class PlanDungeonCommandsTool implements EditorGmToolInterface {
     'set_metadata',
     'place_rooms',
     'arrange_placements',
+    'move_placements_together',
     'remove_placements',
     'label_placements',
     'set_level_entrance',
@@ -37,6 +38,7 @@ final class PlanDungeonCommandsTool implements EditorGmToolInterface {
     'set_metadata' => 'at least one of name, description, depth, theme, kind (dungeon|district; a district has one street room and buildings whose entry ports stand on its hexes)',
     'place_rooms' => 'placements: [{room_id, origin: {q, r}, rotation_steps (0-5), label (optional)}] (required); version resolves to the published version',
     'arrange_placements' => 'moves: [{placement_id, origin: {q, r} (optional), rotation_steps (optional)}] (required, each needs at least one of origin/rotation_steps)',
+    'move_placements_together' => 'moves: [{placement_id, origin: {q, r}}] (required; applied atomically)',
     'remove_placements' => 'placement_ids: [string] (required)',
     'label_placements' => 'labels: [{placement_id, label (optional), tags (optional)}] (required)',
     'set_level_entrance' => 'placement_id (required), is_level_entrance (boolean, default true)',
@@ -87,6 +89,7 @@ final class PlanDungeonCommandsTool implements EditorGmToolInterface {
       'set_metadata' => $this->planSetMetadata($parameters),
       'place_rooms' => $this->planPlaceRooms($parameters, $context),
       'arrange_placements' => $this->planArrange($parameters, $model),
+      'move_placements_together' => $this->planMoveTogether($parameters, $model),
       'remove_placements' => $this->planRemove($parameters, $model),
       'label_placements' => $this->planLabels($parameters, $model),
       'set_level_entrance' => $this->planEntrance($parameters, $model),
@@ -164,6 +167,16 @@ final class PlanDungeonCommandsTool implements EditorGmToolInterface {
       }
     }
     return $steps;
+  }
+
+  private function planMoveTogether(array $parameters, array $model): array {
+    $moves = [];
+    foreach ($this->requireList($parameters, 'moves') as $move) {
+      $id = EditorGmToolContext::requireString($move, 'placement_id');
+      DungeonPlanSteps::placement($model, $id);
+      $moves[] = ['placement_id' => $id, 'origin' => $this->requireOrigin($move)];
+    }
+    return [DungeonPlanSteps::step(1, 'move_room_placements', ['moves' => $moves], 'Move the placements together without intermediate overlaps.')];
   }
 
   private function planRemove(array $parameters, array $model): array {

@@ -40,15 +40,23 @@ class InstitutionLibraryService {
     if ($slug === '') {
       return NULL;
     }
-    $row = $this->database->select(self::TABLE, 'm')
+    $rows = $this->database->select(self::TABLE, 'm')
       ->fields('m')
       ->condition('source_table', self::SOURCE_TABLE)
       ->condition('source_file', self::SOURCE_FILE)
       ->condition('source_asset_id', $slug)
-      ->range(0, 1)
+      ->range(0, 2)
       ->execute()
-      ->fetchAssoc();
-    return is_array($row) ? $row : NULL;
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    if ($rows === []) {
+      return NULL;
+    }
+    if (count($rows) !== 1 || ($rows[0]['source_table'] ?? NULL) !== self::SOURCE_TABLE
+      || ($rows[0]['source_file'] ?? NULL) !== self::SOURCE_FILE
+      || ($rows[0]['source_asset_id'] ?? NULL) !== $slug) {
+      throw new \UnexpectedValueException('institution_library_identity_invalid:' . $slug);
+    }
+    return $rows[0];
   }
 
   /**
@@ -230,7 +238,117 @@ class InstitutionLibraryService {
       return NULL;
     }
     $payload = json_decode((string) $row['normalized_payload_json'], TRUE, 512, JSON_THROW_ON_ERROR);
-    return $reference === (string) $row['source_asset_id'] || $reference === (string) $payload['librarySubjectId'] ? $payload : NULL;
+    if (!is_array($payload) || !is_string($payload['librarySubjectId'] ?? NULL)) {
+      throw new \UnexpectedValueException('institution_library_payload_invalid:' . $reference);
+    }
+    return $reference === (string) $row['source_asset_id'] || $reference === $payload['librarySubjectId'] ? $payload : NULL;
+  }
+
+  /**
+   * Captures direct institution records and their exact current parent chains.
+   *
+   * This is a candidate source capture, not a publication or ownership claim.
+   */
+  public function describeStorylineInstitutionSources(array $references): array {
+    if (!array_is_list($references)) {
+      throw new \InvalidArgumentException('storyline_institution_references_invalid');
+    }
+    $roots = [];
+    $sources = [];
+    foreach ($references as $reference) {
+      if (!is_string($reference) || $reference === '' || trim($reference) !== $reference) {
+        throw new \InvalidArgumentException('storyline_institution_reference_invalid');
+      }
+      $current = $reference;
+      $seen = [];
+      while ($current !== '') {
+        $payload = $this->loadByReference($current);
+        if ($payload === NULL) {
+          throw new \OutOfBoundsException('storyline_institution_source_missing:' . $current);
+        }
+        foreach (['librarySubjectId', 'canonicalSlug', 'canonicalLabel', 'domain'] as $field) {
+          if (!is_string($payload[$field] ?? NULL) || $payload[$field] === '' || trim($payload[$field]) !== $payload[$field]) {
+            throw new \UnexpectedValueException('storyline_institution_source_invalid:' . $current . ':' . $field);
+          }
+        }
+        $id = $payload['librarySubjectId'];
+        if (isset($seen[$id])) {
+          throw new \UnexpectedValueException('storyline_institution_parent_cycle:' . $id);
+        }
+        $seen[$id] = TRUE;
+        $row = $this->loadRow($payload['canonicalSlug']);
+        if ($row === NULL || ($row['row_type'] ?? NULL) !== self::ROW_TYPE
+          || ($row['classification'] ?? NULL) !== self::CLASSIFICATION
+          || ($row['status'] ?? NULL) !== self::STATUS_NORMALIZED
+          || json_decode((string) $row['normalized_payload_json'], TRUE, 512, JSON_THROW_ON_ERROR) !== $payload) {
+          throw new \UnexpectedValueException('storyline_institution_source_unavailable:' . $current);
+        }
+        $snapshot = ['schema_version' => 'storyline-institution-source-v1', 'institution_id' => $id, 'source' => $payload];
+        $pin = [
+          'snapshot' => $snapshot,
+          'snapshot_hash' => hash('sha256', json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)),
+        ];
+        if (isset($sources[$id]) && $sources[$id] !== $pin) {
+          throw new \UnexpectedValueException('storyline_institution_source_conflict:' . $id);
+        }
+        $sources[$id] = $pin;
+        $roots[$reference] ??= $id;
+        $parent = $payload['parentSubjectId'] ?? '';
+        if (!is_string($parent) || trim($parent) !== $parent) {
+          throw new \UnexpectedValueException('storyline_institution_parent_invalid:' . $id);
+        }
+        $current = $parent;
+      }
+    }
+    ksort($roots, SORT_STRING);
+    ksort($sources, SORT_STRING);
+    return ['roots' => $roots, 'sources' => $sources];
+  }
+
+  /**
+   * Validates and returns an institution candidate without reading current data.
+   */
+  public static function requireStorylineInstitutionSourcePin(string $institution_id, array $pin): array {
+    $snapshot = $pin['snapshot'] ?? NULL;
+    $hash = $pin['snapshot_hash'] ?? NULL;
+    if ($institution_id === '' || trim($institution_id) !== $institution_id
+      || !is_array($snapshot) || !is_string($hash) || preg_match('/^[a-f0-9]{64}$/', $hash) !== 1
+      || ($snapshot['schema_version'] ?? NULL) !== 'storyline-institution-source-v1'
+      || ($snapshot['institution_id'] ?? NULL) !== $institution_id
+      || !is_array($snapshot['source'] ?? NULL)
+      || ($snapshot['source']['librarySubjectId'] ?? NULL) !== $institution_id) {
+      throw new \UnexpectedValueException('storyline_institution_source_pin_invalid:' . $institution_id);
+    }
+    $actual = hash('sha256', json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+    if (!hash_equals($hash, $actual)) {
+      throw new \UnexpectedValueException('storyline_institution_source_pin_integrity_invalid:' . $institution_id);
+    }
+    return $snapshot['source'];
+  }
+
+  /**
+   * Resolves a captured root without consulting the mutable institution library.
+   *
+   * The caller must establish publication attestation and quarantine policy.
+   */
+  public static function requireStorylineInstitutionReference(string $reference, array $capture): array {
+    $reference = trim($reference);
+    $roots = $capture['roots'] ?? NULL;
+    $sources = $capture['sources'] ?? NULL;
+    $id = is_array($roots) ? ($roots[$reference] ?? NULL) : NULL;
+    if ($reference === '' || !is_string($id) || $id === ''
+      || !is_array($sources) || !is_array($sources[$id] ?? NULL)) {
+      throw new \UnexpectedValueException('storyline_institution_reference_missing:' . $reference);
+    }
+    $source = self::requireStorylineInstitutionSourcePin($id, $sources[$id]);
+    $slug = $source['canonicalSlug'] ?? NULL;
+    $label = $source['canonicalLabel'] ?? NULL;
+    if (!is_string($slug) || $slug === '' || trim($slug) !== $slug
+      || !is_string($label) || $label === '' || trim($label) !== $label
+      || ($reference !== $id && $reference !== $slug)) {
+      throw new \UnexpectedValueException('storyline_institution_reference_invalid:' . $reference);
+    }
+    return $source;
   }
 
   /**

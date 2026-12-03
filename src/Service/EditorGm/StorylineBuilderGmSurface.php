@@ -50,6 +50,19 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\StorylineWorkT
 use Drupal\dungeoncrawler_content\Service\StorylineActorSheetService;
 use Drupal\dungeoncrawler_content\Service\CanonicalQuestTemplateService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\RevalidateChildDungeonsTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\GenerateStorylineRoomImageTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\RevalidateStorylineRoomsTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\StorylineWarningReviewTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\InspectStorylineSitePinsTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\InspectStorylineSharingTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\InspectStorylineQuestReferencesTool;
+use Drupal\dungeoncrawler_content\Service\ObjectImageService;
+use Drupal\dungeoncrawler_content\Service\StorylineDungeonManifestService;
+use Drupal\dungeoncrawler_content\Service\StorylineSharedObjectInspector;
+use Drupal\dungeoncrawler_content\Service\StorylineRealizationService;
+use Drupal\dungeoncrawler_content\Service\QuestValidatorService;
+use Drupal\Core\Database\Connection;
+use Drupal\Core\Session\AccountProxyInterface;
 
 /**
  * Storyline Builder GM surface with draft-scoped storyline authoring tools.
@@ -75,6 +88,14 @@ final class StorylineBuilderGmSurface implements EditorGmSurfaceInterface {
     StorylineActorSheetService $actorSheets,
     CanonicalQuestTemplateService $questTemplates,
     StorylineGmWorkService $work,
+    ObjectImageService $images,
+    AccountProxyInterface $account,
+    EditorWarningReview $warningReview,
+    Connection $database,
+    StorylineDungeonManifestService $dungeonManifests,
+    StorylineSharedObjectInspector $sharedObjects,
+    StorylineRealizationService $realization,
+    QuestValidatorService $questValidator,
   ) {
     $remediationPlanner = new PlanStorylineRemediationTool($questTemplates);
     $remediationExecutor = new ApplyStorylineRemediationTool($definitionGeneration, $questTemplates);
@@ -106,6 +127,13 @@ final class StorylineBuilderGmSurface implements EditorGmSurfaceInterface {
       new FindDungeonsUsingRoomTool($this->suite),
       new RouteToEditorTool($this->suite),
       new RevalidateChildDungeonsTool(),
+      new RevalidateStorylineRoomsTool(),
+      new GenerateStorylineRoomImageTool($images, $account),
+      new StorylineWarningReviewTool($warningReview, $account, FALSE),
+      new StorylineWarningReviewTool($warningReview, $account, TRUE),
+      new InspectStorylineSitePinsTool($database, $dungeonManifests, $realization),
+      new InspectStorylineSharingTool($sharedObjects),
+      new InspectStorylineQuestReferencesTool($database, $questTemplates, $realization, $questValidator),
       new PlanStorylineDraftOperationsTool(),
       new PlanStorylineSceneRoomRemovalTool(),
       new StorylineWorkTool($work, FALSE),

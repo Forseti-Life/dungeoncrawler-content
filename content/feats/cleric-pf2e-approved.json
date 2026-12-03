@@ -1,0 +1,1016 @@
+{
+    "records": [
+        {
+            "content_type": "feat",
+            "content_id": "healing-hands",
+            "name": "Healing Hands",
+            "level": 1,
+            "schema_data": {
+                "id": "healing-hands",
+                "name": "Healing Hands",
+                "level": 1,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "Healing Font",
+                "benefit": "When you cast the heal spell using Divine Font slots or regular slots, the target regains additional HP equal to your level. On a 3-action cast (area heal), each target in the burst gains the bonus.",
+                "class": "cleric",
+                "feat_id": "healing-hands",
+                "content_id": "healing-hands",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "holy-castigation",
+            "name": "Holy Castigation",
+            "level": 1,
+            "schema_data": {
+                "id": "holy-castigation",
+                "name": "Holy Castigation",
+                "level": 1,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "Healing Font",
+                "benefit": "Combine the power of positive energy with divine punishment. When you cast heal, the spell also deals 1d6 damage to any undead in its area (or to an undead target). This is not subject to the harm resistance undead normally have.",
+                "class": "cleric",
+                "feat_id": "holy-castigation",
+                "content_id": "holy-castigation",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "harming-hands",
+            "name": "Harming Hands",
+            "level": 1,
+            "schema_data": {
+                "id": "harming-hands",
+                "name": "Harming Hands",
+                "level": 1,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "Harmful Font",
+                "benefit": "When you cast the harm spell using Divine Font slots or regular slots, it deals additional damage equal to your level. On a 3-action cast, each target in the burst takes the bonus damage.",
+                "class": "cleric",
+                "feat_id": "harming-hands",
+                "content_id": "harming-hands",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "deadly-simplicity",
+            "name": "Deadly Simplicity",
+            "level": 1,
+            "schema_data": {
+                "id": "deadly-simplicity",
+                "name": "Deadly Simplicity",
+                "level": 1,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "deity's favored weapon is a simple weapon",
+                "benefit": "Your deity's favored weapon gains the deadly d6 trait (if it already has a deadly trait, increase the deadly die by one step: d6\u2192d8\u2192d10\u2192d12).",
+                "class": "cleric",
+                "feat_id": "deadly-simplicity",
+                "content_id": "deadly-simplicity",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "domain-initiate",
+            "name": "Domain Initiate",
+            "level": 1,
+            "schema_data": {
+                "id": "domain-initiate",
+                "name": "Domain Initiate",
+                "level": 1,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "none",
+                "benefit": "Select one domain from your deity's list that you don't already have a domain spell from. You gain the domain's initial domain spell as a focus spell, and your focus pool increases by 1 (max 3).",
+                "class": "cleric",
+                "feat_id": "domain-initiate",
+                "content_id": "domain-initiate",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "reach-spell-cleric",
+            "name": "Reach Spell",
+            "level": 1,
+            "schema_data": {
+                "id": "reach-spell-cleric",
+                "name": "Reach Spell",
+                "level": 1,
+                "traits": [
+                    "Cleric",
+                    "Concentrate",
+                    "Metamagic"
+                ],
+                "prerequisites": "none",
+                "benefit": "If the next action is Cast a Spell with a range, increase that spell's range by 30 feet. Touch spells become 30-foot range.",
+                "class": "cleric",
+                "feat_id": "reach-spell-cleric",
+                "content_id": "reach-spell-cleric",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "widen-spell-cleric",
+            "name": "Widen Spell",
+            "level": 1,
+            "schema_data": {
+                "id": "widen-spell-cleric",
+                "name": "Widen Spell",
+                "level": 1,
+                "traits": [
+                    "Cleric",
+                    "Manipulate",
+                    "Metamagic"
+                ],
+                "prerequisites": "none",
+                "benefit": "If the next action is Cast a Spell with a burst/cone/line area (no duration), add 5 ft to a burst radius \u226510 ft, or 5\u201310 ft to a cone/line.",
+                "class": "cleric",
+                "feat_id": "widen-spell-cleric",
+                "content_id": "widen-spell-cleric",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "cantrip-expansion-cleric",
+            "name": "Cantrip Expansion",
+            "level": 2,
+            "schema_data": {
+                "id": "cantrip-expansion-cleric",
+                "name": "Cantrip Expansion",
+                "level": 2,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "none",
+                "benefit": "Prepare two additional cantrips each day.",
+                "class": "cleric",
+                "feat_id": "cantrip-expansion-cleric",
+                "content_id": "cantrip-expansion-cleric",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "communal-healing",
+            "name": "Communal Healing",
+            "level": 2,
+            "schema_data": {
+                "id": "communal-healing",
+                "name": "Communal Healing",
+                "level": 2,
+                "traits": [
+                    "Cleric",
+                    "Healing",
+                    "Positive"
+                ],
+                "prerequisites": "Healing Font",
+                "benefit": "When you cast heal targeting a single living creature (not yourself), you regain HP equal to the spell's lowest damage die (minimum 1d6 spell rank \u2192 1d4 hp).",
+                "class": "cleric",
+                "feat_id": "communal-healing",
+                "content_id": "communal-healing",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "emblazon-armament",
+            "name": "Emblazon Armament",
+            "level": 2,
+            "schema_data": {
+                "id": "emblazon-armament",
+                "name": "Emblazon Armament",
+                "level": 2,
+                "traits": [
+                    "Cleric",
+                    "Exploration"
+                ],
+                "prerequisites": "none",
+                "benefit": "Spend 10 minutes to emblazon a symbol of your deity on a weapon or shield. The weapon gains the Holy or Unholy trait (matching your deity). The shield grants its bonus to saves vs. evil/good effects (per deity). One item at a time; new use suppresses old.",
+                "class": "cleric",
+                "feat_id": "emblazon-armament",
+                "content_id": "emblazon-armament",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "sap-life",
+            "name": "Sap Life",
+            "level": 2,
+            "schema_data": {
+                "id": "sap-life",
+                "name": "Sap Life",
+                "level": 2,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "Harmful Font",
+                "benefit": "When you cast the harm spell and damage at least one creature, you regain HP equal to the spell's level.",
+                "class": "cleric",
+                "feat_id": "sap-life",
+                "content_id": "sap-life",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "advanced-domain",
+            "name": "Advanced Domain",
+            "level": 4,
+            "schema_data": {
+                "id": "advanced-domain",
+                "name": "Advanced Domain",
+                "level": 4,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "Domain Initiate",
+                "benefit": "Select a domain you have an initial domain spell for. Gain the advanced version of that domain spell as a focus spell. Your focus pool increases by 1 (max 3).",
+                "class": "cleric",
+                "feat_id": "advanced-domain",
+                "content_id": "advanced-domain",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "channel-smite",
+            "name": "Channel Smite",
+            "level": 4,
+            "schema_data": {
+                "id": "channel-smite",
+                "name": "Channel Smite",
+                "level": 4,
+                "traits": [
+                    "Cleric",
+                    "Divine",
+                    "Necromancy"
+                ],
+                "prerequisites": "Healing Font or Harmful Font",
+                "benefit": "[two-actions] Make a melee Strike. If it hits, expend a Divine Font slot to channel the spell through the attack. The target takes the spell's damage in addition to the weapon damage (no attack roll for the spell portion). Applies the higher of the weapon's or spell's save DC.",
+                "class": "cleric",
+                "feat_id": "channel-smite",
+                "content_id": "channel-smite",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "raise-symbol",
+            "name": "Raise Symbol",
+            "level": 4,
+            "schema_data": {
+                "id": "raise-symbol",
+                "name": "Raise Symbol",
+                "level": 4,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "none",
+                "benefit": "[one-action] Hold your religious symbol aloft. Gain a +2 circumstance bonus to spell attack rolls and saving throws against spells from your deity's opposed alignment until the start of your next turn.",
+                "class": "cleric",
+                "feat_id": "raise-symbol",
+                "content_id": "raise-symbol",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "steady-spellcasting-cleric",
+            "name": "Steady Spellcasting",
+            "level": 4,
+            "schema_data": {
+                "id": "steady-spellcasting-cleric",
+                "name": "Steady Spellcasting",
+                "level": 4,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "none",
+                "benefit": "Roll DC 15 flat check when a reaction would disrupt a spell you are casting; on a success, the spell is not disrupted.",
+                "class": "cleric",
+                "feat_id": "steady-spellcasting-cleric",
+                "content_id": "steady-spellcasting-cleric",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "divine-weapon",
+            "name": "Divine Weapon",
+            "level": 6,
+            "schema_data": {
+                "id": "divine-weapon",
+                "name": "Divine Weapon",
+                "level": 6,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "Warpriest doctrine",
+                "benefit": "After casting a spell from your Divine Font, the next Strike with your deity's favored weapon before the start of your next turn deals 1d4 extra damage of a type matching the spell (positive\u2192fire or radiant; negative\u2192cold or void).",
+                "class": "cleric",
+                "feat_id": "divine-weapon",
+                "content_id": "divine-weapon",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "selective-energy",
+            "name": "Selective Energy",
+            "level": 6,
+            "schema_data": {
+                "id": "selective-energy",
+                "name": "Selective Energy",
+                "level": 6,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "Healing Font or Harmful Font",
+                "benefit": "When you cast heal or harm as a burst, exclude a number of targets up to your Wisdom modifier (minimum 1). Those targets are unaffected by the spell.",
+                "class": "cleric",
+                "feat_id": "selective-energy",
+                "content_id": "selective-energy",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "versatile-font",
+            "name": "Versatile Font",
+            "level": 6,
+            "schema_data": {
+                "id": "versatile-font",
+                "name": "Versatile Font",
+                "level": 6,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "deity allows both heal and harm; Healing Font or Harmful Font",
+                "benefit": "You can prepare both heal and harm spells using your Divine Font bonus slots. Half (rounded up) must match your default font type.",
+                "class": "cleric",
+                "feat_id": "versatile-font",
+                "content_id": "versatile-font",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "align-armament",
+            "name": "Align Armament",
+            "level": 8,
+            "schema_data": {
+                "id": "align-armament",
+                "name": "Align Armament",
+                "level": 8,
+                "traits": [
+                    "Cleric",
+                    "Divine",
+                    "Evocation"
+                ],
+                "prerequisites": "none",
+                "benefit": "[one-action] Imbue one held weapon with your deity's alignment trait (holy or unholy) for 1 minute. The weapon deals 1d6 extra damage of that alignment type vs. creatures of the opposing alignment.",
+                "class": "cleric",
+                "feat_id": "align-armament",
+                "content_id": "align-armament",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "castigating-weapon",
+            "name": "Castigating Weapon",
+            "level": 8,
+            "schema_data": {
+                "id": "castigating-weapon",
+                "name": "Castigating Weapon",
+                "level": 8,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "Holy Castigation",
+                "benefit": "When you hit an undead creature with your deity's favored weapon, it takes additional positive damage equal to your Wisdom modifier (minimum 1).",
+                "class": "cleric",
+                "feat_id": "castigating-weapon",
+                "content_id": "castigating-weapon",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "heroic-recovery",
+            "name": "Heroic Recovery",
+            "level": 8,
+            "schema_data": {
+                "id": "heroic-recovery",
+                "name": "Heroic Recovery",
+                "level": 8,
+                "traits": [
+                    "Cleric",
+                    "Healing",
+                    "Positive"
+                ],
+                "prerequisites": "Healing Font",
+                "benefit": "When you cast a heal spell of 3rd level or higher on a creature at 0 HP, it can attempt a recovery check as a free action before standing up from unconscious.",
+                "class": "cleric",
+                "feat_id": "heroic-recovery",
+                "content_id": "heroic-recovery",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "replenishing-strike",
+            "name": "Replenishing Strike",
+            "level": 10,
+            "schema_data": {
+                "id": "replenishing-strike",
+                "name": "Replenishing Strike",
+                "level": 10,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "Warpriest doctrine",
+                "benefit": "When you kill an enemy with a melee Strike while your Divine Font is active, regain 1 Divine Font slot (max 1 per day total). This ability recharges at daily preparations.",
+                "class": "cleric",
+                "feat_id": "replenishing-strike",
+                "content_id": "replenishing-strike",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "shared-replenishment",
+            "name": "Shared Replenishment",
+            "level": 10,
+            "schema_data": {
+                "id": "shared-replenishment",
+                "name": "Shared Replenishment",
+                "level": 10,
+                "traits": [
+                    "Cleric",
+                    "Healing"
+                ],
+                "prerequisites": "Communal Healing",
+                "benefit": "When Communal Healing triggers, the healing passes to the ally you healed, not just to yourself. Your ally regains the additional HP instead.",
+                "class": "cleric",
+                "feat_id": "shared-replenishment",
+                "content_id": "shared-replenishment",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "divine-rebuttal",
+            "name": "Divine Rebuttal",
+            "level": 12,
+            "schema_data": {
+                "id": "divine-rebuttal",
+                "name": "Divine Rebuttal",
+                "level": 12,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "none",
+                "benefit": "[reaction] Trigger: you critically succeed on a saving throw against a magical effect. Counteract the triggering spell as a free action (your divine spell DC vs. the spell's DC). Frequency: once per 10 minutes.",
+                "class": "cleric",
+                "feat_id": "divine-rebuttal",
+                "content_id": "divine-rebuttal",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "echoing-channel",
+            "name": "Echoing Channel",
+            "level": 12,
+            "schema_data": {
+                "id": "echoing-channel",
+                "name": "Echoing Channel",
+                "level": 12,
+                "traits": [
+                    "Cleric",
+                    "Metamagic"
+                ],
+                "prerequisites": "Channel Smite",
+                "benefit": "When you use Channel Smite, create a secondary 5-foot burst centered on the target that deals half the spell's damage to all creatures in the burst (basic save vs. your divine DC).",
+                "class": "cleric",
+                "feat_id": "echoing-channel",
+                "content_id": "echoing-channel",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "emblazon-energy",
+            "name": "Emblazon Energy",
+            "level": 14,
+            "schema_data": {
+                "id": "emblazon-energy",
+                "name": "Emblazon Energy",
+                "level": 14,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "Emblazon Armament",
+                "benefit": "Your emblazoned weapon also deals 1d4 persistent fire (Holy) or void (Unholy) damage on a critical hit, in addition to its normal effects.",
+                "class": "cleric",
+                "feat_id": "emblazon-energy",
+                "content_id": "emblazon-energy",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "use-elixir",
+            "name": "Use Elixir",
+            "level": 14,
+            "schema_data": {
+                "id": "use-elixir",
+                "name": "Use Elixir",
+                "level": 14,
+                "traits": [
+                    "Cleric",
+                    "Manipulate"
+                ],
+                "prerequisites": "none",
+                "benefit": "[one-action] Use a held potion or elixir on a willing adjacent creature as a 1-action Interact instead of the normal 2-action process.",
+                "class": "cleric",
+                "feat_id": "use-elixir",
+                "content_id": "use-elixir",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "avatar-s-audience",
+            "name": "Avatar's Audience",
+            "level": 16,
+            "schema_data": {
+                "id": "avatar-s-audience",
+                "name": "Avatar's Audience",
+                "level": 16,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "none",
+                "benefit": "Once per day, spend 1 minute in prayer to receive a brief divine vision from your deity equivalent to contact other plane (automatic success; no save required; deity can answer up to 6 yes/no questions).",
+                "class": "cleric",
+                "feat_id": "avatar-s-audience",
+                "content_id": "avatar-s-audience",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "extended-channel",
+            "name": "Extended Channel",
+            "level": 16,
+            "schema_data": {
+                "id": "extended-channel",
+                "name": "Extended Channel",
+                "level": 16,
+                "traits": [
+                    "Cleric",
+                    "Metamagic"
+                ],
+                "prerequisites": "Healing Font or Harmful Font",
+                "benefit": "When casting heal or harm using a 3-action version (burst), the burst radius increases from 30 to 60 feet.",
+                "class": "cleric",
+                "feat_id": "extended-channel",
+                "content_id": "extended-channel",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "swift-banishment",
+            "name": "Swift Banishment",
+            "level": 18,
+            "schema_data": {
+                "id": "swift-banishment",
+                "name": "Swift Banishment",
+                "level": 18,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "none",
+                "benefit": "[free action] Trigger: you critically hit a creature with a Strike. You can cast a prepared banishment spell targeting the creature as a free action; expend a spell slot of the appropriate level.",
+                "class": "cleric",
+                "feat_id": "swift-banishment",
+                "content_id": "swift-banishment",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "avatar",
+            "name": "Avatar",
+            "level": 20,
+            "schema_data": {
+                "id": "avatar",
+                "name": "Avatar",
+                "level": 20,
+                "traits": [
+                    "Cleric",
+                    "Divine",
+                    "Morph",
+                    "Transmutation"
+                ],
+                "prerequisites": "none",
+                "benefit": "Spend 1 Focus Point to transform into an avatar of your deity for 1 minute. You grow to Large size, sprout divine wings (fly speed 60 ft), gain a +2 status bonus to AC, and gain access to two divine strikes aligned with your deity. This uses all your remaining Focus Points when activated. Frequency: once per day.",
+                "class": "cleric",
+                "feat_id": "avatar",
+                "content_id": "avatar",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "miracle",
+            "name": "Miracle",
+            "level": 20,
+            "schema_data": {
+                "id": "miracle",
+                "name": "Miracle",
+                "level": 20,
+                "traits": [
+                    "Cleric"
+                ],
+                "prerequisites": "none",
+                "benefit": "Once per day, petition your deity to duplicate the effects of any divine spell of 9th rank or lower (even one you haven't prepared) without expending a spell slot. Your deity grants the miracle if it aligns with their portfolio; otherwise the request fails harmlessly.",
+                "class": "cleric",
+                "feat_id": "miracle",
+                "content_id": "miracle",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/core-ch03-classes.md#cleric",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "cleric",
+                "pf2e"
+            ]
+        }
+    ]
+}

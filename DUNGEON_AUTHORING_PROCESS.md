@@ -12,6 +12,22 @@ port, with one level entrance. It is edited as a draft through commands and
 becomes usable when a version is published. `DungeonEditorService` is the
 only writer.
 
+## Editor and campaign version selection
+
+Across editor workflows, an object opens its most recently updated accessible
+active draft. If none exists, it opens the current published version.
+An invalid draft is still the selected draft; editors must report its findings,
+not silently substitute a valid publication. Storyline child-object validation
+and actor discovery use the same selection as the owning editors. Reusing one
+room in several scenes does not create several room objects or findings.
+
+Explicit version references remain immutable: a dungeon's room placements pin
+published room versions until an authoring operation updates those pins.
+New campaigns resolve published storyline, dungeon, room and definition sources,
+never active editor drafts. Existing campaigns retain their source snapshots.
+Unpublished editor changes therefore need publication before a new campaign can
+use them.
+
 ## Stages
 
 1. Identity and purpose: name, description, theme.
@@ -94,10 +110,11 @@ A site a storyline names is built from that storyline's brief.
   the status this editor reports, and the storylines each dungeon serves.
 - `list_unattached_dungeons` is the standing check: every published
   dungeon no storyline names, with the campaigns using it.
-- Validation warns when the build differs from a storyline that names the
-  dungeon: a room the story lists is not placed (`story_room_not_placed`),
-  or the level entrance is not the story's entrance room
-  (`story_entrance_differs`). The status card lists the storylines.
+- Validation warns when a storyline's room or entrance is not placed
+  (`story_room_not_placed`, `story_entrance_not_placed`). A placed
+  storyline entrance can differ from the dungeon's default entrance;
+  `story_entrance_differs` reports that distinction as information. The
+  status card lists the storylines.
 - The first room a story site lists is its entrance and the room without
   an exit is its end; the layout planner fixes both. A through-room built
   for a site has its exit across the room from its entrance.

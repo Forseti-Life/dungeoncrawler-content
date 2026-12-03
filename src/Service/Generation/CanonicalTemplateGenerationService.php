@@ -6,6 +6,8 @@ namespace Drupal\dungeoncrawler_content\Service\Generation;
 
 use Drupal\Core\Database\Connection;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
+use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
+use Drupal\dungeoncrawler_content\Service\CanonicalQuestTemplateService;
 
 /**
  * Canonical storyline/quest template generation and publication adapter.
@@ -16,6 +18,8 @@ final class CanonicalTemplateGenerationService {
     private readonly Connection $database,
     private readonly CanonicalGenerationService $generation,
     private readonly DefinitionSchemaValidator $validator,
+    private readonly StorylineManagerService $storylineManager,
+    private readonly CanonicalQuestTemplateService $questTemplates,
   ) {}
 
   /**
@@ -63,34 +67,8 @@ final class CanonicalTemplateGenerationService {
    */
   public function publishQuestTemplate(array $template): array {
     $this->assertValid('quest_template', $template);
-    $now = time();
-    $template_id = (string) $template['template_id'];
-    $fields = [
-      'version' => (string) $template['version'],
-      'name' => (string) $template['name'],
-      'description' => (string) $template['description'],
-      'quest_type' => (string) $template['quest_type'],
-      'level_min' => (int) $template['level_min'],
-      'level_max' => (int) $template['level_max'],
-      'tags' => $this->encode($template['tags']),
-      'prerequisites' => $this->encode($template['prerequisites'] ?? []),
-      'estimated_duration_minutes' => (int) ($template['estimated_duration_minutes'] ?? 20),
-      'storyline_template_id' => $template['storyline_template_id'] ?? NULL,
-      'entry_point_actor_id' => $template['entry_point_actor_id'] ?? NULL,
-      'entry_point_location_id' => $template['entry_point_location_id'] ?? NULL,
-      'contract_hash' => hash('sha256', $this->encode($template)),
-      'objectives_schema' => $this->encode($template['objectives_schema']),
-      'rewards_schema' => $this->encode($template['rewards_schema']),
-      'story_impact' => $this->encode($template['story_impact'] ?? []),
-      'updated_at' => $now,
-    ];
-    $this->database->merge('dc_canonical_quests')
-      ->keys(['template_id' => $template_id, 'version' => (string) $template['version']])
-      ->fields($fields + ['template_id' => $template_id])
-      ->expression('created_at', 'COALESCE(created_at, :created_at)', [':created_at' => $now])
-      ->execute();
-
-    return ['template_id' => $template_id, 'version' => (string) $template['version'], 'name' => (string) $template['name']];
+    $this->questTemplates->saveGeneratedQuestRecord($template);
+    return ['template_id' => (string) $template['template_id'], 'version' => (string) $template['version'], 'name' => (string) $template['name']];
   }
 
   private function storylineResult(array $decoded, array $provenance, array $input, bool $bootstrap): array {
@@ -98,6 +76,7 @@ final class CanonicalTemplateGenerationService {
     if ($compact === []) {
       throw $this->nonconforming('/storyline_template', 'Storyline template object is required.');
     }
+    $input['template_id'] = $this->slug((string) ($compact['template_id'] ?? $input['template_id']), (int) $input['seed'], 96);
     $generated_by = $this->runtimeGeneratedBy($provenance);
     $quest_templates = $this->normalizeQuestTemplates((array) ($decoded['quest_templates'] ?? []), $input, $generated_by);
     if ($quest_templates === []) {
@@ -111,10 +90,17 @@ final class CanonicalTemplateGenerationService {
       $this->assertValid('quest_template', $quest_template);
     }
 
-    $this->publishStorylineTemplate($storyline_template);
-    $published_quests = [];
-    foreach ($quest_templates as $quest_template) {
-      $published_quests[] = $this->publishQuestTemplate($quest_template);
+    $transaction = $this->database->startTransaction();
+    try {
+      $this->publishStorylineTemplate($storyline_template);
+      $published_quests = [];
+      foreach ($quest_templates as $quest_template) {
+        $published_quests[] = $this->publishQuestTemplate($quest_template);
+      }
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
     }
 
     $runtime_storyline = $storyline;
@@ -133,24 +119,7 @@ final class CanonicalTemplateGenerationService {
   }
 
   private function publishStorylineTemplate(array $template): void {
-    $now = time();
-    $this->database->merge('dc_canonical_storylines')
-      ->keys(['template_id' => (string) $template['template_id'], 'version' => (string) $template['version']])
-      ->fields([
-        'template_id' => (string) $template['template_id'],
-        'version' => (string) $template['version'],
-        'name' => (string) $template['name'],
-        'synopsis' => (string) $template['synopsis'],
-        'source' => 'runtime_generated',
-        'entry_point_actor_id' => (string) ($template['metadata']['generated_outline']['entry_point']['primary_quest_giver_id'] ?? ''),
-        'entry_point_location_id' => (string) ($template['metadata']['generated_outline']['entry_point']['primary_location_id'] ?? ''),
-        'primary_quest_id' => (string) ($template['questline']['primary_quest_id'] ?? ''),
-        'contract_hash' => hash('sha256', $this->encode($template)),
-        'template_data' => $this->encode(array_merge($template, ['schema_version' => 'storyline-definition-v1'])),
-        'updated_at' => $now,
-      ])
-      ->expression('created_at', 'COALESCE(created_at, :created_at)', [':created_at' => $now])
-      ->execute();
+    $this->storylineManager->saveGeneratedTemplate($template);
   }
 
   private function buildStorylineDefinition(array $compact, array $quest_template, array $input, array $generated_by, bool $bootstrap): array {
@@ -533,10 +502,6 @@ final class CanonicalTemplateGenerationService {
       }
     }
     return 'generated';
-  }
-
-  private function encode(mixed $value): string {
-    return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
   }
 
 }

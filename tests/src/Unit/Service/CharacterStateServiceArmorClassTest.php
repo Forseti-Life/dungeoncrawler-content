@@ -75,6 +75,73 @@ class CharacterStateServiceArmorClassTest extends UnitTestCase {
     $this->assertSame(2, $updated['defenses']['armorClass']['breakdown']['dex_modifier']);
   }
 
+  public function testAnimalSkinAdjustsRageAcOnlyWhileUnarmored(): void {
+    $service = $this->createService();
+    $method = new \ReflectionMethod($service, 'applyDerivedDefensesToState');
+    $method->setAccessible(TRUE);
+    $state = [
+      'basicInfo' => [
+        'level' => 6,
+        'class' => 'barbarian',
+        'subclass' => 'animal',
+      ],
+      'abilities' => ['dexterity' => 14],
+      'class_proficiencies' => ['unarmored' => 'expert'],
+      'rage_state' => ['active' => TRUE, 'instinct' => 'animal'],
+      'features' => [
+        'feats' => [['id' => 'animal-skin']],
+      ],
+      'defenses' => ['armorClass' => []],
+      'inventory' => ['worn' => []],
+    ];
+
+    $updated = $method->invoke($service, $state);
+
+    $this->assertSame(23, $updated['defenses']['armorClass']['total']);
+  }
+
+  public function testFighterArmorAndClassDcUseStoredProficiencyRanks(): void {
+    $service = $this->createService();
+    $method = new \ReflectionMethod($service, 'applyDerivedDefensesToState');
+    $state = [
+      'basicInfo' => [
+        'level' => 11,
+        'class' => 'fighter',
+        'keyAbility' => 'strength',
+      ],
+      'abilities' => [
+        'strength' => 18,
+        'dexterity' => 18,
+      ],
+      'class_proficiencies' => [
+        'heavy_armor' => 'expert',
+        'class_dc' => 'expert',
+      ],
+      'defenses' => [
+        'armorClass' => [],
+      ],
+      'inventory' => [
+        'worn' => [
+          'armor' => [
+            'item_id' => 'full-plate',
+            'armor_stats' => [
+              'category' => 'heavy',
+              'ac_bonus' => 6,
+              'dex_cap' => 0,
+            ],
+          ],
+        ],
+      ],
+    ];
+
+    $updated = $method->invoke($service, $state);
+
+    $this->assertSame('expert', $updated['defenses']['armorClass']['proficiencyRank']);
+    $this->assertSame(31, $updated['defenses']['armorClass']['total']);
+    $this->assertSame(29, $updated['defenses']['classDC']['value']);
+    $this->assertSame('expert', $updated['defenses']['classDC']['proficiencyRank']);
+  }
+
   /**
    * @covers ::resolveEffectiveState
    */

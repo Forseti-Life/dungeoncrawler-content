@@ -49,7 +49,8 @@ class NpcSheetGenerationService {
     int $campaign_id,
     string $content_id,
     array $seed_data,
-    bool $auto_start = TRUE
+    bool $auto_start = TRUE,
+    bool $preserve_existing = FALSE
   ): void {
     $content_id = trim($content_id);
     if ($campaign_id <= 0 || $content_id === '') {
@@ -57,7 +58,7 @@ class NpcSheetGenerationService {
     }
 
     $seed_data = $this->normalizeSeedData($campaign_id, $content_id, $seed_data);
-    $this->ensureNpcLibraryEntries($campaign_id, $content_id, $seed_data);
+    $this->ensureNpcLibraryEntries($campaign_id, $content_id, $seed_data, $preserve_existing);
 
     $existing = $this->database->select('dc_npc_sheet_generation_jobs', 'j')
       ->fields('j', ['id', 'status'])
@@ -587,6 +588,30 @@ class NpcSheetGenerationService {
    * Persist the generated sheet into libraries, campaign characters, and psychology.
    */
   protected function persistGeneratedSheet(int $campaign_id, string $content_id, array $sheet, array $seed_data): void {
+    $transaction = $this->database->startTransaction();
+    try {
+      $instance_id = trim((string) ($seed_data['instance_id'] ?? $content_id));
+      $actors = $this->database->select('dc_campaign_characters', 'c')
+        ->fields('c', ['id', 'state_data'])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('instance_id', $instance_id)
+        ->forUpdate()
+        ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+      $bindings = new StorylineActorSourceBindingStorage($this->database);
+      foreach ($actors as $actor) {
+        if ($bindings->isBoundOrMarked((int) $actor['id'], $actor['state_data'] ?? NULL)) {
+          throw new \DomainException('storyline_actor_sheet_replacement_forbidden:' . $instance_id);
+        }
+      }
+      $this->writeGeneratedSheet($campaign_id, $content_id, $sheet, $seed_data);
+    }
+    catch (\Throwable $e) {
+      $transaction->rollBack();
+      throw $e;
+    }
+  }
+
+  private function writeGeneratedSheet(int $campaign_id, string $content_id, array $sheet, array $seed_data): void {
     $schema_data = json_encode($sheet);
     $tags = json_encode(array_values(array_filter([
       'npc',
@@ -691,52 +716,43 @@ class NpcSheetGenerationService {
   /**
    * Ensure the NPC exists in the library before the worker expands it.
    */
-  protected function ensureNpcLibraryEntries(int $campaign_id, string $content_id, array $seed_data): void {
+  protected function ensureNpcLibraryEntries(int $campaign_id, string $content_id, array $seed_data, bool $preserve_existing = FALSE): void {
     $base_schema = $this->buildQueuedNpcSheetContract($content_id, $seed_data);
     $schema_data = json_encode($base_schema);
     $tags = json_encode(array_values(array_filter(['npc', $seed_data['role'] ?? NULL, 'ai_generated'])));
     $now = time();
 
-    $this->database->merge('dungeoncrawler_content_registry')
-      ->keys([
-        'content_type' => 'npc',
-        'content_id' => $content_id,
-      ])
-      ->fields([
-        'content_type' => 'npc',
-        'content_id' => $content_id,
-        'name' => $base_schema['name'],
-        'level' => (int) ($seed_data['level'] ?? 1),
-        'rarity' => 'common',
-        'tags' => $tags,
-        'schema_data' => $schema_data,
-        'source_file' => 'ai_generated',
-        'version' => '1.0',
-        'updated' => $now,
-      ])
-      ->expression('created', 'COALESCE(created, :created)', [':created' => $now])
-      ->execute();
-
-    $this->database->merge('dc_campaign_content_registry')
-      ->keys([
-        'campaign_id' => $campaign_id,
-        'content_type' => 'npc',
-        'content_id' => $content_id,
-      ])
-      ->fields([
-        'campaign_id' => $campaign_id,
-        'content_type' => 'npc',
-        'content_id' => $content_id,
-        'name' => $base_schema['name'],
-        'level' => (int) ($seed_data['level'] ?? 1),
-        'rarity' => 'common',
-        'tags' => $tags,
-        'schema_data' => $schema_data,
-        'source_content_id' => $content_id,
-        'updated' => $now,
-      ])
-      ->expression('created', 'COALESCE(created, :created)', [':created' => $now])
-      ->execute();
+    $keys = ['content_type' => 'npc', 'content_id' => $content_id];
+    $common = $keys + [
+      'name' => $base_schema['name'],
+      'level' => (int) ($seed_data['level'] ?? 1),
+      'rarity' => 'common',
+      'tags' => $tags,
+      'schema_data' => $schema_data,
+      'updated' => $now,
+    ];
+    $entries = [
+      'dungeoncrawler_content_registry' => [
+        'keys' => $keys,
+        'fields' => $common + ['source_file' => 'ai_generated', 'version' => '1.0'],
+      ],
+      'dc_campaign_content_registry' => [
+        'keys' => ['campaign_id' => $campaign_id] + $keys,
+        'fields' => ['campaign_id' => $campaign_id] + $common + ['source_content_id' => $content_id],
+      ],
+    ];
+    foreach ($entries as $table => $entry) {
+      if ($preserve_existing) {
+        $this->database->insert($table)->fields($entry['fields'] + ['created' => $now])->execute();
+      }
+      else {
+        $this->database->merge($table)
+          ->keys($entry['keys'])
+          ->fields($entry['fields'])
+          ->expression('created', 'COALESCE(created, :created)', [':created' => $now])
+          ->execute();
+      }
+    }
   }
 
   /**

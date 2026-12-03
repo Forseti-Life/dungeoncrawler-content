@@ -219,7 +219,7 @@ function summarizeDocument(document, key, collection, size, references, ruleElem
     },
     counts: {},
   };
-  if (collection.top === 'scenes') {
+  if (collection.top === 'scenes' && (!collection.embedded || collection.raw === 'scenes')) {
     for (const field of ['width', 'height']) {
       if (document[field] != null && (!Number.isInteger(document[field]) || document[field] <= 0)) {
         throw new Error(`scene_source_geometry_invalid:${field}`);
@@ -260,16 +260,18 @@ function summarizeDocument(document, key, collection, size, references, ruleElem
     }
     const tileImageRefs = [];
     const tilePlacements = [];
-    for (const tile of document.tiles ?? []) {
+    for (const rawTile of document.tiles ?? []) {
+      const tile = typeof rawTile === 'string' ? { texture: rawTile } : rawTile;
       if (tile === null || typeof tile !== 'object' || Array.isArray(tile) ||
-          (tile.texture != null && (typeof tile.texture !== 'object' || Array.isArray(tile.texture)))) {
+          (tile.texture != null && typeof tile.texture !== 'string'
+            && (typeof tile.texture !== 'object' || Array.isArray(tile.texture)))) {
         throw new Error('scene_source_asset_invalid:tile');
       }
-      const src = tile.texture?.src ?? tile.img;
+      const src = typeof tile.texture === 'string' ? tile.texture : (tile.texture?.src ?? tile.img);
       if (src != null && typeof src !== 'string') {
         throw new Error('scene_source_asset_invalid:tile.src');
       }
-      tileImageRefs.push(src ?? null);
+      tileImageRefs.push(typeof src === 'string' && src.startsWith('modules/') ? src : null);
       const placement = {};
       for (const field of ['x', 'y', 'width', 'height', 'rotation', 'alpha', 'elevation', 'sort']) {
         const value = tile[field];

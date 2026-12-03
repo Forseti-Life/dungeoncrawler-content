@@ -1,0 +1,1048 @@
+{
+  "records": [
+    {
+      "content_type": "feat",
+      "content_id": "counterspell",
+      "name": "Counterspell",
+      "level": 1,
+      "schema_data": {
+        "id": "counterspell",
+        "name": "Counterspell",
+        "level": 1,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "Trigger: A creature Casts a Spell that you have prepared. When a foe Casts a Spell and you can see its manifestations, you can use your own magic to counter it. You expend a prepared spell to counter the triggering creature's casting of that same spell. You lose your spell slot as if you had cast \n\nthe triggering spell. You then attempt to counteract the triggering spell.",
+        "class": "wizard",
+        "feat_id": "counterspell",
+        "content_id": "counterspell",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "eschew-materials",
+      "name": "Eschew Materials",
+      "level": 1,
+      "schema_data": {
+        "id": "eschew-materials",
+        "name": "Eschew Materials",
+        "level": 1,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "You can use clever workarounds to replicate the arcane essence of certain materials. When Casting a Spell that requires material components, you can provide these material components without a spell component pouch by drawing intricate replacement sigils in the air. Unlike when providing somatic components, you still must have a hand completely free. This doesn't remove the need for any materials listed in the spell's cost entry.",
+        "class": "wizard",
+        "feat_id": "eschew-materials",
+        "content_id": "eschew-materials",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "familiar",
+      "name": "Familiar",
+      "level": 1,
+      "schema_data": {
+        "id": "familiar",
+        "name": "Familiar",
+        "level": 1,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "You make a pact with a creature that serves you and assists your spellcasting. You gain a familiar.",
+        "class": "wizard",
+        "feat_id": "familiar",
+        "content_id": "familiar",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "hand-of-the-apprentice",
+      "name": "Hand of the Apprentice",
+      "level": 1,
+      "schema_data": {
+        "id": "hand-of-the-apprentice",
+        "name": "Hand of the Apprentice",
+        "level": 1,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "Universalist wizard",
+        "benefit": "You can magically hurl your weapon at your foe. You gain the Hand of the Apprentice arcane school spell. If you don't already have one, you gain a focus pool of 1 Focus Point, which you can Refocus by studying your spellbook.",
+        "class": "wizard",
+        "feat_id": "hand-of-the-apprentice",
+        "content_id": "hand-of-the-apprentice",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "reach-spell",
+      "name": "Reach Spell",
+      "level": 1,
+      "schema_data": {
+        "id": "reach-spell",
+        "name": "Reach Spell",
+        "level": 1,
+        "traits": [
+          "Concentrate",
+          "Metamagic",
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "You extend your spell's range. If the next action you use is to Cast a Spell that has a range, increase that spell's range by 30 feet. As is standard for increasing spell ranges, if the spell normally has a range of touch, you extend its range to 30 feet.",
+        "class": "wizard",
+        "feat_id": "reach-spell",
+        "content_id": "reach-spell",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "widen-spell",
+      "name": "Widen Spell",
+      "level": 1,
+      "schema_data": {
+        "id": "widen-spell",
+        "name": "Widen Spell",
+        "level": 1,
+        "traits": [
+          "Manipulate",
+          "Metamagic",
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "You manipulate the energy of your spell, causing it to affect a wider area. If the next action you use is to Cast a Spell that has an area of a burst, cone, or line and doesn't have a duration, increase the area of that spell. Add 5 feet to the radius of a burst that normally has a radius of at least 10 feet (a burst with a smaller radius is not affected). Add 5 feet to the length of a cone or line that is normally 15 feet long or smaller, and add 10 feet to the length of a larger cone or line.",
+        "class": "wizard",
+        "feat_id": "widen-spell",
+        "content_id": "widen-spell",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "staff-nexus",
+      "name": "Staff Nexus Thesis",
+      "level": 1,
+      "schema_data": {
+        "id": "staff-nexus",
+        "name": "Staff Nexus Thesis",
+        "level": 1,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "thesis": true,
+        "benefit": "Your arcane thesis focuses on the creation and empowerment of magical staves. You begin play with a makeshift staff containing 1 cantrip and 1 first-level spell from your spellbook. The makeshift staff gains charges only by expending spell slots (1 slot = number of spell levels in charges). At 8th level you may expend 2 slots per day; at 16th level up to 3 slots. You can Craft the makeshift staff into any standard staff type at standard cost, retaining the two original spells.",
+        "class": "wizard",
+        "feat_id": "staff-nexus",
+        "content_id": "staff-nexus",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "cantrip-expansion-wizard",
+      "name": "Cantrip Expansion",
+      "level": 2,
+      "schema_data": {
+        "id": "cantrip-expansion-wizard",
+        "name": "Cantrip Expansion",
+        "level": 2,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "Add 2 additional arcane cantrips to your spellbook and gain the ability to prepare them each day. These cantrips do not count against your prepared cantrip limit.",
+        "class": "wizard",
+        "feat_id": "cantrip-expansion-wizard",
+        "content_id": "cantrip-expansion-wizard",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "conceal-spell",
+      "name": "Conceal Spell",
+      "level": 2,
+      "schema_data": {
+        "id": "conceal-spell",
+        "name": "Conceal Spell",
+        "level": 2,
+        "traits": [
+          "Concentrate",
+          "Manipulate",
+          "Metamagic",
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "Your next action is to Cast a Spell. The spell gains the subtle trait, making its manifestations invisible to observers. Creatures who succeed on Perception vs your Arcana DC realize you are casting a spell.",
+        "class": "wizard",
+        "feat_id": "conceal-spell",
+        "content_id": "conceal-spell",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "enhanced-familiar",
+      "name": "Enhanced Familiar",
+      "level": 2,
+      "schema_data": {
+        "id": "enhanced-familiar",
+        "name": "Enhanced Familiar",
+        "level": 2,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "Familiar",
+        "benefit": "Your familiar gains 2 additional familiar abilities each level. It also becomes more resilient: add your Intelligence modifier to its Hit Point total.",
+        "class": "wizard",
+        "feat_id": "enhanced-familiar",
+        "content_id": "enhanced-familiar",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "nonlethal-spell",
+      "name": "Nonlethal Spell",
+      "level": 2,
+      "schema_data": {
+        "id": "nonlethal-spell",
+        "name": "Nonlethal Spell",
+        "level": 2,
+        "traits": [
+          "Manipulate",
+          "Metamagic",
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "If the next action you use is to Cast a Spell, that spell deals nonlethal damage. This doesn't work on spells that already deal nonlethal damage or on spells that don't deal damage.",
+        "class": "wizard",
+        "feat_id": "nonlethal-spell",
+        "content_id": "nonlethal-spell",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "bespell-weapon",
+      "name": "Bespell Weapon",
+      "level": 4,
+      "schema_data": {
+        "id": "bespell-weapon",
+        "name": "Bespell Weapon",
+        "level": 4,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "After Casting a non-cantrip arcane spell, your held weapon crackles with magical energy until the end of the current turn. Your next Strike with that weapon deals 1d6 extra damage of the spell's trait (if applicable) or 1d6 force damage.",
+        "class": "wizard",
+        "feat_id": "bespell-weapon",
+        "content_id": "bespell-weapon",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "linked-focus",
+      "name": "Linked Focus",
+      "level": 4,
+      "schema_data": {
+        "id": "linked-focus",
+        "name": "Linked Focus",
+        "level": 4,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "Focus pool (arcane school or Hand of the Apprentice)",
+        "benefit": "When you cast an arcane spell from a spell slot, you also recover 1 Focus Point (up to your pool maximum). You may only regain 1 Focus Point this way per round.",
+        "class": "wizard",
+        "feat_id": "linked-focus",
+        "content_id": "linked-focus",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "spell-penetration-feat",
+      "name": "Spell Penetration",
+      "level": 4,
+      "schema_data": {
+        "id": "spell-penetration-feat",
+        "name": "Spell Penetration",
+        "level": 4,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "Your spells are harder to resist. Targets take a -2 circumstance penalty to their saving throw or check to counteract your spells.",
+        "class": "wizard",
+        "feat_id": "spell-penetration-feat",
+        "content_id": "spell-penetration-feat",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "steady-spellcasting-wizard",
+      "name": "Steady Spellcasting",
+      "level": 4,
+      "schema_data": {
+        "id": "steady-spellcasting-wizard",
+        "name": "Steady Spellcasting",
+        "level": 4,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "Confidence in your spellcasting helps you maintain concentration. When a reaction or free action would disrupt your spellcasting, attempt a DC 15 flat check. On a success, the spell is not disrupted.",
+        "class": "wizard",
+        "feat_id": "steady-spellcasting-wizard",
+        "content_id": "steady-spellcasting-wizard",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "advanced-school-spell",
+      "name": "Advanced School Spell",
+      "level": 6,
+      "schema_data": {
+        "id": "advanced-school-spell",
+        "name": "Advanced School Spell",
+        "level": 6,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "Arcane School (any specialist)",
+        "benefit": "Gain an additional focus spell from your arcane school. Add it to your focus pool. Each time you Cast this spell, you gain a small benefit depending on your school (see ARCANE_SCHOOLS).",
+        "class": "wizard",
+        "feat_id": "advanced-school-spell",
+        "content_id": "advanced-school-spell",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "bond-conservation",
+      "name": "Bond Conservation",
+      "level": 6,
+      "schema_data": {
+        "id": "bond-conservation",
+        "name": "Bond Conservation",
+        "level": 6,
+        "traits": [
+          "Manipulate",
+          "Metamagic",
+          "Wizard"
+        ],
+        "prerequisites": "Drain Bonded Item",
+        "benefit": "When the next action you use is to Cast a 1-action or 2-action spell, you can Drain Bonded Item as part of the same activity. If the spell level is lower than your highest-level spell slot, you recover an additional lower-level spell slot as well.",
+        "class": "wizard",
+        "feat_id": "bond-conservation",
+        "content_id": "bond-conservation",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "universal-versatility",
+      "name": "Universal Versatility",
+      "level": 6,
+      "schema_data": {
+        "id": "universal-versatility",
+        "name": "Universal Versatility",
+        "level": 6,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "Universalist wizard, Hand of the Apprentice",
+        "benefit": "Your command of all schools lets you borrow minor school benefits. Once per day you can gain the trained school spell of any one arcane school and cast it using your focus pool.",
+        "class": "wizard",
+        "feat_id": "universal-versatility",
+        "content_id": "universal-versatility",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "greater-vital-evolution",
+      "name": "Greater Mental Evolution",
+      "level": 8,
+      "schema_data": {
+        "id": "greater-vital-evolution",
+        "name": "Greater Mental Evolution",
+        "level": 8,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "Your arcane mind expands. Add 2 additional arcane spells of your choice to your spellbook. These spells do not cost gold. Additionally, your Intelligence modifier is added to initiative rolls.",
+        "class": "wizard",
+        "feat_id": "greater-vital-evolution",
+        "content_id": "greater-vital-evolution",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "overwhelming-energy-wizard",
+      "name": "Overwhelming Energy",
+      "level": 8,
+      "schema_data": {
+        "id": "overwhelming-energy-wizard",
+        "name": "Overwhelming Energy",
+        "level": 8,
+        "traits": [
+          "Manipulate",
+          "Metamagic",
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "The next spell you Cast deals energy damage (acid, cold, electricity, fire, or sonic). Targets take a -5 circumstance penalty to any resistance they have against that damage type.",
+        "class": "wizard",
+        "feat_id": "overwhelming-energy-wizard",
+        "content_id": "overwhelming-energy-wizard",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "quickened-casting-wizard",
+      "name": "Quickened Casting",
+      "level": 8,
+      "schema_data": {
+        "id": "quickened-casting-wizard",
+        "name": "Quickened Casting",
+        "level": 8,
+        "traits": [
+          "Concentrate",
+          "Metamagic",
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "Once per day, if your next action is to Cast an arcane spell that normally takes 2 actions, you may instead cast it with 1 action. You can't use this feat again until the next time you prepare spells.",
+        "class": "wizard",
+        "feat_id": "quickened-casting-wizard",
+        "content_id": "quickened-casting-wizard",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "scroll-savant",
+      "name": "Scroll Savant",
+      "level": 10,
+      "schema_data": {
+        "id": "scroll-savant",
+        "name": "Scroll Savant",
+        "level": 10,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "During your daily preparations, you can craft two temporary scrolls of arcane spells from your spellbook, of any rank you can prepare. These scrolls are usable only by you and expire at the next daily preparation.",
+        "class": "wizard",
+        "feat_id": "scroll-savant",
+        "content_id": "scroll-savant",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "clever-counterspell",
+      "name": "Clever Counterspell",
+      "level": 10,
+      "schema_data": {
+        "id": "clever-counterspell",
+        "name": "Clever Counterspell",
+        "level": 10,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "Counterspell, Recognize Spell",
+        "benefit": "When using Counterspell, instead of needing to have the same spell prepared, you can expend any prepared spell of the same or higher rank from your spellbook to attempt to counteract the triggering spell.",
+        "class": "wizard",
+        "feat_id": "clever-counterspell",
+        "content_id": "clever-counterspell",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "magic-sense",
+      "name": "Magic Sense",
+      "level": 12,
+      "schema_data": {
+        "id": "magic-sense",
+        "name": "Magic Sense",
+        "level": 12,
+        "traits": [
+          "Detection",
+          "Divination",
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "You have a constant, subtle sense for magic. You always detect when a spell is cast within 30 feet (like constant Detect Magic), though not necessarily the school or details.",
+        "class": "wizard",
+        "feat_id": "magic-sense",
+        "content_id": "magic-sense",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "reflect-spell",
+      "name": "Reflect Spell",
+      "level": 12,
+      "schema_data": {
+        "id": "reflect-spell",
+        "name": "Reflect Spell",
+        "level": 12,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "Counterspell",
+        "benefit": "When you successfully counteract a spell with Counterspell, you can redirect the spell back at its caster. The original caster becomes the new target of their own spell.",
+        "class": "wizard",
+        "feat_id": "reflect-spell",
+        "content_id": "reflect-spell",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "effortless-concentration",
+      "name": "Effortless Concentration",
+      "level": 14,
+      "schema_data": {
+        "id": "effortless-concentration",
+        "name": "Effortless Concentration",
+        "level": 14,
+        "traits": [
+          "Concentrate",
+          "Metamagic",
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "The next spell you cast gains a Sustained duration. You can Sustain it with a free action (instead of an action). This applies once per spell cast with this feat.",
+        "class": "wizard",
+        "feat_id": "effortless-concentration",
+        "content_id": "effortless-concentration",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "alter-reality",
+      "name": "Alter Reality",
+      "level": 14,
+      "schema_data": {
+        "id": "alter-reality",
+        "name": "Alter Reality",
+        "level": 14,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "You can subtly manipulate the world around you. Once per day, cast a Wish-like effect with the following restrictions: duplicate the effect of any arcane spell of 7th rank or lower without expending a spell slot.",
+        "class": "wizard",
+        "feat_id": "alter-reality",
+        "content_id": "alter-reality",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "spell-combination",
+      "name": "Spell Combination",
+      "level": 16,
+      "schema_data": {
+        "id": "spell-combination",
+        "name": "Spell Combination",
+        "level": 16,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "Spell Blending thesis or Universalist",
+        "benefit": "Once per day during preparation, combine two prepared spells of the same rank into a dual-spell slot. When cast, both effects occur simultaneously, but you spend only one slot.",
+        "class": "wizard",
+        "feat_id": "spell-combination",
+        "content_id": "spell-combination",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "infinite-eye",
+      "name": "Infinite Eye",
+      "level": 16,
+      "schema_data": {
+        "id": "infinite-eye",
+        "name": "Infinite Eye",
+        "level": 16,
+        "traits": [
+          "Divination",
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "You can perceive magical auras at will. As a free action, you gain Truesight with a 30-foot range for 1 round. Use this ability up to 3 times per day.",
+        "class": "wizard",
+        "feat_id": "infinite-eye",
+        "content_id": "infinite-eye",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "reprepare-spell",
+      "name": "Reprepare Spell",
+      "level": 18,
+      "schema_data": {
+        "id": "reprepare-spell",
+        "name": "Reprepare Spell",
+        "level": 18,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "Three times per day, as a 10-minute activity, you can reprepare any one spell from your spellbook into an empty or expended spell slot of the appropriate rank.",
+        "class": "wizard",
+        "feat_id": "reprepare-spell",
+        "content_id": "reprepare-spell",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "infinite-possibilities",
+      "name": "Infinite Possibilities",
+      "level": 18,
+      "schema_data": {
+        "id": "infinite-possibilities",
+        "name": "Infinite Possibilities",
+        "level": 18,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "During your daily preparations, add up to 3 spells from any tradition (not just arcane) to your spellbook as temporary entries. These entries expire at next daily prep, and the spells are treated as arcane spells while prepared from them.",
+        "class": "wizard",
+        "feat_id": "infinite-possibilities",
+        "content_id": "infinite-possibilities",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "spell-mastery",
+      "name": "Spell Mastery",
+      "level": 20,
+      "schema_data": {
+        "id": "spell-mastery",
+        "name": "Spell Mastery",
+        "level": 20,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "Choose 4 arcane spells of rank 9 or lower in your spellbook. These spells are permanently prepared — you can cast each once per day without them counting against your prepared spell slots. On subsequent castings in the same day, use normal spell slots.",
+        "class": "wizard",
+        "feat_id": "spell-mastery",
+        "content_id": "spell-mastery",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "metamagic-mastery",
+      "name": "Metamagic Mastery",
+      "level": 20,
+      "schema_data": {
+        "id": "metamagic-mastery",
+        "name": "Metamagic Mastery",
+        "level": 20,
+        "traits": [
+          "Wizard"
+        ],
+        "prerequisites": "none",
+        "benefit": "Any metamagic feat you apply to a spell does not count as an additional action. You can apply two metamagic feats to the same spell, though each still requires its own action if specified.",
+        "class": "wizard",
+        "feat_id": "metamagic-mastery",
+        "content_id": "metamagic-mastery",
+        "type": "class",
+        "requirements_ref": "PF2requirements/references/core-ch03-classes.md#wizard",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "wizard",
+        "pf2e"
+      ]
+    }
+  ]
+}

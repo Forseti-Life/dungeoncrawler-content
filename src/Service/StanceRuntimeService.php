@@ -45,6 +45,14 @@ class StanceRuntimeService {
     $active = is_array($character_data['stance_state']['active_stances'] ?? NULL)
       ? array_values($character_data['stance_state']['active_stances'])
       : [];
+    $current_round = (int) ($source['round'] ?? 0);
+    if ($current_round > 0) {
+      foreach ($active as $entry) {
+        if (is_array($entry) && (int) ($entry['entered_round'] ?? 0) === $current_round) {
+          throw new \RuntimeException('Stance actions cannot be used again in the same round.');
+        }
+      }
+    }
     $active = array_values(array_filter($active, static fn($entry): bool => is_array($entry) && trim((string) ($entry['stance_id'] ?? '')) !== $stance_id));
 
     if (count($active) >= $character_data['stance_state']['max_active_stances']) {
@@ -55,6 +63,7 @@ class StanceRuntimeService {
       'stance_id' => $stance_id,
       'source_type' => (string) ($source['source_type'] ?? 'command'),
       'source_id' => (string) ($source['source_id'] ?? ''),
+      'entered_round' => $current_round,
       'entered_at' => date('c'),
     ];
     $character_data['stance_state']['active_stances'] = $active;

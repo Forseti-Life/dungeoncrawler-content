@@ -5,7 +5,9 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 use Drupal\Core\Database\Connection;
 use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\dungeoncrawler_content\Service\CharacterLevelingService;
+use Drupal\dungeoncrawler_content\Service\CharacterCreationValidationService;
 use Drupal\dungeoncrawler_content\Service\CharacterProgressionRegistry;
+use Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog;
 use Drupal\dungeoncrawler_content\Service\FeatLibraryService;
 use Drupal\Tests\UnitTestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -17,6 +19,330 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
  * @group leveling
  */
 class CharacterLevelingServiceTest extends UnitTestCase {
+
+  public function testApplyProficiencyDeltaRefreshesFighterSaveModifier(): void {
+    $service = new CharacterLevelingService(
+      $this->createMock(Connection::class),
+      progression_registry: $this->createMock(CharacterProgressionRegistry::class)
+    );
+    $character = [
+      'basicInfo' => ['class' => 'fighter'],
+      'abilities' => ['constitution' => 14],
+      'class_proficiencies' => ['fortitude' => 'expert'],
+      'saves' => ['fortitude' => ['modifier' => 7, 'proficiency' => 'expert']],
+    ];
+    $method = new \ReflectionMethod($service, 'applyProficiencyDeltas');
+    $changes = $method->invokeArgs($service, [
+      &$character,
+      [['key' => 'fortitude', 'rank' => 'master']],
+      9,
+    ]);
+
+    $this->assertSame('master', $character['class_proficiencies']['fortitude']);
+    $this->assertSame('master', $character['saves']['fortitude']['proficiency']);
+    $this->assertSame(17, $character['saves']['fortitude']['modifier']);
+    $this->assertSame('expert', $changes[0]['previous_rank']);
+  }
+
+  public function testApplyProficiencyDeltaResolvesFighterWeaponGroup(): void {
+    $service = new CharacterLevelingService(
+      $this->createMock(Connection::class),
+      progression_registry: $this->createMock(CharacterProgressionRegistry::class)
+    );
+    $character = [
+      'basicInfo' => ['class' => 'fighter'],
+      'subclass' => 'sword',
+      'class_proficiencies' => ['martial_weapons' => 'expert'],
+    ];
+    $method = new \ReflectionMethod($service, 'applyProficiencyDeltas');
+    $changes = $method->invokeArgs($service, [
+      &$character,
+      [['key' => 'selected_weapon_group', 'rank' => 'master']],
+      5,
+    ]);
+
+    $this->assertSame('master', $character['weapon_group_proficiencies']['sword']);
+    $this->assertSame('weapon_group:sword', $changes[0]['key']);
+  }
+
+  public function testPostCreationAbilityBoostStillAddsTwoAboveEighteen(): void {
+    $service = new CharacterLevelingService(
+      $this->createMock(Connection::class),
+      progression_registry: $this->createMock(CharacterProgressionRegistry::class)
+    );
+    $character = ['abilities' => ['strength' => 18]];
+    $method = new \ReflectionMethod($service, 'applyResolvedAbilityBoosts');
+    $changes = $method->invokeArgs($service, [
+      &$character,
+      [[
+        'type' => 'ability_boosts',
+        'resolved' => TRUE,
+        'choices' => ['strength', 'dexterity', 'constitution', 'wisdom'],
+      ]],
+    ]);
+
+    $this->assertSame(20, $character['abilities']['strength']);
+    $this->assertSame(2, $changes['strength']);
+  }
+
+  public function testFighterProficiencyResetRestoresRankAndModifier(): void {
+    $service = new CharacterLevelingService(
+      $this->createMock(Connection::class),
+      progression_registry: $this->createMock(CharacterProgressionRegistry::class)
+    );
+    $character = [
+      'basicInfo' => ['class' => 'fighter'],
+      'abilities' => ['constitution' => 14],
+      'class_proficiencies' => ['fortitude' => 'master'],
+      'saves' => ['fortitude' => ['modifier' => 17, 'proficiency' => 'master']],
+    ];
+    $method = new \ReflectionMethod($service, 'revertProficiencyChanges');
+    $method->invokeArgs($service, [
+      &$character,
+      [['key' => 'fortitude', 'previous_rank' => 'expert', 'new_rank' => 'master']],
+      8,
+    ]);
+
+    $this->assertSame('expert', $character['class_proficiencies']['fortitude']);
+    $this->assertSame('expert', $character['saves']['fortitude']['proficiency']);
+    $this->assertSame(14, $character['saves']['fortitude']['modifier']);
+  }
+
+  public function testFighterHpGrantAndResetPreserveDamageDeficit(): void {
+    $service = new CharacterLevelingService(
+      $this->createMock(Connection::class),
+      progression_registry: $this->createMock(CharacterProgressionRegistry::class)
+    );
+    $character = ['resources' => ['hitPoints' => ['current' => 25, 'max' => 40]]];
+    $grant = new \ReflectionMethod($service, 'applyHitPointGrant');
+    $reset = new \ReflectionMethod($service, 'revertHitPointGrant');
+
+    $this->assertSame(12, $grant->invokeArgs($service, [&$character, 12]));
+    $this->assertSame(37, $character['resources']['hitPoints']['current']);
+    $this->assertSame(52, $character['resources']['hitPoints']['max']);
+
+    $reset->invokeArgs($service, [&$character, 12]);
+    $this->assertSame(25, $character['resources']['hitPoints']['current']);
+    $this->assertSame(40, $character['resources']['hitPoints']['max']);
+  }
+
+  public function testRuntimeSyncCarriesRevertedFighterState(): void {
+    $captured_runtime = [];
+    $database = $this->createMock(Connection::class);
+    $database->expects($this->once())
+      ->method('select')
+      ->willReturn($this->buildSelectAllQueryMock([
+        [
+          'id' => 901,
+          'campaign_id' => 85,
+          'instance_id' => 'runtime-328',
+          'state_data' => json_encode([
+            'basicInfo' => ['level' => 9, 'class' => 'fighter'],
+            'features' => ['classFeatures' => [['id' => 'juggernaut']]],
+            'class_proficiencies' => ['fortitude' => 'master'],
+          ]),
+          'hp_current' => 50,
+          'hp_max' => 60,
+          'experience_points' => 9000,
+        ],
+      ]));
+    $database->expects($this->once())
+      ->method('update')
+      ->willReturn($this->buildWriteQueryMock($captured_runtime));
+    $service = new CharacterLevelingService($database);
+    $method = new \ReflectionMethod($service, 'syncRuntimeRowsFromCanonical');
+    $method->invoke($service, 328, [
+      'basicInfo' => [
+        'level' => 8,
+        'experiencePoints' => 8000,
+        'class' => 'fighter',
+      ],
+      'level' => 8,
+      'experiencePoints' => 8000,
+      'features' => ['classFeatures' => [], 'feats' => []],
+      'class_proficiencies' => ['fortitude' => 'expert'],
+      'subclass' => 'sword',
+      'resources' => ['hitPoints' => ['current' => 45, 'max' => 52]],
+    ], 1700000000);
+
+    $runtime = json_decode((string) $captured_runtime['state_data'], TRUE);
+    $this->assertSame(8, $runtime['basicInfo']['level']);
+    $this->assertSame([], $runtime['features']['classFeatures']);
+    $this->assertSame('expert', $runtime['class_proficiencies']['fortitude']);
+    $this->assertSame('sword', $runtime['subclass']);
+    $this->assertSame(42, $runtime['resources']['hitPoints']['current']);
+  }
+
+  public function testFighterMilestoneSequenceAppliesAndRevertsStructuredGrants(): void {
+    $service = new CharacterLevelingService($this->createMock(Connection::class));
+    $apply = new \ReflectionMethod($service, 'applyProficiencyDeltas');
+    $revert = new \ReflectionMethod($service, 'revertProficiencyChanges');
+    $character = [
+      'basicInfo' => ['class' => 'fighter'],
+      'subclass' => 'sword',
+      'abilities' => [
+        'strength' => 18,
+        'dexterity' => 14,
+        'constitution' => 14,
+      ],
+      'class_proficiencies' => [
+        'simple_weapons' => 'expert',
+        'martial_weapons' => 'expert',
+        'unarmed' => 'expert',
+        'fortitude' => 'expert',
+        'unarmored' => 'trained',
+        'light_armor' => 'trained',
+        'medium_armor' => 'trained',
+        'heavy_armor' => 'trained',
+        'class_dc' => 'trained',
+      ],
+      'saves' => [
+        'fortitude' => ['modifier' => 7, 'proficiency' => 'expert'],
+      ],
+    ];
+    $milestones = [
+      5 => [['key' => 'selected_weapon_group', 'rank' => 'master']],
+      9 => [['key' => 'fortitude', 'rank' => 'master']],
+      11 => [
+        ['key' => 'unarmored', 'rank' => 'expert'],
+        ['key' => 'light_armor', 'rank' => 'expert'],
+        ['key' => 'medium_armor', 'rank' => 'expert'],
+        ['key' => 'heavy_armor', 'rank' => 'expert'],
+        ['key' => 'class_dc', 'rank' => 'expert'],
+      ],
+      13 => [
+        ['key' => 'selected_weapon_group', 'rank' => 'legendary'],
+        ['key' => 'simple_weapons', 'rank' => 'master'],
+        ['key' => 'martial_weapons', 'rank' => 'master'],
+      ],
+      17 => [
+        ['key' => 'unarmored', 'rank' => 'master'],
+        ['key' => 'light_armor', 'rank' => 'master'],
+        ['key' => 'medium_armor', 'rank' => 'master'],
+        ['key' => 'heavy_armor', 'rank' => 'master'],
+      ],
+      19 => [
+        ['key' => 'simple_weapons', 'rank' => 'legendary'],
+        ['key' => 'martial_weapons', 'rank' => 'legendary'],
+        ['key' => 'unarmed', 'rank' => 'legendary'],
+      ],
+    ];
+    $history = [];
+
+    foreach ($milestones as $level => $deltas) {
+      $history[$level] = $apply->invokeArgs($service, [&$character, $deltas, $level]);
+    }
+
+    $this->assertSame('legendary', $character['class_proficiencies']['martial_weapons']);
+    $this->assertSame('master', $character['class_proficiencies']['fortitude']);
+    $this->assertSame('master', $character['class_proficiencies']['heavy_armor']);
+    $this->assertSame('expert', $character['class_proficiencies']['class_dc']);
+
+    foreach (array_reverse($milestones, TRUE) as $level => $_) {
+      $revert->invokeArgs($service, [&$character, $history[$level], $level - 1]);
+    }
+
+    $this->assertSame('expert', $character['class_proficiencies']['martial_weapons']);
+    $this->assertSame('expert', $character['class_proficiencies']['fortitude']);
+    $this->assertSame('trained', $character['class_proficiencies']['heavy_armor']);
+    $this->assertSame('trained', $character['class_proficiencies']['class_dc']);
+  }
+
+  public function testFighterEveryLevelAppliesAndRevertsAutomaticMilestoneState(): void {
+    $registry = new CharacterProgressionRegistry();
+    $service = new CharacterLevelingService(
+      $this->createMock(Connection::class),
+      progression_registry: $registry
+    );
+    $apply_hp = new \ReflectionMethod($service, 'applyHitPointGrant');
+    $revert_hp = new \ReflectionMethod($service, 'revertHitPointGrant');
+    $apply_grants = new \ReflectionMethod($service, 'applyAutoGrants');
+    $revert_grants = new \ReflectionMethod($service, 'revertGrantedFeatures');
+    $apply_proficiencies = new \ReflectionMethod($service, 'applyProficiencyDeltas');
+    $revert_proficiencies = new \ReflectionMethod($service, 'revertProficiencyChanges');
+    $character = [
+      'basicInfo' => ['class' => 'fighter', 'subclass' => 'sword', 'level' => 1],
+      'subclass' => 'sword',
+      'level' => 1,
+      'abilities' => ['constitution' => 14],
+      'features' => ['classFeatures' => [], 'feats' => []],
+      'class_proficiencies' => CharacterRulesCatalog::CLASSES['fighter']['proficiencies'],
+      'resources' => ['hitPoints' => ['current' => 20, 'max' => 20]],
+    ];
+
+    foreach (range(2, 20) as $level) {
+      $before_hp_max = (int) $character['resources']['hitPoints']['max'];
+      $before_feature_ids = array_column($character['features']['classFeatures'], 'id');
+      $before_proficiencies = $character['class_proficiencies'];
+      $plan = $registry->buildLevelPlan('fighter', $level, $character);
+      $auto_ids = $apply_grants->invokeArgs($service, [&$character, $plan['auto_grants']]);
+      $proficiency_changes = $apply_proficiencies->invokeArgs(
+        $service,
+        [&$character, $plan['proficiency_deltas'], $level]
+      );
+      $hp_granted = $apply_hp->invokeArgs($service, [&$character, $plan['hp_bonus']]);
+
+      $this->assertSame($before_hp_max + $plan['hp_bonus'], (int) $character['resources']['hitPoints']['max'], 'Level ' . $level . ' HP');
+      $this->assertSame(
+        count($auto_ids),
+        count(array_column($character['features']['classFeatures'], 'id')) - count($before_feature_ids),
+        'Level ' . $level . ' auto grants'
+      );
+
+      $revert_proficiencies->invokeArgs($service, [&$character, $proficiency_changes, $level - 1]);
+      $revert_grants->invokeArgs($service, [&$character, $auto_ids, []]);
+      $revert_hp->invokeArgs($service, [&$character, $hp_granted]);
+      $this->assertSame($before_feature_ids, array_column($character['features']['classFeatures'], 'id'), 'Level ' . $level . ' feature reset');
+      $this->assertSame(
+        array_map('strtolower', $before_proficiencies),
+        array_map('strtolower', $character['class_proficiencies']),
+        'Level ' . $level . ' proficiency reset'
+      );
+      $this->assertSame($before_hp_max, (int) $character['resources']['hitPoints']['max'], 'Level ' . $level . ' HP reset');
+    }
+  }
+
+  public function testLevelUpFeatSelectionUsesSharedPrerequisiteEvaluation(): void {
+    $feat = [
+      'id' => 'tested-feat',
+      'name' => 'Tested Feat',
+      'level' => 2,
+      'traits' => ['Fighter'],
+      'prerequisites' => 'Trained in Athletics',
+    ];
+    $feat_library = $this->createMock(FeatLibraryService::class);
+    $feat_library->method('getClassFeats')->with('fighter')->willReturn([$feat]);
+    $validation = $this->createMock(CharacterCreationValidationService::class);
+    $validation->expects($this->once())
+      ->method('evaluateFeatEligibilityAtLevel')
+      ->willReturn(['eligible' => FALSE, 'reasons' => ['Prerequisite not met: Trained in Athletics.']]);
+    $service = new CharacterLevelingService(
+      $this->createMock(Connection::class),
+      feat_library: $feat_library,
+      character_creation_validation: $validation
+    );
+    $method = new \ReflectionMethod($service, 'validateFeat');
+
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessage('Prerequisite not met: Trained in Athletics.');
+    $method->invoke($service, 'tested-feat', 'class_feat', 'fighter', 2, []);
+  }
+
+  public function testXpStatusOwnsReadinessThresholdAndMaxLevel(): void {
+    $this->assertSame([
+      'experiencePoints' => 999,
+      'levelUpAvailable' => FALSE,
+      'xpToNextLevel' => 1,
+    ], CharacterLevelingService::xpStatus(1, 999));
+
+    $this->assertSame([
+      'experiencePoints' => 1000,
+      'levelUpAvailable' => TRUE,
+      'xpToNextLevel' => 0,
+    ], CharacterLevelingService::xpStatus(1, 1000));
+
+    $this->assertFalse(CharacterLevelingService::xpStatus(20, 50000)['levelUpAvailable']);
+  }
 
   /**
    * Verifies status responses surface XP and active draft metadata.
@@ -226,6 +552,12 @@ class CharacterLevelingServiceTest extends UnitTestCase {
               'class' => 'fighter',
             ],
             'abilities' => ['strength' => 18],
+            'subclass' => 'sword',
+            'class_key_ability' => 'strength',
+            'class_proficiencies' => [
+              'martial_weapons' => 'expert',
+              'class_dc' => 'trained',
+            ],
             'features' => [
               'classFeatures' => [],
               'feats' => [],
@@ -336,6 +668,11 @@ class CharacterLevelingServiceTest extends UnitTestCase {
     $this->assertSame(1000, $captured_runtime_fields['experience_points']);
     $this->assertSame(2, $stored_runtime['basicInfo']['level']);
     $this->assertSame(18, $stored_runtime['abilities']['strength']);
+    $this->assertSame('sword', $stored_runtime['subclass']);
+    $this->assertSame('sword', $stored_runtime['basicInfo']['subclass']);
+    $this->assertSame('strength', $stored_runtime['class_key_ability']);
+    $this->assertSame('strength', $stored_runtime['basicInfo']['keyAbility']);
+    $this->assertSame('expert', $stored_runtime['class_proficiencies']['martial_weapons']);
     $this->assertSame(28, $stored_runtime['resources']['hitPoints']['max']);
     $this->assertSame(23, $stored_runtime['resources']['hitPoints']['current']);
     $this->assertNull($stored_runtime['progression']['pendingAdvancementId']);
@@ -491,6 +828,47 @@ class CharacterLevelingServiceTest extends UnitTestCase {
     $eligible = $service->getEligibleFeats('328', 'general_feat');
 
     $this->assertSame(['toughness', 'adrenaline-rush'], array_column($eligible, 'id'));
+  }
+
+  public function testFeatEligibilityReportExplainsPrerequisiteExclusions(): void {
+    $database = $this->createMock(Connection::class);
+    $database->expects($this->once())
+      ->method('select')
+      ->willReturn($this->buildSelectObjectQueryMock((object) [
+        'id' => 328,
+        'level' => 3,
+        'class' => 'fighter',
+        'experience_points' => 3000,
+        'character_data' => json_encode([
+          'basicInfo' => ['level' => 3, 'experiencePoints' => 3000, 'class' => 'fighter'],
+          'features' => ['feats' => []],
+        ]),
+      ]));
+    $feat_library = $this->createMock(FeatLibraryService::class);
+    $feat_library->method('getGeneralFeats')->willReturn([
+      ['id' => 'toughness', 'name' => 'Toughness', 'level' => 1],
+      ['id' => 'trained-only', 'name' => 'Trained Only', 'level' => 3, 'prerequisites' => 'Trained in Athletics'],
+    ]);
+    $validation = $this->createMock(CharacterCreationValidationService::class);
+    $validation->method('evaluateFeatEligibilityAtLevel')
+      ->willReturnCallback(static fn(array $feat): array => $feat['id'] === 'trained-only'
+        ? ['eligible' => FALSE, 'reasons' => ['Prerequisite not met: Trained in Athletics.']]
+        : ['eligible' => TRUE, 'reasons' => []]);
+    $service = new CharacterLevelingService(
+      $database,
+      progression_registry: $this->createMock(CharacterProgressionRegistry::class),
+      feat_library: $feat_library,
+      character_creation_validation: $validation
+    );
+
+    $report = $service->getFeatEligibilityReport('328', 'general_feat');
+
+    $this->assertSame(['toughness'], array_column($report['eligible'], 'id'));
+    $this->assertSame('trained-only', $report['excluded'][0]['id']);
+    $this->assertSame(
+      ['Prerequisite not met: Trained in Athletics.'],
+      $report['excluded'][0]['reasons']
+    );
   }
 
   /**

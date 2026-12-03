@@ -53,13 +53,54 @@ class HPManager {
     $entity_data = !empty($participant['entity_data']) ? json_decode($participant['entity_data'], TRUE) : [];
     $resistances = $entity_data['resistances'] ?? [];
     $weaknesses  = $entity_data['weaknesses'] ?? [];
+    $immunities = $entity_data['immunities'] ?? [];
     $damage_type_str = strtolower((string) $damage_type);
-    foreach ($resistances as $r) {
-      if (strtolower((string) ($r['type'] ?? '')) === $damage_type_str) {
-        $damage = max(0, $damage - (int) ($r['value'] ?? 0));
+    $damage_categories = array_map(
+      'strtolower',
+      array_map('strval', is_array($source)
+        ? ($source['damage_categories'] ?? [])
+        : [])
+    );
+    if (!in_array(
+      'physical',
+      $damage_categories,
+      TRUE
+    ) && in_array($damage_type_str, [
+      'slashing',
+      'piercing',
+      'bludgeoning',
+    ], TRUE)) {
+      $damage_categories[] = 'physical';
+    }
+    $immune = FALSE;
+    foreach ($immunities as $immunity) {
+      $type = strtolower((string) (
+        is_array($immunity) ? ($immunity['type'] ?? '') : $immunity
+      ));
+      if ($type === $damage_type_str
+        || in_array($type, $damage_categories, TRUE)
+        || $type === 'all'
+      ) {
+        $damage = 0;
+        $immune = TRUE;
         break;
       }
     }
+    $bypass_all_resistance = is_array($source)
+      && !empty($source['bypass_all_resistance']);
+    $resistance_value = 0;
+    foreach ($bypass_all_resistance ? [] : $resistances as $r) {
+      $type = strtolower((string) ($r['type'] ?? ''));
+      if ($type === $damage_type_str
+        || in_array($type, $damage_categories, TRUE)
+        || $type === 'all') {
+        $resistance_value = max(
+          $resistance_value,
+          (int) ($r['value'] ?? 0)
+        );
+      }
+    }
+    $damage = max(0, $damage - $resistance_value);
     // PF2E req 2114: after resistances, original damage > 0 means final must be >= 1.
     foreach ($weaknesses as $w) {
       if (strtolower((string) ($w['type'] ?? '')) === $damage_type_str) {
@@ -67,7 +108,10 @@ class HPManager {
         break;
       }
     }
-    if ($original_damage > 0 && $damage < 1) {
+    if (!$immune
+      && $original_damage > 0
+      && $damage < 1
+      && $damage_type_str !== '') {
       $damage = 1;
     }
 
@@ -85,17 +129,54 @@ class HPManager {
 
     // DEF-2151: Clamp to 0 — HP must never be stored as negative.
     $new_hp = max(0, $base_hp - $remaining_damage);
+    $participant_entity_ref = json_decode((string) ($participant['entity_ref'] ?? '{}'), TRUE);
+    $participant_entity_ref = is_array($participant_entity_ref) ? $participant_entity_ref : [];
+    $hero_defiance_used = FALSE;
+    $hero_defiance = $participant_entity_ref['features']['featEffects']['available_actions']
+      ?? [];
+    $hero_defiance_owned = FALSE;
+    foreach ((array) $hero_defiance as $bucket) {
+      foreach ((array) $bucket as $action) {
+        if (is_array($action) && ($action['id'] ?? '') === 'heros-defiance') {
+          $hero_defiance_owned = TRUE;
+          break 2;
+        }
+      }
+    }
+    $focus = (int) (
+      $participant_entity_ref['state']['resources']['focusPoints']['current']
+      ?? $participant_entity_ref['champion_state']['focus_pool']['current']
+      ?? 0
+    );
+    if ($new_hp === 0
+      && !$is_nonlethal
+      && $hero_defiance_owned
+      && empty($participant_entity_ref['champion_state']['code_suspended'])
+      && $focus > 0) {
+      $new_hp = 1;
+      $hero_defiance_used = TRUE;
+      $participant_entity_ref['state']['resources']['focusPoints']['current'] = $focus - 1;
+      $participant_entity_ref['champion_state']['focus_pool']['current'] = $focus - 1;
+      $participant_entity_ref['hero_defiance_used_round'] = time();
+    }
     $is_defeated = $new_hp <= 0 ? 1 : (int) ($participant['is_defeated'] ?? 0);
 
     $txn = $this->database->startTransaction();
 
+    $participant_updates = [
+      'hp' => $new_hp,
+      'temp_hp' => $new_temp_hp,
+      'is_defeated' => $is_defeated,
+      'updated' => $now,
+    ];
+    if ($hero_defiance_used) {
+      $participant_updates['entity_ref'] = json_encode(
+          $participant_entity_ref,
+          JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+        );
+    }
     $this->database->update('combat_participants')
-      ->fields([
-        'hp' => $new_hp,
-        'temp_hp' => $new_temp_hp,
-        'is_defeated' => $is_defeated,
-        'updated' => $now,
-      ])
+      ->fields($participant_updates)
       ->condition('id', $participant_id)
       ->execute();
 
@@ -204,6 +285,7 @@ class HPManager {
       'new_hp' => $new_hp,
       'new_temp_hp' => $new_temp_hp,
       'new_status' => $is_dead ? 'dead' : ($is_defeated ? 'defeated' : 'active'),
+      'hero_defiance_used' => $hero_defiance_used,
       'death_reason' => $death_reason,
     ];
   }
@@ -232,14 +314,29 @@ class HPManager {
     $max_hp = (int) ($participant['max_hp'] ?? $base_hp);
     $healing = max(0, (int) $healing);
     $new_hp = $max_hp > 0 ? min($base_hp + $healing, $max_hp) : $base_hp + $healing;
+    $entity_ref = json_decode((string) ($participant['entity_ref'] ?? '{}'), TRUE);
+    $entity_ref = is_array($entity_ref) ? $entity_ref : [];
+    $cleared_reckless_abandon = $max_hp > 0
+      && $new_hp * 2 > $max_hp
+      && isset($entity_ref['rage_state']['turn_start_states']['rage_turn_start']);
+    if ($cleared_reckless_abandon) {
+      unset($entity_ref['rage_state']['turn_start_states']['rage_turn_start']);
+    }
 
+    $healing_updates = [
+      'hp' => $new_hp,
+      'is_defeated' => $new_hp > 0 ? 0 : (int) ($participant['is_defeated'] ?? 0),
+      'status' => $new_hp > 0 ? 'active' : (string) ($participant['status'] ?? 'active'),
+      'updated' => $now,
+    ];
+    if ($cleared_reckless_abandon) {
+      $healing_updates['entity_ref'] = json_encode(
+        $entity_ref,
+        JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+      );
+    }
     $this->database->update('combat_participants')
-      ->fields([
-        'hp' => $new_hp,
-        'is_defeated' => $new_hp > 0 ? 0 : (int) ($participant['is_defeated'] ?? 0),
-        'status' => $new_hp > 0 ? 'active' : (string) ($participant['status'] ?? 'active'),
-        'updated' => $now,
-      ])
+      ->fields($healing_updates)
       ->condition('id', $participant_id)
       ->execute();
 
@@ -258,6 +355,61 @@ class HPManager {
     return [
       'healing_applied' => $new_hp - $base_hp,
       'new_hp' => $new_hp,
+    ];
+  }
+
+  /**
+   * Restore a recently dead participant through a validated resurrection effect.
+   */
+  public function reviveAtHp(
+    int $participant_id,
+    int $hp,
+    int $wounded_value,
+    string $source,
+    int $encounter_id
+  ): array {
+    $participant = $this->loadParticipant($participant_id);
+    if (!is_array($participant) || (int) ($participant['hp'] ?? 0) > 0) {
+      throw new \RuntimeException('Ultimate Mercy target must be dead at 0 HP.');
+    }
+    $new_hp = max(1, $hp);
+    $this->database->update('combat_participants')
+      ->fields([
+        'hp' => $new_hp,
+        'is_defeated' => 0,
+        'status' => 'active',
+        'updated' => time(),
+      ])
+      ->condition('id', $participant_id)
+      ->execute();
+    foreach ($this->conditionManager->getActiveConditions(
+      $participant_id,
+      $encounter_id
+    ) as $condition) {
+      if (in_array(
+        strtolower((string) ($condition['condition_type'] ?? '')),
+        ['unconscious', 'dying'],
+        TRUE
+      )) {
+        $this->conditionManager->removeCondition(
+          $participant_id,
+          (int) ($condition['id'] ?? 0),
+          $encounter_id
+        );
+      }
+    }
+    $this->conditionManager->applyCondition(
+      $participant_id,
+      'wounded',
+      max(1, $wounded_value),
+      ['type' => 'encounter', 'remaining' => NULL],
+      $source,
+      $encounter_id
+    );
+    return [
+      'revived' => TRUE,
+      'new_hp' => $new_hp,
+      'wounded' => max(1, $wounded_value),
     ];
   }
 
@@ -312,6 +464,35 @@ class HPManager {
       'temp_hp_before' => $current_temp,
       'temp_hp_after' => $new_temp,
       'applied' => TRUE,
+    ];
+  }
+
+  /**
+   * Restore temporary HP to a lower source-owned value after an effect ends.
+   *
+   * Unlike applyTemporaryHP, this is an explicit lifecycle replacement and
+   * must be called only by the effect owner.
+   */
+  public function replaceTemporaryHP($participant_id, int $temp_hp, string $source, int $encounter_id): array {
+    $participant = $this->loadParticipant($participant_id);
+    if (!$participant) {
+      throw new \RuntimeException("Temporary HP owner target {$participant_id} is unavailable.");
+    }
+    $before = (int) ($participant['temp_hp'] ?? 0);
+    $after = max(0, $temp_hp);
+    $this->database->update('combat_participants')
+      ->fields([
+        'temp_hp' => $after,
+        'updated' => time(),
+      ])
+      ->condition('id', (int) $participant_id)
+      ->condition('encounter_id', $encounter_id)
+      ->execute();
+    return [
+      'source' => $source,
+      'temp_hp_before' => $before,
+      'temp_hp_after' => $after,
+      'applied' => $before !== $after,
     ];
   }
 

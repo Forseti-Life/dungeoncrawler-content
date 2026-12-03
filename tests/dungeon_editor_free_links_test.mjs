@@ -1,6 +1,102 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DungeonEditorShell } from '../js/v2/editor/DungeonEditorShell.js';
+import { HexCanvas } from '../js/v2/canvas/HexCanvas.js';
+
+test('right dragging pans from any map target and blocks room/link gestures', () => {
+  const editor = shell();
+  const originalWindow = globalThis.window;
+  const calls = [];
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  editor.hexCanvas = { panBy: (...args) => calls.push(args) };
+  editor._dom.canvasContainer = { setAttribute() {}, removeAttribute() {} };
+  const event = { button: 2, pointerId: 3, clientX: 100, clientY: 200, preventDefault() {}, stopPropagation() {} };
+  try {
+    editor._onMapPanStart({ ...event, button: 0 });
+    assert.equal(editor._pan, undefined);
+    editor._onMapPanStart(event);
+    editor._onMapPanMove({ ...event, pointerId: 4, clientX: 500 });
+    editor._onMapPanMove({ ...event, clientX: 130, clientY: 180 });
+    assert.deepEqual(calls, [[30, -20]]);
+    editor._linking = {};
+    editor._linkToHex = () => assert.fail('Panning must not connect rooms');
+    editor._handleHexClick(0, 0, 2);
+    editor._onMapPanEnd({ ...event, pointerId: 4 });
+    assert.ok(editor._pan);
+    editor._onMapPanEnd(event);
+    assert.equal(editor._pan, null);
+  } finally {
+    globalThis.window = originalWindow;
+  }
+});
+
+test('left dragging moves buildings but never the district ground', () => {
+  const editor = shell();
+  editor._selectPlacement = (id) => { editor.selectedPlacementId = id; };
+  editor._beginDrag = (drag) => { editor._drag = drag; };
+  editor._handleHexClick(0, 0, 0, 20, 20);
+  assert.equal(editor._drag.placementId, 'a');
+  editor._drag = null;
+  editor.model.kind = 'district';
+  editor.model.placements[0].room.room_type = 'street';
+  editor._handleHexClick(0, 0, 0, 20, 20);
+  assert.equal(editor._drag, null);
+});
+
+test('wheel on the map zooms through the shared canvas and prevents page scroll', () => {
+  const canvas = Object.create(HexCanvas.prototype);
+  const listeners = {};
+  const scales = [];
+  canvas.app = {
+    stage: { on() {} },
+    view: { addEventListener: (name, handler) => { listeners[name] = handler; } },
+  };
+  canvas.config = { minZoom: 0.01, maxZoom: 4 };
+  canvas.hexContainer = { scale: { x: 0.1 } };
+  canvas.bus = { emit() {} };
+  canvas.setWorldScale = (value) => { scales.push(value); canvas.hexContainer.scale.x = value; };
+  canvas._setupPanZoom();
+  let prevented = 0;
+  listeners.wheel({ deltaY: -100, preventDefault() { prevented++; } });
+  listeners.wheel({ deltaY: 100, preventDefault() { prevented++; } });
+  assert.equal(prevented, 2);
+  assert.ok(scales[0] > 0.1);
+  assert.ok(scales[1] < scales[0]);
+});
+
+test('fullscreen includes the map wrapper and updates after browser exit', async () => {
+  const editor = shell();
+  const originalDocument = globalThis.document;
+  const originalWindow = globalThis.window;
+  let resized = 0;
+  const attributes = {};
+  globalThis.document = {
+    fullscreenElement: null,
+    async exitFullscreen() { this.fullscreenElement = null; },
+  };
+  globalThis.window = { requestAnimationFrame(callback) { callback(); } };
+  editor.hexCanvas = { resizeToContainer() { resized++; } };
+  editor._dom.mapView = { async requestFullscreen() { document.fullscreenElement = this; } };
+  editor._dom.fullscreenButton = { setAttribute: (key, value) => { attributes[key] = value; } };
+  try {
+    await editor._runViewportAction('fullscreen');
+    editor._syncFullscreen();
+    assert.equal(document.fullscreenElement, editor._dom.mapView);
+    assert.equal(attributes['aria-pressed'], 'true');
+    assert.equal(editor._dom.fullscreenButton.textContent, 'Exit fullscreen');
+    await editor._runViewportAction('fullscreen');
+    editor._syncFullscreen();
+    assert.equal(attributes['aria-pressed'], 'false');
+    assert.equal(resized, 2);
+    editor._dom.mapView.requestFullscreen = async () => { throw new Error('Permission denied'); };
+    await editor._toggleFullscreen();
+    assert.equal(editor.status.level, 'error');
+    assert.match(editor.status.text, /Permission denied/);
+  } finally {
+    globalThis.document = originalDocument;
+    globalThis.window = originalWindow;
+  }
+});
 
 function placement(id, name, origin, ports) {
   return {
@@ -49,6 +145,69 @@ function shell() {
   return editor;
 }
 
+test('dungeon load progress reports actual completed hexes and resets when unknown', () => {
+  const editor = Object.create(DungeonEditorShell.prototype);
+  const label = { textContent: '' };
+  const state = { dataset: {} };
+  const attributes = {};
+  const progress = {
+    setAttribute(name, value) { attributes[name] = value; },
+    removeAttribute(name) { delete attributes[name]; if (name === 'value') delete this.value; },
+  };
+  editor.container = {
+    querySelector(selector) {
+      return {
+        '[data-dungeon-editor-load-state]': state,
+        '[data-dungeon-editor-load-label]': label,
+        '[data-dungeon-editor-load-progress]': progress,
+      }[selector];
+    },
+  };
+  editor._setLoadState('Mapping', 'loading', { completed: 25, total: 100 });
+  assert.equal(progress.max, 100);
+  assert.equal(progress.value, 25);
+  assert.equal(attributes['aria-valuetext'], '25 of 100 hexes');
+  editor._setLoadState('Waiting on server', 'loading');
+  assert.equal(progress.value, undefined);
+  assert.equal(attributes['aria-valuetext'], undefined);
+  assert.equal(label.textContent, 'Waiting on server');
+  assert.equal(state.dataset.loadState, 'loading');
+});
+
+test('load tokens are added only to the requested URL', () => {
+  const editor = Object.create(DungeonEditorShell.prototype);
+  assert.equal(editor._loadUrl('/draft?profile=editing', 'abc'), '/draft?profile=editing&load_token=abc');
+  assert.equal(editor._loadUrl('/draft', null), '/draft');
+});
+
+test('polling displays server-reported geometry progress and stops', async () => {
+  const editor = Object.create(DungeonEditorShell.prototype);
+  const observed = [];
+  editor.urls = { loadProgress: '/rooms' };
+  editor._setLoadState = (...args) => observed.push(args);
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    requests.push(url);
+    return {
+      ok: true,
+      json: async () => ({ data: { phase: 'mapping', completed: 25, total: 100, rooms: 3 } }),
+    };
+  };
+  try {
+    editor._startLoadProgress('test-token');
+    await new Promise((resolve) => setTimeout(resolve, 160));
+    editor._stopLoadProgress();
+    assert.deepEqual(requests, ['/rooms?load_progress_token=test-token']);
+    assert.match(observed[0][0], /Mapping 25 of 100 hexes \(25%\) across 3 rooms/);
+    assert.deepEqual(observed[0][2], { phase: 'mapping', completed: 25, total: 100, rooms: 3 });
+    assert.equal(editor._loadProgressRun, null);
+  } finally {
+    editor._stopLoadProgress();
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('new links default to open bidirectional travel', () => {
   const editor = new DungeonEditorShell({}, {});
   assert.deepEqual(editor._lastLinkChoice, {
@@ -71,6 +230,199 @@ test('room editor links carry their dungeon parent', () => {
     editor._roomEditorHref('flooded-room'),
     '/room-editor/flooded-room?dungeon_id=sunken-cistern&storyline_draft_id=storyline-123',
   );
+});
+
+test('published image loads without a draft and generation starts an editable draft', async () => {
+  const editor = Object.create(DungeonEditorShell.prototype);
+  const requests = [];
+  Object.assign(editor, {
+    draft: { dungeon_id: 'city', status: 'published' },
+    model: { dungeon_id: 'city' },
+    urls: { objectImage: '/objects/{kind}/{object_id}', placeImage: '/drafts/{draft_id}/image' },
+    _dom: { placeStatus: {}, placeImage: {}, placeImageTrigger: {}, placePlaceholder: {}, placeImageBtn: {} },
+    _setBusy(value) { this._busy = value; },
+    _renderPlaceImageVersions() {},
+    async _getJson(url) { requests.push(['GET', url]); return { data: { preview_url: '/old.png', versions: [] } }; },
+    async _ensureMutableDraft() {
+      requests.push(['CREATE']);
+      this.draft = { draft_id: 'draft-1', dungeon_id: 'city', status: 'active' };
+      return this.draft;
+    },
+    async _postJson(url) { requests.push(['POST', url]); return { data: { preview_url: '/new.png', versions: [] } }; },
+  });
+  await editor._refreshPlaceImage();
+  assert.deepEqual(requests, [['GET', '/objects/dungeon/city']]);
+  assert.equal(editor._dom.placeImage.src, '/old.png');
+  await editor._refreshPlaceImage(true);
+  assert.deepEqual(requests.slice(1), [['CREATE'], ['POST', '/drafts/draft-1/image']]);
+  assert.equal(editor._dom.placeImage.src, '/new.png');
+  assert.equal(editor._dom.placeStatus.textContent, 'Dungeon image generated and saved.');
+  assert.equal(editor._busy, false);
+});
+
+test('draft image generation reports provider failures and releases the editor', async () => {
+  const editor = Object.create(DungeonEditorShell.prototype);
+  Object.assign(editor, {
+    draft: { draft_id: 'draft-1', dungeon_id: 'city', status: 'active' },
+    urls: { placeImage: '/drafts/{draft_id}/image' },
+    _dom: { placeStatus: {}, placeImageBtn: {} },
+    _setBusy(value) { this._busy = value; },
+    async _postJson() { throw new Error('Provider unavailable'); },
+  });
+  await editor._refreshPlaceImage(true);
+  assert.match(editor._dom.placeStatus.textContent, /Provider unavailable/);
+  assert.equal(editor._busy, false);
+});
+
+test('a published dungeon forks an editable draft before its next command', async () => {
+  const editor = Object.create(DungeonEditorShell.prototype);
+  const requests = [];
+  Object.assign(editor, {
+    draft: { draft_id: 'published-draft', status: 'published', dungeon_id: 'city' },
+    model: { dungeon_id: 'city', revision: 12 },
+    urls: { create: '/create', command: '/drafts/{draft_id}/commands' },
+    _dom: {},
+    _history: ['old-command'],
+    _redoStack: ['old-redo'],
+    _setBusy(value) { this._busy = value; },
+    _setStatus() {},
+    _updateHistoryButtons() {},
+    _setModel(model) { this.model = model; },
+    async refresh() { this.model = { dungeon_id: 'city', revision: 0 }; },
+    async _postJson(url, body) {
+      requests.push([url, body]);
+      if (url === '/create') return { data: { draft_id: 'new-draft', dungeon_id: 'city', status: 'active' } };
+      return { data: { draft: this.draft, model: { dungeon_id: 'city', revision: 1 }, result_revision: 1 } };
+    },
+  });
+  await editor.applyCommand('set_dungeon_metadata', { changes: { description: 'Updated' } });
+  assert.equal(requests[0][0], '/create');
+  assert.deepEqual(requests[0][1], { dungeon_id: 'city' });
+  assert.equal(requests[1][0], '/drafts/new-draft/commands');
+  assert.equal(requests[1][1].expected_revision, 0);
+  assert.deepEqual(requests[1][1].payload, { changes: { description: 'Updated' } });
+  assert.equal(editor._history.length, 1);
+  assert.deepEqual(editor._redoStack, []);
+});
+
+test('history opens a selected draft or the specified current publication', async () => {
+  const editor = Object.create(DungeonEditorShell.prototype);
+  const calls = [];
+  editor.draft = { dungeon_id: 'city' };
+  editor._dom = { historySelect: { value: 'draft:draft-1' } };
+  editor._createOrLoadDraft = async (...args) => { calls.push(args); };
+  await editor._loadHistorySelection();
+  editor._dom.historySelect.value = 'published_version:version-1';
+  await editor._loadHistorySelection();
+  assert.deepEqual(calls, [
+    ['city', 'draft-1'],
+    ['city', null, 'version-1'],
+  ]);
+});
+
+test('a late readiness response cannot re-enable publishing after publication', async () => {
+  const editor = Object.create(DungeonEditorShell.prototype);
+  let resolve;
+  Object.assign(editor, {
+    draft: { draft_id: 'draft-1', status: 'active' },
+    model: { revision: 3 },
+    urls: { publishReadiness: '/drafts/{draft_id}/ready' },
+    publicationReadiness: null,
+    _renderPublicationReadiness() {},
+    _getJson: () => new Promise((done) => { resolve = done; }),
+  });
+  const pending = editor.refreshPublicationReadiness();
+  editor.draft.status = 'published';
+  resolve({ data: { ready: true } });
+  await pending;
+  assert.equal(editor.publicationReadiness, null);
+});
+
+test('stage navigation opens and focuses the corresponding authoring section', () => {
+  const editor = Object.create(DungeonEditorShell.prototype);
+  const calls = [];
+  const section = {
+    hasAttribute: () => false,
+    setAttribute: (...args) => calls.push(['attribute', ...args]),
+    scrollIntoView: () => calls.push(['scroll']),
+    focus: () => calls.push(['focus']),
+  };
+  editor.container = { querySelector(selector) { calls.push(['query', selector]); return section; } };
+  editor._setAuthorDrawerOpen = (open) => calls.push(['drawer', open]);
+  editor._openAuthoringStage(4);
+  assert.deepEqual(calls, [
+    ['query', '[data-dungeon-editor-contents]'], ['drawer', true], ['scroll'],
+    ['attribute', 'tabindex', '-1'], ['focus'],
+  ]);
+});
+
+test('stage rows become native buttons that open the selected stage', () => {
+  const editor = Object.create(DungeonEditorShell.prototype);
+  const calls = [];
+  const row = {
+    className: 'character-setup-page__tab editor-page__stage is-active',
+    childNodes: [{ textContent: 'Identity' }],
+    hasAttribute: () => true,
+    getAttribute: () => 'step',
+    removeAttribute: () => {},
+    appendChild(button) { this.button = button; },
+  };
+  const oldDocument = globalThis.document;
+  globalThis.document = {
+    createElement() {
+      return {
+        style: {},
+        setAttribute(name, value) { this[name] = value; },
+        append() {},
+        addEventListener(name, callback) { this[name] = callback; },
+      };
+    },
+  };
+  editor.container = { querySelector: () => ({ children: [row] }) };
+  editor._openAuthoringStage = (stage) => calls.push(stage);
+  try {
+    editor._makeStagesInteractive({ stages: [{ stage: 1 }] });
+    assert.equal(row.button.type, 'button');
+    assert.equal(row.button['aria-current'], 'step');
+    row.button.click();
+    assert.deepEqual(calls, [1]);
+  } finally {
+    globalThis.document = oldDocument;
+  }
+});
+
+test('description is displayed and metadata edits issue the existing command', async () => {
+  const editor = Object.create(DungeonEditorShell.prototype);
+  const listeners = {};
+  const field = {
+    value: '',
+    getAttribute: () => 'description',
+    closest() { return this; },
+  };
+  editor.model = { description: 'A rainy city' };
+  editor._dom = {
+    description: {}, editDescription: {},
+    metadataForm: {
+      querySelectorAll: () => [field],
+      addEventListener: (type, handler) => { listeners[type] = handler; },
+    },
+  };
+  const originalDocument = globalThis.document;
+  globalThis.document = { addEventListener() {} };
+  const commands = [];
+  editor.applyCommand = async (type, payload) => { commands.push([type, payload]); return {}; };
+  try {
+    editor._renderMetadataForm();
+    assert.equal(editor._dom.description.textContent, 'A rainy city');
+    assert.equal(field.value, 'A rainy city');
+    editor._bindAuthoringEvents();
+    field.value = 'A sunny city';
+    listeners.change({ target: field });
+    await Promise.resolve();
+    assert.deepEqual(commands, [['set_dungeon_metadata', { changes: { description: 'A sunny city' } }]]);
+  } finally {
+    globalThis.document = originalDocument;
+  }
 });
 
 test('smaller room may be placed fully inside a larger room', () => {

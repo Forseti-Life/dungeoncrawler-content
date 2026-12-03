@@ -1,0 +1,570 @@
+{
+    "records": [
+        {
+            "content_type": "feat",
+            "content_id": "dangerous-sorcery",
+            "name": "Dangerous Sorcery",
+            "level": 1,
+            "schema_data": {
+                "id": "dangerous-sorcery",
+                "name": "Dangerous Sorcery",
+                "level": 1,
+                "traits": [
+                    "Sorcerer"
+                ],
+                "prerequisites": "none",
+                "benefit": "Your legacy of magical power grants you great destructive force. When you Cast a Spell from your spell slots, if the spell deals damage and doesn't have a duration, add a bonus to the damage equal to the spell's rank.",
+                "class": "sorcerer",
+                "feat_id": "dangerous-sorcery",
+                "content_id": "dangerous-sorcery",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[sorcerer]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "sorcerer",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "familiar-sorcerer",
+            "name": "Familiar",
+            "level": 1,
+            "schema_data": {
+                "id": "familiar-sorcerer",
+                "name": "Familiar",
+                "level": 1,
+                "traits": [
+                    "Sorcerer"
+                ],
+                "prerequisites": "none",
+                "benefit": "You make a pact with a creature that serves you and assists your spellcasting. You gain a familiar.",
+                "class": "sorcerer",
+                "feat_id": "familiar-sorcerer",
+                "content_id": "familiar-sorcerer",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[sorcerer]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "sorcerer",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "reach-spell-sorcerer",
+            "name": "Reach Spell",
+            "level": 1,
+            "schema_data": {
+                "id": "reach-spell-sorcerer",
+                "name": "Reach Spell",
+                "level": 1,
+                "traits": [
+                    "Concentrate",
+                    "Metamagic",
+                    "Sorcerer"
+                ],
+                "prerequisites": "none",
+                "benefit": "If the next action you use is to Cast a Spell that has a range, increase that spell's range by 30 feet. As is standard for increasing spell ranges, if the spell normally has a range of touch, you extend its range to 30 feet.",
+                "class": "sorcerer",
+                "feat_id": "reach-spell-sorcerer",
+                "content_id": "reach-spell-sorcerer",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[sorcerer]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "sorcerer",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "widen-spell-sorcerer",
+            "name": "Widen Spell",
+            "level": 1,
+            "schema_data": {
+                "id": "widen-spell-sorcerer",
+                "name": "Widen Spell",
+                "level": 1,
+                "traits": [
+                    "Manipulate",
+                    "Metamagic",
+                    "Sorcerer"
+                ],
+                "prerequisites": "none",
+                "benefit": "If the next action you use is to Cast a Spell that has an area of a burst, cone, or line and doesn't have a duration, increase the area of that spell. Add 5 feet to the radius of a burst (\u2265 10 ft radius) or 5\u201310 feet to the length of a cone or line.",
+                "class": "sorcerer",
+                "feat_id": "widen-spell-sorcerer",
+                "content_id": "widen-spell-sorcerer",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[sorcerer]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "sorcerer",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "cantrip-expansion-sorcerer",
+            "name": "Cantrip Expansion",
+            "level": 2,
+            "schema_data": {
+                "id": "cantrip-expansion-sorcerer",
+                "name": "Cantrip Expansion",
+                "level": 2,
+                "traits": [
+                    "Sorcerer"
+                ],
+                "prerequisites": "none",
+                "benefit": "A greater understanding of your magic broadens your range of simple spells. Add 2 additional cantrips to your spell repertoire from your bloodline's spell list.",
+                "class": "sorcerer",
+                "feat_id": "cantrip-expansion-sorcerer",
+                "content_id": "cantrip-expansion-sorcerer",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[sorcerer]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "sorcerer",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "enhanced-familiar-sorcerer",
+            "name": "Enhanced Familiar",
+            "level": 2,
+            "schema_data": {
+                "id": "enhanced-familiar-sorcerer",
+                "name": "Enhanced Familiar",
+                "level": 2,
+                "traits": [
+                    "Sorcerer"
+                ],
+                "prerequisites": "Familiar",
+                "benefit": "You infuse your familiar with additional magical energy. Your familiar gains 2 additional familiar abilities.",
+                "class": "sorcerer",
+                "feat_id": "enhanced-familiar-sorcerer",
+                "content_id": "enhanced-familiar-sorcerer",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[sorcerer]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "sorcerer",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "steady-spellcasting-sorcerer",
+            "name": "Steady Spellcasting",
+            "level": 2,
+            "schema_data": {
+                "id": "steady-spellcasting-sorcerer",
+                "name": "Steady Spellcasting",
+                "level": 2,
+                "traits": [
+                    "Sorcerer"
+                ],
+                "prerequisites": "none",
+                "benefit": "If a reaction would disrupt your spellcasting action, attempt a DC 15 flat check. On a success, the action is not disrupted.",
+                "class": "sorcerer",
+                "feat_id": "steady-spellcasting-sorcerer",
+                "content_id": "steady-spellcasting-sorcerer",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[sorcerer]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "sorcerer",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "arcane-evolution",
+            "name": "Arcane Evolution",
+            "level": 4,
+            "schema_data": {
+                "id": "arcane-evolution",
+                "name": "Arcane Evolution",
+                "level": 4,
+                "traits": [
+                    "Sorcerer"
+                ],
+                "prerequisites": "Arcane bloodline",
+                "benefit": "You have adapted your bloodline magic to function as an arcane tradition. You gain one additional spell in your repertoire of any level you can cast (chosen from the arcane list). Each time you gain a spell slot of a new rank, you add one arcane spell of that rank to your repertoire.",
+                "class": "sorcerer",
+                "feat_id": "arcane-evolution",
+                "content_id": "arcane-evolution",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[sorcerer]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "sorcerer",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "crossblooded-evolution",
+            "name": "Crossblooded Evolution",
+            "level": 4,
+            "schema_data": {
+                "id": "crossblooded-evolution",
+                "name": "Crossblooded Evolution",
+                "level": 4,
+                "traits": [
+                    "Sorcerer"
+                ],
+                "prerequisites": "none",
+                "benefit": "You add one spell from a bloodline other than your own to your spell repertoire. This spell must be on your bloodline's tradition's spell list. You don't gain the other bloodline's blood magic or granted spells; you gain only this one spell.",
+                "class": "sorcerer",
+                "feat_id": "crossblooded-evolution",
+                "content_id": "crossblooded-evolution",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[sorcerer]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "sorcerer",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "bloodline-breadth",
+            "name": "Bloodline Breadth",
+            "level": 6,
+            "schema_data": {
+                "id": "bloodline-breadth",
+                "name": "Bloodline Breadth",
+                "level": 6,
+                "traits": [
+                    "Sorcerer"
+                ],
+                "prerequisites": "none",
+                "benefit": "Your magical heritage encompasses an even wider range of bloodline spells. Add 1 spell of each level you can cast from your bloodline's granted spell list to your spell repertoire (this adds 1 spell per spell rank, not one total).",
+                "class": "sorcerer",
+                "feat_id": "bloodline-breadth",
+                "content_id": "bloodline-breadth",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[sorcerer]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "sorcerer",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "instinctive-obfuscation",
+            "name": "Instinctive Obfuscation",
+            "level": 6,
+            "schema_data": {
+                "id": "instinctive-obfuscation",
+                "name": "Instinctive Obfuscation",
+                "level": 6,
+                "traits": [
+                    "Sorcerer"
+                ],
+                "prerequisites": "none",
+                "benefit": "As a reaction (trigger: a creature targets you with a spell), you automatically attempt to Misdirect the spell toward a different target within range, using Deception against the caster's Perception DC.",
+                "class": "sorcerer",
+                "feat_id": "instinctive-obfuscation",
+                "content_id": "instinctive-obfuscation",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[sorcerer]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "sorcerer",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "greater-bloodline",
+            "name": "Greater Bloodline",
+            "level": 8,
+            "schema_data": {
+                "id": "greater-bloodline",
+                "name": "Greater Bloodline",
+                "level": 8,
+                "traits": [
+                    "Sorcerer"
+                ],
+                "prerequisites": "none",
+                "benefit": "Your bloodline grows even more powerful. You gain an additional bloodline spell of the highest rank you can currently cast and add it to your repertoire; this spell gains the blood magic benefit whenever you cast it.",
+                "class": "sorcerer",
+                "feat_id": "greater-bloodline",
+                "content_id": "greater-bloodline",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[sorcerer]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "sorcerer",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "overwhelming-energy",
+            "name": "Overwhelming Energy",
+            "level": 10,
+            "schema_data": {
+                "id": "overwhelming-energy",
+                "name": "Overwhelming Energy",
+                "level": 10,
+                "traits": [
+                    "Manipulate",
+                    "Metamagic",
+                    "Sorcerer"
+                ],
+                "prerequisites": "none",
+                "benefit": "Your primal power overwhelms resistances. If the next action you take is to Cast a Spell that deals acid, cold, electricity, fire, or sonic damage, the spell ignores up to 10 points of resistance to its damage type.",
+                "class": "sorcerer",
+                "feat_id": "overwhelming-energy",
+                "content_id": "overwhelming-energy",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[sorcerer]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "sorcerer",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "quickened-casting-sorcerer",
+            "name": "Quickened Casting",
+            "level": 12,
+            "schema_data": {
+                "id": "quickened-casting-sorcerer",
+                "name": "Quickened Casting",
+                "level": 12,
+                "traits": [
+                    "Concentrate",
+                    "Metamagic",
+                    "Sorcerer"
+                ],
+                "prerequisites": "none",
+                "benefit": "Once per day, if your next action is to Cast a Spell of 3rd level or lower, reduce the number of actions to cast it by 1 (minimum 1 action). You can't use this with a spell that already has a reduced casting time.",
+                "class": "sorcerer",
+                "feat_id": "quickened-casting-sorcerer",
+                "content_id": "quickened-casting-sorcerer",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[sorcerer]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "sorcerer",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "greater-mental-evolution",
+            "name": "Greater Mental Evolution",
+            "level": 14,
+            "schema_data": {
+                "id": "greater-mental-evolution",
+                "name": "Greater Mental Evolution",
+                "level": 14,
+                "traits": [
+                    "Sorcerer"
+                ],
+                "prerequisites": "none",
+                "benefit": "You gain one 6th- or lower-level mental spell from any tradition in your spell repertoire. You can cast this spell once per day as a bloodline spell, using your bloodline tradition.",
+                "class": "sorcerer",
+                "feat_id": "greater-mental-evolution",
+                "content_id": "greater-mental-evolution",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[sorcerer]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "sorcerer",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "bloodline-resistance",
+            "name": "Bloodline Resistance",
+            "level": 16,
+            "schema_data": {
+                "id": "bloodline-resistance",
+                "name": "Bloodline Resistance",
+                "level": 16,
+                "traits": [
+                    "Sorcerer"
+                ],
+                "prerequisites": "none",
+                "benefit": "Your bloodline magic protects your mind and body. You gain resistance 10 to the damage type associated with your bloodline's blood magic effect.",
+                "class": "sorcerer",
+                "feat_id": "bloodline-resistance",
+                "content_id": "bloodline-resistance",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[sorcerer]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "sorcerer",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "true-blood",
+            "name": "True Blood",
+            "level": 18,
+            "schema_data": {
+                "id": "true-blood",
+                "name": "True Blood",
+                "level": 18,
+                "traits": [
+                    "Sorcerer"
+                ],
+                "prerequisites": "none",
+                "benefit": "Your bloodline magic has reached its full potential. When you cast a bloodline spell, the blood magic effect automatically triggers and can apply both to you and to the spell's target simultaneously (rather than choosing one).",
+                "class": "sorcerer",
+                "feat_id": "true-blood",
+                "content_id": "true-blood",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[sorcerer]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "sorcerer",
+                "pf2e"
+            ]
+        },
+        {
+            "content_type": "feat",
+            "content_id": "bloodline-conduit",
+            "name": "Bloodline Conduit",
+            "level": 20,
+            "schema_data": {
+                "id": "bloodline-conduit",
+                "name": "Bloodline Conduit",
+                "level": 20,
+                "traits": [
+                    "Sorcerer"
+                ],
+                "prerequisites": "none",
+                "benefit": "Once per day, you can channel raw bloodline power directly. Gain 1 additional 10th-level spell slot. You can use this slot to heighten any spell in your repertoire to 10th level; you don't need a 10th-level version of that spell.",
+                "class": "sorcerer",
+                "feat_id": "bloodline-conduit",
+                "content_id": "bloodline-conduit",
+                "type": "class",
+                "requirements_ref": "CharacterRulesCatalog::CLASSES[sorcerer]",
+                "implementation_status": "implemented",
+                "effects": [
+                    "shared_runtime"
+                ]
+            },
+            "version": "character-manager-bootstrap-v1",
+            "rarity": "common",
+            "tags": [
+                "sorcerer",
+                "pf2e"
+            ]
+        }
+    ]
+}

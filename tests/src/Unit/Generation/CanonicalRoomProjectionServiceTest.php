@@ -4,6 +4,7 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Generation;
 
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeGenerationException;
+use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -60,6 +61,83 @@ final class CanonicalRoomProjectionServiceTest extends TestCase {
     $this->assertSame(['sump-beast'], array_column($contents['creatures'], 'content_id'));
     $this->assertSame(['cistern-warden'], array_column($contents['npcs'], 'content_id'));
     $this->assertCount(2, $contents['entities']);
+  }
+
+  public function testActorQuestDefaultsMatchProjectedRoomContents(): void {
+    $projection = new CanonicalRoomProjectionService();
+    $contents = $projection->buildRuntimeRoom($this->resolvedRoom([
+      $this->actorPlacement('keeper', 'tavern_keeper', 'npc'),
+    ]))['_contents_data'];
+    $this->assertSame(
+      CanonicalRoomProjectionService::describeActorQuestDefaults('tavern_keeper'),
+      $contents['npcs'][0]['quests'],
+    );
+    $this->assertContains('gather_wine', array_column($contents['npcs'][0]['quests'], 'quest_id'));
+  }
+
+  /**
+   * Room publications project their captured defaults, not current code.
+   */
+  public function testActorQuestSnapshotControlsProjectionIncludingEmptyDefaults(): void {
+    $keeper = $this->actorPlacement('keeper', 'tavern_keeper', 'npc');
+    $keeper['actor_quest_defaults_snapshot'] = [
+      'schema_version' => 'actor-quest-defaults-v1',
+      'actor_id' => 'tavern_keeper',
+      'quests' => [['quest_id' => 'old-quest', 'title' => 'Old', 'description' => 'Captured']],
+    ];
+    $projection = new CanonicalRoomProjectionService();
+    $contents = $projection->buildRuntimeRoom($this->resolvedRoom([$keeper]))['_contents_data'];
+    $this->assertSame(['old-quest'], array_column($contents['npcs'][0]['quests'], 'quest_id'));
+
+    $keeper['actor_quest_defaults_snapshot']['quests'] = [];
+    $contents = $projection->buildRuntimeRoom($this->resolvedRoom([$keeper]))['_contents_data'];
+    $this->assertSame([], $contents['npcs'][0]['quests']);
+    $this->assertSame($keeper['actor_quest_defaults_snapshot'], $contents['npcs'][0]['actor_quest_defaults_snapshot']);
+  }
+
+  /**
+   * Malformed actor defaults cannot silently fall back to current code.
+   */
+  public function testActorQuestSnapshotRejectsWrongActor(): void {
+    $keeper = $this->actorPlacement('keeper', 'tavern_keeper', 'npc');
+    $keeper['actor_quest_defaults_snapshot'] = [
+      'schema_version' => 'actor-quest-defaults-v1',
+      'actor_id' => 'other',
+      'quests' => [],
+    ];
+    $this->expectExceptionMessage('room_actor_quest_defaults_snapshot_invalid:tavern_keeper');
+    (new CanonicalRoomProjectionService())->buildRuntimeRoom($this->resolvedRoom([$keeper]));
+  }
+
+  /**
+   * Duplicate quest identities in a captured list are invalid.
+   */
+  public function testActorQuestSnapshotRejectsDuplicateQuestIds(): void {
+    $snapshot = CanonicalRoomProjectionService::snapshotActorQuestDefaults('tavern_keeper');
+    $snapshot['quests'][] = $snapshot['quests'][0];
+    $this->expectExceptionMessage('room_actor_quest_defaults_snapshot_invalid:tavern_keeper');
+    CanonicalRoomProjectionService::requireActorQuestDefaultsSnapshot('tavern_keeper', $snapshot);
+  }
+
+  /**
+   * Captured defaults satisfy the room placement schema.
+   */
+  public function testActorQuestSnapshotConformsToPlacementSchema(): void {
+    $schema = json_decode((string) file_get_contents(dirname(__DIR__, 4) . '/config/schemas/room_placement_instance.schema.json'), TRUE, 512, JSON_THROW_ON_ERROR);
+    $validator = new DefinitionSchemaValidator();
+    $snapshot_schema = $schema['properties']['actor_quest_defaults_snapshot'] + ['$defs' => $schema['$defs']];
+    $this->assertSame([], $validator->validate(
+      $snapshot_schema,
+      CanonicalRoomProjectionService::snapshotActorQuestDefaults('tavern_keeper'),
+    ));
+    $this->assertSame([], $validator->validate(
+      $snapshot_schema,
+      CanonicalRoomProjectionService::snapshotActorQuestDefaults('ordinary-actor'),
+    ));
+    $this->assertSame([], $validator->validate(
+      $snapshot_schema,
+      CanonicalRoomProjectionService::snapshotActorQuestDefaults('npc_tavern_keeper'),
+    ));
   }
 
   public function testActorPlacementWithoutADefinitionIsNotProjected(): void {

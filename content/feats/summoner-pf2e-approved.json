@@ -1,0 +1,129 @@
+{
+  "records": [
+    {
+      "content_type": "feat",
+      "content_id": "expanded-senses",
+      "name": "Expanded Senses",
+      "level": 1,
+      "schema_data": {
+        "id": "expanded-senses",
+        "name": "Expanded Senses",
+        "level": 1,
+        "traits": [
+          "Evolution",
+          "Summoner"
+        ],
+        "prerequisites": "none",
+        "benefit": "Your eidolon gains low-light vision, darkvision, and scent as an imprecise sense out to 30 feet.",
+        "class": "summoner",
+        "feat_id": "expanded-senses",
+        "content_id": "expanded-senses",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[summoner]",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "summoner",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "extend-boost",
+      "name": "Extend Boost",
+      "level": 1,
+      "schema_data": {
+        "id": "extend-boost",
+        "name": "Extend Boost",
+        "level": 1,
+        "traits": [
+          "Summoner"
+        ],
+        "prerequisites": "none",
+        "benefit": "You learn the extend boost link spell, which lengthens a boost you cast on your eidolon, and your focus pool grows by 1 Focus Point.",
+        "class": "summoner",
+        "feat_id": "extend-boost",
+        "content_id": "extend-boost",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[summoner]",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "summoner",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "unfetter-eidolon",
+      "name": "Unfetter Eidolon",
+      "level": 1,
+      "schema_data": {
+        "id": "unfetter-eidolon",
+        "name": "Unfetter Eidolon",
+        "level": 1,
+        "traits": [
+          "Summoner"
+        ],
+        "prerequisites": "none",
+        "benefit": "You learn the unfetter eidolon link spell, which lets your eidolon range far from your side for a short time, and your focus pool grows by 1 Focus Point.",
+        "class": "summoner",
+        "feat_id": "unfetter-eidolon",
+        "content_id": "unfetter-eidolon",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[summoner]",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "summoner",
+        "pf2e"
+      ]
+    },
+    {
+      "content_type": "feat",
+      "content_id": "meld-into-eidolon",
+      "name": "Meld into Eidolon",
+      "level": 1,
+      "schema_data": {
+        "id": "meld-into-eidolon",
+        "name": "Meld into Eidolon",
+        "level": 1,
+        "traits": [
+          "Summoner"
+        ],
+        "prerequisites": "none",
+        "benefit": "3 actions. You Manifest your Eidolon by becoming it instead of calling it to an adjacent space. While melded you use the eidolon's statistics, cannot act except to have it unmanifest, and cannot be targeted separately. If the eidolon reaches 0 Hit Points it unmanifests and leaves you unconscious and dying. You can meld with an eidolon that is already manifested if it is adjacent.",
+        "class": "summoner",
+        "feat_id": "meld-into-eidolon",
+        "content_id": "meld-into-eidolon",
+        "type": "class",
+        "requirements_ref": "CharacterRulesCatalog::CLASSES[summoner]",
+        "implementation_status": "implemented",
+        "effects": [
+          "shared_runtime"
+        ]
+      },
+      "version": "character-manager-bootstrap-v1",
+      "rarity": "common",
+      "tags": [
+        "summoner",
+        "pf2e"
+      ]
+    }
+  ]
+}

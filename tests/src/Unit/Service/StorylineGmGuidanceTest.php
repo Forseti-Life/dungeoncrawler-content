@@ -11,10 +11,15 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmIntentParser;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmSurfaceInterface;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolRegistry;
 use Drupal\dungeoncrawler_content\Service\EditorGm\StorylineGmWorkService;
+use Drupal\dungeoncrawler_content\Service\EditorGm\StorylineBuilderGmContextAssembler;
+use Drupal\dungeoncrawler_content\Service\EditorGm\StorylineBuilderGmToolContext;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\PlanStorylineRemediationTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\PlanStorylineDraftOperationsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\PublishStorylineQuestTemplatesTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\StorylineWorkTool;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
+use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
+use Drupal\dungeoncrawler_content\Service\CanonicalQuestTemplateService;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -23,6 +28,96 @@ use Drupal\Tests\UnitTestCase;
  * @group dungeoncrawler_content
  */
 class StorylineGmGuidanceTest extends UnitTestCase {
+
+  public function testOwnerConflictAppearsInGmContextWithoutOfferingARepair(): void {
+    $payload = ['storyline_id' => 'dependent', 'process_flow' => ['tasks' => [['task_id' => 'quest']]]];
+    $drafts = $this->createMock(StorylineAuthoringDraftService::class);
+    $drafts->method('getDraft')->willReturn(['revision' => 1, 'payload' => $payload]);
+    $drafts->method('latestDraftValidation')->willReturn([
+      'valid' => FALSE,
+      'errors' => ["Linked quest 'quest' has canonical storyline_template_id owned elsewhere."],
+      'warnings' => [],
+    ]);
+    $drafts->method('latestDraftStatus')->willReturn([]);
+    $quests = $this->createMock(CanonicalQuestTemplateService::class);
+    $blocker = ['template_id' => 'quest', 'current_owner' => 'owner', 'requested_storyline' => 'dependent'];
+    $quests->expects($this->exactly(2))->method('assessStorylineReferenceRepairs')
+      ->with(['quest'], 'dependent')->willReturn(['repairs' => [], 'blocked' => [$blocker]]);
+    $context = new StorylineBuilderGmToolContext('draft', 'default', $drafts, $this->createMock(CanonicalDefinitionService::class));
+    $planner = new PlanStorylineRemediationTool($quests);
+    $assembler = new StorylineBuilderGmContextAssembler(
+      new EditorGmToolRegistry([new PlanStorylineDraftOperationsTool()], [], NULL),
+      $this->createMock(EditorGmIntentParser::class),
+      $planner,
+      $this->createMock(StorylineGmWorkService::class),
+    );
+    $result = $assembler->assemble($context);
+    $this->assertSame([], $result['authoring_workflow']['linked_quest_reference_repairs']);
+    $this->assertSame([$blocker], $result['authoring_workflow']['linked_quest_reference_blockers']);
+    $plan = $planner->execute(['expected_revision' => 1, 'scope' => 'quest_storyline_references'], $context);
+    $this->assertTrue($plan['blocked']);
+    $this->assertFalse($plan['has_changes']);
+    $this->assertStringContainsString('cannot claim or transfer ownership', $plan['message']);
+  }
+
+  public function testQuestRepairShortcutDoesNotIgnoreOwnershipBlockers(): void {
+    $parser = (new \ReflectionClass(EditorGmIntentParser::class))->newInstanceWithoutConstructor();
+    $shortcut = new \ReflectionMethod(EditorGmIntentParser::class, 'groundedQuestReferenceRepairIntent');
+    $snapshot = [
+      'draft' => ['revision' => 1],
+      'authoring_workflow' => [
+        'linked_quest_reference_repairs' => [['template_id' => 'safe']],
+        'linked_quest_reference_blockers' => [['template_id' => 'owned-elsewhere']],
+      ],
+    ];
+    $this->assertNull($shortcut->invoke($parser, 'fix the quest references', $snapshot));
+    $snapshot['authoring_workflow']['linked_quest_reference_blockers'] = [];
+    $this->assertSame('plan_storyline_remediation', $shortcut->invoke($parser, 'fix the quest references', $snapshot)['tool_name']);
+  }
+
+  public function testQuestOwnerConflictExplanationIsPlainLanguage(): void {
+    $harness = (new \ReflectionClass(EditorGmHarnessService::class))->newInstanceWithoutConstructor();
+    $format = new \ReflectionMethod(EditorGmHarnessService::class, 'describeQuestOwnershipBlockers');
+    $this->assertSame(
+      'No changes were planned. Quest "one" belongs to storyline "owner". Quest "two" has no established owner. Quest "three" has conflicting ownership records that need investigation. Reference repair cannot claim or transfer ownership.',
+      $format->invoke($harness, [
+        ['template_id' => 'one', 'current_owner' => 'owner'],
+        ['template_id' => 'two', 'current_owner' => ''],
+        ['template_id' => 'three', 'current_owner' => 'owner', 'reason' => 'owner_record_mismatch'],
+      ]),
+    );
+  }
+
+  public function testBlockedRemediationIsReportedInsteadOfNoChangesFound(): void {
+    $definition = \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolDefinition::class;
+    $tool = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolInterface::class);
+    $tool->method('definition')->willReturn(new $definition('plan_storyline_remediation', $definition::FAMILY_PLANNING, 'Plan repairs.', FALSE, 'test'));
+    $tool->method('execute')->willReturn([
+      'has_changes' => FALSE,
+      'blocked' => TRUE,
+      'ownership_conflicts' => [['template_id' => 'quest', 'current_owner' => 'owner']],
+    ]);
+    $drafts = $this->createMock(StorylineAuthoringDraftService::class);
+    $drafts->method('getDraft')->willReturn(['revision' => 1]);
+    $drafts->method('validateDraft')->willReturn(['valid' => FALSE, 'errors' => [], 'warnings' => []]);
+    $context = new StorylineBuilderGmToolContext('draft', 'editing', $drafts, $this->createMock(CanonicalDefinitionService::class));
+    $assembler = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmContextAssemblerInterface::class);
+    $assembler->method('assemble')->willReturn(['draft' => ['revision' => 1]]);
+    $surface = $this->createMock(EditorGmSurfaceInterface::class);
+    $surface->method('id')->willReturn('storyline_builder');
+    $surface->method('validationProfiles')->willReturn(['editing']);
+    $surface->method('registry')->willReturn(new EditorGmToolRegistry([$tool], [], NULL));
+    $surface->method('assembler')->willReturn($assembler);
+    $surface->method('createContext')->willReturn($context);
+    $harness = new EditorGmHarnessService([$surface], $this->createMock(EditorGmIntentParser::class));
+    $result = $harness->handle('storyline_builder', 'draft', [
+      'schema_version' => EditorGmHarnessService::REQUEST_CONTRACT_VERSION,
+      'tool_context' => ['tool_id' => 'storyline_builder', 'draft_id' => 'draft'],
+      'intent' => ['type' => 'tool_call', 'tool_name' => 'plan_storyline_remediation', 'arguments' => ['expected_revision' => 1]],
+    ]);
+    $this->assertStringContainsString('Quest "quest" belongs to storyline "owner"', $result['tool_result']['assistant_response']);
+    $this->assertStringNotContainsString('found no missing assets', $result['tool_result']['assistant_response']);
+  }
 
   /**
    * Broad edits expose the compact planner before any full patch is generated.

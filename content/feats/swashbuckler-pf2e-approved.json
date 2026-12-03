@@ -1,0 +1,236 @@
+{
+    "records": [
+        {
+            "content_type": "feat",
+            "content_id": "nimble-dodge-swashbuckler",
+            "name": "Nimble Dodge",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "swashbuckler",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "nimble-dodge-swashbuckler",
+                "name": "Nimble Dodge",
+                "level": 1,
+                "traits": [
+                    "Swashbuckler"
+                ],
+                "prerequisites": "none",
+                "benefit": "Reaction. Trigger: a creature you can see targets you with an attack. Requirement: you are not encumbered. You gain a +2 circumstance bonus to AC against the triggering attack.",
+                "class": "swashbuckler",
+                "feat_id": "nimble-dodge-swashbuckler",
+                "content_id": "nimble-dodge-swashbuckler",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#swashbuckler",
+                "implementation_status": "metadata_only",
+                "effects": [
+                    "metadata_only"
+                ]
+            },
+            "source_file": "feats/swashbuckler-pf2e-approved.json",
+            "version": "swashbuckler-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "you-re-next-swashbuckler",
+            "name": "You're Next",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "swashbuckler",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "you-re-next-swashbuckler",
+                "name": "You're Next",
+                "level": 1,
+                "traits": [
+                    "Emotion",
+                    "Fear",
+                    "Mental",
+                    "Swashbuckler"
+                ],
+                "prerequisites": "Trained in Intimidation",
+                "benefit": "Reaction. Trigger: you reduce an enemy to 0 Hit Points. Attempt to Demoralize one creature that you can see and that can see you, with a +2 circumstance bonus to the Intimidation check.",
+                "class": "swashbuckler",
+                "feat_id": "you-re-next-swashbuckler",
+                "content_id": "you-re-next-swashbuckler",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#swashbuckler",
+                "implementation_status": "metadata_only",
+                "effects": [
+                    "metadata_only"
+                ]
+            },
+            "source_file": "feats/swashbuckler-pf2e-approved.json",
+            "version": "swashbuckler-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "buckler-expertise",
+            "name": "Buckler Expertise",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "swashbuckler",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "buckler-expertise",
+                "name": "Buckler Expertise",
+                "level": 1,
+                "traits": [
+                    "Swashbuckler"
+                ],
+                "prerequisites": "none",
+                "benefit": "When you Raise a Shield with a buckler, its circumstance bonus to AC is +2 instead of +1.",
+                "class": "swashbuckler",
+                "feat_id": "buckler-expertise",
+                "content_id": "buckler-expertise",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#swashbuckler",
+                "implementation_status": "metadata_only",
+                "effects": [
+                    "metadata_only"
+                ]
+            },
+            "source_file": "feats/swashbuckler-pf2e-approved.json",
+            "version": "swashbuckler-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "disarming-flair",
+            "name": "Disarming Flair",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "swashbuckler",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "disarming-flair",
+                "name": "Disarming Flair",
+                "level": 1,
+                "traits": [
+                    "Swashbuckler"
+                ],
+                "prerequisites": "none",
+                "benefit": "When you succeed at an Athletics check to Disarm, the resulting bonus and penalty last until the end of your next turn instead of the start of the target's next turn. The target can Interact to end the effect. A gymnast who succeeds at the Disarm gains panache.",
+                "class": "swashbuckler",
+                "feat_id": "disarming-flair",
+                "content_id": "disarming-flair",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#swashbuckler",
+                "implementation_status": "metadata_only",
+                "effects": [
+                    "metadata_only"
+                ]
+            },
+            "source_file": "feats/swashbuckler-pf2e-approved.json",
+            "version": "swashbuckler-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "dueling-parry-swashbuckler",
+            "name": "Dueling Parry",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "swashbuckler",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "dueling-parry-swashbuckler",
+                "name": "Dueling Parry",
+                "level": 1,
+                "traits": [
+                    "Swashbuckler"
+                ],
+                "prerequisites": "none",
+                "benefit": "1 action. Requirement: you wield a single one-handed melee weapon and your other hand is free. You gain a +2 circumstance bonus to AC until the start of your next turn, as long as you still meet the requirement.",
+                "class": "swashbuckler",
+                "feat_id": "dueling-parry-swashbuckler",
+                "content_id": "dueling-parry-swashbuckler",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#swashbuckler",
+                "implementation_status": "metadata_only",
+                "effects": [
+                    "metadata_only"
+                ]
+            },
+            "source_file": "feats/swashbuckler-pf2e-approved.json",
+            "version": "swashbuckler-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "goading-feint",
+            "name": "Goading Feint",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "swashbuckler",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "goading-feint",
+                "name": "Goading Feint",
+                "level": 1,
+                "traits": [
+                    "Swashbuckler"
+                ],
+                "prerequisites": "Trained in Deception",
+                "benefit": "When you Feint, you can replace the normal results. Success: the target takes a -2 circumstance penalty to its next attack roll against you before the end of its next turn. Critical success: the penalty applies to all of its attack rolls against you before the end of its next turn.",
+                "class": "swashbuckler",
+                "feat_id": "goading-feint",
+                "content_id": "goading-feint",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#swashbuckler",
+                "implementation_status": "metadata_only",
+                "effects": [
+                    "metadata_only"
+                ]
+            },
+            "source_file": "feats/swashbuckler-pf2e-approved.json",
+            "version": "swashbuckler-pf2e-approved-v1"
+        },
+        {
+            "content_type": "feat",
+            "content_id": "one-for-all",
+            "name": "One for All",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "swashbuckler",
+                "pf2e"
+            ],
+            "schema_data": {
+                "id": "one-for-all",
+                "name": "One for All",
+                "level": 1,
+                "traits": [
+                    "Auditory",
+                    "Concentrate",
+                    "Emotion",
+                    "Linguistic",
+                    "Mental",
+                    "Swashbuckler"
+                ],
+                "prerequisites": "Trained in Diplomacy",
+                "benefit": "1 action. Choose an ally within 30 feet. This counts as your preparation to Aid that ally, and when you use the Aid reaction for them you can roll Diplomacy instead of the usual check. A wit swashbuckler whose check meets the very hard DC for their level gains panache.",
+                "class": "swashbuckler",
+                "feat_id": "one-for-all",
+                "content_id": "one-for-all",
+                "type": "class",
+                "requirements_ref": "PF2requirements/references/apg-ch02-classes.md#swashbuckler",
+                "implementation_status": "metadata_only",
+                "effects": [
+                    "metadata_only"
+                ]
+            },
+            "source_file": "feats/swashbuckler-pf2e-approved.json",
+            "version": "swashbuckler-pf2e-approved-v1"
+        }
+    ]
+}

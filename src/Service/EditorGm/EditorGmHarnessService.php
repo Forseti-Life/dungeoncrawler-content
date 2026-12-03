@@ -41,6 +41,8 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     'build_storyline_actor_sheets',
     'bind_library_characters',
     'apply_storyline_work',
+    'generate_storyline_room_image',
+    'decide_storyline_warning',
   ];
   private const DIRECT_EDITOR_FINALIZATIONS = [
     'publish_room_version',
@@ -183,14 +185,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     $draft_id = $this->resolveDraftId($surface, $draft_id);
     [$profile, $intent, $dry_run, $scope] = $this->parseRequest($surface, $draft_id, $request, $route_scope);
 
-    if ($surface->id() === RoomEditorGmSurface::ID
-      && $draft_id === NULL
-      && ($intent['type'] ?? NULL) === 'tool_call'
-      && !$dry_run
-      && (string) ($intent['tool_name'] ?? '') !== 'create_room_draft'
-      && $surface->registry()->get((string) $intent['tool_name'])->definition()->mutating) {
-      $draft_id = $this->createReadOnlyRoomDraft($surface, $profile, $scope);
-    }
+    $draft_id = $this->resolveRoomToolDraft($surface, $draft_id, $profile, $scope, $intent, $dry_run);
 
     if ($intent['type'] === 'natural_language') {
       return $this->handleUtterance(
@@ -517,13 +512,11 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     $intent = $this->roomCanonicalDefinitionRequest($surface, $author_message, $context)
       ?? $this->intentParser->parse($utterance, $snapshot, $surface->registry(), $surface->label());
 
-    if ($surface->id() === RoomEditorGmSurface::ID
-      && $draft_id === NULL
-      && ($intent['type'] ?? NULL) === 'tool_call'
-      && !$dry_run
-      && (string) ($intent['tool_name'] ?? '') !== 'create_room_draft'
-      && $surface->registry()->get((string) $intent['tool_name'])->definition()->mutating) {
-      $draft_id = $this->createReadOnlyRoomDraft($surface, $profile, $scope);
+    $tool_draft_id = $this->resolveRoomToolDraft(
+      $surface, $draft_id, $profile, $scope, $intent, $dry_run, $author_message,
+    );
+    if ($tool_draft_id !== $draft_id) {
+      $draft_id = $tool_draft_id;
       $context = $this->createContext($surface, $draft_id, $profile, $scope);
       $snapshot = $surface->assembler()->assemble($context);
     }
@@ -1002,6 +995,32 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     ) === 1;
   }
 
+  private function resolveRoomToolDraft(
+    EditorGmSurfaceInterface $surface,
+    ?string $draft_id,
+    string $profile,
+    array $scope,
+    array $intent,
+    bool $dry_run,
+    string $author_message = '',
+  ): ?string {
+    if ($surface->id() !== RoomEditorGmSurface::ID || $draft_id !== NULL
+      || ($intent['type'] ?? NULL) !== 'tool_call' || $dry_run) {
+      return $draft_id;
+    }
+    $name = (string) ($intent['tool_name'] ?? '');
+    if ($name === 'create_room_draft'
+      || $name === AgentHarnessManagementService::TOOL_SUBMIT_BACKLOG_SUGGESTION) {
+      return $draft_id;
+    }
+    $definition = $surface->registry()->get($name)->definition();
+    if (!$definition->mutating
+      && !($name === 'plan_room_commands' && $this->isDirectEditorMutationDirective($author_message))) {
+      return $draft_id;
+    }
+    return $this->createReadOnlyRoomDraft($surface, $profile, $scope);
+  }
+
   private function createReadOnlyRoomDraft(
     EditorGmSurfaceInterface $surface,
     string $profile,
@@ -1090,6 +1109,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       '/\\b(?:fix|resolve|address|move|place|put|add|remove|delete|rotate|set|update|change|create|generate|build|furnish|apply|go ahead|do it|select|choose|option\\s+\\d+)\\b/u',
       $message,
     ) === 1
+      || preg_match('/^(?:(?:please|lets|let\'s|can you|could you|would you|i want to|i would like to)\s+)?rename\b/u', $message) === 1
       || preg_match('/\\bwork\\s+(?:through|on)\\s+(?:the\\s+)?warnings?\\b/u', $message) === 1;
   }
 
@@ -2020,6 +2040,12 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     if ($surface->id() === StorylineBuilderGmSurface::ID) {
       foreach ($tasks as $task) {
         $name = (string) ($task['tool_name'] ?? '');
+        if ($name === 'generate_storyline_room_image' && !self::isExplicitImageRequest($author_message)) {
+          throw new \DomainException('room_image_explicit_request_required');
+        }
+        if ($name === 'decide_storyline_warning' && !self::isExplicitWarningDecision($author_message, (string) ($task['arguments']['decision'] ?? ''), (string) ($task['arguments']['warning_id'] ?? ''))) {
+          throw new \DomainException('storyline_warning_explicit_decision_required');
+        }
         if ($name === AgentHarnessManagementService::TOOL_SUBMIT_BACKLOG_SUGGESTION) {
           continue;
         }
@@ -2607,6 +2633,25 @@ class EditorGmHarnessService implements AgentHarnessInterface {
   /**
    * Executes one registered tool against a freshly grounded context.
    */
+  private static function isExplicitImageRequest(string $message): bool {
+    return preg_match('/^(?:(?:please|lets|let\x27s)\s+)*(?:generate|create|make|draw|illustrate|render|get)\b/i', trim($message)) === 1
+      && preg_match('/\b(?:no|not|never|without|don\x27t|dont|unless|if)\b/i', $message) !== 1
+      && preg_match('/\b(?:generat(?:e|ed|ing)|creat(?:e|ed|ing)|mak(?:e|ing)|draw|illustrat(?:e|ion)|render)\b/i', $message) === 1
+      && preg_match('/\b(?:image|images|picture|pictures|illustration|illustrations|artwork|art)\b/i', $message) === 1;
+  }
+
+  private static function isExplicitWarningDecision(string $message, string $decision, string $warning_id): bool {
+    $verb = match ($decision) {
+      'accept' => '(?:accept|acknowledge)',
+      'reopen' => 'reopen',
+      default => '(?!)',
+    };
+    return preg_match('/^[a-f0-9]{64}$/', $warning_id) === 1
+      && str_contains($message, $warning_id)
+      && preg_match('/\b(?:no|not|never|without|don\x27t|dont|unless|if)\b/i', $message) !== 1
+      && preg_match('/^(?:(?:please|lets|let\x27s)\s+)*' . $verb . '\b.*\b(?:warning|finding)\b/i', trim($message)) === 1;
+  }
+
   private function executeTool(
     EditorGmSurfaceInterface $surface,
     ?string $draft_id,
@@ -2704,9 +2749,17 @@ class EditorGmHarnessService implements AgentHarnessInterface {
 
     $tool = $surface->registry()->get($tool_name);
     $definition = $tool->definition();
+    if ($tool_name === 'generate_storyline_room_image' && $utterance !== '' && !self::isExplicitImageRequest($utterance)) {
+      throw new \DomainException('room_image_explicit_request_required');
+    }
+    if ($tool_name === 'decide_storyline_warning' && $utterance !== ''
+      && !self::isExplicitWarningDecision($utterance, (string) ($arguments['decision'] ?? ''), (string) ($arguments['warning_id'] ?? ''))) {
+      throw new \DomainException('storyline_warning_explicit_decision_required');
+    }
     if ($definition->name === 'plan_storyline_draft_operations' && ($scope['storyline_draft_write_intent'] ?? NULL) !== NULL) {
       $arguments['preview_only'] = !$scope['storyline_draft_write_intent'];
     }
+
     $tool_calls = array_values($prior_tool_calls);
     $tool_calls[] = $this->describeToolCall($definition->name, $arguments);
     $context = $this->createContext($surface, $draft_id, $profile, $scope);
@@ -2851,6 +2904,39 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     $command_plan = is_array($result['command_plan'] ?? NULL)
       ? $result['command_plan']
       : NULL;
+    if ($surface->id() === RoomEditorGmSurface::ID
+      && $definition->name === 'plan_room_commands'
+      && !$dry_run
+      && !$require_approval
+      && $this->isDirectEditorMutationDirective($utterance)) {
+      $commands = array_map(
+        static fn(array $step): array => [
+          'type' => $step['command_type'],
+          'payload' => $step['payload'],
+        ],
+        $this->extractCommandPlan($surface, $result),
+      );
+      if ($commands === [] || !is_int($command_plan['base_revision'] ?? NULL)
+        || ($command_plan['draft_id'] ?? NULL) !== $draft_id) {
+        throw new \LogicException('room_execution_command_plan_invalid');
+      }
+      $arguments = [
+        'expected_revision' => $command_plan['base_revision'],
+        'commands' => $commands,
+      ];
+      $preflight = $this->preflightRoomMutation($surface, 'apply_room_commands', $arguments, $context);
+      if ($preflight !== NULL) {
+        return $this->envelope(
+          $surface, 'editor_validation_blocked', $snapshot, $preflight,
+          $context->validation(), [['level' => 'error', 'text' => $preflight['assistant_response']]],
+          [], $tool_calls,
+        );
+      }
+      return $this->executeTool(
+        $surface, $draft_id, $profile, 'apply_room_commands', $arguments,
+        FALSE, $reasoning, $scope, $next_steps, $utterance, $tool_calls,
+      );
+    }
     if (
       $surface->id() === DungeonEditorGmSurface::ID
       && !$dry_run
@@ -2948,6 +3034,14 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         [['level' => 'success', 'text' => $result['assistant_response']]],
         [],
         $applied['tool_calls'] ?? $tool_calls,
+      );
+    }
+    if ($definition->name === 'plan_storyline_remediation' && ($result['blocked'] ?? FALSE) === TRUE) {
+      $result['assistant_response'] = $this->describeQuestOwnershipBlockers($result['ownership_conflicts'] ?? NULL);
+      $result['next_steps'] = [];
+      return $this->envelope(
+        $surface, 'editor_management_response', $snapshot, $result, $context->validation(),
+        [['level' => 'warning', 'text' => $result['assistant_response']]], [], $tool_calls,
       );
     }
     if ($definition->name === 'plan_storyline_remediation'
@@ -3097,7 +3191,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       );
     }
 
-    if ($definition->mutating) {
+    if ($definition->mutating || $definition->name === 'get_storyline_draft_status') {
       $context = $this->createContext($surface, $draft_id, $profile, $scope);
       $snapshot = $surface->assembler()->assemble($context);
       if (isset($scope['lookup_evidence'])) {
@@ -3370,6 +3464,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         'identity_contract' => $context_snapshot['authoring_workflow']['identity_contract'] ?? [],
         'room_site_binding_plan' => $context_snapshot['authoring_workflow']['room_site_binding_plan'] ?? [],
         'linked_quest_reference_repairs' => $context_snapshot['authoring_workflow']['linked_quest_reference_repairs'] ?? [],
+        'linked_quest_reference_blockers' => $context_snapshot['authoring_workflow']['linked_quest_reference_blockers'] ?? [],
         'finalization' => $context_snapshot['authoring_workflow']['finalization'] ?? [],
         'bounded_work' => $context_snapshot['authoring_workflow']['bounded_work'] ?? [],
         'next_step_contract' => $context_snapshot['authoring_workflow']['next_step_contract'] ?? [],
@@ -3844,6 +3939,28 @@ PROMPT, $surface_label, $next_step_rule);
       throw new \InvalidArgumentException(sprintf('editor_gm_draft_required:%s', $surface->id()));
     }
     return $draft_id;
+  }
+
+  private function describeQuestOwnershipBlockers(mixed $conflicts): string {
+    if (!is_array($conflicts) || !array_is_list($conflicts) || $conflicts === []) {
+      throw new \UnexpectedValueException('storyline_quest_ownership_blockers_invalid');
+    }
+    $messages = [];
+    foreach ($conflicts as $conflict) {
+      if (!is_array($conflict) || !is_string($conflict['template_id'] ?? NULL)
+        || trim($conflict['template_id']) === '' || !is_string($conflict['current_owner'] ?? NULL)) {
+        throw new \UnexpectedValueException('storyline_quest_ownership_blocker_invalid');
+      }
+      if (($conflict['reason'] ?? '') === 'owner_record_mismatch') {
+        $messages[] = sprintf('Quest "%s" has conflicting ownership records that need investigation.', $conflict['template_id']);
+      }
+      else {
+        $messages[] = $conflict['current_owner'] === ''
+          ? sprintf('Quest "%s" has no established owner.', $conflict['template_id'])
+          : sprintf('Quest "%s" belongs to storyline "%s".', $conflict['template_id'], $conflict['current_owner']);
+      }
+    }
+    return 'No changes were planned. ' . implode(' ', $messages) . ' Reference repair cannot claim or transfer ownership.';
   }
 
   /**

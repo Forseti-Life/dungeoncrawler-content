@@ -11,6 +11,215 @@ use Drupal\Tests\UnitTestCase;
  */
 class EditorGmHarnessServiceTest extends UnitTestCase {
 
+  /**
+   * @dataProvider roomRenameDraftProvider
+   */
+  public function testRoomRenameThroughHarnessCreatesDraftAndSaves(bool $published, bool $dry_run, bool $blocked): void {
+    $room = ['room_id' => 'crypt-room', 'name' => 'Entrance', 'room_type' => 'chamber'];
+    $draft = ['draft_id' => 'draft-crypt', 'revision' => 3, 'room' => $room];
+    $editor = $this->createMock(\Drupal\dungeoncrawler_content\Service\RoomEditorService::class);
+    $editor->expects($published && !$dry_run ? $this->once() : $this->never())
+      ->method('createDraft')->with('crypt-room')->willReturn($draft);
+    $editor->method('getDraft')->willReturnCallback(static function () use (&$draft): array {
+      return $draft;
+    });
+    $editor->method('openRoom')->with('crypt-room')->willReturn([
+      'room' => $room, 'read_only' => TRUE, 'validation' => ['valid' => TRUE],
+    ]);
+    $editor->method('validateDraft')->willReturn(['valid' => TRUE]);
+    $editor->expects($dry_run ? $this->never() : $this->once())->method('simulateCommands')
+      ->with('draft-crypt', [[
+        'type' => 'set_room_metadata', 'payload' => ['changes' => ['name' => 'Absalom Crypt']],
+      ]], 'editing')
+      ->willReturn([
+        'applies_cleanly' => !$blocked,
+        'steps' => $blocked ? [['applies' => FALSE, 'error' => 'rename_rejected']] : [],
+      ]);
+    $editor->expects($this->never())->method('publish');
+    $editor->expects(!$dry_run && !$blocked ? $this->once() : $this->never())->method('applyCommand')
+      ->with('draft-crypt', $this->callback(static fn(array $command): bool =>
+        $command['expected_revision'] === 3
+        && $command['type'] === 'set_room_metadata'
+        && $command['payload'] === ['changes' => ['name' => 'Absalom Crypt']]
+      ))
+      ->willReturnCallback(static function () use (&$draft): array {
+        $draft['room']['name'] = 'Absalom Crypt';
+        $draft['revision'] = 4;
+        return ['draft' => $draft];
+      });
+    $definitions = $this->createMock(\Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService::class);
+    $uuid = $this->createMock(\Drupal\Component\Uuid\UuidInterface::class);
+    $uuid->method('generate')->willReturn('rename-command');
+    $registry = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolRegistry([
+      new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\PlanRoomCommandsTool(),
+      new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\ApplyRoomCommandsTool($uuid),
+    ], [], NULL);
+    $assembler = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmContextAssemblerInterface::class);
+    $assembler->method('assemble')->willReturnCallback(static function ($context): array {
+      return ['draft' => $context->draftId === NULL ? NULL : $context->draft(), 'room' => $context->room()];
+    });
+    $surface = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmSurfaceInterface::class);
+    $surface->method('id')->willReturn('room_editor');
+    $surface->method('label')->willReturn('Room Editor');
+    $surface->method('scope')->willReturn('draft');
+    $surface->method('validationProfiles')->willReturn(['editing']);
+    $surface->method('supportedCommandTypes')->willReturn(['set_room_metadata']);
+    $surface->method('registry')->willReturn($registry);
+    $surface->method('assembler')->willReturn($assembler);
+    $surface->method('createContext')->willReturnCallback(
+      static fn($id, $profile, $scope = []) =>
+        new \Drupal\dungeoncrawler_content\Service\EditorGm\RoomEditorGmToolContext(
+          $id, $profile, $editor, $definitions, $scope['room_id'] ?? NULL,
+        ),
+    );
+    $parser = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmIntentParser::class);
+    $parser->method('parse')->willReturn([
+      'type' => 'tool_call', 'tool_name' => 'plan_room_commands',
+      'arguments' => ['goal' => 'set_metadata', 'parameters' => ['name' => 'Absalom Crypt']],
+      'reasoning' => 'Rename the current room.',
+    ]);
+    $manager = $this->createMock(\Drupal\dungeoncrawler_content\Service\AgentHarness\AgentHarnessManagementService::class);
+    $manager->method('synthesizeDeterministicMutationResponse')->willReturn([
+      'answer' => 'Renamed the room.', 'next_steps' => [],
+    ]);
+    $harness = new EditorGmHarnessService([$surface], $parser, NULL, NULL, $manager);
+    $draft_id = $published ? NULL : 'draft-crypt';
+    $result = $harness->handle('room_editor', $draft_id, [
+      'schema_version' => 'editor-gm-request-v1',
+      'tool_context' => [
+        'tool_id' => 'room_editor', 'draft_id' => $draft_id,
+        'scope' => ['room_id' => 'crypt-room'],
+      ],
+      'intent' => ['type' => 'natural_language', 'utterance' => 'Rename this to "Absalom Crypt"'],
+      'options' => ['dry_run' => $dry_run],
+    ]);
+    if ($dry_run) {
+      $this->assertSame('Entrance', $draft['room']['name']);
+      $this->assertCount(1, $result['command_plan']);
+      return;
+    }
+    if ($blocked) {
+      $this->assertSame('Entrance', $draft['room']['name']);
+      $this->assertSame('editor_validation_blocked', $result['route_family']);
+      $this->assertFalse($result['tool_result']['changed']);
+      return;
+    }
+    $this->assertSame('Absalom Crypt', $result['tool_result']['draft']['room']['name']);
+    $this->assertSame('crypt-room', $result['tool_result']['draft']['room']['room_id']);
+    $this->assertSame(4, $result['tool_result']['draft']['revision']);
+    $this->assertSame([], $result['command_plan']);
+  }
+
+  public static function roomRenameDraftProvider(): array {
+    return [
+      'published room' => [TRUE, FALSE, FALSE],
+      'active draft' => [FALSE, FALSE, FALSE],
+      'preview leaves active draft unchanged' => [FALSE, TRUE, FALSE],
+      'preflight rejection prevents save' => [TRUE, FALSE, TRUE],
+    ];
+  }
+
+  public function testRoomRenameAuthorizationExcludesQuestionsAndNegations(): void {
+    $harness = (new \ReflectionClass(EditorGmHarnessService::class))->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod($harness, 'isDirectEditorMutationDirective');
+    foreach (['Rename this to "Absalom Crypt"', 'lets rename this room to crypt', 'Please rename the room'] as $request) {
+      $this->assertTrue($method->invoke($harness, $request), $request);
+    }
+    foreach (['Do not rename this room', 'How do I rename this room?', 'Could we rename this room?', 'Preview renaming this room'] as $request) {
+      $this->assertFalse($method->invoke($harness, $request), $request);
+    }
+  }
+
+  /**
+   * @dataProvider roomSearchIntentProvider
+   */
+  public function testRoomRenameUsesKeyedMetadataAndNativeExecution(bool $continuation): void {
+    $planner = new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\PlanRoomCommandsTool();
+    $registry = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolRegistry([$planner], [], NULL);
+    $arguments = [
+      'reasoning' => 'Rename the current room without changing its identity.',
+      'goal' => 'set_metadata',
+      'parameters' => ['name' => 'Crypt'],
+    ];
+    if ($continuation) {
+      $arguments['authorizes_changes'] = TRUE;
+    }
+    $ai = $this->createMock(\Drupal\ai_conversation\Service\AIApiService::class);
+    $ai->expects($this->once())->method('invokeModelDirect')->willReturnCallback(
+      function ($prompt, $module, $operation, $metadata, $options) use ($arguments): array {
+        $tools = array_column(array_column($options['tools'], 'function'), NULL, 'name');
+        $this->assertSame('object', $tools['plan_room_commands']['parameters']['properties']['parameters']['type']);
+        return ['success' => TRUE, 'tool_call' => [
+          'name' => 'plan_room_commands',
+          'arguments' => json_encode($arguments, JSON_THROW_ON_ERROR),
+        ]];
+      },
+    );
+    $logger_factory = $this->createMock(\Drupal\Core\Logger\LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn(new \Psr\Log\NullLogger());
+    $parser = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmIntentParser($ai, $logger_factory);
+    $snapshot = ['draft' => ['draft_id' => 'draft-1', 'revision' => 7]];
+    if ($continuation) {
+      $snapshot['lookup_evidence'] = [['tool' => 'describe_room_draft', 'result' => []]];
+    }
+    $intent = $parser->parse('lets rename this room to crypt', $snapshot, $registry, 'Room Editor');
+    $editor = $this->createMock(\Drupal\dungeoncrawler_content\Service\RoomEditorService::class);
+    $editor->method('getDraft')->willReturn([
+      'draft_id' => 'draft-1', 'revision' => 7,
+      'room' => ['room_id' => 'original-room', 'name' => 'Entrance'],
+    ]);
+    $editor->expects($this->once())->method('applyCommand')
+      ->with('draft-1', $this->callback(static fn(array $command): bool =>
+        $command['expected_revision'] === 7
+        && $command['type'] === 'set_room_metadata'
+        && $command['payload'] === ['changes' => ['name' => 'Crypt']]
+      ))
+      ->willReturn(['draft' => [
+        'draft_id' => 'draft-1', 'revision' => 8,
+        'room' => ['room_id' => 'original-room', 'name' => 'Crypt'],
+      ]]);
+    $context = new \Drupal\dungeoncrawler_content\Service\EditorGm\RoomEditorGmToolContext(
+      'draft-1', 'editing', $editor,
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService::class),
+    );
+    $plan = $planner->execute($intent['arguments'], $context);
+    $step = $plan['command_plan']['steps'][0];
+    $uuid = $this->createMock(\Drupal\Component\Uuid\UuidInterface::class);
+    $uuid->method('generate')->willReturn('rename-command');
+    $executor = new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\ApplyRoomCommandTool(
+      new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\ApplyRoomCommandsTool($uuid),
+    );
+    $result = $executor->execute([
+      'expected_revision' => $plan['command_plan']['base_revision'],
+      'type' => $step['command_type'],
+      'payload' => $step['payload'],
+    ], $context);
+    $this->assertSame('Crypt', $result['draft']['room']['name']);
+    $this->assertSame('original-room', $result['draft']['room']['room_id']);
+    $this->assertSame(8, $result['final_revision']);
+  }
+
+  public function testRoomPlannerRejectsListShapedMetadataBeforeExecution(): void {
+    $planner = new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\PlanRoomCommandsTool();
+    $registry = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolRegistry([$planner], [], NULL);
+    $ai = $this->createMock(\Drupal\ai_conversation\Service\AIApiService::class);
+    $ai->method('invokeModelDirect')->willReturn(['success' => TRUE, 'tool_call' => [
+      'name' => 'plan_room_commands',
+      'arguments' => json_encode([
+        'reasoning' => 'Rename the room.',
+        'goal' => 'set_metadata',
+        'parameters' => [['name' => 'Crypt']],
+      ], JSON_THROW_ON_ERROR),
+    ]]);
+    $logger_factory = $this->createMock(\Drupal\Core\Logger\LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn(new \Psr\Log\NullLogger());
+    $parser = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmIntentParser($ai, $logger_factory);
+
+    $this->expectException(\DomainException::class);
+    $this->expectExceptionMessage('editor_gm_intent_schema_invalid:plan_room_commands:/parameters');
+    $parser->parse('Rename this room to Crypt', [], $registry, 'Room Editor');
+  }
+
   public function testStorylineGmDescribeUsesPersistedValidationSnapshot(): void {
     $drafts = $this->createMock(\Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService::class);
     $drafts->method('getDraft')->willReturn([

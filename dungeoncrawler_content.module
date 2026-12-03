@@ -340,6 +340,7 @@ function dungeoncrawler_content_theme(array $existing, string $type, string $the
         'ancestry' => [],
         'background' => [],
         'class_data' => [],
+        'build_choices' => [],
         'abilities' => [],
         'hp' => [],
         // Default AC of 10 represents baseline unarmored AC in Pathfinder 2e.
@@ -494,8 +495,17 @@ function dungeoncrawler_content_theme(array $existing, string $type, string $the
       'path' => $path . '/templates',
     ],
     'module_manager' => [
-      'variables' => [],
+      'variables' => [
+        'manager_url' => NULL,
+      ],
       'template' => 'module-manager',
+      'path' => $path . '/templates',
+    ],
+    'module_manager_library' => [
+      'variables' => [
+        'wizard_url' => NULL,
+      ],
+      'template' => 'module-manager-library',
       'path' => $path . '/templates',
     ],
     'module_explorer' => [

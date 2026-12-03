@@ -39,6 +39,32 @@ class PlayerAgentEncounterPolicyTest extends UnitTestCase {
   /**
    * @covers ::chooseAction
    */
+  public function testChooseActionUsesReactionWindowWhileOffTurn(): void {
+    $decision = $this->policy->chooseAction(
+      ['actor_id' => 'pc-1'],
+      [
+        'game_state' => ['turn' => ['entity' => 'npc-1']],
+        'available_actions' => [],
+        'reaction_window' => [
+          'status' => 'pending',
+          'window_id' => 'window-1',
+          'reaction_options' => [
+            ['id' => 'mirror-shield', 'priority' => 10],
+          ],
+        ],
+      ],
+      []
+    );
+
+    $this->assertSame('intent', $decision['type']);
+    $this->assertSame('reaction', $decision['intent']['type']);
+    $this->assertSame('mirror-shield', $decision['intent']['params']['choice_id']);
+    $this->assertSame('window-1', $decision['intent']['params']['window_id']);
+  }
+
+  /**
+   * @covers ::chooseAction
+   */
   public function testChooseActionUsesConfiguredWeaponAgainstHostileTarget(): void {
     $decision = $this->policy->chooseAction(
       [

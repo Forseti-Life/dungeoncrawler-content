@@ -133,8 +133,8 @@ class QuestStateService implements ObjectStateProviderInterface {
     $template_id = trim((string) ($instance['source_template_id'] ?? ''));
     $template_version = trim((string) ($instance['template_version'] ?? ''));
 
-    // 3) Bind the mutable instance to its immutable canonical, non-quarantined
-    // template. Missing/quarantined templates hard-fail; no name/slug fallback.
+    // 3) Bind the instance to a current canonical, non-quarantined row.
+    // A semantic version does not make that row an immutable publication pin.
     if ($template_id === '') {
       throw new \OutOfBoundsException('quest_template_missing: instance references no source template id.');
     }

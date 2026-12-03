@@ -21,6 +21,10 @@ use Drupal\dungeoncrawler_content\Service\CharacterCreationValidationService;
 use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog;
 use Drupal\dungeoncrawler_content\Service\CharacterRulesUtility;
+use Drupal\dungeoncrawler_content\Service\ChampionRuntimeService;
+use Drupal\dungeoncrawler_content\Service\MonkRuntimeService;
+use Drupal\dungeoncrawler_content\Service\RangerRuntimeService;
+use Drupal\dungeoncrawler_content\Service\RogueRuntimeService;
 use Drupal\dungeoncrawler_content\Service\CharacterWizardHardeningService;
 use Drupal\dungeoncrawler_content\Service\FamiliarService;
 use Drupal\dungeoncrawler_content\Service\FactionGenerationService;
@@ -716,9 +720,17 @@ class CharacterCreationStepForm extends FormBase {
     $step = (int) $form_state->get('step');
     $data = array_replace($this->loadCharacterData($character_id), $form_state->getValues());
     $report = $this->characterCreationGm->validateData($data, (int) $form_state->get('campaign_id'));
-    foreach (array_merge($report['errors'], $report['warnings']) as $issue) {
+    foreach ($report['errors'] as $issue) {
       if ($step === 8 || $issue['step'] === $step) {
         $form_state->setErrorByName($step === 8 ? 'wizard_readiness_' . $issue['step'] . '_' . $issue['field'] : $issue['field'], $issue['message']);
+      }
+    }
+    foreach ($report['warnings'] as $issue) {
+      if ($step === 8 || $issue['step'] === $step) {
+        $this->messenger()->addWarning($this->t('@field: @message', [
+          '@field' => ucfirst(str_replace('_', ' ', (string) $issue['field'])),
+          '@message' => (string) $issue['message'],
+        ]));
       }
     }
   }
@@ -1239,6 +1251,127 @@ class CharacterCreationStepForm extends FormBase {
       $character_data['trained_skills'] = is_array($raw_skills)
         ? array_values(array_filter($raw_skills, static fn($v) => $v !== 0 && $v !== '' && $v !== NULL))
         : [];
+      if (strtolower((string) ($character_data['class'] ?? '')) === 'champion') {
+        $cause = strtolower(trim((string) (
+          $character_data['subclass']
+          ?? $form_state->getValue('subclass', '')
+        )));
+        $alignment = trim((string) $form_state->getValue(
+          'alignment',
+          $character_data['alignment'] ?? ''
+        ));
+        $deity = trim((string) $form_state->getValue(
+          'deity',
+          $character_data['deity'] ?? ''
+        ));
+        $champion_runtime = new ChampionRuntimeService();
+        $character_data = $champion_runtime->initialize($character_data, [
+          'cause' => $cause,
+          'alignment' => $alignment,
+          'deity' => $deity,
+        ]);
+        $character_data['resources']['focusPoints'] = [
+          'current' => 1,
+          'max' => 1,
+        ];
+        $selected_class_feat = trim((string) (
+          $character_data['class_feat'] ?? ''
+        ));
+        if ($selected_class_feat === 'deity-s-domain') {
+          $selected_domain = trim((string) $form_state->getValue(
+            ['feat_selections', 'deity-s-domain', 'selected_domain'],
+            $character_data['feat_selections']['deity-s-domain']['selected_domain'] ?? ''
+          ));
+          $character_data['feat_selections']['deity-s-domain']['selected_domain'] =
+            $selected_domain;
+          $character_data = $champion_runtime->grantDevotionSpell(
+            $character_data,
+            'domain:' . $selected_domain,
+            TRUE
+          );
+          $character_data['resources']['focusPoints'] = [
+            'current' => 2,
+            'max' => 2,
+          ];
+        }
+      }
+      if (strtolower((string) ($character_data['class'] ?? '')) === 'monk') {
+        $monk_runtime = new MonkRuntimeService();
+        $character_data = $monk_runtime->initialize($character_data);
+        $ki_override = \Drupal\dungeoncrawler_content\Service\ClassFeatEffects::EFFECTS[
+          (string) ($character_data['class_feat'] ?? '')
+        ]['override'] ?? [];
+        $ki_grant = $ki_override['grants_ki_spell']
+          ?? $ki_override['grants_focus_spell']
+          ?? NULL;
+        if (is_string($ki_grant) && $ki_grant !== '') {
+          $character_data = $monk_runtime->grantKiSpell(
+            $character_data,
+            $ki_grant
+          );
+        }
+        $focus = $character_data['monk_state']['focus_pool'];
+        $character_data['resources']['focusPoints'] = [
+          'current' => (int) $focus['current'],
+          'max' => (int) $focus['maximum'],
+        ];
+      }
+      if (strtolower((string) ($character_data['class'] ?? '')) === 'ranger') {
+        $ranger_runtime = new RangerRuntimeService();
+        $character_data = $ranger_runtime->selectEdge(
+          $character_data,
+          (string) ($character_data['subclass'] ?? '')
+        );
+      }
+      if (strtolower((string) ($character_data['class'] ?? '')) === 'rogue') {
+        $rogue_runtime = new RogueRuntimeService();
+        $racket_id = (string) ($character_data['subclass'] ?? '');
+        $character_data = $rogue_runtime->selectRacket(
+          $character_data,
+          $racket_id
+        );
+        $racket = CharacterRulesCatalog::CLASSES['rogue']['racket']['options'][$racket_id] ?? [];
+        $racket_skill = trim((string) ($racket['trained_skill'] ?? ''));
+        if ($racket_skill !== '') {
+          $character_data['trained_skills'] = array_values(array_unique(array_merge(
+            (array) ($character_data['trained_skills'] ?? []),
+            [$racket_skill]
+          )));
+        }
+        if ($racket_id === 'ruffian') {
+          $character_data['class_proficiencies']['medium_armor'] = 'trained';
+        }
+        if ($racket_id === 'eldritch-trickster-racket') {
+          $dedication = trim((string) $form_state->getValue(
+            ['feat_selections', 'eldritch-trickster-racket', 'selected_dedication'],
+            $character_data['feat_selections']['eldritch-trickster-racket']['selected_dedication'] ?? ''
+          ));
+          $character_data['features']['classFeatures'] = array_values(array_unique(
+            array_merge(
+              (array) ($character_data['features']['classFeatures'] ?? []),
+              $dedication !== '' ? [[
+                'id' => $dedication,
+                'name' => ucwords(str_replace('-', ' ', $dedication)),
+                'gained_at_level' => 1,
+                'source' => 'eldritch-trickster-racket',
+              ]] : []
+            ),
+            SORT_REGULAR
+          ));
+        }
+        if ($racket_id === 'mastermind-racket') {
+          $knowledge_skill = trim((string) $form_state->getValue(
+            ['feat_selections', 'mastermind-racket', 'selected_skill'],
+            $character_data['feat_selections']['mastermind-racket']['selected_skill'] ?? ''
+          ));
+          if ($knowledge_skill !== '') {
+            $character_data['trained_skills'] = array_values(array_unique(array_merge(
+              (array) ($character_data['trained_skills'] ?? []),
+              [$knowledge_skill]
+            )));
+          }
+        }
+      }
 
       if (($character_data['general_feat'] ?? '') !== 'specialty-crafting') {
         unset($character_data['feat_selections']['specialty-crafting']);
@@ -1651,7 +1784,11 @@ class CharacterCreationStepForm extends FormBase {
   private function loadCharacterData(int|string|null $character_id): array {
     if ($character_id) {
       $character = $this->characterManager->loadCharacter($character_id);
-      if ($character && $character->uid == $this->currentUser->id()) {
+      $can_edit = $character && (
+        (int) $character->uid === (int) $this->currentUser->id()
+        || $this->currentUser->hasPermission('administer dungeoncrawler content')
+      );
+      if ($can_edit) {
         $data = json_decode($character->character_data, TRUE);
         $has_canonical_payload = is_array($data['basicInfo'] ?? NULL)
           && is_array($data['resources'] ?? NULL)
@@ -2822,13 +2959,6 @@ class CharacterCreationStepForm extends FormBase {
   }
 
   /**
-   * Adds Step 4 selection UI for Monster Hunter.
-   */
-  private function buildMonsterHunterSelectionSection(array &$container, FormStateInterface $form_state, array $character_data): void {
-    $this->validationRules()->buildMonsterHunterSelectionSection($container, $form_state, $character_data);
-  }
-
-  /**
    * Adds Step 4 selection UI for Animal Companion species and name.
    */
   private function buildAnimalCompanionSelectionSection(array &$container, FormStateInterface $form_state, array $character_data, string $source_feat_id): void {
@@ -3015,13 +3145,6 @@ class CharacterCreationStepForm extends FormBase {
    */
   private function getCannyAcumenOptions(): array {
     return $this->validationRules()->getCannyAcumenOptions();
-  }
-
-  /**
-   * Returns valid Monster Hunter creature types.
-   */
-  private function getMonsterHunterOptions(): array {
-    return $this->validationRules()->getMonsterHunterOptions();
   }
 
   /**

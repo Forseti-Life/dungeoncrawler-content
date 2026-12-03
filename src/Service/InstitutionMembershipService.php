@@ -79,13 +79,14 @@ class InstitutionMembershipService {
   /**
    * Synchronizes deterministic memberships for a campaign NPC.
    */
-  public function syncCampaignNpcMemberships(int $campaign_id, string $npc_entity_ref, array $npc_data): int {
+  public function syncCampaignNpcMemberships(int $campaign_id, string $npc_entity_ref, array $npc_data, bool $preserve_existing = FALSE): int {
     $npc_data = $this->enrichNpcInstitutionInputsFromCampaignContext($campaign_id, $npc_entity_ref, $npc_data);
     return $this->syncMemberships(
       $campaign_id,
       'campaign_npc',
       $npc_entity_ref,
-      $this->buildNpcInstitutionInputs($npc_data, 'npc_creation')
+      $this->buildNpcInstitutionInputs($npc_data, 'npc_creation'),
+      $preserve_existing
     );
   }
 
@@ -96,6 +97,13 @@ class InstitutionMembershipService {
    */
   public static function structuredAffiliationFields(): array {
     return self::STRUCTURED_AFFILIATION_REF_FIELDS;
+  }
+
+  /**
+   * Describes explicit affiliation inputs without resolving campaign subjects.
+   */
+  public function describeStructuredAffiliationInputs(array $actor_data, string $seed_source): array {
+    return $this->buildExplicitStructuredAffiliationInputs($actor_data, $seed_source);
   }
 
   /**
@@ -132,16 +140,30 @@ class InstitutionMembershipService {
         throw new \RuntimeException(sprintf('Storyline contact "%s" has no campaign NPC "%s" in campaign %d.', $entity_id, $instance_id, $campaign_id));
       }
 
-      $npc_data = $this->decodeJsonColumn($row['character_data']);
-      $npc_data['ancestry'] = trim((string) ($npc_data['ancestry'] ?? '')) ?: (string) $row['ancestry'];
-      $npc_data['class'] = trim((string) ($npc_data['class'] ?? '')) ?: (string) $row['class'];
-      $npc_data[self::INSTITUTION_REFS_FIELD] = array_merge(array_values((array) ($npc_data[self::INSTITUTION_REFS_FIELD] ?? [])), array_values($selections));
-
-      $this->syncCampaignNpcMemberships($campaign_id, $instance_id, $npc_data);
+      $npc_data = $this->storylineContactNpcData($row, $selections);
+      $this->syncCampaignNpcMemberships($campaign_id, $instance_id, $npc_data, TRUE);
       $synced++;
     }
 
     return $synced;
+  }
+
+  /**
+   * Builds source-only membership inputs before campaign context is applied.
+   */
+  public function describeStorylineContactMembershipInputs(array $row, array $selections): array {
+    return $this->buildNpcInstitutionInputs($this->storylineContactNpcData($row, $selections), 'npc_creation');
+  }
+
+  /**
+   * Applies contact affiliations to the realized actor's membership data.
+   */
+  private function storylineContactNpcData(array $row, array $selections): array {
+    $npc_data = $this->decodeJsonColumn($row['character_data'] ?? NULL);
+    $npc_data['ancestry'] = trim((string) ($npc_data['ancestry'] ?? '')) ?: (string) ($row['ancestry'] ?? '');
+    $npc_data['class'] = trim((string) ($npc_data['class'] ?? '')) ?: (string) ($row['class'] ?? '');
+    $npc_data[self::INSTITUTION_REFS_FIELD] = array_merge(array_values((array) ($npc_data[self::INSTITUTION_REFS_FIELD] ?? [])), array_values($selections));
+    return $npc_data;
   }
 
   /**
@@ -200,7 +222,7 @@ class InstitutionMembershipService {
   /**
    * Synchronizes an actor's institution_member edges to the desired inputs.
    */
-  public function syncMemberships(int $campaign_id, string $source_type, string $source_id, array $institution_inputs): int {
+  public function syncMemberships(int $campaign_id, string $source_type, string $source_id, array $institution_inputs, bool $preserve_existing = FALSE): int {
     if ($campaign_id <= 0) {
       throw new \InvalidArgumentException('Campaign id must be greater than zero.');
     }
@@ -229,7 +251,7 @@ class InstitutionMembershipService {
       $input = $prepared_membership['input'];
       $subject = is_array($prepared_membership['subject'] ?? NULL)
         ? $prepared_membership['subject']
-        : $this->campaignSubjectRegistry->resolveOrCreateInstitutionSubject($campaign_id, $input);
+        : $this->campaignSubjectRegistry->resolveOrCreateInstitutionSubject($campaign_id, $input, $preserve_existing);
 
       $resolved_subject_id = trim((string) ($subject['subject_id'] ?? ''));
       $resolved_domain = trim((string) ($subject['subject_domain'] ?? ($prepared_membership['normalized']['domain'] ?? '')));
@@ -245,7 +267,7 @@ class InstitutionMembershipService {
       $relationship_id = $this->composeRelationshipId($source_type, $source_id, 'institution_member', 'institution', $resolved_subject_id);
       $desired_membership_ids[$relationship_id] = TRUE;
       $existing_membership_edge = $existing_membership_edges[$relationship_id] ?? NULL;
-      if ($existing_membership_edge !== NULL && !$this->isReconcilableSeededMembershipEdge($existing_membership_edge)) {
+      if ($existing_membership_edge !== NULL && ($preserve_existing || !$this->isReconcilableSeededMembershipEdge($existing_membership_edge))) {
         if ($this->isActiveMembershipEdge($existing_membership_edge)) {
           $active_subject_ids[] = $resolved_subject_id;
           $resolved_memberships[] = $this->buildResolvedMembershipFromExistingEdge($existing_membership_edge, $resolved_subject_id);
@@ -300,7 +322,7 @@ class InstitutionMembershipService {
     }
 
     foreach ($existing_membership_edges as $relationship_id => $existing_membership_edge) {
-      if (isset($desired_membership_ids[$relationship_id]) || !$this->isReconcilableSeededMembershipEdge($existing_membership_edge)) {
+      if ($preserve_existing || isset($desired_membership_ids[$relationship_id]) || !$this->isReconcilableSeededMembershipEdge($existing_membership_edge)) {
         continue;
       }
 
@@ -309,7 +331,7 @@ class InstitutionMembershipService {
         ->condition('relationship_id', $relationship_id)
         ->execute();
     }
-    $this->seedActorFactionSentiments($campaign_id, $source_type, $source_id, $resolved_memberships);
+    $this->seedActorFactionSentiments($campaign_id, $source_type, $source_id, $resolved_memberships, $preserve_existing);
 
     return count(array_values(array_unique($active_subject_ids)));
   }
@@ -416,9 +438,7 @@ class InstitutionMembershipService {
   /**
    * Seeds one authored actor-held institution sentiment.
    *
-   * The edge stays `seeded` under its own seed source, so re-seeding
-   * normalizes it and actor-creation reconciliation leaves it alone. A
-   * sentiment play has mutated is left as it is. No membership is written.
+   * Existing sentiments are left untouched. No membership is written.
    *
    * @return int
    *   1 when the edge was created, 0 when it was updated or left untouched.
@@ -462,8 +482,7 @@ class InstitutionMembershipService {
 
     $relationship_id = $this->composeRelationshipId($source_type, $source_id, 'institution_sentiment', 'institution', $target_subject_id);
     $existing_edge = $this->loadExistingInstitutionSentimentEdges($campaign_id, $source_type, $source_id)[$relationship_id] ?? NULL;
-    $existing_state = is_array($existing_edge['relationship_state_decoded'] ?? NULL) ? $existing_edge['relationship_state_decoded'] : [];
-    if (($existing_state['mutation_state'] ?? 'seeded') === 'mutated' || !empty($existing_state['touched_at'])) {
+    if ($existing_edge !== NULL) {
       return 0;
     }
 
@@ -874,7 +893,7 @@ class InstitutionMembershipService {
    * @param array<int, array<string, string>> $resolved_memberships
    *   Normalized membership records resolved during sync.
    */
-  protected function seedActorFactionSentiments(int $campaign_id, string $source_type, string $source_id, array $resolved_memberships): void {
+  protected function seedActorFactionSentiments(int $campaign_id, string $source_type, string $source_id, array $resolved_memberships, bool $preserve_existing = FALSE): void {
     $primary_memberships = [];
     $processed_domains = [];
     foreach ($resolved_memberships as $membership) {
@@ -958,7 +977,7 @@ class InstitutionMembershipService {
 
       foreach ($desired_edges as $relationship_id => $relationship) {
         $existing_edge = $existing_edges[$relationship_id] ?? NULL;
-        if ($existing_edge !== NULL && !$this->isReconcilableSeededSentimentEdge($existing_edge)) {
+        if ($existing_edge !== NULL && ($preserve_existing || !$this->isReconcilableSeededSentimentEdge($existing_edge))) {
           continue;
         }
 
@@ -968,7 +987,7 @@ class InstitutionMembershipService {
 
     foreach ($existing_edges as $relationship_id => $existing_edge) {
       $domain = trim((string) ($existing_edge['sentiment_domain'] ?? ''));
-      if ($domain === '' || !isset($processed_domains[$domain]) || !$this->isReconcilableSeededSentimentEdge($existing_edge)) {
+      if ($preserve_existing || $domain === '' || !isset($processed_domains[$domain]) || !$this->isReconcilableSeededSentimentEdge($existing_edge)) {
         continue;
       }
 

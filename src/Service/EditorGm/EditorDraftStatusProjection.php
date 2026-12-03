@@ -89,7 +89,24 @@ final class EditorDraftStatusProjection {
     if ($authoring_percentages === []) {
       throw new \LogicException('authoring_stages_missing');
     }
-    return (int) round(array_sum($authoring_percentages) / count($authoring_percentages));
+    return self::averageCompletionPercent($authoring_percentages);
+  }
+
+  /**
+   * Never round an incomplete component up to 100%.
+   *
+   * @param array<int, int> $percentages
+   *   Nonempty completion percentages between zero and one hundred.
+   */
+  public static function averageCompletionPercent(array $percentages): int {
+    if ($percentages === [] || count(array_filter(
+      $percentages,
+      static fn(mixed $value): bool => is_int($value) && $value >= 0 && $value <= 100,
+    )) !== count($percentages)) {
+      throw new \InvalidArgumentException('completion_percentages_invalid');
+    }
+    $average = (int) round(array_sum($percentages) / count($percentages));
+    return min($average, min($percentages) === 100 ? 100 : 99);
   }
 
   public static function cappedByChildCompletion(int $completion, int $child_completion): int {

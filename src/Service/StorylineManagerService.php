@@ -209,78 +209,86 @@ class StorylineManagerService {
    * Archives a canonical storyline template so it is hidden from active lists.
    */
   public function archiveTemplate(string $template_id, int $archived_by_uid = 0): array {
-    $template = $this->getTemplate($template_id);
-    if ($template === NULL) {
-      throw new \OutOfBoundsException('storyline_template_not_found');
-    }
-    if ($this->isTemplateArchived($template)) {
-      return ['status' => 'already_archived', 'template' => $template];
-    }
-
-    $now = time();
-    $template_data = is_array($template['template_data'] ?? NULL) ? $template['template_data'] : [];
-    $template_data['_archive_meta'] = [
-      'archived' => TRUE,
-      'archived_at' => $now,
-      'archived_by_uid' => $archived_by_uid,
-      'previous_status' => (string) ($template_data['metadata']['status'] ?? 'canonical'),
-    ];
-    if (!is_array($template_data['metadata'] ?? NULL)) {
-      $template_data['metadata'] = [];
-    }
-    $template_data['metadata']['status'] = 'archived';
-
-    $this->database->update(self::CANONICAL_STORYLINE_TABLE)
-      ->fields([
-        'template_data' => json_encode($template_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        'updated_at' => $now,
-      ])
-      ->condition('template_id', $template_id)
-      ->execute();
-
-    return [
-      'status' => 'archived',
-      'template' => $this->getTemplate($template_id) ?? $template,
-    ];
+    return $this->setTemplateArchiveState($template_id, TRUE, $archived_by_uid);
   }
 
   /**
    * Unarchives a canonical storyline template back to active status.
    */
   public function unarchiveTemplate(string $template_id): array {
-    $template = $this->getTemplate($template_id);
-    if ($template === NULL) {
-      throw new \OutOfBoundsException('storyline_template_not_found');
-    }
-    if (!$this->isTemplateArchived($template)) {
-      return ['status' => 'not_archived', 'template' => $template];
-    }
+    return $this->setTemplateArchiveState($template_id, FALSE);
+  }
 
-    $now = time();
-    $template_data = is_array($template['template_data'] ?? NULL) ? $template['template_data'] : [];
-    $previous_status = (string) ($template_data['_archive_meta']['previous_status'] ?? 'canonical');
-    unset($template_data['_archive_meta']);
-    if (is_array($template_data['metadata'] ?? NULL)) {
-      if ($previous_status !== '' && $previous_status !== 'archived') {
-        $template_data['metadata']['status'] = $previous_status;
+  private function setTemplateArchiveState(string $template_id, bool $archive, int $archived_by_uid = 0): array {
+    $this->assertCanonicalStorylineStorageReady();
+    $transaction = $this->database->startTransaction();
+    try {
+      $result = $this->database->select(self::CANONICAL_STORYLINE_TABLE, 's')
+        ->fields('s')
+        ->condition('template_id', $template_id)
+        ->forUpdate()
+        ->execute();
+      $row = $result->fetchAssoc();
+      if ($row === FALSE) {
+        throw new \OutOfBoundsException('storyline_template_not_found');
+      }
+      if ($result->fetchAssoc() !== FALSE) {
+        throw new \UnexpectedValueException('storyline_publication_ambiguous_template:' . $template_id);
+      }
+      $this->assertExactTemplateRowIdentity($template_id, $row);
+      $template = $this->hydrateTemplateRow($row);
+      if ($this->isTemplateArchived($template) === $archive) {
+        return ['status' => $archive ? 'already_archived' : 'not_archived', 'template' => $template];
+      }
+
+      $now = time();
+      $template_data = $template['template_data'];
+      $publications = new StorylinePublicationStorage($this->database);
+      $publications->record($template_id, $template_data);
+      if ($archive) {
+        $template_data['_archive_meta'] = [
+          'archived' => TRUE,
+          'archived_at' => $now,
+          'archived_by_uid' => $archived_by_uid,
+          'previous_status' => (string) ($template_data['metadata']['status'] ?? 'canonical'),
+        ];
+        if (!is_array($template_data['metadata'] ?? NULL)) {
+          $template_data['metadata'] = [];
+        }
+        $template_data['metadata']['status'] = 'archived';
       }
       else {
-        unset($template_data['metadata']['status']);
+        $previous_status = (string) ($template_data['_archive_meta']['previous_status'] ?? 'canonical');
+        unset($template_data['_archive_meta']);
+        if (is_array($template_data['metadata'] ?? NULL)) {
+          if ($previous_status !== '' && $previous_status !== 'archived') {
+            $template_data['metadata']['status'] = $previous_status;
+          }
+          else {
+            unset($template_data['metadata']['status']);
+          }
+        }
       }
+
+      $this->database->update(self::CANONICAL_STORYLINE_TABLE)
+        ->fields([
+          'template_data' => json_encode($template_data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+          'updated_at' => $now,
+        ])
+        ->condition('template_id', $template_id)
+        ->execute();
+      $publication_id = $publications->record($template_id, $template_data);
+      $updated = $this->getTemplate($template_id);
+      if ($updated === NULL) {
+        throw new \RuntimeException('storyline_publication_saved_template_missing:' . $template_id);
+      }
+      $updated['publication_id'] = $publication_id;
+      return ['status' => $archive ? 'archived' : 'unarchived', 'template' => $updated];
     }
-
-    $this->database->update(self::CANONICAL_STORYLINE_TABLE)
-      ->fields([
-        'template_data' => json_encode($template_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        'updated_at' => $now,
-      ])
-      ->condition('template_id', $template_id)
-      ->execute();
-
-    return [
-      'status' => 'unarchived',
-      'template' => $this->getTemplate($template_id) ?? $template,
-    ];
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
   }
 
   /**
@@ -288,10 +296,32 @@ class StorylineManagerService {
    */
   public function deleteTemplate(string $template_id): bool {
     $this->assertCanonicalStorylineStorageReady();
-    $deleted = $this->database->delete(self::CANONICAL_STORYLINE_TABLE)
-      ->condition('template_id', $template_id)
-      ->execute();
-    return $deleted > 0;
+    $transaction = $this->database->startTransaction();
+    try {
+      $result = $this->database->select(self::CANONICAL_STORYLINE_TABLE, 's')
+        ->fields('s')
+        ->condition('template_id', $template_id)
+        ->forUpdate()
+        ->execute();
+      $row = $result->fetchAssoc();
+      if ($row === FALSE) {
+        return FALSE;
+      }
+      if ($result->fetchAssoc() !== FALSE) {
+        throw new \UnexpectedValueException('storyline_publication_ambiguous_template:' . $template_id);
+      }
+      $this->assertExactTemplateRowIdentity($template_id, $row);
+      $template = $this->hydrateTemplateRow($row);
+      (new StorylinePublicationStorage($this->database))->record($template_id, $template['template_data']);
+      $deleted = $this->database->delete(self::CANONICAL_STORYLINE_TABLE)
+        ->condition('template_id', $template_id)
+        ->execute();
+      return $deleted > 0;
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
   }
 
   /**
@@ -335,13 +365,29 @@ class StorylineManagerService {
   public function getTemplate(string $template_id): ?array {
     $this->assertCanonicalStorylineStorageReady();
 
-    $row = $this->database->select(self::CANONICAL_STORYLINE_TABLE, 's')
+    $result = $this->database->select(self::CANONICAL_STORYLINE_TABLE, 's')
       ->fields('s')
       ->condition('template_id', $template_id)
-      ->execute()
-      ->fetchAssoc();
+      ->execute();
+    $row = $result->fetchAssoc();
+    if ($row === FALSE) {
+      return NULL;
+    }
+    if ($result->fetchAssoc() !== FALSE) {
+      throw new \UnexpectedValueException('storyline_publication_ambiguous_template:' . $template_id);
+    }
+    $this->assertExactTemplateRowIdentity($template_id, $row);
 
-    return $row ? $this->hydrateTemplateRow($row) : NULL;
+    return $this->hydrateTemplateRow($row);
+  }
+
+  /**
+   * Requires the selected row to match the requested canonical identity.
+   */
+  private function assertExactTemplateRowIdentity(string $template_id, array $row): void {
+    if (($row['template_id'] ?? NULL) !== $template_id) {
+      throw new \UnexpectedValueException('storyline_publication_template_identity_mismatch:' . $template_id);
+    }
   }
 
   /**
@@ -353,33 +399,66 @@ class StorylineManagerService {
     }
     $this->assertCanonicalStorylineStorageReady();
     $transaction = $this->database->startTransaction();
-    $row = $this->database->select(self::CANONICAL_STORYLINE_TABLE, 's')
-      ->fields('s')
-      ->condition('template_id', $template_id)
-      ->forUpdate()
-      ->execute()
-      ->fetchAssoc();
-    if (!$row) {
-      throw new \OutOfBoundsException('storyline_template_not_found');
-    }
+    try {
+      $result = $this->database->select(self::CANONICAL_STORYLINE_TABLE, 's')
+        ->fields('s')
+        ->condition('template_id', $template_id)
+        ->forUpdate()
+        ->execute();
+      $row = $result->fetchAssoc();
+      if ($row === FALSE) {
+        throw new \OutOfBoundsException('storyline_template_not_found');
+      }
+      if ($result->fetchAssoc() !== FALSE) {
+        throw new \UnexpectedValueException('storyline_publication_ambiguous_template:' . $template_id);
+      }
+      $this->assertExactTemplateRowIdentity($template_id, $row);
 
-    $template = $this->hydrateTemplateRow($row);
-    $definition = $template['template_data'];
-    if (!is_array($definition['metadata'] ?? []) || !is_array($definition['metadata']['authorship'] ?? [])) {
-      throw new \UnexpectedValueException('storyline_template_authorship_metadata_invalid: ' . $template_id);
+      $template = $this->hydrateTemplateRow($row);
+      $definition = $template['template_data'];
+      if (!is_array($definition['metadata'] ?? []) || !is_array($definition['metadata']['authorship'] ?? [])) {
+        throw new \UnexpectedValueException('storyline_template_authorship_metadata_invalid: ' . $template_id);
+      }
+      if (($definition['metadata']['authorship']['author_uid'] ?? NULL) === (int) $author->id()) {
+        return $template;
+      }
+      $publications = new StorylinePublicationStorage($this->database);
+      $publications->record($template_id, $definition);
+      $definition['metadata']['authorship']['author_uid'] = (int) $author->id();
+      $this->database->update(self::CANONICAL_STORYLINE_TABLE)
+        ->fields([
+          'template_data' => json_encode($definition, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+          'updated_at' => time(),
+        ])
+        ->condition('template_id', $template_id)
+        ->execute();
+      $publication_id = $publications->record($template_id, $definition);
+      $updated = $this->getTemplate($template_id);
+      if ($updated === NULL) {
+        throw new \RuntimeException('storyline_publication_saved_template_missing:' . $template_id);
+      }
+      $updated['publication_id'] = $publication_id;
+      return $updated;
     }
-    if (($definition['metadata']['authorship']['author_uid'] ?? NULL) === (int) $author->id()) {
-      return $template;
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
     }
-    $definition['metadata']['authorship']['author_uid'] = (int) $author->id();
-    $this->database->update(self::CANONICAL_STORYLINE_TABLE)
-      ->fields([
-        'template_data' => json_encode($definition, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        'updated_at' => time(),
-      ])
-      ->condition('template_id', $template_id)
-      ->execute();
-    return $this->getTemplate($template_id);
+  }
+
+  /**
+   * Loads the exact immutable template snapshot named by a publication ID.
+   */
+  public function getTemplatePublication(string $template_id, string $publication_id): array {
+    return (new StorylinePublicationStorage($this->database))->load($template_id, $publication_id);
+  }
+
+  /**
+   * Resolves a draft or publication's pinned storyline dependency graph.
+   */
+  public function resolveTemplateDependencies(string $template_id, array $definition): array {
+    return (new StorylineDependencyResolver(new StorylinePublicationStorage($this->database)))
+      ->resolve($template_id, $definition);
   }
 
   /**
@@ -389,50 +468,125 @@ class StorylineManagerService {
     $this->assertCanonicalStorylineStorageReady();
 
     $normalized = $this->normalizeStorylineDefinition($definition);
-    $existing = $this->getTemplate((string) $normalized['template_id']);
-    $now = time();
     $schema = $this->database->schema();
-
     $fields = [
       'name' => (string) $normalized['name'],
       'synopsis' => (string) ($normalized['synopsis'] ?? ''),
       'level_range' => (string) ($normalized['level_range'] ?? ''),
       'source' => (string) ($normalized['source'] ?? ''),
-      'tags' => json_encode($normalized['tags'] ?? [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-      'template_data' => json_encode($normalized, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-      'updated_at' => $now,
+      'tags' => json_encode($normalized['tags'] ?? [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
     ];
-    if (!$schema->fieldExists(self::CANONICAL_STORYLINE_TABLE, 'level_range')) {
-      unset($fields['level_range']);
+    foreach (['level_range', 'source', 'tags'] as $field) {
+      if (!$schema->fieldExists(self::CANONICAL_STORYLINE_TABLE, $field)) {
+        unset($fields[$field]);
+      }
     }
-    if (!$schema->fieldExists(self::CANONICAL_STORYLINE_TABLE, 'source')) {
-      unset($fields['source']);
-    }
-    if (!$schema->fieldExists(self::CANONICAL_STORYLINE_TABLE, 'tags')) {
-      unset($fields['tags']);
-    }
+    return $this->persistCanonicalTemplate($normalized, $fields);
+  }
 
-    if ($existing) {
-      $this->database->update(self::CANONICAL_STORYLINE_TABLE)
-        ->fields($fields)
-        ->condition('template_id', (string) $normalized['template_id'])
-        ->execute();
-    }
-    else {
-      $fields['template_id'] = (string) $normalized['template_id'];
-      $fields['created_at'] = $now;
-      $this->database->insert(self::CANONICAL_STORYLINE_TABLE)
-        ->fields($fields)
-        ->execute();
-    }
+  /**
+   * Stores a schema-validated generated template without changing its shape.
+   */
+  public function saveGeneratedTemplate(array $template): array {
+    $this->assertCanonicalStorylineStorageReady();
+    $encoded = json_encode($template, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    $definition = array_merge($template, ['schema_version' => 'storyline-definition-v1']);
+    return $this->persistCanonicalTemplate($definition, [
+      'version' => (string) $template['version'],
+      'name' => (string) $template['name'],
+      'synopsis' => (string) $template['synopsis'],
+      'source' => 'runtime_generated',
+      'entry_point_actor_id' => (string) ($template['metadata']['generated_outline']['entry_point']['primary_quest_giver_id'] ?? ''),
+      'entry_point_location_id' => (string) ($template['metadata']['generated_outline']['entry_point']['primary_location_id'] ?? ''),
+      'primary_quest_id' => (string) ($template['questline']['primary_quest_id'] ?? ''),
+      'contract_hash' => hash('sha256', $encoded),
+    ], (string) $template['version']);
+  }
 
-    return $this->getTemplate((string) $normalized['template_id']) ?? $normalized;
+  /**
+   * Synchronizes an imported canonical template through the same writer.
+   */
+  public function saveImportedTemplate(array $definition, string $version, array $metadata): array {
+    $this->assertCanonicalStorylineStorageReady();
+    if ($version === '') {
+      throw new \InvalidArgumentException('storyline_publication_version_missing');
+    }
+    return $this->persistCanonicalTemplate($definition, [
+      'version' => $version,
+      'name' => (string) $metadata['name'],
+      'synopsis' => (string) $metadata['synopsis'],
+      'source' => (string) $metadata['source'],
+      'entry_point_actor_id' => $metadata['entry_point_actor_id'],
+      'entry_point_location_id' => $metadata['entry_point_location_id'],
+      'primary_quest_id' => $metadata['primary_quest_id'],
+      'contract_hash' => hash('sha256', json_encode($definition, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
+    ], $version);
+  }
+
+  private function persistCanonicalTemplate(array $definition, array $fields, ?string $expected_version = NULL): array {
+    $template_id = (string) ($definition['template_id'] ?? '');
+    if ($template_id === '') {
+      throw new \InvalidArgumentException('storyline_publication_identity_missing');
+    }
+    StorylineDependencyResolver::assertCompositionAvailable($template_id, $definition);
+    $transaction = $this->database->startTransaction();
+    try {
+      $result = $this->database->select(self::CANONICAL_STORYLINE_TABLE, 's')
+        ->fields('s')
+        ->condition('template_id', $template_id)
+        ->forUpdate()
+        ->execute();
+      $row = $result->fetchAssoc();
+      if ($result->fetchAssoc() !== FALSE) {
+        throw new \UnexpectedValueException('storyline_publication_ambiguous_template:' . $template_id);
+      }
+      if ($row !== FALSE) {
+        $this->assertExactTemplateRowIdentity($template_id, $row);
+      }
+      if ($row !== FALSE && $expected_version !== NULL && (string) ($row['version'] ?? '') !== $expected_version) {
+        throw new \UnexpectedValueException('storyline_publication_version_conflict:' . $template_id);
+      }
+      $publications = new StorylinePublicationStorage($this->database);
+      if ($row !== FALSE) {
+        $existing = $this->hydrateTemplateRow($row);
+        $publications->record($template_id, $existing['template_data']);
+      }
+      $now = time();
+      $fields['template_data'] = json_encode($definition, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+      $fields['updated_at'] = $now;
+      if ($row !== FALSE) {
+        $this->database->update(self::CANONICAL_STORYLINE_TABLE)
+          ->fields($fields)
+          ->condition('template_id', $template_id)
+          ->execute();
+      }
+      else {
+        $fields['template_id'] = $template_id;
+        $fields['created_at'] = $now;
+        $this->database->insert(self::CANONICAL_STORYLINE_TABLE)
+          ->fields($fields)
+          ->execute();
+      }
+
+      $publication_id = $publications->recordPublished($template_id, $definition);
+      $saved = $this->getTemplate($template_id);
+      if ($saved === NULL) {
+        throw new \RuntimeException('storyline_publication_saved_template_missing:' . $template_id);
+      }
+      $saved['publication_id'] = $publication_id;
+      return $saved;
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
   }
 
   /**
    * Creates a campaign storyline instance from a raw definition.
    */
   public function createCampaignStoryline(int $campaign_id, array $definition, array $options = []): array {
+    StorylineDependencyResolver::assertCompositionAvailable((string) ($definition['template_id'] ?? ''), $definition);
     $this->assertStorylineStorageReady();
     $this->campaignStateService->getState($campaign_id);
 
@@ -473,7 +627,8 @@ class StorylineManagerService {
     $this->attachQuestReferences(
       $campaign_id,
       $storyline_id,
-      $instance['storyline_data']['linked_quests'] ?? []
+      $instance['storyline_data']['linked_quests'] ?? [],
+      !empty($options['preserve_existing_quest_links'])
     );
     $this->syncCampaignStorylineAssetLinks(
       $campaign_id,
@@ -3006,7 +3161,9 @@ class StorylineManagerService {
         if (($runtime_materialization['required_before_activation'] ?? NULL) !== TRUE) {
           continue;
         }
-        if (trim((string) ($runtime_materialization['canonical_location_id'] ?? '')) !== $location_id) {
+        $source_location_id = trim((string) ($runtime_materialization['canonical_location_id'] ?? ''));
+        $room_mappings = (array) ($storyline_data['metadata']['campaign_attachment']['room_mappings'] ?? []);
+        if (($room_mappings[$source_location_id] ?? $source_location_id) !== $location_id) {
           continue;
         }
         $needs_materialization = TRUE;
@@ -3022,7 +3179,12 @@ class StorylineManagerService {
       ];
       $realized = array_merge(
         $realized,
-        $this->storylineRealizationService->realizeStorylineNpcs($campaign_id, $storyline)
+        $this->storylineRealizationService->realizeStorylineNpcs(
+          $campaign_id,
+          $storyline,
+          (array) ($storyline_data['metadata']['campaign_attachment']['actor_mappings'] ?? []),
+          (array) ($storyline_data['metadata']['campaign_attachment']['room_mappings'] ?? [])
+        )
       );
     }
 
@@ -8540,7 +8702,7 @@ class StorylineManagerService {
   /**
    * Attaches known quest ids to a storyline instance in the quest table.
    */
-  protected function attachQuestReferences(int $campaign_id, string $storyline_id, array $linked_quests): void {
+  protected function attachQuestReferences(int $campaign_id, string $storyline_id, array $linked_quests, bool $preserve_existing = FALSE): void {
     $storyline_quest_lifecycle_service = $this->resolveStorylineQuestLifecycleService();
     foreach ($linked_quests as $quest_link) {
       if (!is_array($quest_link) || empty($quest_link['quest_id'])) {
@@ -8552,7 +8714,8 @@ class StorylineManagerService {
         (string) $quest_link['quest_id'],
         $storyline_id,
         !empty($quest_link['chapter_id']) ? (string) $quest_link['chapter_id'] : NULL,
-        !empty($quest_link['scene_id']) ? (string) $quest_link['scene_id'] : NULL
+        !empty($quest_link['scene_id']) ? (string) $quest_link['scene_id'] : NULL,
+        $preserve_existing
       );
     }
   }

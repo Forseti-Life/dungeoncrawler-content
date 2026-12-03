@@ -16,6 +16,7 @@
 
 import { ChatSessionApi } from '../../ChatSessionApi.js';
 import { escapeQuestHtml } from '../utils/quest-utils.js';
+import { describeResolutionOutcome } from '../utils/action-result-utils.js';
 
 // --- parseGm* helpers (module-level in original hexmap.js, used internally) ---
 
@@ -166,6 +167,11 @@ export class ChatPanel {
       chatChannelLabel:           id('chat-channel-label'),
       chatSessionTabs:            id('chat-session-tabs'),
       chatQuickActions:           id('chat-quick-actions'),
+      levelUpPinned:              id('chat-level-up-pinned'),
+      levelUpPinnedLabel:         document.querySelector(
+        '#chat-level-up-pinned [data-level-up-label]'
+      ),
+      levelUpSheetLink:           id('chat-level-up-sheet-link'),
     };
     const nullKeys = Object.entries(this._el).filter(([,v]) => !v).map(([k]) => k);
     console.log('[ChatPanel] init', { container: !!this.container, nullEl: nullKeys.length, nullKeys: nullKeys.join(',') || 'none' });
@@ -199,9 +205,31 @@ export class ChatPanel {
       this.bus.on('runtime:state-committed', (d) => this.handleRuntimeStateCommitted(d)),
       this.bus.on('runtime:events-batch', (d) => this.handleCoordinatorEventBatch(d)),
       this.bus.on('inventory:changed', (d) => this.handleCharacterContextChanged(d)),
+      this.bus.on('character:level-up-readiness', (d) => {
+        this.renderLevelUpPinnedMessage(d);
+      }),
       this.bus.on('session:view-data', (d) => {
         if (d?.view && d?.data) this.renderSessionViewData(d.view, d.data);
       }),
+    );
+  }
+
+  renderLevelUpPinnedMessage(payload = {}) {
+    const pinned = this._el.levelUpPinned;
+    const label = this._el.levelUpPinnedLabel;
+    const link = this._el.levelUpSheetLink;
+    if (!pinned || !label || !link) return;
+    const available = Boolean(payload?.available);
+    const characterId = Number(payload?.characterId || 0);
+    pinned.hidden = !available || characterId <= 0;
+    if (pinned.hidden) return;
+    const actorName = String(payload?.actorName || 'Actor').trim();
+    label.textContent =
+      `${actorName} is ready to level up.`;
+    link.href = `/characters/${characterId}`;
+    link.setAttribute(
+      'aria-label',
+      `Open ${actorName}'s character sheet to level up`
     );
   }
 
@@ -3396,6 +3424,15 @@ export class ChatPanel {
       ? ` Stance: ${stanceAction !== '' ? stanceAction : 'updated'}${stanceId !== '' ? ` ${stanceId.replace(/_/g, ' ')}` : ''}.`
       : '';
     const behaviorSuffix = `${conditionSuffix}${dispositionSuffix}${stanceSuffix}`;
+    const resolutionOutcome = describeResolutionOutcome(
+      { resolution_envelope: resolutionEnvelope },
+      {
+        includeEffects: false,
+        resolveTarget: (targetRef) => targetRef
+          ? this.resolveEncounterActorName(targetRef) || targetRef
+          : '',
+      }
+    );
 
     const movementToHex = movementPacket?.to_hex;
     const toHex = movementToHex && typeof movementToHex === 'object'
@@ -3431,11 +3468,7 @@ export class ChatPanel {
       case 'interact':
       case 'talk': {
         const targetSuffix = targetName ? ` on ${targetName}` : '';
-        const damage = Number(damagePacket?.amount);
-        const damageTarget = String(damagePacket?.target_entity_ref || targetName || '').trim();
-        const damageSuffix = Number.isFinite(damage) && damage > 0
-          ? ` ${Math.floor(damage)} damage applied${damageTarget ? ` to ${damageTarget}` : ''}.`
-          : '';
+        const damageSuffix = resolutionOutcome ? ` ${resolutionOutcome}` : '';
         const reactionSuffix = normalizedType === 'strike'
           && String(reactionPacket?.outcome || '').toLowerCase() === 'resolved'
           && String(reactionPacket?.reaction_type || '').trim() !== ''
@@ -3448,10 +3481,7 @@ export class ChatPanel {
         const spellLabel = spellName !== '' ? spellName : 'a spell';
         const targetLabel = targetName || String(data?.target_name || '').trim();
         const targetSuffix = targetLabel ? ` on ${targetLabel}` : '';
-        const damage = Number(damagePacket?.amount);
-        const damageSuffix = Number.isFinite(damage) && damage > 0
-          ? ` ${Math.floor(damage)} damage applied to ${targetLabel || damagePacket?.target_entity_ref || 'target'}.`
-          : '';
+        const damageSuffix = resolutionOutcome ? ` ${resolutionOutcome}` : '';
         return `${actorName} casts ${spellLabel}${targetSuffix}.${costSuffix}${remainingSuffix}${damageSuffix}${behaviorSuffix}`;
       }
       case 'grapple': {

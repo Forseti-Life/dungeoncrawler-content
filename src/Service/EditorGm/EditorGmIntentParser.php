@@ -773,7 +773,8 @@ STEP;
    * Routes approval of a grounded quest-reference correction to its authority.
    */
   private function groundedQuestReferenceRepairIntent(string $utterance, array $snapshot): ?array {
-    if (empty($snapshot['authoring_workflow']['linked_quest_reference_repairs'])) {
+    if (empty($snapshot['authoring_workflow']['linked_quest_reference_repairs'])
+      || !empty($snapshot['authoring_workflow']['linked_quest_reference_blockers'])) {
       return NULL;
     }
     $normalized = $this->normalizeGovernanceUtterance($utterance);
@@ -1297,10 +1298,13 @@ Hard rules:
   and the room's id. The author is shown the shortcut, which is also listed
   under "In this storyline" beside the draft. A
   storyline's characters come from build_storyline_actor_sheets.
-  Stale linked-quest storyline references are repairable through
+  Stale linked-quest storyline references owned by this storyline are repairable through
   plan_storyline_remediation(scope="quest_storyline_references"). The grounded
   authoring_workflow.linked_quest_reference_repairs lists exact CAS-protected
-  metadata-only corrections. Use this scope for reference-only requests:
+  metadata-only corrections. authoring_workflow.linked_quest_reference_blockers
+  identifies unowned quests and quests owned by another storyline; explain
+  those conflicts in plain language and never claim or transfer ownership.
+  Use this scope for reference-only requests:
   no new assets, no objective rewrites, no unrelated draft edits. A follow-up
   "Apply it" authorizes the immediately proposed correction; never return
   another read-only review instead of executing that correction.

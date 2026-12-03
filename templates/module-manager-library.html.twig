@@ -1,0 +1,48 @@
+{#
+/**
+ * @file
+ * Module import landing page styled like the Storylines library.
+ */
+#}
+<div class="dc-character-list dc-character-list--storylines module-manager" data-module-manager data-module-manager-mode="library">
+  <div class="dc-character-list__header">
+    <h1 class="dc-character-list__title">{{ 'Module Import Library'|t }}</h1>
+    <div class="dc-sheet__nav-actions">
+      <a href="{{ path('dungeoncrawler_content.storyline_management') }}" class="dc-btn dc-btn-secondary">{{ 'Storylines'|t }}</a>
+      <a href="{{ path('dungeoncrawler_content.module_explorer') }}" class="dc-btn dc-btn-secondary">{{ 'Module Explorer'|t }}</a>
+      <a href="{{ wizard_url }}" class="dc-btn dc-btn-primary">{{ 'Open Import Wizard'|t }}</a>
+    </div>
+  </div>
+
+  <section class="storyline-metrics" aria-labelledby="module-import-metrics-heading">
+    <h2 id="module-import-metrics-heading" class="visually-hidden">{{ 'Module import metrics'|t }}</h2>
+    <div class="storyline-metrics__card">
+      <strong data-module-manager-overview-count>0</strong>
+      <span>{{ 'New modules to import'|t }}</span>
+    </div>
+    <div class="storyline-metrics__card">
+      <strong data-module-manager-release-count>0</strong>
+      <span>{{ 'Registered releases'|t }}</span>
+    </div>
+    <div class="storyline-metrics__card">
+      <strong data-module-manager-published-count>0</strong>
+      <span>{{ 'Published releases'|t }}</span>
+    </div>
+  </section>
+
+  <section class="dc-sheet__section dc-character-list__campaign-setup module-manager__section" aria-labelledby="module-library-overview-heading">
+    <h2 id="module-library-overview-heading" class="dc-sheet__section-title">{{ 'Content / Adventure Modules'|t }}</h2>
+    <p class="module-manager__item-meta">{{ 'Downloaded and installed Foundry content/adventure modules. Utility-only modules are excluded.'|t }}</p>
+    <p class="module-manager__item-meta" data-module-manager-overview-status role="status">{{ 'Loading module overview…'|t }}</p>
+    <h3>{{ 'New to import'|t }}</h3>
+    <ul class="module-manager__list dc-character-grid" data-module-manager-new-modules></ul>
+    <h3>{{ 'Already imported'|t }}</h3>
+    <ul class="module-manager__list dc-character-grid" data-module-manager-imported-modules></ul>
+  </section>
+
+  <section class="dc-sheet__section dc-character-list__campaign-setup module-manager__section" aria-labelledby="module-library-releases-heading">
+    <h2 id="module-library-releases-heading" class="dc-sheet__section-title">{{ 'Registered import releases'|t }}</h2>
+    <p class="module-manager__item-meta" data-module-manager-status role="status" aria-live="polite">{{ 'Loading release index…'|t }}</p>
+    <ul class="module-manager__list dc-character-grid" data-module-manager-releases></ul>
+  </section>
+</div>

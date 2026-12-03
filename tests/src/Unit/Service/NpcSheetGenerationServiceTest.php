@@ -64,6 +64,71 @@ class NpcSheetGenerationServiceTest extends UnitTestCase {
     return $logger_factory;
   }
 
+  public function testInsertOnlyNpcRegistryDoesNotOverwriteExistingDefinitions(): void {
+    $options = ['database' => ':memory:'];
+    $db = new \Drupal\sqlite\Driver\Database\sqlite\Connection(
+      \Drupal\sqlite\Driver\Database\sqlite\Connection::open($options),
+      $options
+    );
+    $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, source_file TEXT, version TEXT, updated INTEGER, created INTEGER, UNIQUE(content_type, content_id))');
+    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, source_content_id TEXT, updated INTEGER, created INTEGER, UNIQUE(campaign_id, content_type, content_id))');
+    $service = new class($db, $this->loggerFactory()) extends NpcSheetGenerationService {
+      public function insertLibrary(string $name): void {
+        $this->ensureNpcLibraryEntries(4, 'guide', ['name' => $name, 'role' => 'neutral', 'level' => 1], TRUE);
+      }
+    };
+    $service->insertLibrary('Original');
+    try {
+      $service->insertLibrary('Replacement');
+      $this->fail('Existing NPC definitions must not be overwritten.');
+    }
+    catch (\Exception $exception) {
+      $this->assertStringContainsString('UNIQUE constraint failed', $exception->getMessage());
+    }
+    $this->assertSame('Original', $db->select('dungeoncrawler_content_registry', 'r')->fields('r', ['name'])->execute()->fetchField());
+    $this->assertSame('Original', $db->select('dc_campaign_content_registry', 'r')->fields('r', ['name'])->execute()->fetchField());
+  }
+
+  public function testGeneratedSheetStillUpdatesUnboundActor(): void {
+    $options = ['database' => ':memory:'];
+    $db = new \Drupal\sqlite\Driver\Database\sqlite\Connection(
+      \Drupal\sqlite\Driver\Database\sqlite\Connection::open($options),
+      $options
+    );
+    $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, source_file TEXT, version TEXT, updated INTEGER, created INTEGER, UNIQUE(content_type, content_id))');
+    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, source_content_id TEXT, updated INTEGER, created INTEGER, UNIQUE(campaign_id, content_type, content_id))');
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, instance_id TEXT, name TEXT, level INTEGER, ancestry TEXT, class TEXT, role TEXT, character_data TEXT, state_data TEXT, hp_current INTEGER, hp_max INTEGER, armor_class INTEGER, updated INTEGER, changed INTEGER)');
+    $db->query('CREATE TABLE {dc_storyline_actor_source_bindings} (campaign_character_id INTEGER PRIMARY KEY)');
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 1, 'campaign_id' => 4, 'instance_id' => 'guide', 'state_data' => '{}',
+    ])->execute();
+    $service = new class($db, $this->loggerFactory()) extends NpcSheetGenerationService {
+      public function persistForTest(array $sheet): void {
+        $this->persistGeneratedSheet(4, 'guide', $sheet, ['instance_id' => 'guide']);
+      }
+    };
+    $sheet = $this->service->exposedGenerateFallbackNpcSheet(4, 'guide', [
+      'name' => 'Guide', 'role' => 'neutral',
+    ]);
+    $service->persistForTest($sheet);
+    $row = $db->select('dc_campaign_characters', 'c')->fields('c')
+      ->condition('id', 1)->execute()->fetchAssoc();
+    $this->assertSame('Guide', $row['name']);
+    $this->assertSame('Guide', json_decode($row['character_data'], TRUE, 512, JSON_THROW_ON_ERROR)['name']);
+
+    $db->query('DROP TABLE {dc_campaign_content_registry}');
+    $sheet['name'] = 'Changed';
+    try {
+      $service->persistForTest($sheet);
+      $this->fail('A failed campaign registry write must roll back the library write.');
+    }
+    catch (\Exception $e) {
+      $this->assertStringContainsString('dc_campaign_content_registry', $e->getMessage());
+    }
+    $this->assertSame('Guide', $db->select('dungeoncrawler_content_registry', 'r')
+      ->fields('r', ['name'])->condition('content_id', 'guide')->execute()->fetchField());
+  }
+
   /**
    * @covers ::generateFallbackNpcSheet
    */

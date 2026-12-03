@@ -9,6 +9,8 @@ import { getActionRailCost, formatActionRailCost, getActionRailRemainingActions 
 import { collectCharacterSkillEntries, buildActionRailEntrySummary } from '../utils/inventory-utils.js';
 import { escapeQuestHtml } from '../utils/quest-utils.js';
 import { escapeTooltipAttr } from '../utils/dom-utils.js';
+import { buildActionPreview } from '../utils/action-result-utils.js';
+import { isLevelUpAvailable, levelUpLabel } from '../utils/level-up-ui-utils.js';
 import { buildActionRailContext } from '../services/action-rail-context-service.js?v=20260819-v2-action-rail-api-authority-1';
 import { buildNavigateActionRailPanel } from '../services/action-rail-navigate-panel-service.js?v=20261024-campaign-storylines-1';
 import {
@@ -218,6 +220,7 @@ export class ActionRailPanel {
       actionRailActorName:        id('action-rail-actor-name'),
       actionRailActorImage:       id('action-rail-actor-image'),
       actionRailActorInitial:     id('action-rail-actor-initial'),
+      actionRailLevelUpBanner:    id('action-rail-level-up-banner'),
       actionRailStatus:           id('action-rail-status'),
       actionRailAutomationToggle: id('action-rail-automate-toggle'),
       actionRailAutomationMeta:   id('action-rail-automation-meta'),
@@ -727,6 +730,17 @@ export class ActionRailPanel {
     if (!canOpen) {
       return;
     }
+    if (
+      target.characterId
+      && isLevelUpAvailable(context?.state)
+    ) {
+      window.open(
+        `/characters/${target.characterId}`,
+        '_blank',
+        'noopener'
+      );
+      return;
+    }
 
     const hexmap = this.stateManager?.hexmap || null;
     if (target.entity && typeof hexmap?.selectEntity === 'function') {
@@ -829,6 +843,7 @@ export class ActionRailPanel {
       encounterActive: Boolean(resolvedContext?.encounterActive),
       turnEntity: String(resolvedContext?.phaseSnapshot?.turn?.entity || '').trim(),
       actionsRemaining: Number(resolvedContext?.phaseSnapshot?.turn?.actions_remaining ?? -1),
+      levelUpAvailable: isLevelUpAvailable(resolvedContext?.state),
       clockDatetime: String(clock?.datetime || '').trim(),
       clockTimezone: String(clock?.timezone || '').trim(),
     });
@@ -987,6 +1002,13 @@ export class ActionRailPanel {
           const actorInitialLabel = actorCardTarget.actorLabel || context.actorLabel;
           actorInitial.textContent = actorInitialLabel.charAt(0).toUpperCase() || '?';
         }
+      }
+      if (this._el.actionRailLevelUpBanner) {
+        const levelUp = isLevelUpAvailable(context?.state);
+        this._el.actionRailLevelUpBanner.hidden = !levelUp;
+        this._el.actionRailLevelUpBanner.textContent =
+          levelUpLabel(actorCardTarget.actorLabel || context.actorLabel)
+            .replace(/^[^:]+: /, '');
       }
       status.textContent = context.statusLabel;
       if (automationToggle) {
@@ -2536,6 +2558,27 @@ export class ActionRailPanel {
       });
       return;
     }
+    const targetRequired = this.isActionRailTargetPickRequired(actionType, button);
+    if (isActionRailSelectableAction(actionType)
+      && !targetRequired
+      && button.dataset.actionRailConfirmed !== '1') {
+      const preview = buildActionPreview(button);
+      button.dataset.actionRailConfirmed = '1';
+      button.dataset.actionRailOriginalLabel =
+        button.textContent || button.dataset.actionLabel || '';
+      button.textContent = `Confirm ${button.dataset.actionLabel || 'action'}`;
+      button.setAttribute('aria-label', preview);
+      this.bus.emit('chat:system-message', {
+        text: preview + ' Select Confirm to execute once.',
+        speaker: 'System',
+        kind: 'system',
+        view: 'room',
+        channel: 'room',
+        source: 'action-rail-preview',
+        authority: 'authoritative',
+      });
+      return;
+    }
 
     this.logActionRailDebug('action-clicked', {
       actionType,
@@ -2556,7 +2599,7 @@ export class ActionRailPanel {
     }
 
     if (isActionRailSelectableAction(actionType)) {
-      if (this.isActionRailTargetPickRequired(actionType, button)) {
+      if (targetRequired) {
         const actorRef = String(
           context?.actionContract?.actor_id
           || context?.phaseSnapshot?.turn?.entity
@@ -2610,6 +2653,11 @@ export class ActionRailPanel {
     const requestId = button.dataset.backendRequestId || '';
     delete button.dataset.actionRailPending;
     delete button.dataset.backendRequestId;
+    delete button.dataset.actionRailConfirmed;
+    if (button.dataset.actionRailOriginalLabel) {
+      button.textContent = button.dataset.actionRailOriginalLabel;
+      delete button.dataset.actionRailOriginalLabel;
+    }
     button.disabled = false;
     button.removeAttribute('aria-busy');
     if (requestId) {

@@ -239,10 +239,7 @@ class InstitutionDispositionMatrixService {
   }
 
   /**
-   * Seed one authored (non-default) matrix edge without overriding mutations.
-   *
-   * The edge stays `seeded`/`defaulted`, so re-seeding normalizes it, but an
-   * edge play has mutated is left as it is.
+   * Seed one authored matrix edge without replacing an existing edge.
    *
    * @return int
    *   1 when the edge was created, 0 when it was updated or left untouched.
@@ -270,8 +267,7 @@ class InstitutionDispositionMatrixService {
     }
 
     $existing = $this->loadInstitutionDispositionEdge($campaign_id, $source_subject_id, $target_subject_id);
-    $state = is_array($existing['relationship_state'] ?? NULL) ? $existing['relationship_state'] : [];
-    if (($state['mutation_state'] ?? 'seeded') === 'mutated' || ($state['matrix_state'] ?? 'defaulted') === 'mutated') {
+    if ($existing !== NULL && $existing !== []) {
       return 0;
     }
 
