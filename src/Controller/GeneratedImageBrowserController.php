@@ -179,11 +179,6 @@ class GeneratedImageBrowserController extends ControllerBase {
         ->condition('i.provider_model', '%' . $this->database->escapeLike($search) . '%', 'LIKE')
         ->condition('i.prompt_text', '%' . $this->database->escapeLike($search) . '%', 'LIKE');
 
-      if ($this->database->schema()->tableExists('dungeoncrawler_content_image_prompt_cache')) {
-        $query->leftJoin('dungeoncrawler_content_image_prompt_cache', 'pc_search', 'pc_search.prompt_text = i.prompt_text');
-        $group->condition('pc_search.habitat_name', '%' . $this->database->escapeLike($search) . '%', 'LIKE');
-      }
-
       $query->condition($group);
     }
 
@@ -204,36 +199,7 @@ class GeneratedImageBrowserController extends ControllerBase {
    *   Metadata keyed by prompt text.
    */
   protected function loadPromptMetadata(array $prompt_texts): array {
-    if ($prompt_texts === [] || !$this->database->schema()->tableExists('dungeoncrawler_content_image_prompt_cache')) {
-      return [];
-    }
-
-    $query = $this->database->select('dungeoncrawler_content_image_prompt_cache', 'pc')
-      ->fields('pc', [
-        'prompt_text',
-        'habitat_name',
-        'entity_type',
-        'terrain_type',
-        'campaign_id',
-        'map_id',
-        'dungeon_id',
-        'room_id',
-        'updated',
-      ])
-      ->condition('pc.prompt_text', $prompt_texts, 'IN')
-      ->orderBy('pc.updated', 'DESC');
-
-    $rows = $query->execute()->fetchAll(\PDO::FETCH_ASSOC);
-    $metadata = [];
-    foreach ($rows as $row) {
-      $prompt_text = (string) ($row['prompt_text'] ?? '');
-      if ($prompt_text === '' || isset($metadata[$prompt_text])) {
-        continue;
-      }
-      $metadata[$prompt_text] = $row;
-    }
-
-    return $metadata;
+    return [];
   }
 
   /**

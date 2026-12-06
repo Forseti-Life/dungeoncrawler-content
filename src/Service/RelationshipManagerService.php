@@ -32,50 +32,16 @@ class RelationshipManagerService {
    * Returns whether relationship storage is installed.
    */
   public function isRelationshipStorageReady(): bool {
-    $schema = $this->database->schema();
-    return $schema->tableExists('dungeoncrawler_content_relationships')
-      && $schema->tableExists('dc_campaign_relationships');
+    return $this->database->schema()->tableExists(
+      'dungeoncrawler_content_relationships'
+    );
   }
 
   /**
    * Seeds campaign runtime relationships from library defaults.
    */
   public function seedLibraryRelationships(int $campaign_id): int {
-    if (!$this->isRelationshipStorageReady()) {
-      return 0;
-    }
-
-    $rows = $this->database->select('dungeoncrawler_content_relationships', 'r')
-      ->fields('r')
-      ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC);
-
-    $seeded = 0;
-    foreach ($rows as $row) {
-      $relationship_data = $this->decodeJsonColumn($row['relationship_data'] ?? NULL);
-      $seeded += $this->upsertCampaignRelationship(
-        $campaign_id,
-        [
-          'relationship_id' => (string) ($row['relationship_id'] ?? ''),
-          'default_relationship_id' => (string) ($row['relationship_id'] ?? ''),
-          'source_type' => (string) ($row['source_type'] ?? ''),
-          'source_id' => (string) ($row['source_id'] ?? ''),
-          'target_type' => (string) ($row['target_type'] ?? ''),
-          'target_id' => (string) ($row['target_id'] ?? ''),
-          'relationship_type' => (string) ($row['relationship_type'] ?? 'knows'),
-          'attitude' => (string) ($row['attitude'] ?? 'indifferent'),
-          'status' => (string) ($row['status'] ?? 'known'),
-          'relationship_state' => $relationship_data + [
-            'source_scope' => 'library_default',
-            'seeded_from_library' => TRUE,
-            'notes' => (string) ($row['notes'] ?? ''),
-          ],
-        ],
-        TRUE
-      );
-    }
-
-    return $seeded;
+    return 0;
   }
 
   /**
@@ -253,16 +219,10 @@ class RelationshipManagerService {
    */
   public function refreshCampaignStorylineContacts(int $campaign_id, string $broker_entity_id = 'npc_tavern_keeper'): array {
     $this->ensureCampaignStorylineContactGraph($campaign_id);
-    $contacts = $this->buildCampaignStorylineContacts($campaign_id, $broker_entity_id);
-    $current = $this->campaignStateService->getState($campaign_id);
-    $state = is_array($current['state'] ?? NULL) ? $current['state'] : [];
-    $state['storyline_contacts'] = [
-      'broker_entity_id' => $broker_entity_id,
-      'items' => $contacts,
-      'updated_at' => time(),
-    ];
-    $this->campaignStateService->setState($campaign_id, $state, isset($current['version']) ? (int) $current['version'] : NULL);
-    return $contacts;
+    return $this->buildCampaignStorylineContacts(
+      $campaign_id,
+      $broker_entity_id
+    );
   }
 
   /**
@@ -271,13 +231,6 @@ class RelationshipManagerService {
   public function getCampaignStorylineContacts(int $campaign_id, string $broker_entity_id = 'npc_tavern_keeper'): array {
     if (!$this->isRelationshipStorageReady()) {
       return [];
-    }
-
-    $current = $this->campaignStateService->getState($campaign_id);
-    $state = is_array($current['state'] ?? NULL) ? $current['state'] : [];
-    $cached = $state['storyline_contacts'] ?? NULL;
-    if (is_array($cached) && ($cached['broker_entity_id'] ?? '') === $broker_entity_id && is_array($cached['items'] ?? NULL) && $cached['items'] !== []) {
-      return array_values($cached['items']);
     }
 
     return $this->refreshCampaignStorylineContacts($campaign_id, $broker_entity_id);
@@ -308,9 +261,7 @@ class RelationshipManagerService {
         'Runtime relationship storage is not installed.'
       );
     }
-    return (int) $this->database->delete(
-      'dc_campaign_relationships'
-    )
+    return (int) $this->database->delete('dc_campaign_relationships')
       ->condition('campaign_id', $campaign_id)
       ->condition('relationship_id', $relationship_id)
       ->execute();
@@ -394,9 +345,8 @@ class RelationshipManagerService {
       return [];
     }
 
-    $rows = $this->database->select('dc_campaign_relationships', 'r')
+    $rows = $this->database->select('dungeoncrawler_content_relationships', 'r')
       ->fields('r')
-      ->condition('campaign_id', $campaign_id)
       ->condition('source_type', $source_type)
       ->condition('source_id', $source_id)
       ->orderBy('relationship_type', 'ASC')
@@ -405,10 +355,20 @@ class RelationshipManagerService {
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
 
-    return array_map(function (array $row): array {
-      $row['relationship_state'] = $this->decodeJsonColumn($row['relationship_state'] ?? NULL);
-      return $row;
-    }, $rows);
+    return $this->overlayCampaignRelationships(
+      $campaign_id,
+      array_map(
+        fn(array $row): array => $this->canonicalRelationshipRow(
+          $row,
+          $campaign_id
+        ),
+        $rows
+      ),
+      'source_type',
+      $source_type,
+      'source_id',
+      $source_id
+    );
   }
 
   /**
@@ -419,9 +379,8 @@ class RelationshipManagerService {
       return [];
     }
 
-    $rows = $this->database->select('dc_campaign_relationships', 'r')
+    $rows = $this->database->select('dungeoncrawler_content_relationships', 'r')
       ->fields('r')
-      ->condition('campaign_id', $campaign_id)
       ->condition('target_type', $target_type)
       ->condition('target_id', $target_id)
       ->orderBy('relationship_type', 'ASC')
@@ -430,85 +389,131 @@ class RelationshipManagerService {
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
 
-    return array_map(function (array $row): array {
-      $row['relationship_state'] = $this->decodeJsonColumn($row['relationship_state'] ?? NULL);
-      return $row;
-    }, $rows);
+    return $this->overlayCampaignRelationships(
+      $campaign_id,
+      array_map(
+        fn(array $row): array => $this->canonicalRelationshipRow(
+          $row,
+          $campaign_id
+        ),
+        $rows
+      ),
+      'target_type',
+      $target_type,
+      'target_id',
+      $target_id
+    );
   }
 
   /**
    * Creates or updates one campaign relationship edge.
    */
   protected function upsertCampaignRelationship(int $campaign_id, array $relationship, bool $insert_only = FALSE, ?array $additions = NULL): int {
-    $source_type = $this->normalizeIdentifier((string) ($relationship['source_type'] ?? ''));
-    $source_id = trim((string) ($relationship['source_id'] ?? ''));
-    $target_type = $this->normalizeIdentifier((string) ($relationship['target_type'] ?? ''));
-    $target_id = trim((string) ($relationship['target_id'] ?? ''));
-    $relationship_type = $this->normalizeIdentifier((string) ($relationship['relationship_type'] ?? 'knows'));
-    if ($campaign_id <= 0 || $source_type === '' || $source_id === '' || $target_type === '' || $target_id === '') {
+    if ($insert_only) {
       return 0;
     }
-
-    $relationship_id = trim((string) ($relationship['relationship_id'] ?? ''));
+    $source_type = $this->normalizeIdentifier((string) (
+      $relationship['source_type'] ?? ''
+    ));
+    $source_id = trim((string) ($relationship['source_id'] ?? ''));
+    $target_type = $this->normalizeIdentifier((string) (
+      $relationship['target_type'] ?? ''
+    ));
+    $target_id = trim((string) ($relationship['target_id'] ?? ''));
+    $relationship_type = $this->normalizeIdentifier((string) (
+      $relationship['relationship_type'] ?? 'knows'
+    ));
+    if ($campaign_id <= 0
+      || $source_type === ''
+      || $source_id === ''
+      || $target_type === ''
+      || $target_id === '') {
+      return 0;
+    }
+    $relationship_id = trim((string) (
+      $relationship['relationship_id'] ?? ''
+    ));
     if ($relationship_id === '') {
-      $relationship_id = $this->composeRelationshipId($source_type, $source_id, $relationship_type, $target_type, $target_id);
+      $relationship_id = $this->composeRelationshipId(
+        $source_type,
+        $source_id,
+        $relationship_type,
+        $target_type,
+        $target_id
+      );
     }
-
-    if ($insert_only) {
-      $query = $this->database->select('dc_campaign_relationships', 'r')
-        ->fields('r', $additions === NULL ? ['id'] : ['id', 'relationship_state'])
-        ->condition('campaign_id', $campaign_id)
-        ->condition('source_type', $source_type)
-        ->condition('source_id', $source_id)
-        ->condition('target_type', $target_type)
-        ->condition('target_id', $target_id)
-        ->condition('relationship_type', $relationship_type)
-        ->range(0, $additions === NULL ? 1 : 2);
-      if ($additions !== NULL) {
-        if (!$this->database->inTransaction()) {
-          throw new \LogicException('Additive storyline relationships require an active transaction.');
-        }
-        $query->forUpdate();
-        $existing_edges = $query->execute()->fetchAll(\PDO::FETCH_ASSOC);
-        if (count($existing_edges) > 1) {
-          throw new \UnexpectedValueException('storyline_relationship_identity_ambiguous:' . $relationship_id);
-        }
-        $existing_edge = $existing_edges[0] ?? NULL;
-        if ($existing_edge) {
-          $updated = (new StorylineAdditiveOverlayService())->addToJsonObject(
-            $existing_edge['relationship_state'] ?? NULL,
-            $additions,
-            'campaign relationship state: ' . $relationship_id
-          );
-          if ($updated !== NULL) {
-            $this->database->update('dc_campaign_relationships')
-              ->fields(['relationship_state' => $updated, 'updated_at' => time()])
-              ->condition('id', (int) $existing_edge['id'])
-              ->execute();
-          }
-          return 0;
-        }
-      }
-      else {
-        $existing_edge = $query->execute()->fetchField();
-      }
-      if ($existing_edge !== FALSE && $existing_edge !== NULL) {
-        return 0;
-      }
-    }
-
-    $state = is_array($relationship['relationship_state'] ?? NULL) ? $relationship['relationship_state'] : [];
-    $existing = $this->database->select('dc_campaign_relationships', 'r')
-      ->fields('r', ['id', 'relationship_state'])
+    $canonical = $this->database
+      ->select('dungeoncrawler_content_relationships', 'r')
+      ->fields('r')
+      ->condition('relationship_id', $relationship_id)
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    $existing = $this->database
+      ->select('dc_campaign_relationships', 'r')
+      ->fields('r')
       ->condition('campaign_id', $campaign_id)
       ->condition('relationship_id', $relationship_id)
       ->range(0, 1)
       ->execute()
       ->fetchAssoc();
 
-    if ($insert_only && $existing) {
-      if ($additions !== NULL) {
-        throw new \UnexpectedValueException('storyline_relationship_identity_conflict:' . $relationship_id);
+    $base = is_array($canonical)
+      ? $this->canonicalRelationshipRow($canonical, $campaign_id)
+      : [];
+    $baseline = $base;
+    if (is_array($existing)) {
+      $existing_state = $this->decodeJsonColumn(
+        $existing['relationship_state'] ?? NULL
+      );
+      $baseline = array_replace($baseline, $existing, [
+        'relationship_state' => $existing_state,
+      ]);
+    }
+    $state = is_array($relationship['relationship_state'] ?? NULL)
+      ? $relationship['relationship_state']
+      : [];
+    $desired = array_replace($baseline, [
+      'campaign_id' => $campaign_id,
+      'relationship_id' => $relationship_id,
+      'default_relationship_id' => is_array($canonical)
+        ? $relationship_id
+        : NULL,
+      'source_type' => $source_type,
+      'source_id' => $source_id,
+      'target_type' => $target_type,
+      'target_id' => $target_id,
+      'relationship_type' => $relationship_type,
+      'attitude' => $this->normalizeAttitude((string) (
+        $relationship['attitude']
+        ?? $baseline['attitude']
+        ?? 'indifferent'
+      )),
+      'status' => trim((string) (
+        $relationship['status']
+        ?? $baseline['status']
+        ?? 'known'
+      )) ?: 'known',
+      'relationship_state' => $state !== []
+        ? array_replace(
+          is_array($baseline['relationship_state'] ?? NULL)
+            ? $baseline['relationship_state']
+            : [],
+          $state
+        )
+        : (is_array($baseline['relationship_state'] ?? NULL)
+          ? $baseline['relationship_state']
+          : []),
+      'updated_at' => time(),
+    ]);
+    if (is_array($canonical) && $this->matchesCanonicalRelationship(
+      $desired,
+      $base
+    )) {
+      if (is_array($existing)) {
+        $this->database->delete('dc_campaign_relationships')
+          ->condition('id', (int) $existing['id'])
+          ->execute();
       }
       return 0;
     }
@@ -516,34 +521,129 @@ class RelationshipManagerService {
     $fields = [
       'campaign_id' => $campaign_id,
       'relationship_id' => $relationship_id,
-      'default_relationship_id' => trim((string) ($relationship['default_relationship_id'] ?? '')) ?: NULL,
+      'default_relationship_id' => $desired[
+        'default_relationship_id'
+      ],
       'source_type' => $source_type,
       'source_id' => $source_id,
       'target_type' => $target_type,
       'target_id' => $target_id,
-      'relationship_type' => $relationship_type !== '' ? $relationship_type : 'knows',
-      'attitude' => $this->normalizeAttitude((string) ($relationship['attitude'] ?? 'indifferent')),
-      'status' => trim((string) ($relationship['status'] ?? 'known')) ?: 'known',
+      'relationship_type' => $relationship_type,
+      'attitude' => $desired['attitude'],
+      'status' => $desired['status'],
       'relationship_state' => json_encode(
-        $existing ? array_replace($this->decodeJsonColumn($existing['relationship_state'] ?? NULL), $state) : $state,
+        $desired['relationship_state'],
         JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
       ),
-      'updated_at' => time(),
+      'updated_at' => (int) $desired['updated_at'],
     ];
-
-    if ($existing) {
+    if (is_array($existing)) {
       $this->database->update('dc_campaign_relationships')
         ->fields($fields)
         ->condition('id', (int) $existing['id'])
         ->execute();
       return 0;
     }
-
     $fields['created_at'] = time();
     $this->database->insert('dc_campaign_relationships')
       ->fields($fields)
       ->execute();
     return 1;
+  }
+
+  private function canonicalRelationshipRow(
+    array $row,
+    int $campaign_id
+  ): array {
+    $row['campaign_id'] = $campaign_id;
+    $row['default_relationship_id'] = (string) (
+      $row['relationship_id'] ?? ''
+    );
+    $row['relationship_state'] = $this->decodeJsonColumn(
+      $row['relationship_data'] ?? NULL
+    );
+    $row['created_at'] = (int) ($row['created'] ?? 0);
+    $row['updated_at'] = (int) ($row['updated'] ?? 0);
+    unset($row['relationship_data'], $row['created'], $row['updated']);
+    return $row;
+  }
+
+  /**
+   * Overlay campaign-specific changes on canonical relationship rows.
+   *
+   * @param array<int,array<string,mixed>> $canonical_rows
+   *
+   * @return array<int,array<string,mixed>>
+   */
+  private function overlayCampaignRelationships(
+    int $campaign_id,
+    array $canonical_rows,
+    string $entity_type_field,
+    string $entity_type,
+    string $entity_id_field,
+    string $entity_id
+  ): array {
+    $merged = [];
+    foreach ($canonical_rows as $row) {
+      $merged[(string) $row['relationship_id']] = $row;
+    }
+    if (!$this->database->schema()->tableExists(
+      'dc_campaign_relationships'
+    )) {
+      return array_values($merged);
+    }
+    $overrides = $this->database
+      ->select('dc_campaign_relationships', 'r')
+      ->fields('r')
+      ->condition('campaign_id', $campaign_id)
+      ->condition($entity_type_field, $entity_type)
+      ->condition($entity_id_field, $entity_id)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    foreach ($overrides as $override) {
+      $override['relationship_state'] = $this->decodeJsonColumn(
+        $override['relationship_state'] ?? NULL
+      );
+      $canonical_id = trim((string) (
+        $override['default_relationship_id']
+        ?? $override['relationship_id']
+        ?? ''
+      ));
+      $merged[$canonical_id] = $override;
+    }
+    usort($merged, static function (array $left, array $right): int {
+      return [
+        (string) ($left['relationship_type'] ?? ''),
+        (string) ($left['target_type'] ?? ''),
+        (string) ($left['target_id'] ?? ''),
+      ] <=> [
+        (string) ($right['relationship_type'] ?? ''),
+        (string) ($right['target_type'] ?? ''),
+        (string) ($right['target_id'] ?? ''),
+      ];
+    });
+    return array_values($merged);
+  }
+
+  private function matchesCanonicalRelationship(
+    array $campaign,
+    array $canonical
+  ): bool {
+    foreach ([
+      'source_type',
+      'source_id',
+      'target_type',
+      'target_id',
+      'relationship_type',
+      'attitude',
+      'status',
+      'relationship_state',
+    ] as $field) {
+      if (($campaign[$field] ?? NULL) !== ($canonical[$field] ?? NULL)) {
+        return FALSE;
+      }
+    }
+    return TRUE;
   }
 
   /**
@@ -554,15 +654,16 @@ class RelationshipManagerService {
       return [];
     }
 
-    $broker_rows = $this->database->select('dc_campaign_relationships', 'r')
-      ->fields('r')
-      ->condition('campaign_id', $campaign_id)
-      ->condition('source_type', 'campaign_npc')
-      ->condition('source_id', $broker_entity_id)
-      ->condition('relationship_type', 'broker')
-      ->condition('target_type', 'storyline')
-      ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC);
+    $broker_rows = array_values(array_filter(
+      $this->listEntityRelationships(
+        $campaign_id,
+        'campaign_npc',
+        $broker_entity_id
+      ),
+      static fn(array $row): bool =>
+        (string) ($row['relationship_type'] ?? '') === 'broker'
+        && (string) ($row['target_type'] ?? '') === 'storyline'
+    ));
 
     $knowledge_rows = $this->listEntityRelationships($campaign_id, 'campaign_npc', $broker_entity_id);
     $knowledge_map = [];

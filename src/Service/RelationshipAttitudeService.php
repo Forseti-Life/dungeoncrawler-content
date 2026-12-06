@@ -47,24 +47,43 @@ class RelationshipAttitudeService {
     string $status = 'known',
     array $relationship_state = []
   ): int {
-    $before = $this->stateStoreService->getEdgeState($campaign_id, $source_type, $source_id, $target_type, $target_id);
-    $normalized_attitude = DispositionAuthorityContract::normalizeAttitudeLabel($attitude);
-    $resolved_score = isset($relationship_state['score']) && is_numeric($relationship_state['score'])
-      ? DispositionAuthorityContract::clampScore((int) round((float) $relationship_state['score']))
-      : DispositionAuthorityContract::attitudeToScore($normalized_attitude);
-    $score_source = isset($relationship_state['score']) && is_numeric($relationship_state['score'])
+    $before = $this->stateStoreService->getEdgeState(
+      $campaign_id,
+      $source_type,
+      $source_id,
+      $target_type,
+      $target_id
+    );
+    $normalized_attitude = DispositionAuthorityContract::normalizeAttitudeLabel(
+      $attitude
+    );
+    $resolved_score = isset($relationship_state['score'])
+      && is_numeric($relationship_state['score'])
+      ? DispositionAuthorityContract::clampScore(
+        (int) round((float) $relationship_state['score'])
+      )
+      : DispositionAuthorityContract::attitudeToScore(
+        $normalized_attitude
+      );
+    $score_source = isset($relationship_state['score'])
+      && is_numeric($relationship_state['score'])
       ? 'relationship_state_score'
       : ($normalized_attitude !== '' ? 'attitude_bucket' : 'none');
-    $inserted = $this->relationshipManager->upsertRuntimeRelationship($campaign_id, [
-      'source_type' => $source_type,
-      'source_id' => $source_id,
-      'target_type' => $target_type,
-      'target_id' => $target_id,
-      'relationship_type' => $relationship_type,
-      'attitude' => $normalized_attitude !== '' ? $normalized_attitude : $attitude,
-      'status' => $status,
-      'relationship_state' => $relationship_state,
-    ]);
+    $inserted = $this->relationshipManager->upsertRuntimeRelationship(
+      $campaign_id,
+      [
+        'source_type' => $source_type,
+        'source_id' => $source_id,
+        'target_type' => $target_type,
+        'target_id' => $target_id,
+        'relationship_type' => $relationship_type,
+        'attitude' => $normalized_attitude !== ''
+          ? $normalized_attitude
+          : $attitude,
+        'status' => $status,
+        'relationship_state' => $relationship_state,
+      ]
+    );
     $snapshot = $this->stateStoreService->storeLatestState(
       $campaign_id,
       $source_type,
@@ -88,9 +107,17 @@ class RelationshipAttitudeService {
       [
         'event_type' => 'relationship_attitude_upsert',
         'attitude_before' => (string) ($before['attitude'] ?? ''),
-        'attitude_after' => (string) ($snapshot['attitude'] ?? $normalized_attitude),
-        'score_before' => isset($before['score']) && is_numeric($before['score']) ? (int) $before['score'] : NULL,
-        'score_after' => isset($snapshot['score']) && is_numeric($snapshot['score']) ? (int) $snapshot['score'] : $resolved_score,
+        'attitude_after' => (string) (
+          $snapshot['attitude'] ?? $normalized_attitude
+        ),
+        'score_before' => isset($before['score'])
+          && is_numeric($before['score'])
+          ? (int) $before['score']
+          : NULL,
+        'score_after' => isset($snapshot['score'])
+          && is_numeric($snapshot['score'])
+          ? (int) $snapshot['score']
+          : $resolved_score,
         'summary' => $snapshot,
         'context' => [
           'relationship_type' => $relationship_type,

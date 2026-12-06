@@ -190,11 +190,6 @@ class VertexImageGenerationService {
       ];
     }
 
-    $cached = $this->loadCachedResult($normalized_payload, $model);
-    if ($cached !== NULL) {
-      return $cached;
-    }
-
     $endpoint = $this->buildEndpoint($this->resolveEndpointTemplate($config), $project_id, $location, $model);
     $timeout = $this->resolveTimeout($config);
     $uses_gemini_generate_content = $this->isGeminiGenerateContentModel($model);
@@ -233,8 +228,6 @@ class VertexImageGenerationService {
           . ($finish_reason !== '' ? ' (finish reason: ' . $finish_reason . ').' : '.'),
         );
       }
-
-      $this->storeCacheEntry($normalized_payload, $model, $decoded, $parsed_output, 'ready');
 
       $this->loggerFactory->get('dungeoncrawler_content')->notice('Vertex image generation live request completed.', [
         'request_id' => $request_id,
@@ -277,10 +270,6 @@ class VertexImageGenerationService {
         'request_id' => $request_id,
       ]);
 
-      $this->storeCacheEntry($normalized_payload, $model, [
-        'error' => $exception->getMessage(),
-      ], NULL, 'failed');
-
       return [
         'success' => FALSE,
         'provider' => 'vertex',
@@ -292,178 +281,6 @@ class VertexImageGenerationService {
         'payload' => $normalized_payload,
       ];
     }
-  }
-
-  /**
-   * Attempt to load a cached result before calling the provider.
-   */
-  private function loadCachedResult(array $normalized_payload, string $model): ?array {
-    if (!$this->hasPromptCacheTable()) {
-      return NULL;
-    }
-
-    $prompt_hash = $this->buildPromptHash($normalized_payload, $model);
-
-    $record = $this->database->select($this->getPromptCacheTable(), 'c')
-      ->fields('c')
-      ->condition('provider', 'vertex')
-      ->condition('provider_model', $model)
-      ->condition('prompt_hash', $prompt_hash)
-      ->condition('status', 'ready')
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
-
-    if (!is_array($record)) {
-      return NULL;
-    }
-
-    $output_payload = [];
-    if (!empty($record['output_payload']) && is_string($record['output_payload'])) {
-      $decoded = json_decode($record['output_payload'], TRUE);
-      if (is_array($decoded)) {
-        $output_payload = $decoded;
-      }
-    }
-
-    if (empty($output_payload)) {
-      return NULL;
-    }
-    if (
-      trim((string) ($output_payload['image_url'] ?? '')) === ''
-      && trim((string) ($output_payload['image_data_uri'] ?? '')) === ''
-    ) {
-      $this->database->update($this->getPromptCacheTable())
-        ->fields([
-          'status' => 'failed',
-          'updated' => $this->time->getCurrentTime(),
-        ])
-        ->condition('id', (int) $record['id'])
-        ->execute();
-      return NULL;
-    }
-
-    $this->database->update($this->getPromptCacheTable())
-      ->fields([
-        'hits' => ((int) ($record['hits'] ?? 0)) + 1,
-        'updated' => $this->time->getCurrentTime(),
-      ])
-      ->condition('id', (int) $record['id'])
-      ->execute();
-
-    return [
-      'success' => TRUE,
-      'provider' => 'vertex',
-      'provider_model' => $model,
-      'mode' => 'cache',
-      'request_id' => 'vertex-cache-' . (string) $record['id'],
-      'status' => 'cached',
-      'message' => 'Vertex cache hit.',
-      'payload' => $normalized_payload,
-      'output' => $output_payload,
-      'cache' => [
-        'cache_id' => (int) $record['id'],
-        'prompt_hash' => $prompt_hash,
-      ],
-    ];
-  }
-
-  /**
-   * Store a cache entry for the prompt and response.
-   */
-  private function storeCacheEntry(array $normalized_payload, string $model, array $response_payload, ?array $output_payload, string $status): void {
-    if (!$this->hasPromptCacheTable()) {
-      return;
-    }
-
-    $prompt_hash = $this->buildPromptHash($normalized_payload, $model);
-    $now = $this->time->getCurrentTime();
-
-    $fields = [
-      'provider' => 'vertex',
-      'provider_model' => $model,
-      'prompt_hash' => $prompt_hash,
-      'prompt_text' => $normalized_payload['prompt'],
-      'negative_prompt' => $normalized_payload['negative_prompt'],
-      'style' => $normalized_payload['style'],
-      'aspect_ratio' => $normalized_payload['aspect_ratio'],
-      'status' => $status,
-      'request_payload' => json_encode($normalized_payload, JSON_UNESCAPED_UNICODE),
-      'response_payload' => json_encode($response_payload, JSON_UNESCAPED_UNICODE),
-      'output_payload' => $output_payload !== NULL ? json_encode($output_payload, JSON_UNESCAPED_UNICODE) : NULL,
-      'campaign_id' => $normalized_payload['campaign_id'],
-      'map_id' => $this->normalizeString($normalized_payload['map_id'] ?? ''),
-      'dungeon_id' => $this->normalizeString($normalized_payload['dungeon_id'] ?? ''),
-      'room_id' => $this->normalizeString($normalized_payload['room_id'] ?? ''),
-      'hex_q' => $normalized_payload['hex_q'],
-      'hex_r' => $normalized_payload['hex_r'],
-      'entity_type' => $this->normalizeString($normalized_payload['entity_type'] ?? ''),
-      'terrain_type' => $this->normalizeString($normalized_payload['terrain_type'] ?? ''),
-      'habitat_name' => $this->normalizeString($normalized_payload['habitat_name'] ?? ''),
-      'updated' => $now,
-    ];
-
-    $existing_id = $this->database->select($this->getPromptCacheTable(), 'c')
-      ->fields('c', ['id'])
-      ->condition('provider', 'vertex')
-      ->condition('provider_model', $model)
-      ->condition('prompt_hash', $prompt_hash)
-      ->range(0, 1)
-      ->execute()
-      ->fetchField();
-
-    if ($existing_id) {
-      $this->database->update($this->getPromptCacheTable())
-        ->fields($fields)
-        ->condition('id', (int) $existing_id)
-        ->execute();
-      return;
-    }
-
-    $fields['created'] = $now;
-    $this->database->insert($this->getPromptCacheTable())
-      ->fields($fields)
-      ->execute();
-  }
-
-  /**
-   * Build a deterministic prompt hash for cache lookup.
-   */
-  private function buildPromptHash(array $normalized_payload, string $model): string {
-    $hash_payload = [
-      'prompt' => $normalized_payload['prompt'],
-      'negative_prompt' => $normalized_payload['negative_prompt'],
-      'style' => $normalized_payload['style'],
-      'aspect_ratio' => $normalized_payload['aspect_ratio'],
-      'model' => $model,
-    ];
-
-    $entity_type = (string) ($normalized_payload['entity_type'] ?? '');
-    if ($entity_type === 'room_view') {
-      $hash_payload['room_id'] = $normalized_payload['room_id'] ?? '';
-    }
-    elseif ($entity_type === 'room_view_gallery') {
-      $hash_payload['campaign_id'] = $normalized_payload['campaign_id'] ?? NULL;
-      $hash_payload['dungeon_id'] = $normalized_payload['dungeon_id'] ?? '';
-      $hash_payload['room_id'] = $normalized_payload['room_id'] ?? '';
-      $hash_payload['scene_index'] = $normalized_payload['scene_index'] ?? '';
-    }
-
-    return hash('sha256', json_encode($hash_payload, JSON_UNESCAPED_UNICODE));
-  }
-
-  /**
-   * Check if the prompt cache table exists.
-   */
-  private function hasPromptCacheTable(): bool {
-    return $this->database->schema()->tableExists($this->getPromptCacheTable());
-  }
-
-  /**
-   * Get the prompt cache table name.
-   */
-  private function getPromptCacheTable(): string {
-    return 'dungeoncrawler_content_image_prompt_cache';
   }
 
   /**

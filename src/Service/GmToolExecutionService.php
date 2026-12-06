@@ -29,7 +29,6 @@ class GmToolExecutionService {
     'modify_campaign_room_state' => 'Modify campaign room-state or room instance rows.',
     'modify_campaign_quest_progress' => 'Modify campaign quest-progress or quest rows.',
     'modify_campaign_storyline_instance' => 'Modify campaign storyline instance rows.',
-    'modify_campaign_relationships' => 'Modify campaign relationship rows.',
     'modify_campaign_item_instances' => 'Modify campaign item-instance rows.',
     'modify_campaign_settings_and_flags' => 'Modify campaign settings rows.',
     'modify_setting_variable' => 'Modify one campaign setting variable/state value.',
@@ -325,23 +324,6 @@ class GmToolExecutionService {
 
       case 'modify_campaign_storyline_instance':
         $mutation = $this->applyCampaignTablePatch('dc_campaign_storylines', $campaign_id, $payload);
-        return $this->finalizeToolExecution(
-          $this->buildCampaignMutationResult(
-            $tool,
-            $campaign_id,
-            $mutation
-          ),
-          $tool,
-          $campaign_id,
-          $principal,
-          $ownership_domain,
-          $correlation_id,
-          $payload_hash,
-          $mutation
-        );
-
-      case 'modify_campaign_relationships':
-        $mutation = $this->applyCampaignTablePatch('dc_campaign_relationships', $campaign_id, $payload);
         return $this->finalizeToolExecution(
           $this->buildCampaignMutationResult(
             $tool,
@@ -1124,7 +1106,6 @@ class GmToolExecutionService {
       'modify_campaign_room_state',
       'modify_campaign_quest_progress',
       'modify_campaign_storyline_instance',
-      'modify_campaign_relationships',
       'modify_campaign_item_instances',
       'modify_campaign_settings_and_flags',
       'modify_setting_variable',
@@ -1276,7 +1257,6 @@ class GmToolExecutionService {
       'dc_campaign_quest_log',
       'dc_campaign_storylines',
       'dc_campaign_storyline_log',
-      'dc_campaign_relationships',
       'dc_campaign_item_instances',
       'dc_campaign_locations',
       'dc_campaign_settings',

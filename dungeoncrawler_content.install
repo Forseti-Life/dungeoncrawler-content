@@ -8081,6 +8081,39 @@ function dungeoncrawler_content_update_10268(): string {
     if (!$database->schema()->tableExists($table)) {
       continue;
     }
+
+    /**
+     * Removes redundant provider prompt/response blobs from the image cache.
+     */
+    function dungeoncrawler_content_update_10269(): string {
+      $database = \Drupal::database();
+      $table = 'dungeoncrawler_content_image_prompt_cache';
+      if (!$database->schema()->tableExists($table)) {
+        return 'Image prompt cache table is not installed.';
+      }
+      $database->query('TRUNCATE TABLE ' . $table);
+      return 'Truncated redundant image prompt cache; canonical generated image files remain authoritative.';
+    }
+
+    /**
+     * Removes campaign-scoped relationship copies and attitude runtime state.
+     */
+    function dungeoncrawler_content_update_10270(): string {
+      $database = \Drupal::database();
+      $tables = ['dc_campaign_relationships'];
+      $count = 0;
+      foreach ($tables as $table) {
+        if (!$database->schema()->tableExists($table)) {
+          continue;
+        }
+        $count += (int) $database->select($table)->countQuery()->execute()->fetchField();
+        $database->query('TRUNCATE TABLE ' . $table);
+      }
+      return sprintf(
+        'Removed %d campaign relationship rows; canonical relationship definitions remain.',
+        $count
+      );
+    }
     $database->query('TRUNCATE TABLE ' . $table);
     $truncated[] = $table;
   }
