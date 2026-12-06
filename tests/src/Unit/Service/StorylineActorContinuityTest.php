@@ -670,6 +670,13 @@ class StorylineActorContinuityTest extends UnitTestCase {
       ->fields('c', ['name'])->condition('id', 17)->execute()->fetchField());
   }
 
+  public function testTemplateImportAcceptsCanonicalExperiencePoints(): void {
+    $this->assertContains(
+      'experience_points',
+      ActorCommandProcessor::PREPARED_CREATES['actor.template.import']
+    );
+  }
+
   public function testCanonicalActorVersionsKeepPortableSources(): void {
     $db = $this->database();
     $db->schema()->createTable('dc_canonical_actor_publications', dungeoncrawler_content_schema()['dc_canonical_actor_publications']);

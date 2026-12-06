@@ -92,7 +92,7 @@ class ActorCommandProcessor {
     // A library template keeps its definition slug as instance_id.
     'actor.template.import' => [
       'instance_id', 'campaign_id', 'type', 'role', 'name', 'level', 'ancestry', 'class', 'hp_current', 'hp_max',
-      'armor_class', 'character_data', 'status', 'lifecycle_state',
+      'armor_class', 'experience_points', 'character_data', 'status', 'lifecycle_state',
     ],
     'actor.campaign.instantiate' => [
       'instance_id', 'campaign_id', 'source_character_id', 'type', 'role', 'name', 'level', 'ancestry', 'class',
