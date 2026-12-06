@@ -10,7 +10,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\RoomEditorGmToolContext;
 final class RoomDraftLifecycleTool implements EditorGmToolInterface {
 
   public function __construct(private readonly string $name) {
-    if (!in_array($name, ['list_room_drafts', 'create_room_draft', 'load_room_draft', 'abandon_room_draft', 'list_room_command_history'], TRUE)) {
+    if (!in_array($name, ['list_room_drafts', 'create_room_draft', 'load_room_draft', 'abandon_room_draft'], TRUE)) {
       throw new \LogicException('room_lifecycle_tool_invalid:' . $name);
     }
   }
@@ -28,18 +28,13 @@ final class RoomDraftLifecycleTool implements EditorGmToolInterface {
       'abandon_room_draft' => [
         EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Current active draft revision. Preserves history; cannot abandon a published draft.'),
       ],
-      'list_room_command_history' => [
-        EditorGmToolDefinition::argument('limit', 'integer', FALSE, '1..100 commands, newest first; default 50.'),
-        EditorGmToolDefinition::argument('before_revision', 'integer', FALSE, 'Exclusive revision cursor for older commands.'),
-      ],
       default => [],
     };
     $summary = match ($this->name) {
       'list_room_drafts' => 'List active room drafts the current author may access.',
       'create_room_draft' => 'Start a new room or resume a canonical room draft and switch the editor to it.',
       'load_room_draft' => 'Switch the editor to an accessible active draft.',
-      'abandon_room_draft' => 'Abandon the active draft without deleting its payload, history or published room.',
-      'list_room_command_history' => 'Inspect command IDs and revisions for undo/redo and audit.',
+      'abandon_room_draft' => 'Abandon the active draft without deleting its payload or published room.',
     };
     return new EditorGmToolDefinition(
       $this->name,
@@ -55,13 +50,6 @@ final class RoomDraftLifecycleTool implements EditorGmToolInterface {
     $context = RoomEditorGmToolContext::of($context);
     if ($this->name === 'list_room_drafts') {
       return ['drafts' => $context->roomEditor->listAccessibleDrafts(), 'rooms' => $context->roomEditor->listRooms()];
-    }
-    if ($this->name === 'list_room_command_history') {
-      return $context->roomEditor->commandHistory(
-        $context->draft()['draft_id'],
-        array_key_exists('limit', $arguments) ? EditorGmToolContext::requireInt($arguments, 'limit') : 50,
-        array_key_exists('before_revision', $arguments) ? EditorGmToolContext::requireInt($arguments, 'before_revision') : NULL,
-      );
     }
     if ($this->name === 'abandon_room_draft') {
       $draft = $context->roomEditor->abandonDraft($context->draft()['draft_id'], EditorGmToolContext::requireInt($arguments, 'expected_revision'));

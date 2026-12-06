@@ -83,8 +83,6 @@ final class RoomEditorGmSurface implements EditorGmSurfaceInterface {
     'add_exit_port',
     'update_exit_port',
     'remove_exit_port',
-    'undo',
-    'redo',
   ];
 
   private readonly EditorGmToolRegistry $registry;
@@ -132,7 +130,7 @@ final class RoomEditorGmSurface implements EditorGmSurfaceInterface {
         new GenerateCanonicalDefinitionTool($generation),
       ]);
     }
-    foreach (['list_room_drafts', 'create_room_draft', 'load_room_draft', 'abandon_room_draft', 'list_room_command_history'] as $name) {
+    foreach (['list_room_drafts', 'create_room_draft', 'load_room_draft', 'abandon_room_draft'] as $name) {
       $tools[] = new RoomDraftLifecycleTool($name);
     }
     foreach (PlaceShapeTool::NAMES as $name) {

@@ -14,7 +14,7 @@ final class RoomEditorGmContextAssembler implements EditorGmContextAssemblerInte
 
   public const AUTHORITY_BOUNDARY = [
     'draft_source_of_truth' => 'dungeoncrawler_content_room_editor_drafts',
-    'command_log' => 'dungeoncrawler_content_room_editor_commands',
+    'command_log' => 'disabled',
     'publication_source_of_truth' => 'dungeoncrawler_content_rooms',
     'immutable_version_store' => 'dungeoncrawler_content_room_versions',
     'mutation_gateway' => 'RoomEditorService',

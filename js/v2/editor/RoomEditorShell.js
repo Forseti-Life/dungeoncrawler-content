@@ -2039,10 +2039,8 @@ export class RoomEditorShell {
         throw err;
       }
       this._setDraft(result.data.draft, null);
-      if (type !== 'undo' && type !== 'redo') {
-        this._history.push(commandId);
-        this._redoStack = [];
-      }
+      this._history = [];
+      this._redoStack = [];
       this._setStatus(`Applied ${type} (revision ${this.draft.revision}).`, 'success');
       this._updateHistoryButtons();
       return result.data;

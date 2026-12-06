@@ -908,6 +908,7 @@ class RoomEditorContractTest extends UnitTestCase {
       'dungeoncrawler_content_update_10190',
       'dungeoncrawler_content_update_10191',
       'dungeoncrawler_content_update_10192',
+      'dungeoncrawler_content_update_10268',
     ] as $needle) {
       $this->assertStringContainsString($needle, $install);
     }
@@ -1001,8 +1002,6 @@ class RoomEditorContractTest extends UnitTestCase {
       ['goal' => 'add_exit_ports', 'parameters' => ['ports' => [['port_id' => 'exit-north', 'hex' => ['q' => 2, 'r' => 0], 'edge' => 1, 'label' => 'North Door']]], 'expected' => 'add_exit_port'],
       ['goal' => 'update_exit_ports', 'parameters' => ['ports' => [['port_id' => 'exit-east', 'changes' => ['default_state' => 'locked']]]], 'expected' => 'update_exit_port'],
       ['goal' => 'remove_exit_ports', 'parameters' => ['port_ids' => ['exit-east']], 'expected' => 'remove_exit_port'],
-      ['goal' => 'undo', 'parameters' => ['target_command_id' => '33333333-3333-4333-8333-333333333333'], 'expected' => 'undo'],
-      ['goal' => 'redo', 'parameters' => ['target_command_id' => '33333333-3333-4333-8333-333333333333'], 'expected' => 'redo'],
     ];
 
     $planned_types = [];
@@ -1044,6 +1043,20 @@ class RoomEditorContractTest extends UnitTestCase {
       \Drupal\dungeoncrawler_content\Service\EditorGm\RoomEditorGmSurface::SUPPORTED_COMMAND_TYPES,
       $planned_types,
       'PlanRoomCommandsTool must be able to plan every single supported Room Editor command type.'
+    );
+  }
+
+  public function testRoomCommandHistoryIsNotPersisted(): void {
+    $service = (string) file_get_contents(
+      dirname(__DIR__, 4) . '/src/Service/RoomEditorService.php'
+    );
+    $this->assertStringNotContainsString(
+      "insert('dungeoncrawler_content_room_editor_commands')",
+      $service
+    );
+    $this->assertStringContainsString(
+      'room_command_history_disabled',
+      $service
     );
   }
 

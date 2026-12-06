@@ -44,8 +44,6 @@ final class PlanRoomCommandsTool implements EditorGmToolInterface {
     'add_exit_ports',
     'update_exit_ports',
     'remove_exit_ports',
-    'undo',
-    'redo',
   ];
 
   /**
@@ -80,8 +78,6 @@ final class PlanRoomCommandsTool implements EditorGmToolInterface {
     'add_exit_ports' => 'ports: [{port_id, hex: {q, r}, edge (0-5), label, kind (default door), direction (default bidirectional), default_state (default open), destination_hint (optional), requirements (optional), tags (optional)}] (required)',
     'update_exit_ports' => 'ports: [{port_id, changes: {hex, edge, label, kind, direction, default_state, destination_hint, linked_placement_id, requirements, tags}}] (required)',
     'remove_exit_ports' => 'port_ids: [string] (required)',
-    'undo' => 'target_command_id (required): command id from the draft history to undo',
-    'redo' => 'target_command_id (required): undo command id to redo',
   ];
 
   public function definition(): EditorGmToolDefinition {
@@ -148,7 +144,6 @@ final class PlanRoomCommandsTool implements EditorGmToolInterface {
       'add_exit_ports' => $this->planAddPorts($parameters, $room, FALSE),
       'update_exit_ports' => $this->planUpdatePorts($parameters, $room, FALSE),
       'remove_exit_ports' => $this->planRemovePorts($parameters, $room, FALSE),
-      'undo', 'redo' => $this->planHistory($goal, $parameters),
     };
 
     if ($steps === []) {

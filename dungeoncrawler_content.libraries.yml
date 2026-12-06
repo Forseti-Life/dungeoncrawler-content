@@ -302,7 +302,7 @@ hexmap-v2:
     - core/once
 
 room-editor:
-  version: 20261206-scope-fade-1
+  version: 20261206-no-command-history-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/room-editor.js: { attributes: { type: module } }

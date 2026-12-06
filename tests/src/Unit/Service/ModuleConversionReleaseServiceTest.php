@@ -35,6 +35,15 @@ final class ModuleConversionReleaseServiceTest extends TestCase {
     $service->listReleases(500);
   }
 
+  public function testIntermediateReleasePersistenceIsRejected(): void {
+    $service = $this->serviceForAlignment();
+    $this->expectException(ModuleConversionReadException::class);
+    $this->expectExceptionMessage(
+      'module_conversion_intermediate_persistence_disabled'
+    );
+    $service->registerRelease([], [], NULL, 1);
+  }
+
   public function testExecutionReuseIgnoresOnlyIntakePresenceDiagnostics(): void {
     $service = $this->serviceForAlignment();
     $compare = new \ReflectionMethod($service, 'resourceExecutionInputsEqual');

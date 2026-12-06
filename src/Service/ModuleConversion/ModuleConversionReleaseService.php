@@ -352,6 +352,7 @@ class ModuleConversionReleaseService {
    * @return array<string,mixed>
    */
   public function registerRelease(array $inventory, array $plan, ?array $mapping, int $uid, array $overrides = []): array {
+    $this->assertIntermediatePersistenceDisabled();
     if (!$this->database->schema()->tableExists(self::TABLE)) {
       throw $this->error('module_release_table_missing', '/release', 'Module release table is not installed.', 503);
     }
@@ -518,6 +519,7 @@ class ModuleConversionReleaseService {
    * @return array<string,mixed>
    */
   public function registerNativeReceipts(string $release_id, array $receipts, int $uid): array {
+    $this->assertIntermediatePersistenceDisabled();
     if (!$this->database->schema()->tableExists(self::TABLE)) {
       throw $this->error('module_release_table_missing', '/release_id', 'Module release table is not installed.', 503);
     }
@@ -664,6 +666,7 @@ class ModuleConversionReleaseService {
    * Bind a separately reviewed canonical definition through the native ledger.
    */
   public function bindReviewedDefinition(string $release_id, array $review, int $uid): array {
+    $this->assertIntermediatePersistenceDisabled();
     $resource_id = $review['resource_id'] ?? NULL;
     $plan_hash = $review['expected_plan_hash'] ?? NULL;
     $family = $review['family'] ?? NULL;
@@ -755,6 +758,7 @@ class ModuleConversionReleaseService {
    * Persist one reviewed actor placement/categorization decision.
    */
   public function registerActorPlacementReview(string $release_id, array $review, int $uid): array {
+    $this->assertIntermediatePersistenceDisabled();
     $resource_id = trim((string) ($review['resource_id'] ?? ''));
     $plan_hash = strtolower(trim((string) ($review['expected_plan_hash'] ?? '')));
     $status = strtolower(trim((string) ($review['status'] ?? '')));
@@ -855,6 +859,7 @@ class ModuleConversionReleaseService {
    * @return array{reused_count:int,changed_resource_ids:array<int,string>}
    */
   public function reuseVerifiedExecution(string $release_id, string $source_release_id, int $uid): array {
+    $this->assertIntermediatePersistenceDisabled();
     if (trim($release_id) === '' || trim($source_release_id) === '' || $release_id === $source_release_id || $uid <= 0) {
       throw $this->error('module_release_reuse_identity_invalid', '/release_id', 'Receipt reuse requires distinct release identities and an author.', 422);
     }
@@ -998,6 +1003,7 @@ class ModuleConversionReleaseService {
    * @return array<string,mixed>
    */
   public function registerExecutionStep(string $release_id, array $step, int $uid): array {
+    $this->assertIntermediatePersistenceDisabled();
     if (!$this->database->schema()->tableExists(self::TABLE)) {
       throw $this->error('module_release_table_missing', '/release_id', 'Module release table is not installed.', 503);
     }
@@ -1139,6 +1145,7 @@ class ModuleConversionReleaseService {
    * @return array{release:array<string,mixed>,run:array<string,mixed>}
    */
   public function executePlannedCommands(string $release_id, array $request, int $uid): array {
+    $this->assertIntermediatePersistenceDisabled();
     if (!$this->database->schema()->tableExists(self::TABLE)) {
       throw $this->error('module_release_table_missing', '/release_id', 'Module release table is not installed.', 503);
     }
@@ -1461,7 +1468,6 @@ class ModuleConversionReleaseService {
   private function discardPreparedRooms(array $prepared_rooms): void {
     foreach ($prepared_rooms as $prepared) {
       $draft_id = $prepared['draft_id'];
-      $this->database->delete('dungeoncrawler_content_room_editor_commands')->condition('draft_id', $draft_id)->execute();
       $this->database->delete('dungeoncrawler_content_room_editor_drafts')->condition('draft_id', $draft_id)->execute();
     }
   }
@@ -1859,6 +1865,7 @@ class ModuleConversionReleaseService {
    * @return array<string,mixed>
    */
   public function registerPublishedManifest(string $release_id, array $manifest, int $uid): array {
+    $this->assertIntermediatePersistenceDisabled();
     if (!$this->database->schema()->tableExists(self::TABLE)) {
       throw $this->error('module_release_table_missing', '/release_id', 'Module release table is not installed.', 503);
     }
@@ -4280,6 +4287,15 @@ class ModuleConversionReleaseService {
       'message' => $message,
       'context' => $context,
     ]], $http_status, $previous);
+  }
+
+  private function assertIntermediatePersistenceDisabled(): never {
+    throw $this->error(
+      'module_conversion_intermediate_persistence_disabled',
+      '/release',
+      'Module conversion no longer persists release intake, plan, execution, or receipt states in Drupal. Import the source archive directly into canonical storyline content and retain the original archive file as the source artifact.',
+      409
+    );
   }
 
   /**

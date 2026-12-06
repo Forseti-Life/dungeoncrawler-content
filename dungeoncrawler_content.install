@@ -8066,3 +8066,26 @@ function dungeoncrawler_content_update_10267(&$sandbox): string {
   $sandbox['#finished'] = $remaining === 0 ? 1 : min(0.99, $sandbox['processed'] / max(1, $sandbox['total']));
   return 'Captured ' . $sandbox['processed'] . ' current canonical item publications.';
 }
+
+/**
+ * Removes transient authoring and module-conversion intermediate histories.
+ */
+function dungeoncrawler_content_update_10268(): string {
+  $database = \Drupal::database();
+  $tables = [
+    'dungeoncrawler_content_room_editor_commands',
+    'dungeoncrawler_content_module_releases',
+  ];
+  $truncated = [];
+  foreach ($tables as $table) {
+    if (!$database->schema()->tableExists($table)) {
+      continue;
+    }
+    $database->query('TRUNCATE TABLE ' . $table);
+    $truncated[] = $table;
+  }
+  return sprintf(
+    'Truncated %d transient tables after disabling room command and module release persistence.',
+    count($truncated)
+  );
+}

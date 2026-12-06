@@ -139,7 +139,7 @@ a room-sized hex-map alignment without explicit scale and shape review.
 | **Execution run API** | `POST /api/module-manager/releases/{release_id}/execution/run` |
 | **Inspection service** | `ModuleConversionArchiveInspectorService` |
 | **Planning service** | `ModuleConversionPlanService` |
-| **Release registry** | `ModuleConversionReleaseService` (`dungeoncrawler_content_module_releases`) |
+| **Module source archive** | Original archive remains in the approved private module archive directory; no intermediate release/intake/execution state is stored in Drupal |
 | **Plan output** | Deterministic `plan_hash` + per-resource proposal (`source` includes key/parent/collection/top_collection/document_type/embedded, then `action`, `target`, `native_commands` with typed owner/operation/command_type/payload template, `dependencies`, `losses`, `unresolved_references`, disposition) |
 | **Write authority** | Intake registry only; no native content writes or publication |
 

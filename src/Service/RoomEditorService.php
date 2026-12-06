@@ -634,40 +634,24 @@ class RoomEditorService {
   }
 
   /**
-   * Return bounded command history without exposing inverse snapshots.
+   * Command history is intentionally not persisted.
    */
   public function commandHistory(string $draft_id, int $limit = 50, ?int $before_revision = NULL): array {
     $draft = $this->getDraft($draft_id);
     if ($limit < 1 || $limit > 100 || ($before_revision !== NULL && $before_revision < 1)) {
       throw new \InvalidArgumentException('history_bounds_invalid');
     }
-    $query = $this->database->select('dungeoncrawler_content_room_editor_commands', 'c')
-      ->fields('c', ['command_id', 'base_revision', 'result_revision', 'command_type', 'command_payload', 'issued_by', 'issued_at'])
-      ->condition('draft_id', $draft_id)
-      ->orderBy('result_revision', 'DESC')
-      ->range(0, $limit);
-    if ($before_revision !== NULL) {
-      $query->condition('result_revision', $before_revision, '<');
-    }
-    $commands = [];
-    foreach ($query->execute()->fetchAll(\PDO::FETCH_ASSOC) as $row) {
-      $row['command'] = json_decode($row['command_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
-      unset($row['command_payload']);
-      foreach (['base_revision', 'result_revision', 'issued_by', 'issued_at'] as $key) {
-        $row[$key] = (int) $row[$key];
-      }
-      $commands[] = $row;
-    }
     return [
       'draft_id' => $draft_id,
       'revision' => $draft['revision'],
-      'commands' => $commands,
-      'next_before_revision' => count($commands) === $limit ? end($commands)['result_revision'] : NULL,
+      'commands' => [],
+      'next_before_revision' => NULL,
+      'persistence' => 'disabled',
     ];
   }
 
   /**
-   * Applies a revision-checked, idempotent authoring command.
+   * Applies a revision-checked authoring command.
    */
   public function applyCommand(string $draft_id, array $command): array {
     $command_id = (string) ($command['command_id'] ?? '');
@@ -683,21 +667,8 @@ class RoomEditorService {
       throw new \InvalidArgumentException('command_payload_invalid');
     }
 
-    $prior = $this->database->select('dungeoncrawler_content_room_editor_commands', 'c')
-      ->fields('c', ['draft_id', 'result_revision', 'result_hash'])
-      ->condition('command_id', $command_id)
-      ->execute()
-      ->fetchAssoc();
-    if ($prior) {
-      if ($prior['draft_id'] !== $draft_id) {
-        throw new \RuntimeException('idempotency_conflict');
-      }
-      $draft = $this->getDraft($draft_id);
-      if ((int) $draft['revision'] !== (int) $prior['result_revision']
-        || $draft['payload_hash'] !== $prior['result_hash']) {
-        throw new \RuntimeException('idempotency_conflict');
-      }
-      return ['command_id' => $command_id, 'draft' => $draft, 'idempotent' => TRUE];
+    if (in_array($type, ['undo', 'redo'], TRUE)) {
+      throw new \DomainException('room_command_history_disabled');
     }
 
     $transaction = $this->database->startTransaction();
@@ -727,20 +698,6 @@ class RoomEditorService {
       $hash = hash('sha256', $encoded);
       $revision = ((int) $row['revision']) + 1;
 
-      $this->database->insert('dungeoncrawler_content_room_editor_commands')
-        ->fields([
-          'command_id' => $command_id,
-          'draft_id' => $draft_id,
-          'base_revision' => (int) $row['revision'],
-          'result_revision' => $revision,
-          'command_type' => $type,
-          'command_payload' => $this->encode($command),
-          'inverse_payload' => $this->encode(['room' => $this->canonicalizeRoomJsonObjects($before)]),
-          'issued_by' => (int) $this->currentUser->id(),
-          'issued_at' => time(),
-          'result_hash' => $hash,
-        ])
-        ->execute();
       $affected = $this->database->update('dungeoncrawler_content_room_editor_drafts')
         ->fields([
           'room_id' => $after['room_id'] ?: NULL,
@@ -2312,22 +2269,7 @@ class RoomEditorService {
 
       case 'undo':
       case 'redo':
-        $target = (string) ($payload['target_command_id'] ?? '');
-        $snapshot = $this->database->select('dungeoncrawler_content_room_editor_commands', 'c')
-          ->fields('c', ['inverse_payload'])
-          ->condition('command_id', $target)
-          ->condition('draft_id', $draft_id)
-          ->execute()
-          ->fetchField();
-        if (!$snapshot) {
-          throw new \DomainException('history_target_not_found');
-        }
-        $decoded = json_decode($snapshot, TRUE, 512, JSON_THROW_ON_ERROR);
-        if (!is_array($decoded['room'] ?? NULL)) {
-          throw new \DomainException('history_snapshot_invalid');
-        }
-        $room = $decoded['room'];
-        break;
+        throw new \DomainException('room_command_history_disabled');
 
       default:
         throw new \InvalidArgumentException('command_type_unsupported');
