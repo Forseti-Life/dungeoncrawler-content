@@ -1060,6 +1060,23 @@ class RoomEditorContractTest extends UnitTestCase {
     );
   }
 
+  public function testCleanupUpdatesAreTopLevelFunctions(): void {
+    $install = (string) file_get_contents(
+      dirname(__DIR__, 4) . '/dungeoncrawler_content.install'
+    );
+    foreach ([10269, 10270] as $update) {
+      $this->assertSame(
+        1,
+        preg_match(
+          '/^function dungeoncrawler_content_update_'
+          . $update
+          . '\(\): string/m',
+          $install
+        )
+      );
+    }
+  }
+
   public function testCanonicalRoomBuildUsesSharedPublicationPreparationAuthority(): void {
     $source = (string) file_get_contents(dirname(__DIR__, 4) . '/src/Service/Generation/CanonicalRoomBuildService.php');
     $publish = substr(
