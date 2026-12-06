@@ -3,10 +3,14 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Logger\LoggerChannelFactoryInterface;
+use Drupal\Core\Logger\LoggerChannelInterface;
+use Drupal\dungeoncrawler_content\Service\CampaignStateService;
 use Drupal\dungeoncrawler_content\Service\CampaignSubjectRegistryService;
 use Drupal\dungeoncrawler_content\Service\InstitutionLibraryService;
 use Drupal\dungeoncrawler_content\Service\InstitutionNormalizationService;
 use Drupal\dungeoncrawler_content\Service\RelationshipManagerService;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -262,6 +266,304 @@ class CampaignSubjectRegistryServiceTest extends UnitTestCase {
   }
 
   /**
+   * @covers ::resolveOrCreateInstitutionSubject
+   */
+  public function testStorylineAddsMissingMetadataWithoutReplacingCampaignValues(): void {
+    $captured_fields = [];
+    $database = $this->createMock(Connection::class);
+    $database->method('schema')->willReturn($this->buildSchemaMock(TRUE));
+    $database->method('inTransaction')->willReturn(TRUE);
+    $database->method('select')->willReturn($this->buildSelectQueryMock([
+      'id' => 21,
+      'subject_id' => 'institution_state_city-watch',
+      'status' => 'retired',
+      'metadata_json' => '{"description":"Campaign description","details":{"rank":"captain"},"tags":["watch"]}',
+    ]));
+    $database->expects($this->once())->method('update')->willReturn($this->buildUpdateQueryMock($captured_fields));
+    $relationships = $this->createMock(RelationshipManagerService::class);
+    $relationships->method('isRelationshipStorageReady')->willReturn(FALSE);
+    $relationships->expects($this->never())->method('upsertRuntimeRelationship');
+    $service = new CampaignSubjectRegistryService($database, new InstitutionNormalizationService(), $relationships);
+
+    $result = $service->resolveOrCreateInstitutionSubject(42, [
+      'domain' => 'watch',
+      'display_name' => 'City Watch',
+      'metadata' => [
+        'description' => 'Storyline description',
+        'purpose' => 'Protect the ford',
+        'details' => ['rank' => 'guard', 'symbol' => 'torch'],
+        'tags' => ['watch', 'river'],
+        'leader' => NULL,
+      ],
+    ], TRUE, TRUE);
+
+    $this->assertSame([
+      'description' => 'Campaign description',
+      'details' => ['rank' => 'captain', 'symbol' => 'torch'],
+      'tags' => ['watch', 'river'],
+      'purpose' => 'Protect the ford',
+    ], json_decode($captured_fields['metadata_json'], TRUE, 512, JSON_THROW_ON_ERROR));
+    $this->assertSame(['metadata_json', 'changed'], array_keys($captured_fields));
+    $this->assertSame('retired', $result['status']);
+    $this->assertSame('', $result['parent_subject_id']);
+  }
+
+  /**
+   * @covers ::resolveOrCreateInstitutionSubject
+   */
+  public function testStorylineMetadataWithNoAdditionsDoesNotRewriteSubject(): void {
+    $database = $this->createMock(Connection::class);
+    $database->method('schema')->willReturn($this->buildSchemaMock(TRUE));
+    $database->method('inTransaction')->willReturn(TRUE);
+    $database->method('select')->willReturn($this->buildSelectQueryMock([
+      'id' => 21,
+      'subject_id' => 'institution_state_city-watch',
+      'metadata_json' => '{"description":"Campaign description"}',
+    ]));
+    $database->expects($this->never())->method('update');
+    $relationships = $this->createMock(RelationshipManagerService::class);
+    $relationships->method('isRelationshipStorageReady')->willReturn(FALSE);
+    $service = new CampaignSubjectRegistryService($database, new InstitutionNormalizationService(), $relationships);
+
+    $service->resolveOrCreateInstitutionSubject(42, [
+      'domain' => 'watch',
+      'display_name' => 'City Watch',
+      'metadata' => ['description' => 'Storyline description', 'leader' => NULL],
+    ], TRUE, TRUE);
+  }
+
+  /**
+   * @covers ::resolveOrCreateInstitutionSubject
+   */
+  public function testStorylineMetadataRejectsInvalidJson(): void {
+    $database = $this->createMock(Connection::class);
+    $database->method('schema')->willReturn($this->buildSchemaMock(TRUE));
+    $database->method('inTransaction')->willReturn(TRUE);
+    $database->method('select')->willReturn($this->buildSelectQueryMock([
+      'id' => 21,
+      'subject_id' => 'institution_state_city-watch',
+      'metadata_json' => '{bad json',
+    ]));
+    $database->expects($this->never())->method('update');
+    $service = new CampaignSubjectRegistryService($database, new InstitutionNormalizationService(), $this->createMock(RelationshipManagerService::class));
+
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('Invalid campaign institution metadata: institution_state_city-watch');
+    $service->resolveOrCreateInstitutionSubject(42, ['domain' => 'watch', 'display_name' => 'City Watch'], TRUE, TRUE);
+  }
+
+  /**
+   * @covers ::resolveOrCreateInstitutionSubject
+   */
+  public function testStorylineMetadataRequiresTransaction(): void {
+    $database = $this->createMock(Connection::class);
+    $database->method('schema')->willReturn($this->buildSchemaMock(TRUE));
+    $database->method('inTransaction')->willReturn(FALSE);
+    $database->expects($this->never())->method('select');
+    $service = new CampaignSubjectRegistryService($database, new InstitutionNormalizationService(), $this->createMock(RelationshipManagerService::class));
+
+    $this->expectException(\LogicException::class);
+    $service->resolveOrCreateInstitutionSubject(42, ['domain' => 'watch', 'display_name' => 'City Watch'], TRUE, TRUE);
+  }
+
+  /**
+   * @covers ::resolveOrCreateInstitutionSubject
+   */
+  public function testStorylineMetadataUsesTheAttachmentTransaction(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(
+      SqliteConnection::open($options),
+      $options,
+    );
+    $database->query('CREATE TABLE {dc_campaign_subject_registry} (id INTEGER PRIMARY KEY, campaign_id INTEGER, subject_kind TEXT, subject_domain TEXT, normalized_label TEXT, subject_id TEXT, status TEXT, metadata_json TEXT, changed INTEGER)');
+    $database->insert('dc_campaign_subject_registry')->fields([
+      'id' => 21,
+      'campaign_id' => 42,
+      'subject_kind' => 'institution',
+      'subject_domain' => 'state',
+      'normalized_label' => 'city-watch',
+      'subject_id' => 'institution_state_city-watch',
+      'status' => 'retired',
+      'metadata_json' => '{"description":"Campaign description"}',
+      'changed' => 0,
+    ])->execute();
+    $relationships = $this->createMock(RelationshipManagerService::class);
+    $relationships->method('isRelationshipStorageReady')->willReturn(FALSE);
+    $service = new CampaignSubjectRegistryService($database, new InstitutionNormalizationService(), $relationships);
+    $input = [
+      'domain' => 'watch',
+      'display_name' => 'City Watch',
+      'metadata' => ['description' => 'Storyline description', 'purpose' => 'Protect the ford'],
+    ];
+
+    $transaction = $database->startTransaction();
+    $service->resolveOrCreateInstitutionSubject(42, $input, TRUE, TRUE);
+    $transaction->rollBack();
+    unset($transaction);
+    $original = $database->select('dc_campaign_subject_registry', 'r')->fields('r')->execute()->fetchAssoc();
+    $this->assertSame('{"description":"Campaign description"}', $original['metadata_json']);
+    $this->assertSame(0, (int) $original['changed']);
+
+    $transaction = $database->startTransaction();
+    $service->resolveOrCreateInstitutionSubject(42, $input, TRUE, TRUE);
+    unset($transaction);
+    $saved = $database->select('dc_campaign_subject_registry', 'r')->fields('r')->execute()->fetchAssoc();
+    $this->assertSame([
+      'description' => 'Campaign description',
+      'purpose' => 'Protect the ford',
+    ], json_decode($saved['metadata_json'], TRUE, 512, JSON_THROW_ON_ERROR));
+    $this->assertSame('retired', $saved['status']);
+    $this->assertGreaterThan(0, (int) $saved['changed']);
+  }
+
+  /**
+   * A different storyline leader must not supply another leader's runtime ID.
+   */
+  public function testStorylineLeaderAdditionsPreserveLeaderIdentity(): void {
+    [$database, $service] = $this->buildStorylineHierarchyFixture();
+    $database->update('dc_campaign_subject_registry')
+      ->fields(['metadata_json' => '{"leader":{"entity_id":"leader-a"}}'])
+      ->condition('subject_id', 'institution_state_city-watch')
+      ->execute();
+    $input = [
+      'domain' => 'state',
+      'display_name' => 'City Watch',
+      'metadata' => ['leader' => ['entity_id' => 'leader-b', 'runtime_entity_id' => 'npc_b']],
+    ];
+    $transaction = $database->startTransaction();
+    $service->resolveOrCreateInstitutionSubject(42, $input, TRUE, TRUE);
+    $row = $service->loadInstitutionSubject(42, 'institution_state_city-watch');
+    $this->assertSame(['leader' => ['entity_id' => 'leader-a']], json_decode($row['metadata_json'], TRUE, 512, JSON_THROW_ON_ERROR));
+
+    $input['metadata']['leader'] = ['entity_id' => 'leader-a', 'runtime_entity_id' => 'npc_a'];
+    $service->resolveOrCreateInstitutionSubject(42, $input, TRUE, TRUE);
+    unset($transaction);
+    $row = $service->loadInstitutionSubject(42, 'institution_state_city-watch');
+    $this->assertSame(['leader' => ['entity_id' => 'leader-a', 'runtime_entity_id' => 'npc_a']], json_decode($row['metadata_json'], TRUE, 512, JSON_THROW_ON_ERROR));
+  }
+
+  public function testStorylineAddsLeaderIdentityOnlyWhenRuntimeIdentityMatches(): void {
+    [$database, $service] = $this->buildStorylineHierarchyFixture();
+    $database->update('dc_campaign_subject_registry')
+      ->fields(['metadata_json' => '{"leader":{"runtime_entity_id":"npc_a"}}'])
+      ->condition('subject_id', 'institution_state_city-watch')
+      ->execute();
+    $input = [
+      'domain' => 'state',
+      'display_name' => 'City Watch',
+      'metadata' => ['leader' => ['entity_id' => 'leader-b', 'runtime_entity_id' => 'npc_b']],
+    ];
+    $transaction = $database->startTransaction();
+    $service->resolveOrCreateInstitutionSubject(42, $input, TRUE, TRUE);
+    $row = $service->loadInstitutionSubject(42, 'institution_state_city-watch');
+    $this->assertSame(['leader' => ['runtime_entity_id' => 'npc_a']], json_decode($row['metadata_json'], TRUE, 512, JSON_THROW_ON_ERROR));
+
+    $input['metadata']['leader'] = ['entity_id' => 'leader-a', 'runtime_entity_id' => 'npc_a'];
+    $service->resolveOrCreateInstitutionSubject(42, $input, TRUE, TRUE);
+    $service->resolveOrCreateInstitutionSubject(42, $input, TRUE, TRUE);
+    unset($transaction);
+    $row = $service->loadInstitutionSubject(42, 'institution_state_city-watch');
+    $this->assertSame(['leader' => ['runtime_entity_id' => 'npc_a', 'entity_id' => 'leader-a']], json_decode($row['metadata_json'], TRUE, 512, JSON_THROW_ON_ERROR));
+  }
+
+  /**
+   * A missing parent is additive; an existing parent stays authoritative.
+   */
+  public function testStorylineAddsMissingInstitutionParentWithoutReplacingOne(): void {
+    [$database, $service] = $this->buildStorylineHierarchyFixture();
+    $input = [
+      'domain' => 'state',
+      'display_name' => 'City Watch',
+      'parent_subject_id' => 'institution_state_river-crown',
+      'metadata' => ['purpose' => 'Protect the ford'],
+    ];
+
+    $transaction = $database->startTransaction();
+    $result = $service->resolveOrCreateInstitutionSubject(42, $input, TRUE, TRUE);
+    $this->assertSame('institution_state_river-crown', $result['parent_subject_id']);
+    $transaction->rollBack();
+    unset($transaction);
+    $this->assertSame([], $service->loadInstitutionAncestorIds(42, 'institution_state_city-watch'));
+
+    $transaction = $database->startTransaction();
+    $service->resolveOrCreateInstitutionSubject(42, $input, TRUE, TRUE);
+    $service->resolveOrCreateInstitutionSubject(42, $input, TRUE, TRUE);
+    $input['parent_subject_id'] = 'institution_state_other-crown';
+    $result = $service->resolveOrCreateInstitutionSubject(42, $input, TRUE, TRUE);
+    unset($transaction);
+    $this->assertSame('institution_state_river-crown', $result['parent_subject_id']);
+    $this->assertSame(['institution_state_river-crown'], $service->loadInstitutionAncestorIds(42, 'institution_state_city-watch'));
+    $this->assertSame(1, (int) $database->select('dc_campaign_relationships', 'r')->countQuery()->execute()->fetchField());
+    $row = $service->loadInstitutionSubject(42, 'institution_state_city-watch');
+    $this->assertSame('retired', $row['status']);
+    $this->assertSame(['description' => 'Campaign description', 'purpose' => 'Protect the ford'], json_decode($row['metadata_json'], TRUE, 512, JSON_THROW_ON_ERROR));
+  }
+
+  /**
+   * A parent addition must not create a cycle in the campaign hierarchy.
+   */
+  public function testStorylineRejectsInstitutionParentCycleAndRollsBack(): void {
+    [$database, $service, $relationships] = $this->buildStorylineHierarchyFixture();
+    $relationships->upsertRuntimeRelationship(42, [
+      'source_type' => 'institution',
+      'source_id' => 'institution_state_river-crown',
+      'target_type' => 'institution',
+      'target_id' => 'institution_state_city-watch',
+      'relationship_type' => 'institution_parent',
+    ]);
+
+    $transaction = $database->startTransaction();
+    try {
+      $service->resolveOrCreateInstitutionSubject(42, [
+        'domain' => 'state',
+        'display_name' => 'City Watch',
+        'parent_subject_id' => 'institution_state_river-crown',
+        'metadata' => ['purpose' => 'Protect the ford'],
+      ], TRUE, TRUE);
+      $this->fail('A storyline must not create an institution hierarchy cycle.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('storyline_institution_parent_cycle:institution_state_city-watch:institution_state_river-crown', $exception->getMessage());
+      $transaction->rollBack();
+    }
+    unset($transaction);
+    $this->assertSame([], $service->loadInstitutionAncestorIds(42, 'institution_state_city-watch'));
+    $row = $service->loadInstitutionSubject(42, 'institution_state_city-watch');
+    $this->assertSame('{"description":"Campaign description"}', $row['metadata_json']);
+  }
+
+  /**
+   * Creates institution and relationship storage for hierarchy tests.
+   */
+  private function buildStorylineHierarchyFixture(): array {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    require_once dirname(__DIR__, 4) . '/dungeoncrawler_content.install';
+    $schema = dungeoncrawler_content_schema();
+    foreach (['dc_campaign_subject_registry', 'dc_campaign_relationships', 'dungeoncrawler_content_relationships'] as $table) {
+      $database->schema()->createTable($table, $schema[$table]);
+    }
+    foreach (['city-watch', 'river-crown', 'other-crown'] as $label) {
+      $database->insert('dc_campaign_subject_registry')->fields([
+        'campaign_id' => 42,
+        'subject_kind' => 'institution',
+        'subject_domain' => 'state',
+        'subject_id' => 'institution_state_' . $label,
+        'subject_key' => 'state:' . $label,
+        'display_name' => ucwords(str_replace('-', ' ', $label)),
+        'normalized_label' => $label,
+        'status' => 'retired',
+        'metadata_json' => '{"description":"Campaign description"}',
+      ])->execute();
+    }
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn($this->createMock(LoggerChannelInterface::class));
+    $relationships = new RelationshipManagerService($database, $logger_factory, $this->createMock(CampaignStateService::class));
+    $service = new CampaignSubjectRegistryService($database, new InstitutionNormalizationService(), $relationships);
+    return [$database, $service, $relationships];
+  }
+
+  /**
    * @covers ::loadInstitutionSubject
    */
   public function testLoadInstitutionSubjectReturnsExistingRegistryRow(): void {
@@ -319,6 +621,13 @@ class CampaignSubjectRegistryServiceTest extends UnitTestCase {
       }
 
       public function range(int $start, int $length): static {
+        return $this;
+      }
+
+      /**
+       * Marks the query as locked.
+       */
+      public function forUpdate(): static {
         return $this;
       }
 

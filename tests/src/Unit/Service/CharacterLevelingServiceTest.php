@@ -126,51 +126,71 @@ class CharacterLevelingServiceTest extends UnitTestCase {
     $this->assertSame(40, $character['resources']['hitPoints']['max']);
   }
 
-  public function testRuntimeSyncCarriesRevertedFighterState(): void {
-    $captured_runtime = [];
+  public function testRuntimeStateOverridesCanonicalProgressionSnapshot(): void {
+    $service = new CharacterLevelingService(
+      $this->createMock(Connection::class)
+    );
+    $method = new \ReflectionMethod($service, 'decodeCharacterData');
+    $method->setAccessible(TRUE);
+
+    $data = $method->invoke($service, (object) [
+      'id' => 901,
+      'campaign_id' => 85,
+      'level' => 9,
+      'experience_points' => 9000,
+      'class' => 'fighter',
+      'character_data' => json_encode([
+        'basicInfo' => [
+          'level' => 8,
+          'experiencePoints' => 8000,
+          'class' => 'fighter',
+        ],
+      ]),
+      'state_data' => json_encode([
+        'basicInfo' => [
+          'level' => 9,
+          'experiencePoints' => 9486,
+          'class' => 'fighter',
+        ],
+      ]),
+    ]);
+
+    $this->assertSame(9, $data['basicInfo']['level']);
+    $this->assertSame(9486, $data['basicInfo']['experiencePoints']);
+  }
+
+  public function testRuntimeProgressionPersistsOnlyToCampaignState(): void {
+    $captured = [];
     $database = $this->createMock(Connection::class);
     $database->expects($this->once())
-      ->method('select')
-      ->willReturn($this->buildSelectAllQueryMock([
-        [
-          'id' => 901,
-          'campaign_id' => 85,
-          'instance_id' => 'runtime-328',
-          'state_data' => json_encode([
-            'basicInfo' => ['level' => 9, 'class' => 'fighter'],
-            'features' => ['classFeatures' => [['id' => 'juggernaut']]],
-            'class_proficiencies' => ['fortitude' => 'master'],
-          ]),
-          'hp_current' => 50,
-          'hp_max' => 60,
-          'experience_points' => 9000,
-        ],
-      ]));
-    $database->expects($this->once())
       ->method('update')
-      ->willReturn($this->buildWriteQueryMock($captured_runtime));
+      ->willReturn($this->buildWriteQueryMock($captured));
     $service = new CharacterLevelingService($database);
-    $method = new \ReflectionMethod($service, 'syncRuntimeRowsFromCanonical');
-    $method->invoke($service, 328, [
-      'basicInfo' => [
-        'level' => 8,
-        'experiencePoints' => 8000,
-        'class' => 'fighter',
-      ],
-      'level' => 8,
-      'experiencePoints' => 8000,
-      'features' => ['classFeatures' => [], 'feats' => []],
-      'class_proficiencies' => ['fortitude' => 'expert'],
-      'subclass' => 'sword',
-      'resources' => ['hitPoints' => ['current' => 45, 'max' => 52]],
-    ], 1700000000);
+    $campaigns = new \ReflectionProperty(
+      $service,
+      'recordCampaignIds'
+    );
+    $campaigns->setAccessible(TRUE);
+    $campaigns->setValue($service, ['8535' => 1173]);
+    $method = new \ReflectionMethod($service, 'persistCharacterData');
+    $method->setAccessible(TRUE);
 
-    $runtime = json_decode((string) $captured_runtime['state_data'], TRUE);
-    $this->assertSame(8, $runtime['basicInfo']['level']);
-    $this->assertSame([], $runtime['features']['classFeatures']);
-    $this->assertSame('expert', $runtime['class_proficiencies']['fortitude']);
-    $this->assertSame('sword', $runtime['subclass']);
-    $this->assertSame(42, $runtime['resources']['hitPoints']['current']);
+    $method->invoke($service, '8535', [
+      'basicInfo' => [
+        'level' => 2,
+        'experiencePoints' => 1486,
+      ],
+      'resources' => [
+        'hitPoints' => ['current' => 23, 'max' => 28],
+      ],
+    ]);
+
+    $this->assertArrayNotHasKey('character_data', $captured);
+    $this->assertSame(2, $captured['level']);
+    $this->assertSame(1486, $captured['experience_points']);
+    $runtime = json_decode((string) $captured['state_data'], TRUE);
+    $this->assertSame(2, $runtime['basicInfo']['level']);
+    $this->assertSame(1486, $runtime['basicInfo']['experiencePoints']);
   }
 
   public function testFighterMilestoneSequenceAppliesAndRevertsStructuredGrants(): void {
@@ -447,9 +467,13 @@ class CharacterLevelingServiceTest extends UnitTestCase {
           ['type' => 'feat_choice', 'slot_type' => 'skill_feat', 'label' => 'Skill Feat', 'resolved' => FALSE],
         ],
       ]);
+    $registry->method('hydrateBranchChoiceDetails')
+      ->willReturnCallback(
+        static fn(string $class_id, array $slots): array => $slots
+      );
 
     $database = $this->createMock(Connection::class);
-    $database->expects($this->exactly(4))
+    $database->expects($this->exactly(3))
       ->method('select')
       ->willReturnOnConsecutiveCalls(
         $this->buildSelectObjectQueryMock((object) [
@@ -482,8 +506,7 @@ class CharacterLevelingServiceTest extends UnitTestCase {
             ],
           ]),
           'applied_data' => NULL,
-        ]),
-        $this->buildSelectAllQueryMock([])
+        ])
       );
     $database->expects($this->exactly(2))
       ->method('update')
@@ -512,15 +535,13 @@ class CharacterLevelingServiceTest extends UnitTestCase {
   }
 
   /**
-   * Verifies applying an auto-resolved level-up also syncs runtime rows safely.
+   * Verifies applying canonical progression does not mutate campaign instances.
    */
-  public function testTriggerLevelUpSynchronizesRuntimeRowsOnApply(): void {
+  public function testTriggerLevelUpDoesNotSynchronizeRuntimeRowsOnApply(): void {
     $captured_cancel_fields = [];
     $captured_level_fields = [];
     $captured_advancement_fields = [];
     $captured_character_fields = [];
-    $captured_runtime_fields = [];
-
     $registry = $this->createMock(CharacterProgressionRegistry::class);
     $registry->expects($this->once())
       ->method('buildLevelPlan')
@@ -535,7 +556,7 @@ class CharacterLevelingServiceTest extends UnitTestCase {
       ]);
 
     $database = $this->createMock(Connection::class);
-    $database->expects($this->exactly(5))
+    $database->expects($this->exactly(4))
       ->method('select')
       ->willReturnOnConsecutiveCalls(
         $this->buildSelectObjectQueryMock((object) [
@@ -585,32 +606,6 @@ class CharacterLevelingServiceTest extends UnitTestCase {
           ]),
           'applied_data' => NULL,
         ]),
-        $this->buildSelectAllQueryMock([
-          [
-            'id' => 901,
-            'campaign_id' => 85,
-            'instance_id' => 'runtime-328',
-            'state_data' => json_encode([
-              'basicInfo' => [
-                'level' => 1,
-                'experiencePoints' => 1000,
-              ],
-              'abilities' => ['strength' => 12],
-              'resources' => [
-                'hitPoints' => [
-                  'current' => 15,
-                  'max' => 20,
-                ],
-              ],
-              'progression' => [
-                'pendingAdvancementId' => 12,
-              ],
-            ]),
-            'hp_current' => 15,
-            'hp_max' => 20,
-            'experience_points' => 1000,
-          ],
-        ]),
         $this->buildSelectAssocQueryMock([
           'id' => 77,
           'character_id' => 328,
@@ -630,14 +625,13 @@ class CharacterLevelingServiceTest extends UnitTestCase {
           ]),
         ])
       );
-    $database->expects($this->exactly(5))
+    $database->expects($this->exactly(4))
       ->method('update')
       ->willReturnOnConsecutiveCalls(
         $this->buildWriteQueryMock($captured_cancel_fields),
         $this->buildWriteQueryMock($captured_level_fields),
         $this->buildWriteQueryMock($captured_advancement_fields),
-        $this->buildWriteQueryMock($captured_character_fields),
-        $this->buildWriteQueryMock($captured_runtime_fields)
+        $this->buildWriteQueryMock($captured_character_fields)
       );
     $database->expects($this->once())
       ->method('insert')
@@ -648,8 +642,6 @@ class CharacterLevelingServiceTest extends UnitTestCase {
     $status = $service->triggerLevelUp('328');
 
     $stored_character = json_decode((string) $captured_character_fields['character_data'], TRUE);
-    $stored_runtime = json_decode((string) $captured_runtime_fields['state_data'], TRUE);
-
     $this->assertSame('cancelled', $captured_cancel_fields['status']);
     $this->assertSame(2, $captured_level_fields['level']);
     $this->assertSame('applied', $captured_advancement_fields['status']);
@@ -662,20 +654,6 @@ class CharacterLevelingServiceTest extends UnitTestCase {
     $this->assertSame(28, $stored_character['resources']['hitPoints']['current']);
     $this->assertNull($stored_character['progression']['pendingAdvancementId']);
     $this->assertCount(1, $stored_character['progression']['history']);
-    $this->assertSame(2, $captured_runtime_fields['level']);
-    $this->assertSame(28, $captured_runtime_fields['hp_max']);
-    $this->assertSame(23, $captured_runtime_fields['hp_current']);
-    $this->assertSame(1000, $captured_runtime_fields['experience_points']);
-    $this->assertSame(2, $stored_runtime['basicInfo']['level']);
-    $this->assertSame(18, $stored_runtime['abilities']['strength']);
-    $this->assertSame('sword', $stored_runtime['subclass']);
-    $this->assertSame('sword', $stored_runtime['basicInfo']['subclass']);
-    $this->assertSame('strength', $stored_runtime['class_key_ability']);
-    $this->assertSame('strength', $stored_runtime['basicInfo']['keyAbility']);
-    $this->assertSame('expert', $stored_runtime['class_proficiencies']['martial_weapons']);
-    $this->assertSame(28, $stored_runtime['resources']['hitPoints']['max']);
-    $this->assertSame(23, $stored_runtime['resources']['hitPoints']['current']);
-    $this->assertNull($stored_runtime['progression']['pendingAdvancementId']);
   }
 
   /**

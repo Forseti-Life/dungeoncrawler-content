@@ -3981,6 +3981,10 @@ export class CharacterPanel {
         hp_max: hpMax,
         armor_class: armorClass,
         perception,
+        sensory: actorCharacterData.sensory
+          ?? statePayload.sensory
+          ?? metadata.sensory
+          ?? {},
         portrait_url: portraitUrl,
         basicInfo: {
           name: displayName,
@@ -4000,6 +4004,9 @@ export class CharacterPanel {
         defenses: {
           armorClass,
           perception,
+          sensory: statePayload.sensory
+            ?? metadata.sensory
+            ?? {},
           fortitude,
           reflex,
           will,
@@ -4679,7 +4686,13 @@ export class CharacterPanel {
         wrap.dataset.levelUpClickBound = '1';
         wrap.addEventListener('click', () => {
           const id = Number(wrap.dataset.levelUpCharacterId || 0);
-          if (id > 0) window.open(`/characters/${id}`, '_blank', 'noopener');
+          if (id > 0) {
+            window.open(
+              this.buildCharacterSheetHref(id),
+              '_blank',
+              'noopener'
+            );
+          }
         });
         wrap.addEventListener('keydown', (event) => {
           if (event.key !== 'Enter' && event.key !== ' ') return;

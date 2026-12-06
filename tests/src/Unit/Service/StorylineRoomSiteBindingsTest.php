@@ -6,6 +6,7 @@ use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorDefinitionMirror;
 use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\Tests\UnitTestCase;
@@ -27,6 +28,7 @@ class StorylineRoomSiteBindingsTest extends UnitTestCase {
       $this->createMock(AccountProxyInterface::class),
       $this->createMock(UuidInterface::class),
       $this->createMock(TimeInterface::class),
+      actorMirror: $this->createMock(ActorDefinitionMirror::class),
     );
     $template = [
       'asset_references' => [
@@ -98,6 +100,48 @@ class StorylineRoomSiteBindingsTest extends UnitTestCase {
     $this->assertSame('authored_site_not_unique_or_not_placed', $result['unresolved'][0]['reason']);
   }
 
+  public function testInvalidRoomBindingDoesNotPrescribeTravelHub(): void {
+    $errors = $this->manager()->validateAuthoredRoomDungeonBindings([
+      ['room_id' => 'missing-room', 'dungeon_id' => 'watch-site'],
+    ]);
+    $this->assertCount(1, $errors);
+    $this->assertStringContainsString("room 'missing-room' is not placed in declared dungeon 'watch-site'", $errors[0]);
+    $this->assertStringContainsString('Publish that dungeon with the room placed, or correct its site binding.', $errors[0]);
+    $this->assertStringNotContainsString('travel hub', $errors[0]);
+  }
+
+  public function testSeparateDistrictRoomsAreValidatedAgainstTheirDeclaredDungeon(): void {
+    $manager = $this->manager();
+    $this->assertSame([], $manager->validateAuthoredRoomDungeonBindings([
+      ['room_id' => 'watch-entry', 'dungeon_id' => 'watch-site'],
+      ['room_id' => 'lodge-parlor', 'dungeon_id' => 'lodge-site'],
+    ]));
+
+    $errors = $manager->validateAuthoredRoomDungeonBindings([
+      ['room_id' => 'watch-entry', 'dungeon_id' => 'lodge-site'],
+      ['room_id' => 'lodge-parlor', 'dungeon_id' => 'lodge-site'],
+    ]);
+    $this->assertCount(1, $errors);
+    $this->assertStringContainsString(
+      "room 'watch-entry' is not placed in declared dungeon 'lodge-site'",
+      $errors[0],
+    );
+  }
+
+  public function testCanonicalRoomBindingKeepsValidationWithoutPrescribingAHub(): void {
+    $method = new \ReflectionMethod(StorylineManagerService::class, 'validateDungeonRoomContractsStage');
+    $story = ['asset_references' => [
+      ['asset_type' => 'dungeon', 'asset_id' => 'watch-site'],
+      ['asset_type' => 'room', 'asset_id' => 'missing-room', 'link_data' => ['dungeon_id' => 'watch-site']],
+    ]];
+    $errors = $method->invoke($this->manager(), $story, 'definition');
+    $this->assertCount(1, $errors);
+    $this->assertStringContainsString("room 'missing-room' is not placed in its declared dungeon 'watch-site'", $errors[0]);
+    $this->assertStringNotContainsString('travel hub', $errors[0]);
+    $story['asset_references'][1]['asset_id'] = 'watch-entry';
+    $this->assertSame([], $method->invoke($this->manager(), $story, 'definition'));
+  }
+
   /**
    * Conflicting authored sites need a named-place decision, not a random pick.
    */
@@ -146,6 +190,13 @@ class StorylineRoomSiteBindingsTest extends UnitTestCase {
         return $data === NULL ? NULL : [
           'dungeon_id' => $dungeon_id,
           'dungeon_data' => json_encode($data, JSON_THROW_ON_ERROR),
+        ];
+      }
+
+      protected function loadCanonicalRoomEntity(string $room_id): ?array {
+        return [
+          'layout_data' => '{"hexes":[{"q":0,"r":0}]}',
+          'contents_data' => '{"entities":[]}',
         ];
       }
 

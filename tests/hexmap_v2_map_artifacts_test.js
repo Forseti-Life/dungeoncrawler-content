@@ -72,6 +72,7 @@ const sourcePaths = [
 const source = sourcePaths.map((p) => fs.readFileSync(p, 'utf8')).join('\n\n');
 
 const factory = new Function(`
+${source.match(/const RENDERABLE_INCAPACITATED_CONDITION_TYPES = [^\n]+/)[0]}
 ${extractNamedFunctionSource(source, '_isPlainObject')}
 ${extractNamedFunctionSource(source, '_getPresentationObjectDefinitions')}
 ${extractNamedFunctionSource(source, '_getVisualOccupants')}
@@ -81,6 +82,8 @@ ${extractNamedFunctionSource(source, '_buildVisualOccupantIndex')}
 ${extractNamedFunctionSource(source, '_resolveVisualOccupant')}
 ${extractNamedFunctionSource(source, '_normalizeRenderableEntityType')}
 ${extractNamedFunctionSource(source, '_normalizeRenderableEntityTeam')}
+${extractNamedFunctionSource(source, '_normalizeRenderableConditions')}
+${extractNamedFunctionSource(source, '_resolveRenderableIsIncapacitated')}
 ${extractNamedFunctionSource(source, '_buildRenderableEntityKey')}
 ${extractNamedFunctionSource(source, '_buildRenderableProjectionKey')}
 ${extractNamedFunctionSource(source, '_buildLogicalActorIdentityKey')}
@@ -367,6 +370,63 @@ console.log('\n=== Hexmap V2 map artifact bootstrap ===');
   const blueprints = _buildRenderableEntityBlueprints({}, 'room_storage', { character_id: 0 }, mapVisualState);
   const barrels = blueprints.filter((entry) => entry.contentId === 'barrel');
   assert(barrels.length === 2, 'keeps multiple authored room objects with the same content id on one hex');
+}
+
+{
+  const mapVisualState = {
+    occupants: { entities: [{
+      occupant_id: 'live-item',
+      occupant_type: 'item',
+      content_id: 'item',
+      room_id: 'room',
+      placement: { q: 1, r: 2 },
+      visible: true,
+      state: { metadata: { collectible: true, item_instance_id: 'inventory-item' } },
+    }] },
+    topology: { rooms: { room: { hexes: [{
+      q: 1,
+      r: 2,
+      objects: [
+        { object_id: 'item', object_instance_id: 'live-item', collectible: false },
+        { object_id: 'item', object_instance_id: 'other-item', collectible: false },
+      ],
+    }] } } },
+  };
+  const blueprints = _buildRenderableEntityBlueprints({}, 'room', {}, mapVisualState);
+  const live = blueprints.find((entry) => entry.instanceId === 'live-item');
+  assert(blueprints.length === 2, 'retains a distinct object sharing the item content and cell');
+  assert(live?.sourceKind === 'visual-occupant', 'prefers the matching live item over its hex-object projection');
+  assert(live?.state?.metadata?.collectible === true, 'preserves collectible state from the live item');
+  assert(live?.state?.metadata?.item_instance_id === 'inventory-item', 'preserves the live item instance identity');
+  mapVisualState.occupants.entities[0].visible = false;
+  const hidden = _buildRenderableEntityBlueprints({}, 'room', {}, mapVisualState);
+  assert(!hidden.some((entry) => entry.instanceId === 'live-item'), 'does not reveal a hidden item via its hex-object projection');
+  assert(hidden.some((entry) => entry.instanceId === 'other-item'), 'retains a distinct object when the item is hidden');
+}
+
+{
+  const dungeonData = { entities: [{
+    entity_type: 'item',
+    instance_id: 'item-a',
+    entity_ref: { content_id: 'item' },
+    placement: { room_id: 'room', hex: { q: 1, r: 2 } },
+    state: { metadata: { collectible: true } },
+  }] };
+  const mapVisualState = {
+    occupants: { entities: ['item-a', 'item-b'].map((id) => ({
+      occupant_id: id,
+      occupant_type: 'item',
+      content_id: 'item',
+      room_id: 'room',
+      placement: { q: 1, r: 2 },
+      visible: true,
+    })) },
+    topology: { rooms: { room: { hexes: [] } } },
+  };
+  const blueprints = _buildRenderableEntityBlueprints(dungeonData, 'room', {}, mapVisualState);
+  assert(blueprints.length === 2, 'retains distinct live items sharing a definition and hex');
+  assert(blueprints.filter((entry) => entry.instanceId === 'item-a').length === 1, 'deduplicates the same item instance across payloads');
+  assert(blueprints.some((entry) => entry.instanceId === 'item-b'), 'retains the other item instance');
 }
 
 {

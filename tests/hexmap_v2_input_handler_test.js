@@ -75,6 +75,18 @@ console.log('\n=== Hexmap V2 input handler ===');
 
 {
   const bus = new TestBus();
+  const handler = new HexInputHandler({}, bus);
+  handler.init();
+  const roomHex = { h3_scope_passive: true, objects: [{ category: 'door' }] };
+  bus.emit('canvas:hex-clicked', { q: 4, r: 5, button: 0, roomHex });
+  assert(bus.events.some((event) => event.name === 'hex:door-clicked' && event.payload.roomHex === roomHex),
+    'routes neighboring doors without treating their coordinates as active-room selections');
+  assert(!bus.events.some((event) => event.name === 'hex:clicked'),
+    'neighboring door clicks do not emit an active-room selection');
+}
+
+{
+  const bus = new TestBus();
   const entity = makeEntity('player-1', 2, 3, 'player_character');
   const hexCanvas = {
     objectContainer: {

@@ -7,8 +7,10 @@ use Drupal\dungeoncrawler_content\Service\CharacterCreationGmService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Actor\ActorTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Character\CharacterDraftTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Character\CharacterCatalogTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Character\CharacterProgressionTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\ExplainValidationFindingsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\ValidateDraftTool;
+use Drupal\dungeoncrawler_content\Service\CharacterLevelingService;
 
 /**
  * Character-specific tools on the shared, revision-safe editor GM harness.
@@ -24,6 +26,7 @@ final class CharacterCreationGmSurface implements EditorGmSurfaceInterface {
     private readonly CharacterCreationGmService $drafts,
     private readonly CanonicalDefinitionService $definitions,
     EditorGmIntentParser $intentParser,
+    private readonly CharacterLevelingService $leveling,
   ) {
     $this->registry = new EditorGmToolRegistry([
       new CharacterDraftTool('get_character_draft'),
@@ -33,6 +36,14 @@ final class CharacterCreationGmSurface implements EditorGmSurfaceInterface {
       new CharacterDraftTool('plan_character_draft_updates'),
       new CharacterDraftTool('apply_character_draft_updates'),
       new CharacterDraftTool('autofill_character_draft'),
+      new CharacterProgressionTool(
+        $this->leveling,
+        'get_character_progression_status'
+      ),
+      new CharacterProgressionTool(
+        $this->leveling,
+        'begin_character_level_up'
+      ),
       new ValidateDraftTool(),
       new ExplainValidationFindingsTool(),
       new ActorTool('inspect_actor'),

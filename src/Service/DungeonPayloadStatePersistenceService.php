@@ -48,10 +48,20 @@ class DungeonPayloadStatePersistenceService {
       return FALSE;
     }
 
-    $payload = json_decode((string) ($row['dungeon_data'] ?? '{}'), TRUE);
-    if (!is_array($payload)) {
-      $payload = [];
+    try {
+      $encoded_payload = (string) ($row['dungeon_data'] ?? '');
+      if (!preg_match('/\A[ \t\r\n]*\{/', $encoded_payload)) {
+        throw new \UnexpectedValueException("dungeon_payload_state_invalid:{$campaign_id}:{$dungeon_row_id}");
+      }
+      $payload = json_decode($encoded_payload, TRUE, 512, JSON_THROW_ON_ERROR);
     }
+    catch (\JsonException $exception) {
+      throw new \UnexpectedValueException("dungeon_payload_state_invalid:{$campaign_id}:{$dungeon_row_id}", 0, $exception);
+    }
+    if (!is_array($payload)) {
+      throw new \UnexpectedValueException("dungeon_payload_state_invalid:{$campaign_id}:{$dungeon_row_id}");
+    }
+    unset($encoded_payload, $row['dungeon_data']);
 
     $mutated = $mutator($payload);
     if (!is_array($mutated)) {
@@ -59,6 +69,8 @@ class DungeonPayloadStatePersistenceService {
     }
 
     $rebuild_graph = !array_key_exists('rebuild_graph', $options) || !empty($options['rebuild_graph']);
+    $active_room_id = trim((string) ($mutated['active_room_id'] ?? $payload['active_room_id'] ?? ''));
+    unset($payload);
     $persist_payload = $mutated;
     if ($rebuild_graph) {
       $persist_payload = $this->runtimeGraphAssembler->buildRuntimeGraph(
@@ -66,14 +78,14 @@ class DungeonPayloadStatePersistenceService {
         (string) ($row['dungeon_id'] ?? ''),
         $mutated,
         [
-          'active_room_id' => trim((string) ($mutated['active_room_id'] ?? $payload['active_room_id'] ?? '')),
+          'active_room_id' => $active_room_id,
           'room_batch_size' => max(1, (int) ($options['room_batch_size'] ?? 8)),
         ]
       );
     }
 
     $persist_payload = $this->normalizePersistedPayload($persist_payload);
-    $encoded = json_encode($persist_payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $encoded = json_encode($persist_payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
     if (!is_string($encoded) || $encoded === '') {
       throw new \RuntimeException('Dungeon payload state persistence contract violation: failed to encode persisted payload.');
     }

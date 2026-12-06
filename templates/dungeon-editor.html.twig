@@ -22,13 +22,13 @@
 #}
 {% embed '@dungeoncrawler_content/editor-page-shell.html.twig' with {
   surface: 'dungeon-editor',
-  title: 'Dungeon Editor'|t,
+  title: 'District Editor'|t,
   intro: 'Lay out a site from published rooms: place them, link their exits, validate and publish.'|t,
   back_url: back_url|default(path('dungeoncrawler_content.dungeon_management')),
   back_label: (back_label|default('Back to Dungeon Manager'))|t,
-  stages_title: 'Dungeon process stages'|t,
-  thing: 'dungeon'|t,
-  contains_title: 'Rooms in this dungeon'|t,
+  stages_title: 'District process stages'|t,
+  thing: 'district or dungeon'|t,
+  contains_title: 'Rooms in this site'|t,
   panel_meta: 'Ask the Game Master Agent, or edit on the map below'|t,
   quick_links: [
     { label: 'Dungeon Manager'|t, url: path('dungeoncrawler_content.dungeon_management') },
@@ -40,13 +40,13 @@
   {% block gm %}
     {% include '@dungeoncrawler_content/editor-gm-agent.html.twig' with {
       surface: 'dungeon-editor',
-      eyebrow: 'Primary dungeon interface'|t,
+      eyebrow: 'Primary district interface'|t,
       intro: 'Describe the site you want, ask what is missing, or request a change. Clear requests are applied to the draft and stay editable on the map below.'|t,
-      placeholder: 'Describe the dungeon, ask what is missing, or request a change.'|t,
+      placeholder: 'Describe the district or dungeon, ask what is missing, or request a change.'|t,
       prompts: [
-        { label: 'What is next'|t, text: 'What is the next step for this dungeon? Name one finding and how it is fixed.'|t },
-        { label: 'Build from the story'|t, text: 'Load the story brief for this dungeon and build what the story needs.'|t },
-        { label: 'Check for publishing'|t, text: 'Validate this dungeon and tell me what blocks publishing.'|t }
+        { label: 'What is next'|t, text: 'What is the next step for this site? Name one finding and how it is fixed.'|t },
+        { label: 'Build from the story'|t, text: 'Load the story brief for this site and build what the story needs.'|t },
+        { label: 'Check for publishing'|t, text: 'Validate this site and tell me what blocks publishing.'|t }
       ],
     } only %}
   {% endblock %}
@@ -64,9 +64,9 @@
                     title="{{ 'Show or hide the manual authoring tools'|t }}">{{ 'Author Tools'|t }}</button>
 
             <div class="room-editor__field room-editor__field--inline">
-              <label for="dungeon-editor-dungeon-select">{{ 'Dungeon'|t }}</label>
+              <label for="dungeon-editor-dungeon-select">{{ 'District / dungeon'|t }}</label>
               <select id="dungeon-editor-dungeon-select" data-dungeon-editor-dungeon-select>
-                <option value="">{{ '- Select a dungeon -'|t }}</option>
+                <option value="">{{ '- Select a district or dungeon -'|t }}</option>
                 {% for dungeon in dungeons %}
                   <option value="{{ dungeon.dungeon_id }}"
                           data-published-version-id="{{ dungeon.published_version_id }}"
@@ -81,15 +81,15 @@
             <div class="room-editor__field room-editor__field--inline">
               <label for="dungeon-editor-history-select">{{ 'Draft / version'|t }}</label>
               <select id="dungeon-editor-history-select" data-dungeon-editor-history-select>
-                <option value="">{{ 'Current dungeon'|t }}</option>
+                <option value="">{{ 'Current site'|t }}</option>
               </select>
             </div>
             <button type="button" class="room-editor__button" data-dungeon-editor-action="load-history">{{ 'Open'|t }}</button>
-            <button type="button" class="room-editor__button" data-dungeon-editor-action="new-dungeon">{{ 'New Dungeon'|t }}</button>
+            <button type="button" class="room-editor__button" data-dungeon-editor-action="new-dungeon">{{ 'New site'|t }}</button>
 
             <span class="room-editor__spacer"></span>
             <button type="button" class="room-editor__button room-editor__button--primary" data-dungeon-editor-action="open-publication" disabled title="{{ 'Open the publication form and review its readiness checks'|t }}">{{ 'Publish layout'|t }}</button>
-            <button type="button" class="room-editor__button" data-dungeon-editor-action="recenter" disabled title="{{ 'Recenter and fit the dungeon map in the viewport'|t }}">{{ 'Recenter'|t }}</button>
+            <button type="button" class="room-editor__button" data-dungeon-editor-action="recenter" disabled title="{{ 'Recenter and fit the site map in the viewport'|t }}">{{ 'Recenter'|t }}</button>
             <button type="button" class="room-editor__button" data-dungeon-editor-action="undo" disabled title="{{ 'Undo the last command (Ctrl+Z)'|t }}">{{ 'Undo'|t }}</button>
             <button type="button" class="room-editor__button" data-dungeon-editor-action="redo" disabled title="{{ 'Redo the last undone command (Ctrl+Shift+Z)'|t }}">{{ 'Redo'|t }}</button>
             <span class="dungeon-editor__revision" data-dungeon-editor-revision></span>
@@ -99,8 +99,8 @@
             <span class="dungeon-editor__selection-name" data-dungeon-editor-selection-name>{{ 'No room selected. Click a room on the map.'|t }}</span>
             <button type="button" class="room-editor__button" data-inspector-action="rotate-ccw" disabled title="{{ 'Rotate the selected room 60° counter-clockwise ( [ )'|t }}">{{ '⟲ Rotate left'|t }}</button>
             <button type="button" class="room-editor__button" data-inspector-action="rotate-cw" disabled title="{{ 'Rotate the selected room 60° clockwise ( ] )'|t }}">{{ '⟳ Rotate right'|t }}</button>
-            <button type="button" class="room-editor__button" data-inspector-action="toggle-entrance" disabled title="{{ 'Players enter the dungeon through this room'|t }}">{{ 'Set as entrance'|t }}</button>
-            <button type="button" class="room-editor__button room-editor__button--danger" data-inspector-action="remove" disabled title="{{ 'Remove the selected room from this dungeon (Delete)'|t }}">{{ 'Remove from dungeon'|t }}</button>
+            <button type="button" class="room-editor__button" data-inspector-action="toggle-entrance" disabled title="{{ 'Players enter the site through this room'|t }}">{{ 'Set as entrance'|t }}</button>
+            <button type="button" class="room-editor__button room-editor__button--danger" data-inspector-action="remove" disabled title="{{ 'Remove the selected room from this site (Delete)'|t }}">{{ 'Remove from site'|t }}</button>
             <a class="room-editor__button" data-dungeon-editor-selection-room-link href="#" target="_blank" rel="noopener" style="visibility: hidden" title="{{ 'Room contents are edited in the Room Editor'|t }}">{{ 'Edit room contents'|t }}</a>
           </div>
           <p class="room-editor__hint dungeon-editor__howto">
@@ -108,25 +108,25 @@
           </p>
 
           <div class="room-editor__status" data-dungeon-editor-status role="status" aria-live="polite">
-            {{ 'Loading canonical Dungeon Editor...'|t }}
+            {{ 'Loading canonical District Editor...'|t }}
           </div>
         </header>
 
-        <section class="room-editor__place-preview" data-dungeon-editor-place-preview aria-label="{{ 'Dungeon image'|t }}">
+        <section class="room-editor__place-preview" data-dungeon-editor-place-preview aria-label="{{ 'Site image'|t }}">
           <div class="room-editor__place-image">
-            <button type="button" data-dungeon-editor-place-image-trigger class="room-editor__place-image-trigger" aria-label="{{ 'Open dungeon image full size'|t }}" hidden>
-              <img data-dungeon-editor-place-image alt="{{ 'Dungeon preview'|t }}">
+            <button type="button" data-dungeon-editor-place-image-trigger class="room-editor__place-image-trigger" aria-label="{{ 'Open site image full size'|t }}" hidden>
+              <img data-dungeon-editor-place-image alt="{{ 'Site preview'|t }}">
             </button>
-            <span data-dungeon-editor-place-placeholder>{{ 'No dungeon image generated yet.'|t }}</span>
+            <span data-dungeon-editor-place-placeholder>{{ 'No site image generated yet.'|t }}</span>
           </div>
           <div class="room-editor__place-preview-actions">
-            <h3>{{ 'Dungeon view'|t }}</h3>
-            <p><strong>{{ 'Description'|t }}:</strong> <span data-dungeon-editor-description>{{ 'Load a dungeon to see its description.'|t }}</span></p>
-            <button type="button" class="room-editor__button" data-dungeon-editor-action="edit-description" disabled>{{ 'Edit dungeon metadata'|t }}</button>
-            <p data-dungeon-editor-place-status aria-live="polite">{{ 'Generate an overview image for this dungeon.'|t }}</p>
+            <h3>{{ 'Site view'|t }}</h3>
+            <p><strong>{{ 'Description'|t }}:</strong> <span data-dungeon-editor-description>{{ 'Load a site to see its description.'|t }}</span></p>
+            <button type="button" class="room-editor__button" data-dungeon-editor-action="edit-description" disabled>{{ 'Edit site metadata'|t }}</button>
+            <p data-dungeon-editor-place-status aria-live="polite">{{ 'Generate an overview image for this site.'|t }}</p>
             <label class="room-editor__field" data-dungeon-editor-place-version-field hidden>
               {{ 'Image version'|t }}
-              <select data-dungeon-editor-place-version aria-label="{{ 'Dungeon image version'|t }}"></select>
+              <select data-dungeon-editor-place-version aria-label="{{ 'Site image version'|t }}"></select>
               <button type="button" class="room-editor__button" data-dungeon-editor-place-promote hidden>{{ 'Use selected as current'|t }}</button>
             </label>
             <button type="button" class="room-editor__button room-editor__button--primary" data-dungeon-editor-action="place-image" disabled>{{ 'Generate / Regenerate image'|t }}</button>
@@ -141,14 +141,16 @@
                  aria-label="{{ 'Manual authoring tools'|t }}"
                  hidden>
 
-            <section class="room-editor__drawer-section" data-dungeon-editor-metadata aria-label="{{ 'Dungeon metadata'|t }}">
-              <p class="room-editor__eyebrow">{{ 'Dungeon'|t }}</p>
-              <p class="room-editor__hint">{{ 'Changes are saved to an editable dungeon draft when you leave a field.'|t }}</p>
+            <section class="room-editor__drawer-section" data-dungeon-editor-metadata aria-label="{{ 'Site metadata'|t }}">
+              <p class="room-editor__eyebrow">{{ 'Site'|t }}</p>
+              <p class="room-editor__hint">{{ 'Changes are saved to an editable site draft when you leave a field.'|t }}</p>
               <form class="dungeon-editor__metadata" data-dungeon-editor-metadata-form>
                 <label class="room-editor__field">{{ 'Name'|t }}<input type="text" name="name" maxlength="200" required data-dungeon-editor-meta="name"></label>
                 <label class="room-editor__field">{{ 'Theme'|t }}<input type="text" name="theme" maxlength="100" data-dungeon-editor-meta="theme"></label>
                 <label class="room-editor__field">{{ 'Depth'|t }}<input type="number" name="depth" min="0" max="100" step="1" data-dungeon-editor-meta="depth"></label>
                 <label class="room-editor__field">{{ 'Description'|t }}<textarea name="description" rows="3" maxlength="8000" data-dungeon-editor-meta="description"></textarea></label>
+                <label class="room-editor__field">{{ 'Shared map context'|t }}<input type="text" name="map_context_id" data-dungeon-editor-meta="map_context_id"></label>
+                <p class="room-editor__hint">{{ 'Districts with the same context share a map. Leave blank for an independent map.'|t }}</p>
               </form>
             </section>
 

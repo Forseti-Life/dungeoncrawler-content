@@ -178,11 +178,18 @@ dungeoncrawler_content.menu.explorer_hub_room_authoring:
   weight: 30
 
 dungeoncrawler_content.menu.explorer_hub_dungeon_authoring:
-  title: 'Dungeon Editor'
+  title: 'District Editor'
   description: 'Edit canonical dungeon topology, room links, and navigation.'
   route_name: dungeoncrawler_content.dungeon_editor
   parent: dungeoncrawler_content.menu.storyline_explorer
   weight: 31
+
+dungeoncrawler_content.menu.explorer_hub_world_management:
+  title: 'World Editor'
+  description: 'Explore H3 district locations and manage districts.'
+  route_name: dungeoncrawler_content.world_management
+  parent: dungeoncrawler_content.menu.storyline_explorer
+  weight: 32
 
 dungeoncrawler_content.menu.explorer_hub_module_manager:
   title: 'Module Manager'

@@ -223,7 +223,7 @@ Keep distinct logical stamps:
 Store publication/readiness metadata by reconciling the existing ledger/
 projection foundation under [MX02](H3_PLACEMENT_MATRIX_CONTRACT.md).
 The matrix selects six normalized derived tables and MX05's consistent
-snapshot; P8.1 verifies actual storage/API support before implementation. Reuse
+snapshot; implementation acceptance verifies actual storage/API support. Reuse
 owner history/receipts rather than inventing a global actor/spatial journal.
 Rebuilds retain geometry identity and use a new index-generation stamp only
 when the algorithm/materialization changes; they do not simulate movement.

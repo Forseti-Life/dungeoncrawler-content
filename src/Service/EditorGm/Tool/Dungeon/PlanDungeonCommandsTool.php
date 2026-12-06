@@ -35,7 +35,7 @@ final class PlanDungeonCommandsTool implements EditorGmToolInterface {
   ];
 
   public const GOAL_PARAMETERS = [
-    'set_metadata' => 'at least one of name, description, depth, theme, kind (dungeon|district; a district has one street room and buildings whose entry ports stand on its hexes)',
+    'set_metadata' => 'at least one of name, description, depth, theme, kind (dungeon|district; a district may have one street room and buildings opening onto it), map_context_id (shared by districts on the same map; blank for an independent map)',
     'place_rooms' => 'placements: [{room_id, origin: {q, r}, rotation_steps (0-5), label (optional)}] (required); version resolves to the published version',
     'arrange_placements' => 'moves: [{placement_id, origin: {q, r} (optional), rotation_steps (optional)}] (required, each needs at least one of origin/rotation_steps)',
     'move_placements_together' => 'moves: [{placement_id, origin: {q, r}}] (required; applied atomically)',
@@ -114,6 +114,9 @@ final class PlanDungeonCommandsTool implements EditorGmToolInterface {
       if (array_key_exists($field, $parameters)) {
         $changes[$field] = $parameters[$field];
       }
+    }
+    if (array_key_exists('map_context_id', $parameters)) {
+      $changes['metadata'] = ['map_context_id' => $parameters['map_context_id']];
     }
     if ($changes === []) {
       throw new \InvalidArgumentException('metadata_changes_required');

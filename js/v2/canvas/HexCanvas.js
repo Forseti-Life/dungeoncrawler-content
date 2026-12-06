@@ -67,6 +67,8 @@ export class HexCanvas {
       showCoordinates: config.showCoordinates ?? false,
       showGrid: config.showGrid ?? true,
       showHexIndicators: config.showHexIndicators ?? true,
+      interactivePassiveScope: config.interactivePassiveScope ?? false,
+      stagePanEnabled: config.stagePanEnabled ?? true,
     };
 
     /** @type {PIXI.Application|null} */
@@ -90,6 +92,13 @@ export class HexCanvas {
     this._roomBanner = null;
     this.currentRoom = null;
     this.currentRoomId = null;
+    this.currentMapVisualState = null;
+    this.currentDisplayResolution = 14;
+    this._resolutionSelect = null;
+    /** @type {PIXI.Container|null} Hexes leaving the loaded scope, fading out. */
+    this._fadeOutContainer = null;
+    this._hexFades = new Set();
+    this._hexFadeTick = null;
 
     /**
      * Level-map aggregate from the additive `map:changed` contract. When set it
@@ -100,6 +109,7 @@ export class HexCanvas {
      * @type {{mapId: string|null, placements: Array, ports: Array, links: Array, occupancy: object}|null}
      */
     this.currentMap = null;
+    this.geographicCells = null;
 
     this._unsubs = [];
     this._lastRoomTransitionId = '';
@@ -139,7 +149,7 @@ export class HexCanvas {
     this.drawCompassRose();
 
     this._unsubs.push(
-      this.bus.on('room:changed', ({ roomId, room, transition } = {}) => {
+      this.bus.on('room:changed', ({ roomId, room, transition, mapVisualState, displayResolution } = {}) => {
         const transitionId = String(transition?.id || '').trim();
         if (transitionId && transitionId === this._lastRoomTransitionId) {
           return;
@@ -149,7 +159,16 @@ export class HexCanvas {
         }
         this.currentRoomId = roomId || room?.room_id || null;
         this.currentRoom = room || null;
+        this.currentMapVisualState = mapVisualState && typeof mapVisualState === 'object'
+          ? mapVisualState
+          : null;
+        const previousResolution = this.currentDisplayResolution;
+        this.currentDisplayResolution = Number(displayResolution || 14);
+        this._syncResolutionControl();
         this.generateHexGrid();
+        if (previousResolution !== this.currentDisplayResolution && this.app?.screen) {
+          this.setWorldPosition(this.app.screen.width / 2, this.app.screen.height / 2);
+        }
         if (room?.name) {
           this.showRoomBanner(room.name, room.subtitle ?? null);
         }
@@ -195,11 +214,38 @@ export class HexCanvas {
       this.bus.on('room:changed', () => {
         this.clearMovementBandOverlay();
       }),
+      this.bus.on('map:resolution-rejected', ({ acceptedResolution, message } = {}) => {
+        this.currentDisplayResolution = Number(acceptedResolution || 14);
+        this._syncResolutionControl();
+        const status = this.container.closest('.game-shell__map-panel')
+          ?.querySelector('[data-status="map-resolution"]');
+        if (status && message) {
+          status.textContent = String(message);
+        }
+      }),
     );
+
+    this._resolutionSelect = this.container.closest('.game-shell__map-panel')
+      ?.querySelector('[data-map-resolution]') || null;
+    if (this._resolutionSelect) {
+      const onResolutionChange = () => {
+        const status = this.container.closest('.game-shell__map-panel')
+          ?.querySelector('[data-status="map-resolution"]');
+        if (status) {
+          status.textContent = `Waiting for the server to accept r${this._resolutionSelect.value}; showing r${this.currentDisplayResolution}.`;
+        }
+        this.bus.emit('map:resolution-requested', {
+          resolution: Number(this._resolutionSelect.value),
+        });
+      };
+      this._resolutionSelect.addEventListener('change', onResolutionChange);
+      this._unsubs.push(() => this._resolutionSelect?.removeEventListener('change', onResolutionChange));
+    }
   }
 
   destroy() {
     this._sourceMapSerial += 1;
+    this._stopHexFades();
     this._unsubs.forEach((fn) => fn());
     this._unsubs = [];
 
@@ -346,6 +392,21 @@ export class HexCanvas {
     }
   }
 
+  /**
+   * Display already projected native geographic cell boundaries.
+   */
+  setGeographicCells(cells) {
+    if (!Array.isArray(cells) || cells.some((cell) => !cell.id
+      || !Array.isArray(cell.center) || cell.center.length !== 2 || !cell.center.every(Number.isFinite)
+      || !Array.isArray(cell.vertices) || cell.vertices.length < 3
+      || cell.vertices.some((point) => !Array.isArray(point) || point.length !== 2
+        || !point.every(Number.isFinite)))) {
+      throw new Error('Invalid geographic cell geometry.');
+    }
+    this.geographicCells = cells;
+    this.generateHexGrid();
+  }
+
   // ---------------------------------------------------------------------------
   // Public: hex grid
   // ---------------------------------------------------------------------------
@@ -358,16 +419,41 @@ export class HexCanvas {
     if (!this.hexContainer) return;
 
     const mapSerial = ++this._sourceMapSerial;
+    this._geographicHoverGraphic = null;
     this.backgroundContainer?.removeChildren().forEach((child) => child.destroy({ children: true }));
-    this.hexContainer.removeChildren().forEach((child) => child.destroy({ children: true }));
+    const previousHexes = this.hexContainer.removeChildren();
     this.gridContainer.removeChildren().forEach((child) => child.destroy({ children: true }));
     this.propsContainer?.removeChildren().forEach((child) => child.destroy({ children: true }));
     this._hideHexHoverInfo();
 
+    try {
+      this._renderHexGrid(mapSerial);
+    }
+    finally {
+      this._crossFadeHexes(previousHexes);
+    }
+  }
+
+  _renderHexGrid(mapSerial) {
     const { hexSize, gridWidth, gridHeight } = this.config;
+
+    if (Array.isArray(this.geographicCells)) {
+      this._renderGeographicCells(this.geographicCells);
+      return;
+    }
 
     if (this.currentMap) {
       this._renderMapAggregate(this.currentMap, hexSize);
+      return;
+    }
+
+    if (this.currentDisplayResolution === 9 && this.currentMapVisualState?.map_meta?.h3_scope) {
+      this._renderH3DistrictView(this.currentMapVisualState, hexSize);
+      return;
+    }
+
+    if (this.currentMapVisualState?.map_meta?.h3_scope) {
+      this._renderH3TacticalScope(this.currentMapVisualState, hexSize, mapSerial);
       return;
     }
 
@@ -423,6 +509,116 @@ export class HexCanvas {
     }
   }
 
+  _renderGeographicCells(cells) {
+    cells.forEach((cell) => {
+      const style = cell.roomHex ? _resolveRoomHexStyle(cell.roomHex) : {
+        ...DEFAULT_HEX_STYLE,
+        fillColor: cell.fillColor,
+        lineColor: 0x536d79,
+        lineWidth: 1.5,
+      };
+      this._createHex(null, null, this.config.hexSize, {
+        ...style,
+        lineColor: cell.selected ? 0xbb4f11 : style.lineColor,
+        lineWidth: cell.selected ? 3 : style.lineWidth,
+      }, { geographic_h3_cell: cell.id, geographic_hovered: cell.hovered }, {
+        position: { x: cell.center[0], y: cell.center[1] },
+        vertices: cell.vertices.map(([x, y]) => [x - cell.center[0], y - cell.center[1]]),
+      });
+      if (cell.roomHex) {
+        const radius = Math.max(...cell.vertices.map(([x, y]) => Math.hypot(x - cell.center[0], y - cell.center[1])));
+        this._renderHexAttributeIndicators({ x: cell.center[0], y: cell.center[1] }, radius, cell.roomHex);
+      }
+    });
+  }
+
+  static _hexFadeKey(hex) {
+    if (!hex?.hexData) return null;
+    const cell = String(hex.roomHexData?.hex_id || hex.roomHexData?.h3_index_res9 || '').trim().toLowerCase();
+    return cell || `${hex.hexData.q}:${hex.hexData.r}`;
+  }
+
+  /**
+   * Fade in hexes that entered the rendered scope and fade out hexes that
+   * left it; hexes present before and after swap without animation.
+   */
+  _crossFadeHexes(previousHexes) {
+    const previousKeys = new Map();
+    previousHexes.forEach((hex) => {
+      const key = HexCanvas._hexFadeKey(hex);
+      if (key) previousKeys.set(key, hex);
+    });
+    const nextKeys = new Set();
+    this.hexContainer.children.forEach((hex) => {
+      const key = HexCanvas._hexFadeKey(hex);
+      if (!key) return;
+      nextKeys.add(key);
+      if (previousKeys.size && !previousKeys.has(key)) {
+        hex.alpha = 0;
+        this._startHexFade(hex, 1);
+      }
+    });
+    previousHexes.forEach((hex) => {
+      const key = HexCanvas._hexFadeKey(hex);
+      if (!key || nextKeys.has(key) || !this._fadeOutContainer || this.hexContainer.children.length === 0) {
+        this._cancelHexFade(hex);
+        hex.destroy({ children: true });
+        return;
+      }
+      hex.eventMode = 'none';
+      hex.interactive = false;
+      this._fadeOutContainer.addChild(hex);
+      this._startHexFade(hex, 0);
+    });
+  }
+
+  _startHexFade(hex, target) {
+    this._cancelHexFade(hex);
+    const fade = { hex, from: hex.alpha, target, elapsed: 0 };
+    this._hexFades.add(fade);
+    hex._dcFade = fade;
+    if (!this._hexFadeTick && this.app?.ticker) {
+      this._hexFadeTick = () => this._advanceHexFades(this.app.ticker.deltaMS);
+      this.app.ticker.add(this._hexFadeTick);
+    }
+  }
+
+  _cancelHexFade(hex) {
+    if (hex?._dcFade) {
+      this._hexFades.delete(hex._dcFade);
+      hex._dcFade = null;
+    }
+  }
+
+  _advanceHexFades(deltaMS) {
+    const duration = Number(this.config.hexFadeMs || 900);
+    this._hexFades.forEach((fade) => {
+      if (fade.hex.destroyed) {
+        this._hexFades.delete(fade);
+        return;
+      }
+      fade.elapsed += deltaMS;
+      const t = Math.min(1, fade.elapsed / duration);
+      const eased = t * t * (3 - 2 * t);
+      fade.hex.alpha = fade.from + (fade.target - fade.from) * eased;
+      if (t < 1) return;
+      this._hexFades.delete(fade);
+      fade.hex._dcFade = null;
+      if (fade.target === 0) {
+        fade.hex.destroy({ children: true });
+      }
+    });
+    if (this._hexFades.size === 0) this._stopHexFades();
+  }
+
+  _stopHexFades() {
+    if (this._hexFadeTick && this.app?.ticker) {
+      this.app.ticker.remove(this._hexFadeTick);
+    }
+    this._hexFadeTick = null;
+    this._hexFades.clear();
+  }
+
   _renderRoomHexBatches(roomHexes, hexSize) {
     const groups = new Map();
     roomHexes.forEach((roomHex) => {
@@ -433,6 +629,7 @@ export class HexCanvas {
         && roomHex.is_discovered !== false) {
         style.fillAlpha = Math.min(style.fillAlpha, 0.22);
       }
+
       else if (Boolean(this.currentRoom?.source_map?.alignment) && (terrain === 'floor' || terrain.endsWith('_floor'))
         && style.fillColor === DEFAULT_HEX_STYLE.fillColor
         && style.fillAlpha === DEFAULT_HEX_STYLE.fillAlpha) {
@@ -467,6 +664,403 @@ export class HexCanvas {
       layer.endFill();
       layer.eventMode = 'static';
       this.hexContainer.addChild(layer);
+    });
+  }
+
+  _syncResolutionControl() {
+    if (!this._resolutionSelect) {
+      return;
+    }
+    const hasNativeScope = Boolean(this.currentMapVisualState?.map_meta?.h3_scope);
+    const control = this._resolutionSelect.closest('.hexmap-resolution-control');
+    if (control) {
+      control.hidden = !hasNativeScope;
+    }
+    if (hasNativeScope) {
+      this._resolutionSelect.value = String(this.currentDisplayResolution);
+      const status = control?.querySelector('[data-status="map-resolution"]');
+      if (status && this.currentDisplayResolution === 14) {
+        status.textContent = 'Tactical view (r14); neighboring cells are shaded.';
+      }
+    }
+  }
+
+  _renderH3TacticalScope(mapVisualState, hexSize, mapSerial) {
+    const scope = mapVisualState?.map_meta?.h3_scope;
+    const rooms = mapVisualState?.topology?.rooms;
+    if (!scope || !rooms || typeof rooms !== 'object') {
+      throw new Error('h3_tactical_scope_contract_violation:topology_rooms');
+    }
+
+    const actorCell = String(scope.h3_index_res14 || '').trim().toLowerCase();
+    const activeRoomId = String(mapVisualState?.map_meta?.active_room_id || '').trim();
+    if (this.currentRoomId && String(this.currentRoomId) !== activeRoomId) {
+      throw new Error('h3_tactical_scope_contract_violation:active_room_mismatch');
+    }
+    const activeRoom = rooms[activeRoomId];
+    const activeHexes = Array.isArray(activeRoom?.hexes) ? activeRoom.hexes : [];
+    const actorHex = activeHexes.find((hex) => String(hex?.hex_id || '').trim().toLowerCase() === actorCell);
+    if (!actorCell || !activeRoomId || !actorHex) {
+      throw new Error('h3_tactical_scope_contract_violation:actor_cell');
+    }
+
+    const actorLocalQ = Number(actorHex.q);
+    const actorLocalR = Number(actorHex.r);
+    const actorLevelQ = actorHex.h3_tactical_q;
+    const actorLevelR = actorHex.h3_tactical_r;
+    if (![actorLocalQ, actorLocalR, actorLevelQ, actorLevelR].every(Number.isSafeInteger)) {
+      throw new Error(`h3_tactical_scope_contract_violation:actor_coordinates:${actorCell}`);
+    }
+
+    const rotation = this._resolveH3LevelRotation(activeHexes);
+    const inverseRotation = (6 - rotation) % 6;
+    const renderedCells = new Map();
+    const renderedPositions = new Map();
+    const roomCells = new Map();
+
+    Object.entries(rooms).forEach(([roomId, room]) => {
+      const hexes = Array.isArray(room?.hexes) ? room.hexes : [];
+      hexes.forEach((hex) => {
+        const hexId = String(hex?.hex_id || '').trim().toLowerCase();
+        const levelQ = hex?.h3_tactical_q;
+        const levelR = hex?.h3_tactical_r;
+        if (!hexId || !Number.isSafeInteger(levelQ) || !Number.isSafeInteger(levelR)) {
+          throw new Error(`h3_tactical_scope_contract_violation:cell:${roomId}:${hex?.hex_id || 'unknown'}`);
+        }
+        const localQ = Number(hex.q);
+        const localR = Number(hex.r);
+        if (!Number.isSafeInteger(localQ) || !Number.isSafeInteger(localR)) {
+          throw new Error(`h3_tactical_scope_contract_violation:cell_coordinates:${roomId}:${hexId}`);
+        }
+
+        const relative = this._rotateH3Axial(levelQ - actorLevelQ, levelR - actorLevelR, inverseRotation);
+        const q = actorLocalQ + relative.q;
+        const r = actorLocalR + relative.r;
+        if (!Number.isSafeInteger(q) || !Number.isSafeInteger(r)) {
+          throw new Error(`h3_tactical_scope_contract_violation:render_coordinates:${hexId}`);
+        }
+        const positionKey = `${q}:${r}`;
+        const positionedCell = renderedPositions.get(positionKey);
+        if (positionedCell && positionedCell !== hexId) {
+          throw new Error(`h3_tactical_scope_contract_violation:overlapping_cells:${positionKey}`);
+        }
+        renderedPositions.set(positionKey, hexId);
+        const roomCellKey = `${roomId}:${localQ}:${localR}`;
+        const previousRoomCell = roomCells.get(roomCellKey);
+        if (previousRoomCell && previousRoomCell !== hexId) {
+          throw new Error(`h3_tactical_scope_contract_violation:duplicate_room_cell:${roomCellKey}`);
+        }
+        roomCells.set(roomCellKey, hexId);
+
+        const existing = renderedCells.get(hexId);
+        if (existing) {
+          if (existing.q !== q || existing.r !== r) {
+            throw new Error(`h3_tactical_scope_contract_violation:conflicting_cell_position:${hexId}`);
+          }
+          const seenObjects = new Set(
+            existing.roomHex.objects.map((object) => String(object?.object_instance_id || '').trim()).filter(Boolean),
+          );
+          (hex.is_visible === false ? [] : (Array.isArray(hex.objects) ? hex.objects : [])).forEach((object) => {
+            const objectId = String(object?.object_instance_id || '').trim();
+            if (!objectId || !seenObjects.has(objectId)) {
+              existing.roomHex.objects.push(object);
+              if (objectId) {
+                seenObjects.add(objectId);
+              }
+            }
+          });
+          existing.roomHex.is_visible = existing.roomHex.is_visible || hex.is_visible !== false;
+          existing.roomHex.is_discovered = existing.roomHex.is_discovered || hex.is_discovered !== false;
+          if (roomId === activeRoomId) {
+            existing.roomHex = {
+              ...hex,
+              objects: existing.roomHex.objects,
+              is_visible: existing.roomHex.is_visible,
+              is_discovered: existing.roomHex.is_discovered,
+              room_id: roomId,
+              h3_scope_passive: false,
+            };
+          }
+          return;
+        }
+
+        renderedCells.set(hexId, {
+          q,
+          r,
+          roomHex: {
+            ...hex,
+            objects: hex.is_visible === false ? [] : (Array.isArray(hex.objects) ? [...hex.objects] : []),
+            room_id: roomId,
+            h3_scope_passive: roomId !== activeRoomId,
+          },
+        });
+      });
+    });
+
+    renderedCells.forEach(({ q, r, roomHex }) => {
+      const style = this._resolveTerrainHexStyle(roomHex);
+      if (roomHex.h3_scope_passive) {
+        style.fillAlpha *= 0.6;
+        style.lineAlpha *= 0.6;
+      }
+      this._createHex(q, r, hexSize, style, roomHex);
+    });
+    this._renderH3TacticalConnections(mapVisualState, roomCells, renderedCells, hexSize);
+
+    const seenOccupants = new Set();
+    const occupantGroups = mapVisualState?.occupants || {};
+    const occupants = [
+      ...(Array.isArray(occupantGroups.party) ? occupantGroups.party : []),
+      ...(Array.isArray(occupantGroups.entities) ? occupantGroups.entities : []),
+    ];
+    occupants.forEach((occupant) => {
+      if (occupant?.visible === false) {
+        return;
+      }
+      const roomId = String(occupant?.room_id || '').trim();
+      if (!roomId || roomId === activeRoomId) {
+        return;
+      }
+      const placement = occupant?.placement?.hex || occupant?.placement || occupant?.position || {};
+      const q = Number(placement.q);
+      const r = Number(placement.r);
+      if (!Number.isSafeInteger(q) || !Number.isSafeInteger(r)) {
+        throw new Error(`h3_tactical_scope_contract_violation:occupant_coordinates:${roomId}`);
+      }
+      const cellId = roomCells.get(`${roomId}:${q}:${r}`);
+      const cell = cellId ? renderedCells.get(cellId) : null;
+      if (!cell) {
+        throw new Error(`h3_tactical_scope_contract_violation:occupant_cell:${roomId}:${q}:${r}`);
+      }
+      const occupantId = String(
+        occupant?.occupant_id || occupant?.character_id || occupant?.instance_id || '',
+      ).trim();
+      if (occupantId && seenOccupants.has(occupantId)) {
+        return;
+      }
+      if (occupantId) {
+        seenOccupants.add(occupantId);
+      }
+      const position = this.axialToPixel(cell.q, cell.r, hexSize);
+      const label = new PIXI.Text(String(occupant?.label || occupantId || 'Actor'), {
+        fontFamily: 'Arial',
+        fontSize: Math.max(8, Math.min(12, hexSize * 0.2)),
+        fill: 0xffffff,
+        fontWeight: 'bold',
+        align: 'center',
+      });
+      label.anchor?.set?.(0.5);
+      label.x = position.x;
+      label.y = position.y + hexSize * 0.34;
+      label.eventMode = 'none';
+      this.propsContainer?.addChild(label);
+    });
+
+    const sourceRoomHexes = _getRoomHexes(this.currentRoom);
+    const sourceMap = this.currentRoom?.source_map;
+    const scopedActiveCoordinates = new Set(activeHexes.map((hex) => `${Number(hex.q)}:${Number(hex.r)}`));
+    const activeRoomFullyScoped = sourceRoomHexes.length === activeHexes.length
+      && sourceRoomHexes.every((hex) => scopedActiveCoordinates.has(`${Number(hex.q)}:${Number(hex.r)}`));
+    if (activeRoomFullyScoped && sourceRoomHexes.length && sourceMap?.alignment) {
+      this._renderSourceMap(sourceMap, sourceRoomHexes, mapSerial);
+    } else if (activeRoomFullyScoped && sourceRoomHexes.length && sourceMap?.display_mode === 'illustrative_background') {
+      this._renderOriginalBackground(sourceMap, sourceRoomHexes, mapSerial);
+    }
+  }
+
+  _renderH3TacticalConnections(mapVisualState, roomCells, renderedCells, hexSize) {
+    const connections = mapVisualState?.topology?.connections;
+    if (!Array.isArray(connections)) {
+      throw new Error('h3_tactical_scope_contract_violation:connections');
+    }
+
+    const lines = [];
+    connections.forEach((connection) => {
+      if (!connection || connection.is_discovered === false) {
+        return;
+      }
+      const from = connection.from && typeof connection.from === 'object' ? connection.from : {};
+      const to = connection.to && typeof connection.to === 'object' ? connection.to : {};
+      const fromRoomId = String(connection.from_room_id || from.room_id || '').trim();
+      const toRoomId = String(connection.to_room_id || to.room_id || '').trim();
+      const fromQ = Number(from.q);
+      const fromR = Number(from.r);
+      const toQ = Number(to.q);
+      const toR = Number(to.r);
+      if (!fromRoomId || !toRoomId
+        || ![fromQ, fromR, toQ, toR].every(Number.isSafeInteger)) {
+        return;
+      }
+      const fromCellId = roomCells.get(`${fromRoomId}:${fromQ}:${fromR}`);
+      const toCellId = roomCells.get(`${toRoomId}:${toQ}:${toR}`);
+      const fromCell = fromCellId ? renderedCells.get(fromCellId) : null;
+      const toCell = toCellId ? renderedCells.get(toCellId) : null;
+      if (!fromCell || !toCell
+        || fromCell.roomHex.is_visible === false || toCell.roomHex.is_visible === false) {
+        return;
+      }
+      lines.push([fromCell, toCell, connection.is_passable !== false]);
+    });
+
+    if (lines.length === 0) {
+      return;
+    }
+    const overlay = new PIXI.Graphics();
+    overlay.eventMode = 'none';
+    lines.forEach(([fromCell, toCell, passable]) => {
+      const from = this.axialToPixel(fromCell.q, fromCell.r, hexSize);
+      const to = this.axialToPixel(toCell.q, toCell.r, hexSize);
+      overlay.lineStyle(3, passable ? 0x22c55e : 0xef4444, 0.75);
+      overlay.moveTo(from.x, from.y);
+      overlay.lineTo(to.x, to.y);
+    });
+    this.hexContainer.addChild(overlay);
+  }
+
+  _resolveH3LevelRotation(activeHexes) {
+    const validHexes = activeHexes.filter((hex) => (
+      Number.isSafeInteger(Number(hex?.q))
+      && Number.isSafeInteger(Number(hex?.r))
+      && Number.isSafeInteger(hex?.h3_tactical_q)
+      && Number.isSafeInteger(hex?.h3_tactical_r)
+    ));
+    if (validHexes.length !== activeHexes.length || validHexes.length < 2) {
+      throw new Error('h3_tactical_scope_contract_violation:active_room_coordinates');
+    }
+
+    const origin = validHexes[0];
+    const candidates = [0, 1, 2, 3, 4, 5].filter((steps) => validHexes.every((hex) => {
+      const local = this._rotateH3Axial(
+        Number(hex.q) - Number(origin.q),
+        Number(hex.r) - Number(origin.r),
+        steps,
+      );
+      return local.q === hex.h3_tactical_q - origin.h3_tactical_q
+        && local.r === hex.h3_tactical_r - origin.h3_tactical_r;
+    }));
+    if (candidates.length !== 1) {
+      throw new Error('h3_tactical_scope_contract_violation:active_room_rotation');
+    }
+    return candidates[0];
+  }
+
+  _rotateH3Axial(q, r, steps) {
+    for (let index = 0; index < steps; index += 1) {
+      [q, r] = [-r, q + r];
+    }
+    return { q, r };
+  }
+
+  _renderH3DistrictView(mapVisualState, hexSize) {
+    const rooms = mapVisualState?.topology?.rooms;
+    if (!rooms || typeof rooms !== 'object') {
+      throw new Error('h3_district_view_contract_violation:topology_rooms');
+    }
+    const districts = new Map();
+    const childToDistrict = new Map();
+    Object.entries(rooms).forEach(([roomId, room]) => {
+      const hexes = Array.isArray(room?.hexes) ? room.hexes : [];
+      hexes.forEach((hex) => {
+        const districtId = String(hex?.h3_index_res9 || '').trim();
+        const q = Number(hex?.h3_local_q);
+        const r = Number(hex?.h3_local_r);
+        if (!districtId || !Number.isInteger(q) || !Number.isInteger(r)) {
+          throw new Error(`h3_district_view_contract_violation:cell:${roomId}:${hex?.hex_id || 'unknown'}`);
+        }
+        const district = districts.get(districtId) || {
+          h3_index_res9: districtId,
+          q,
+          r,
+          terrain_type: 'district',
+          lighting: 'unknown',
+          elevation_ft: 0,
+          is_visible: false,
+          is_discovered: false,
+          objects: [],
+          object_instance_ids: new Set(),
+          district_actors: [],
+          district_actor_ids: new Set(),
+        };
+        if (district.q !== q || district.r !== r) {
+          throw new Error(`h3_district_view_contract_violation:conflicting_local_position:${districtId}`);
+        }
+        district.is_visible = district.is_visible || hex.is_visible !== false;
+        district.is_discovered = district.is_discovered || hex.is_discovered !== false;
+        if (hex.is_visible !== false && Array.isArray(hex.objects)) {
+          hex.objects.forEach((object) => {
+            const objectInstanceId = String(object?.object_instance_id || '').trim();
+            if (objectInstanceId && district.object_instance_ids.has(objectInstanceId)) {
+              return;
+            }
+            if (objectInstanceId) {
+              district.object_instance_ids.add(objectInstanceId);
+            }
+            district.objects.push(object);
+          });
+        }
+        districts.set(districtId, district);
+        childToDistrict.set(`${roomId}:${Number(hex.q)}:${Number(hex.r)}`, districtId);
+      });
+    });
+
+    const occupantGroups = mapVisualState?.occupants || {};
+    const occupants = [
+      ...(Array.isArray(occupantGroups.party) ? occupantGroups.party : []),
+      ...(Array.isArray(occupantGroups.entities) ? occupantGroups.entities : []),
+    ];
+    occupants.forEach((occupant) => {
+      const roomId = String(occupant?.room_id || '').trim();
+      const placement = occupant?.placement?.hex || occupant?.placement || occupant?.position || {};
+      const q = Number(placement?.q);
+      const r = Number(placement?.r);
+      if (!roomId || !Number.isInteger(q) || !Number.isInteger(r)) {
+        return;
+      }
+      const districtId = childToDistrict.get(`${roomId}:${q}:${r}`);
+      if (!districtId) {
+        throw new Error(`h3_district_view_contract_violation:occupant_cell:${roomId}:${q}:${r}`);
+      }
+      const district = districts.get(districtId);
+      const actorId = String(
+        occupant?.occupant_id
+        || occupant?.character_id
+        || occupant?.instance_id
+        || '',
+      ).trim();
+      if (actorId && district.district_actor_ids.has(actorId)) {
+        return;
+      }
+      if (actorId) {
+        district.district_actor_ids.add(actorId);
+      }
+      district.district_actors.push(String(occupant?.label || occupant?.name || 'Actor'));
+    });
+
+    const districtHexes = Array.from(districts.values());
+    districtHexes.forEach((district) => {
+      const style = {
+        ...DEFAULT_HEX_STYLE,
+        fillColor: 0x334155,
+        fillAlpha: district.is_discovered ? 0.9 : 0.45,
+        lineColor: 0x94a3b8,
+        lineAlpha: 0.8,
+      };
+      const position = this.axialToPixel(district.q, district.r, hexSize);
+      this._createHex(district.q, district.r, hexSize, style, district);
+      if (district.district_actors.length > 0) {
+        const actorLabel = new PIXI.Text(district.district_actors.join(', '), {
+          fontFamily: 'Arial',
+          fontSize: Math.max(8, Math.min(12, hexSize * 0.2)),
+          fill: 0xffffff,
+          fontWeight: 'bold',
+          align: 'center',
+        });
+        actorLabel.anchor?.set?.(0.5);
+        actorLabel.x = position.x;
+        actorLabel.y = position.y + hexSize * 0.34;
+        actorLabel.eventMode = 'none';
+        this.propsContainer?.addChild(actorLabel);
+      }
     });
   }
 
@@ -1095,6 +1689,7 @@ export class HexCanvas {
     };
 
     this.backgroundContainer = makeLayer(5);
+    this._fadeOutContainer   = makeLayer(9);
     this.hexContainer        = makeLayer(10);
     this.gridContainer       = makeLayer(20);
     this.propsContainer      = makeLayer(25);
@@ -1124,7 +1719,7 @@ export class HexCanvas {
     const cfg = this.config;
 
     this.app.stage.on('pointerdown', (e) => {
-      if (!this._panEnabled || (e?.target && e.target !== this.app.stage)) {
+      if (!this.config.stagePanEnabled || !this._panEnabled || (e?.target && e.target !== this.app.stage)) {
         return;
       }
       isDragging = true;
@@ -1165,14 +1760,18 @@ export class HexCanvas {
    * @param {number} r
    * @param {number} size
    */
-  _createHex(q, r, size, style = null, roomHex = null) {
+  _createHex(q, r, size, style = null, roomHex = null, geometry = null) {
     const hex = new PIXI.Graphics();
-    const pos = this.axialToPixel(q, r, size);
+    const pos = geometry?.position || this.axialToPixel(q, r, size);
     const resolvedStyle = style || DEFAULT_HEX_STYLE;
 
     this._beginHexFill(hex, resolvedStyle, size);
     hex.lineStyle(resolvedStyle.lineWidth, resolvedStyle.lineColor, resolvedStyle.lineAlpha);
-    this._drawHexShape(hex, size);
+    if (geometry) {
+      hex.drawPolygon(geometry.vertices.flat());
+    } else {
+      this._drawHexShape(hex, size);
+    }
     hex.endFill();
 
     hex.x = pos.x;
@@ -1181,37 +1780,93 @@ export class HexCanvas {
     hex.roomHexData = roomHex;
 
     // PIXI v7 pointer contract: use eventMode for hit testing.
-    hex.eventMode = 'static';
-    hex.cursor = 'pointer';
-    hex.interactive = true;
-    hex.buttonMode = true;
+    const passiveScopeHex = roomHex?.h3_scope_passive === true;
+    const visibleDoor = passiveScopeHex && roomHex?.is_visible !== false
+      && Array.isArray(roomHex?.objects)
+      && roomHex.objects.some((object) => object?.category === 'door');
+    const interactive = !passiveScopeHex || visibleDoor
+      || (this.config.interactivePassiveScope && roomHex?.is_visible !== false);
+    hex.eventMode = interactive ? 'static' : 'none';
+    hex.cursor = interactive ? 'pointer' : 'default';
+    hex.interactive = interactive;
+    hex.buttonMode = interactive;
 
-    hex.on('pointerover', () => {
-      this._showHexHoverInfo(q, r, roomHex);
-      this.bus.emit('canvas:hex-hovered', { q, r });
-    });
-    hex.on('pointerout',  () => {
-      this._hideHexHoverInfo();
-      this.bus.emit('canvas:hex-out', { q, r });
-    });
-    hex.on('pointerdown', (event) => {
-      const originalEvent = event?.data?.originalEvent || null;
-      const clientX = Number(originalEvent?.clientX);
-      const clientY = Number(originalEvent?.clientY);
-      this.bus.emit('canvas:hex-clicked', {
-        q,
-        r,
-        button: event.data?.button ?? 0,
-        clientX: Number.isFinite(clientX) ? clientX : null,
-        clientY: Number.isFinite(clientY) ? clientY : null,
+    let geographicHover = null;
+    if (roomHex?.geographic_h3_cell && geometry) {
+      geographicHover = new PIXI.Graphics();
+      geographicHover.eventMode = 'none';
+      geographicHover.beginFill(0x38bdf8, 0.35);
+      geographicHover.lineStyle(3, 0x38bdf8, 1);
+      geographicHover.drawPolygon(geometry.vertices.flat());
+      geographicHover.endFill();
+      geographicHover.visible = Boolean(roomHex.geographic_hovered);
+      if (geographicHover.visible) this._geographicHoverGraphic = geographicHover;
+      hex.addChild(geographicHover);
+    }
+
+    if (interactive) {
+      hex.on('pointerover', () => {
+        if (geographicHover) {
+          if (this._geographicHoverGraphic && this._geographicHoverGraphic !== geographicHover) {
+            this._geographicHoverGraphic.visible = false;
+          }
+          this._geographicHoverGraphic = geographicHover;
+          geographicHover.visible = true;
+          return;
+        }
+        this._showHexHoverInfo(q, r, roomHex);
+        if (this.currentDisplayResolution === 9) {
+          this.bus.emit('canvas:district-hovered', { h3_index_res9: roomHex?.h3_index_res9 || null });
+        } else if (!passiveScopeHex) {
+          this.bus.emit('canvas:hex-hovered', { q, r });
+        }
       });
-    });
-    hex.on('pointerup', () => {
-      this.bus.emit('canvas:hex-released', { q, r });
-    });
+      hex.on('pointerout',  () => {
+        if (geographicHover) {
+          geographicHover.visible = false;
+          if (this._geographicHoverGraphic === geographicHover) this._geographicHoverGraphic = null;
+          return;
+        }
+        this._hideHexHoverInfo();
+        if (this.currentDisplayResolution !== 9 && !passiveScopeHex) {
+          this.bus.emit('canvas:hex-out', { q, r });
+        }
+      });
+      hex.on('pointerdown', (event) => {
+        if (roomHex?.geographic_h3_cell) {
+          this.bus.emit('canvas:geographic-cell-selected', { h3_cell: roomHex.geographic_h3_cell });
+          return;
+        }
+        if (this.currentDisplayResolution === 9) {
+          this.bus.emit('canvas:district-selected', {
+            h3_index_res9: roomHex?.h3_index_res9 || null,
+          });
+          return;
+        }
+        const originalEvent = event?.data?.originalEvent || null;
+        const clientX = Number(originalEvent?.clientX);
+        const clientY = Number(originalEvent?.clientY);
+        this.bus.emit('canvas:hex-clicked', {
+          q,
+          r,
+          button: event.data?.button ?? 0,
+          clientX: Number.isFinite(clientX) ? clientX : null,
+          clientY: Number.isFinite(clientY) ? clientY : null,
+          roomHex,
+        });
+      });
+      hex.on('pointerup', () => {
+        if (roomHex?.geographic_h3_cell) return;
+        if (this.currentDisplayResolution !== 9 && !passiveScopeHex) {
+          this.bus.emit('canvas:hex-released', { q, r });
+        }
+      });
+    }
 
     this.hexContainer.addChild(hex);
-    this._renderHexAttributeIndicators(pos, size, roomHex);
+    if (!roomHex?.geographic_h3_cell) {
+      this._renderHexAttributeIndicators(pos, size, roomHex);
+    }
 
     if (resolvedStyle.showCoordinates) {
       const label = new PIXI.Text(`${q},${r}`, {
@@ -1447,7 +2102,7 @@ export class HexCanvas {
     outline.visible = true;
 
     const fallbackHexId = this.currentRoomId ? `${this.currentRoomId}:${qNum}:${rNum}` : `${qNum}:${rNum}`;
-    const hexId = String(roomHex?.hex_id || fallbackHexId);
+    const hexId = String(roomHex?.h3_index_res9 || roomHex?.hex_id || fallbackHexId);
     const terrainType = String(roomHex?.terrain_type || 'unknown');
     const lighting = String(roomHex?.lighting || 'unknown');
     const elevation = Number.isFinite(Number(roomHex?.elevation_ft)) ? Number(roomHex.elevation_ft) : 0;
@@ -1457,14 +2112,25 @@ export class HexCanvas {
       roomHex?.is_discovered === true ? 'discovered' : null,
     ].filter(Boolean).join(', ');
     const objectCount = Array.isArray(roomHex?.objects) ? roomHex.objects.length : 0;
+    const districtActors = Array.isArray(roomHex?.district_actors) ? roomHex.district_actors : [];
+    const districtObjectNames = Array.isArray(roomHex?.objects)
+      ? roomHex.objects.map((object) => String(object?.label || object?.name || object?.title || '').trim()).filter(Boolean)
+      : [];
 
     const text = this._hoverHexTooltipText;
-    text.text = [
-      `hex: ${hexId}`,
-      `q=${qNum} r=${rNum}${flags ? ` (${flags})` : ''}`,
-      `terrain=${terrainType} | light=${lighting} | elev_ft=${elevation}`,
-      `objects=${objectCount}`,
-    ].join('\n');
+    text.text = this.currentDisplayResolution === 9
+      ? [
+        `district: ${hexId}`,
+        `objects: ${districtObjectNames.join(', ') || (objectCount ? `${objectCount} placed` : 'none visible')}`,
+        `actors: ${districtActors.join(', ') || 'none visible'}`,
+        'Coverage: loaded area only',
+      ].join('\n')
+      : [
+        `hex: ${hexId}`,
+        `q=${qNum} r=${rNum}${flags ? ` (${flags})` : ''}`,
+        `terrain=${terrainType} | light=${lighting} | elev_ft=${elevation}`,
+        `objects=${objectCount}`,
+      ].join('\n');
     text.x = 10;
     text.y = 8;
 
@@ -1534,6 +2200,7 @@ export class HexCanvas {
   _worldLayers() {
     return [
       this.backgroundContainer,
+      this._fadeOutContainer,
       this.hexContainer,
       this.gridContainer,
       this.propsContainer,
@@ -1561,6 +2228,7 @@ const TERRAIN_HEX_STYLES = {
   dirt: { fillColor: 0x8b5a2b, lineColor: 0xd6a56d },
   mud: { fillColor: 0x4b3228, lineColor: 0x80604b },
   sand: { fillColor: 0xd6b35d, lineColor: 0xf5d88a },
+  snow: { fillColor: 0xe9f3f8, lineColor: 0xa5c3d2 },
   water_shallow: { fillColor: 0x1d4ed8, lineColor: 0x93c5fd },
   water_deep: { fillColor: 0x1e3a8a, lineColor: 0x60a5fa },
   ice: { fillColor: 0xa5f3fc, lineColor: 0xe0faff },

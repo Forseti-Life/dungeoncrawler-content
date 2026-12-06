@@ -1,5 +1,10 @@
 # H3 spatial identity and containment contract
 
+**Superseded in part:** Native H3 indexes identify map hexes; do not introduce
+source-cell UUIDs as proposed below. Existing object identities and
+campaign/level context remain necessary. See the
+[revised direction](H3_RESOLUTION_SCOPE_IMPLEMENTATION_PLAN.md).
+
 Updated: 2026-12-03. P2.1 specification complete; not implemented.
 
 Depends on P1.2 in the

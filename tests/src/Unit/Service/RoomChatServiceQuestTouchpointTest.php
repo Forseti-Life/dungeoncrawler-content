@@ -3,9 +3,13 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\QuestTouchpointService;
+use Drupal\dungeoncrawler_content\Service\QuestGeneratorService;
 use Drupal\dungeoncrawler_content\Service\RoomChatService;
+use Drupal\dungeoncrawler_content\Service\StorylineQuestLifecycleService;
+use Drupal\sqlite\Driver\Database\sqlite\Connection;
 use Drupal\Tests\UnitTestCase;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
 
 /**
  * Covers room-chat quest touchpoint hint handoff.
@@ -15,6 +19,135 @@ use Psr\Log\LoggerInterface;
  * @coversDefaultClass \Drupal\dungeoncrawler_content\Service\RoomChatService
  */
 class RoomChatServiceQuestTouchpointTest extends UnitTestCase {
+
+  public function testBrokerOfferUsesCampaignStorylineQuestVersion(): void {
+    $options = ['database' => ':memory:'];
+    $db = new Connection(Connection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_storylines} (campaign_id INTEGER, storyline_id TEXT, storyline_data TEXT)');
+    $db->insert('dc_campaign_storylines')->fields([
+      'campaign_id' => 1,
+      'storyline_id' => 'instance',
+      'storyline_data' => json_encode(['metadata' => [
+        'quest_capture_contract' => 'published-v1',
+        'quest_source_captures' => [['quest_id' => 'quest', 'version' => '1.0.2']],
+      ], 'questline' => ['primary_quest_id' => 'quest'], 'linked_quests' => [
+        'scene-quest' => ['scene_id' => 'scene'],
+      ]], JSON_THROW_ON_ERROR),
+    ])->execute();
+    $generator = $this->createMock(QuestGeneratorService::class);
+    $generator->expects($this->once())->method('generateQuestFromTemplate')
+      ->with('quest', 1, $this->callback(static fn(array $context): bool => ($context['quest_template_version'] ?? NULL) === '1.0.2' && ($context['storyline_id'] ?? NULL) === 'instance'))
+      ->willReturn(['quest_id' => 'quest-instance']);
+    $lifecycle = $this->createMock(StorylineQuestLifecycleService::class);
+    $lifecycle->expects($this->once())->method('ensureOfferedQuestFromTemplate')
+      ->with(1, 'quest', $this->isType('callable'), NULL, NULL, '1.0.2', 'instance')
+      ->willReturnCallback(static function (int $campaign_id, string $template_id, callable $factory): bool {
+        $factory();
+        return TRUE;
+      });
+    $service = new class extends RoomChatService {
+      public function __construct() {}
+      public function offer(): void {
+        $this->materializeBrokeredStorylineOffer(1, 'npc', 'Guide', 'start', [], [
+          'storyline_id' => 'instance', 'template_id' => 'story', 'lead_location' => ['location_id' => 'start'],
+        ]);
+      }
+      public function select(array $data, array $contact): string {
+        return $this->resolveBrokeredStorylinePrimaryQuestTemplateId('story', $contact, $data);
+      }
+      protected function assertCanonicalQuestTemplateReferenceExists(int $campaign_id, string $quest_template_id, string $room_id, string $source_context): void {
+        throw new \LogicException('A published version must not depend on the mutable quest row.');
+      }
+      protected function resolveCampaignQuestgiverNpcId(int $campaign_id, string $entity_ref, string $display_name, string $room_id, array $dungeon_data = []): ?int {
+        return NULL;
+      }
+    };
+    $this->setProtectedProperty($service, 'database', $db);
+    $this->setProtectedProperty($service, 'storylineQuestLifecycleService', $lifecycle);
+    $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    $container = new ContainerBuilder();
+    $container->set('dungeoncrawler_content.quest_generator', $generator);
+    \Drupal::setContainer($container);
+    try {
+      $this->assertSame('scene-quest', $service->select([
+        'metadata' => ['quest_capture_contract' => 'published-v1'],
+        'questline' => ['primary_quest_id' => 'quest'],
+        'linked_quests' => ['scene-quest' => ['scene_id' => 'scene']],
+      ], ['quest_giver' => ['relationship_state' => ['scene_id' => 'scene']]]));
+      $service->offer();
+    }
+    finally {
+      if ($previous !== NULL) {
+        \Drupal::setContainer($previous);
+      }
+      else {
+        \Drupal::unsetContainer();
+      }
+    }
+  }
+
+  public function testBrokeredQuestUsesPublishedVersionAndPropagatesFailure(): void {
+    $options = ['database' => ':memory:'];
+    $db = new Connection(Connection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_storylines} (campaign_id INTEGER, storyline_id TEXT, template_id TEXT, storyline_data TEXT)');
+    $db->insert('dc_campaign_storylines')->fields([
+      'campaign_id' => 1,
+      'storyline_id' => 'other-instance',
+      'template_id' => 'story',
+      'storyline_data' => json_encode(['metadata' => [
+        'quest_capture_contract' => 'draft-v1',
+        'quest_source_captures' => [['quest_id' => 'quest', 'version' => 'd:other:1']],
+      ]], JSON_THROW_ON_ERROR),
+    ])->execute();
+    $db->insert('dc_campaign_storylines')->fields([
+      'campaign_id' => 1,
+      'storyline_id' => 'instance',
+      'template_id' => 'story',
+      'storyline_data' => json_encode(['metadata' => [
+        'quest_capture_contract' => 'published-v1',
+        'quest_source_captures' => [['quest_id' => 'quest', 'version' => '1.0.2']],
+      ]], JSON_THROW_ON_ERROR),
+    ])->execute();
+    $generator = $this->createMock(QuestGeneratorService::class);
+    $calls = 0;
+    $generator->expects($this->exactly(2))->method('generateQuestFromTemplate')
+      ->with('quest', 1, $this->callback(static fn(array $context): bool => ($context['quest_template_version'] ?? NULL) === '1.0.2' && ($context['storyline_id'] ?? NULL) === 'instance'))
+      ->willReturnCallback(static function () use (&$calls): array {
+        $calls++;
+        if ($calls === 2) {
+          throw new \RuntimeException('published quest unavailable');
+        }
+        return ['quest_id' => 'quest-instance'];
+      });
+    $lifecycle = $this->createMock(StorylineQuestLifecycleService::class);
+    $lifecycle->method('loadQuestByTemplate')->with(1, 'quest', '1.0.2', 'instance')->willReturn(NULL);
+    $lifecycle->method('ensureOfferedQuestFromTemplateAndLoad')
+      ->with(1, 'quest', $this->isType('callable'), '1.0.2', 'instance')
+      ->willReturnCallback(static fn(int $campaign_id, string $template_id, callable $factory): array => $factory());
+    $service = new class extends RoomChatService {
+      public function __construct() {}
+      public function broker(): array {
+        return $this->ensureBrokeredStorylineQuestRows(1, 'start', 7, ['storyline_id' => 'instance', 'template_id' => 'story']);
+      }
+      protected function getStorylineQuestTemplateIdsForActivation(array $storyline_data): array {
+        return ['quest'];
+      }
+      protected function loadCharacterQuestLevel(int $campaign_id, int $character_id): int {
+        return 1;
+      }
+      protected function resolveCampaignNpcIdForBrokeredContact(int $campaign_id, array $contact): ?int {
+        return NULL;
+      }
+      protected function attachStorylineReferenceToQuestRow(int $campaign_id, string $quest_id, string $storyline_id, array $quest_link): void {}
+    };
+    $this->setProtectedProperty($service, 'database', $db);
+    $this->setProtectedProperty($service, 'logger', $this->createMock(LoggerInterface::class));
+    $this->setProtectedProperty($service, 'questGenerator', $generator);
+    $this->setProtectedProperty($service, 'storylineQuestLifecycleService', $lifecycle);
+    $this->assertSame([['quest_id' => 'quest-instance']], $service->broker());
+    $this->expectExceptionMessage('published quest unavailable');
+    $service->broker();
+  }
 
   /**
    * Objective hints are forwarded into conversation touchpoint ingestion.

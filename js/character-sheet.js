@@ -1682,6 +1682,16 @@
         start.addEventListener('click', function () {
           submit('/api/character/' + characterId + '/level-up', {}, 'Level-up plan ready. Resolve the choices above.');
         });
+        document.addEventListener(
+          'character:progression-changed',
+          function (event) {
+            if (Number(event.detail?.characterId || 0)
+              !== characterId) {
+              return;
+            }
+            load();
+          }
+        );
         load();
       });
     }
@@ -1767,6 +1777,14 @@
             });
             (state.catalog || []).filter(function (spell) {
               return Boolean(knownSet[String(spell.id || '')]);
+            }).sort(function (left, right) {
+              var rankDiff = Number(left.level ?? left.rank ?? 0)
+                - Number(right.level ?? right.rank ?? 0);
+              return rankDiff || String(
+                left.name || left.id || ''
+              ).localeCompare(
+                String(right.name || right.id || '')
+              );
             }).forEach(function (spell) {
               var spellId = String(spell.id || '');
               var prepared = Boolean(preparedSet[spellId]);
@@ -1856,7 +1874,15 @@
             );
             unknownSummary.textContent =
               'Unknown Spells (' + unknownSpells.length + ')';
-            unknownSpells.forEach(function (spell) {
+            unknownSpells.sort(function (left, right) {
+              var rankDiff = Number(left.level ?? left.rank ?? 0)
+                - Number(right.level ?? right.rank ?? 0);
+              return rankDiff || String(
+                left.name || left.id || ''
+              ).localeCompare(
+                String(right.name || right.id || '')
+              );
+            }).forEach(function (spell) {
               var spellId = String(spell.id || '');
               var card = document.createElement('article');
               card.className =
@@ -2109,6 +2135,179 @@
     }
   };
 
+  Drupal.behaviors.dcSheetInventory = {
+    attach: function (context) {
+      once(
+        'dc-sheet-inventory',
+        '[data-dc-sheet-inventory]',
+        context
+      ).forEach(function (root) {
+        var sheetSettings =
+          (drupalSettings
+            && drupalSettings.dungeoncrawlerCharacterSheet)
+          || {};
+        var csrfToken = sheetSettings.csrfToken || '';
+        var characterId = Number(
+          root.getAttribute('data-character-id') || 0
+        );
+        var campaignId = Number(
+          root.getAttribute('data-campaign-id') || 0
+        );
+        var status = root.querySelector(
+          '[data-dc-inventory-status]'
+        );
+        var items = Array.from(root.querySelectorAll(
+          '[data-dc-inventory-item]'
+        ));
+        var activeTypeFilter = 'all';
+        var nameFilter = '';
+        var applyInventoryFilters = function () {
+          var normalizedName = nameFilter
+            .trim()
+            .toLowerCase();
+          var visible = 0;
+          items.forEach(function (item) {
+            var name = String(
+              item.querySelector('.inv-item__name')?.textContent
+              || ''
+            ).toLowerCase();
+            var matches =
+              (
+                activeTypeFilter === 'all'
+                || item.dataset.itemCategory === activeTypeFilter
+              )
+              && (
+                !normalizedName
+                || name.includes(normalizedName)
+              );
+            item.hidden = !matches;
+            if (matches) visible++;
+          });
+          var empty = root.querySelector(
+            '[data-dc-inventory-filter-empty]'
+          );
+          if (empty) {
+            empty.hidden = visible > 0;
+          }
+        };
+
+        root.querySelectorAll(
+          '[data-dc-inventory-filter]'
+        ).forEach(function (button) {
+          button.addEventListener('click', function () {
+            activeTypeFilter =
+              button.dataset.dcInventoryFilter;
+            root.querySelectorAll(
+              '[data-dc-inventory-filter]'
+            ).forEach(function (candidate) {
+              candidate.classList.toggle(
+                'inv-filter--active',
+                candidate === button
+              );
+            });
+            applyInventoryFilters();
+          });
+        });
+        var inventoryNameFilter = root.querySelector(
+          '[data-dc-inventory-name-filter]'
+        );
+        inventoryNameFilter?.addEventListener(
+          'input',
+          function () {
+            nameFilter = inventoryNameFilter.value || '';
+            applyInventoryFilters();
+          }
+        );
+
+        root.querySelectorAll(
+          '[data-dc-inventory-action]'
+        ).forEach(function (button) {
+          button.addEventListener('click', async function () {
+            var action = button.dataset.dcInventoryAction;
+            var itemInstanceId =
+              button.dataset.itemInstanceId || '';
+            if (!characterId || !itemInstanceId) {
+              if (status) {
+                status.hidden = false;
+                status.textContent =
+                  'This item is missing inventory instance data.';
+              }
+              return;
+            }
+            button.disabled = true;
+            if (status) {
+              status.hidden = false;
+              status.textContent =
+                action === 'unequip'
+                  ? 'Unequipping…'
+                  : 'Equipping…';
+            }
+            var payload = {
+              location: action === 'unequip'
+                ? 'carried'
+                : 'worn',
+            };
+            if (campaignId) {
+              payload.campaignId = campaignId;
+            }
+            if (action === 'assign') {
+              payload.equippedSlotKey =
+                button.dataset.slotKey;
+              if (button.dataset.slotIndex !== '') {
+                payload.equippedSlotIndex = Number(
+                  button.dataset.slotIndex
+                );
+              }
+            }
+            try {
+              var response = await fetch(
+                '/api/inventory/character/' +
+                encodeURIComponent(characterId) +
+                '/item/' +
+                encodeURIComponent(itemInstanceId) +
+                '/location',
+                {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    ...(csrfToken
+                      ? { 'X-CSRF-Token': csrfToken }
+                      : {}),
+                  },
+                  credentials: 'same-origin',
+                  body: JSON.stringify(payload),
+                }
+              );
+              var result = await response.json().catch(
+                function () { return {}; }
+              );
+              if (!response.ok || !result.success) {
+                throw new Error(
+                  result.error
+                  || result.message
+                  || 'Inventory update failed.'
+                );
+              }
+              if (status) {
+                status.textContent =
+                  result.message || 'Inventory updated.';
+              }
+              window.location.reload();
+            }
+            catch (error) {
+              if (status) {
+                status.textContent = error.message;
+              }
+              button.disabled = false;
+            }
+          });
+        });
+      });
+    }
+  };
+
   Drupal.behaviors.dcCharacterSheetCards = {
     attach: function (context) {
       once(
@@ -2291,6 +2490,49 @@
     }
   };
 
+  Drupal.behaviors.dcCharacterSheetCardFilters = {
+    attach: function (context) {
+      once(
+        'dc-character-sheet-card-filters',
+        '[data-dc-card-filter]',
+        context
+      ).forEach(function (input) {
+        var section = input.closest(
+          '[data-dc-card-filter-section]'
+        );
+        if (!section) return;
+        var empty = document.createElement('p');
+        empty.className = 'dc-sheet__filter-empty';
+        empty.hidden = true;
+        empty.textContent = 'No matching cards.';
+        input.closest('.dc-sheet__filter').after(empty);
+
+        var apply = function () {
+          var query = String(input.value || '')
+            .trim()
+            .toLowerCase();
+          var cards = Array.from(section.querySelectorAll(
+            '.dc-sheet__feat-item, ' +
+            '.dc-sheet__spell-choice-card, ' +
+            '.dc-sheet__card-entry, ' +
+            '.dc-sheet__spell-list > li'
+          )).filter(function (card, index, list) {
+            return list.indexOf(card) === index;
+          });
+          var visible = 0;
+          cards.forEach(function (card) {
+            var matches = !query
+              || card.textContent.toLowerCase().includes(query);
+            card.hidden = !matches;
+            if (matches) visible++;
+          });
+          empty.hidden = visible > 0 || !query;
+        };
+        input.addEventListener('input', apply);
+      });
+    }
+  };
+
   Drupal.behaviors.dcPsychologyRadar = {
     attach: function (context) {
       once(
@@ -2450,9 +2692,19 @@
             namespace,
             'text'
           );
-          value.setAttribute('x', String(valuePoint[0]));
-          value.setAttribute('y', String(valuePoint[1] - 10));
+          var outerPoint = point(index, 1);
+          var directionX = (outerPoint[0] - center) / radius;
+          var directionY = (outerPoint[1] - center) / radius;
+          value.setAttribute(
+            'x',
+            String(valuePoint[0] + directionX * 16)
+          );
+          value.setAttribute(
+            'y',
+            String(valuePoint[1] + directionY * 16)
+          );
           value.setAttribute('text-anchor', 'middle');
+          value.setAttribute('dominant-baseline', 'middle');
           value.setAttribute(
             'class',
             'dc-sheet__psychology-radar-value'
@@ -2481,48 +2733,52 @@
         svg.appendChild(zero);
 
         root.appendChild(svg);
-        var legend = root.nextElementSibling;
-        if (
-          legend
-          && legend.classList.contains(
-            'dc-sheet__psychology-radar-legend'
-          )
-        ) {
-          Array.from(legend.querySelectorAll(
-            '[data-psychology-axis]'
-          )).forEach(function (item, index) {
-            var score = Math.max(
-              0,
-              Math.min(
-                100,
-                Number(item.dataset.psychologyScore || 0)
-              )
-            );
-            var endpoints = endpointPair(
-              item.dataset.psychologyAxis
-            );
-            item.style.borderColor =
-              colors[index % colors.length];
-            item.dataset.axisIndex = String(index);
-            var details = document.createElement('details');
-            var summary = document.createElement('summary');
-            summary.textContent = 'Explain scale';
-            var description = document.createElement('p');
-            description.textContent =
-              '0 = ' + endpoints.zero + '; 100 = ' +
-              endpoints.hundred + '. Current: ' + score +
-              '/100 toward ' + (
-                score >= 50 ? endpoints.hundred : endpoints.zero
-              ) + '.';
-            details.appendChild(summary);
-            details.appendChild(description);
-            var target = item.querySelector(
-              '[data-psychology-dimension-description]'
-            );
-            if (target) target.appendChild(details);
-          });
-          root.appendChild(legend);
-        }
+        dimensions.forEach(function (dimension, index) {
+          var score = Math.max(
+            0,
+            Math.min(100, Number(dimension.score || 0))
+          );
+          var endpoints = endpointPair(dimension.axis);
+          var labelEndpoint = String(
+            endpoints.hundred || ''
+          ).toLowerCase();
+          var labelScale = 1.18;
+          if (
+            labelEndpoint === 'duty'
+            || labelEndpoint === 'trust'
+          ) {
+            labelScale = 1.48;
+          }
+          else if (
+            labelEndpoint === 'logic'
+            || labelEndpoint === 'order'
+          ) {
+            labelScale = 1.26;
+          }
+          var position = point(index, labelScale);
+          var x = Math.max(34, Math.min(size - 34, position[0]));
+          var y = Math.max(42, Math.min(size - 42, position[1]));
+          var label = document.createElement('div');
+          label.className = 'dc-sheet__psychology-radar-axis-label';
+          label.style.left = ((x / size) * 100) + '%';
+          label.style.top = ((y / size) * 100) + '%';
+          label.style.setProperty(
+            '--dc-psychology-axis-color',
+            colors[index % colors.length]
+          );
+          label.setAttribute(
+            'aria-label',
+            dimension.axis + ': ' + score +
+              '/100, ' + dimension.band
+          );
+
+          var name = document.createElement('span');
+          name.className =
+            'dc-sheet__psychology-radar-axis-label__name';
+          name.textContent = endpoints.hundred;
+          label.appendChild(name);
+          root.appendChild(label);
+        });
       });
     }
   };

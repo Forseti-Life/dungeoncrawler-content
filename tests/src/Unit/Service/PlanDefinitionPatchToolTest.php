@@ -7,12 +7,34 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\DefinitionEditorGmToolContext;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Definition\PlanDefinitionPatchTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\PlanCanonicalDefinitionPatchTool;
 use Drupal\Tests\UnitTestCase;
 
 /**
  * @group dungeoncrawler_content
  */
 class PlanDefinitionPatchToolTest extends UnitTestCase {
+
+  /**
+   * Both planning surfaces use the canonical editor's version policy.
+   */
+  public function testActorAndItemPlansPreviewTheNextVersion(): void {
+    foreach (['actor', 'item', 'hazard'] as $family) {
+      $definitions = $this->createMock(CanonicalDefinitionService::class);
+      $definitions->method('families')->willReturn([$family]);
+      $definitions->method('definitionPayload')->willReturn(['name' => 'Original']);
+      $definitions->method('validateDefinition')->willReturn([]);
+      $definitions->method('publishedRoomsReferencing')->willReturn([]);
+      $definitions->method('currentVersion')->willReturn('1.0.0');
+      $definitions->method('normalizeSemanticVersion')->willReturn('1.0.0');
+      $definitions->method('incrementPatch')->willReturn('1.0.1');
+      $context = new DefinitionEditorGmToolContext('editing', $definitions, $family, 'example');
+      $arguments = ['family' => $family, 'definition_id' => 'example', 'patch' => ['name' => 'Updated']];
+      $expected = $family === 'hazard' ? '1.0.0' : '1.0.1';
+      $this->assertSame($expected, (new PlanDefinitionPatchTool())->execute($arguments, $context)['version_after_save']);
+      $this->assertSame($expected, (new PlanCanonicalDefinitionPatchTool())->execute($arguments, $context)['version_after_save']);
+    }
+  }
 
   public function testLegacyTopLevelPropertyAppearsAsExplicitRemovalInProposal(): void {
     $current = [

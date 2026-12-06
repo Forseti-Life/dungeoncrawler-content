@@ -193,6 +193,19 @@
           "minLength": 1,
           "maxLength": 1000
         },
+        "additional_attributes": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {"type": ["string", "number", "boolean", "null"]},
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {"type": ["string", "number", "boolean", "null"]}
+              }
+            ]
+          }
+        },
         "personality_traits": {
           "type": "array",
           "maxItems": 30,

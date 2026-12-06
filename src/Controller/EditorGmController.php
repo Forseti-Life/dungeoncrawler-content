@@ -204,7 +204,7 @@ class EditorGmController extends ControllerBase {
     }
     $label = match ($surface) {
       'storyline_builder' => 'Storyline Builder GM',
-      'dungeon_editor' => 'Dungeon Editor GM',
+      'dungeon_editor' => 'District Editor GM',
       'room_editor' => 'Room Editor GM',
       'character_creation' => 'Character Creation GM',
       'definition_editor' => 'Definition Editor GM',
@@ -371,6 +371,7 @@ class EditorGmController extends ControllerBase {
       $exception instanceof \JsonException,
       $exception instanceof \InvalidArgumentException => 400,
       $exception instanceof \OutOfBoundsException => 404,
+      str_starts_with($code, 'definition_snapshot_source_invalid:') => 500,
       $exception instanceof \UnexpectedValueException => 403,
       $exception instanceof \RuntimeException && in_array($exception->getCode(), [403, 409, 422], TRUE) => $exception->getCode(),
       in_array($code, ['revision_conflict', 'idempotency_conflict', 'base_version_conflict', 'connector_identity_conflict', 'publication_blocked_by_active_campaign', 'definition_version_conflict'], TRUE) => 409,
@@ -401,6 +402,40 @@ class EditorGmController extends ControllerBase {
     }
     if (str_starts_with($code, 'storyline_gm_lookup_continuation_limit:')) {
       $error['message'] = 'The GM repeated a lookup or reached its lookup limit. No requested draft changes were saved.';
+    }
+    if (str_starts_with($exception->getMessage(), 'storyline_quest_source_revision_conflict:')) {
+      $error['message'] = 'The quest changed since inspection. Nothing was recorded; inspect it again.';
+    }
+    elseif (str_starts_with($exception->getMessage(), 'storyline_draft_quest_template_task_unknown:')) {
+      $error['message'] = 'That quest is not a task in this saved storyline.';
+    }
+    elseif (str_starts_with($exception->getMessage(), 'storyline_quest_record_owned_elsewhere:')) {
+      $error['message'] = 'Quest ownership does not match this storyline. No ownership was transferred.';
+    }
+    elseif (str_starts_with($exception->getMessage(), 'quest_template_quarantined:')) {
+      $error['message'] = 'The quest is quarantined and cannot be used until its quarantine is resolved.';
+    }
+    elseif (str_starts_with($exception->getMessage(), 'definition_quarantined:')) {
+      $error['message'] = 'The object definition is quarantined and cannot be published until its quarantine is resolved.';
+    }
+    elseif (str_starts_with($exception->getMessage(), 'definition_quarantine_storage_unavailable:')) {
+      $error['message'] = 'Object safety checks are unavailable, so the definition cannot be published. An administrator must restore the missing storage.';
+    }
+    elseif (str_starts_with($exception->getMessage(), 'definition_snapshot_source_invalid:')) {
+      $error['message'] = 'The object definition has invalid stored data and cannot be published. An administrator must correct it.';
+    }
+    elseif (str_starts_with($exception->getMessage(), 'published_room_draft_payload_integrity_invalid:')
+      || str_starts_with($exception->getMessage(), 'published_room_draft_identity_mismatch:')
+      || str_starts_with($exception->getMessage(), 'published_room_payload_integrity_invalid:')
+      || str_starts_with($exception->getMessage(), 'published_room_identity_mismatch:')) {
+      $error['message'] = 'The saved room publication is inconsistent. Nothing was changed; an administrator must investigate.';
+    }
+    elseif (str_starts_with($exception->getMessage(), 'quest_quarantine_storage_unavailable:')
+      || str_starts_with($exception->getMessage(), 'storyline_quest_owner_storage_unavailable:')) {
+      $error['message'] = 'Quest safety checks are unavailable, so the source cannot be selected. An administrator must restore the missing storage.';
+    }
+    elseif (str_starts_with($exception->getMessage(), 'storyline_quest_source_history_missing:')) {
+      $error['message'] = 'That exact quest source is unavailable. Inspect the quest again; do not substitute another version.';
     }
     if ($exception instanceof DefinitionValidationException) {
       $error['code'] = 'definition_validation_failed';

@@ -1152,7 +1152,7 @@ ENTRY_NARRATION_RULES;
 
     // Load character data
     $record = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['character_data', 'state_data'])
+      ->fields('c', ['campaign_id', 'character_data', 'state_data'])
       ->condition('id', $character_id)
       ->execute()
       ->fetchAssoc();
@@ -1160,6 +1160,14 @@ ENTRY_NARRATION_RULES;
     if (!$record) {
       $this->logger->error('Character @id not found for state update.', ['@id' => $character_id]);
       return $diff;
+    }
+
+    $bindings = new StorylineActorSourceBindingStorage($this->database);
+    if ($bindings->isBoundOrMarked($character_id, $record['state_data'])) {
+      throw new \LogicException('storyline_actor_gameplay_composition_unavailable:' . $character_id);
+    }
+    if ((int) $record['campaign_id'] > 0) {
+      $bindings->assertCampaignInventoryCompositionReady((int) $record['campaign_id']);
     }
 
     $char_data = $this->hydrateCharacterDataFromRecord($record);
@@ -2984,6 +2992,8 @@ ENTRY_NARRATION_RULES;
    *   - active_effects: array[]
    */
   public function buildRoomInventory(int $campaign_id, string $room_id, array $room_meta, array $dungeon_data): array {
+    (new StorylineActorSourceBindingStorage($this->database))
+      ->assertCampaignInventoryCompositionReady($campaign_id);
     $inventory = [
       'environment_tags' => [],
       'npcs' => [],

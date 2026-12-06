@@ -113,26 +113,37 @@ class GraphVersionService {
   /**
    * Build lightweight version metadata for one campaign dungeon.
    *
+   * @param int $campaign_id
+   *   Campaign identifier.
+   * @param string $dungeon_id
+   *   Campaign dungeon identifier.
+   * @param array<string, mixed>|null $snapshot
+   *   Already loaded dungeon snapshot metadata, when available.
+   *
    * @return array<string, mixed>
    *   Lightweight version metadata for client freshness confirmation.
    */
-  public function buildVersionMetadata(int $campaign_id, string $dungeon_id): array {
+  public function buildVersionMetadata(int $campaign_id, string $dungeon_id, ?array $snapshot = NULL): array {
     $dungeon_id = trim($dungeon_id);
     if ($campaign_id <= 0 || $dungeon_id === '') {
       throw new \InvalidArgumentException('Graph version metadata requires campaign_id and dungeon_id.');
     }
 
-    $row = $this->database->select('dc_campaign_dungeons', 'd')
-      ->fields('d', ['dungeon_data'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('dungeon_id', $dungeon_id)
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
-
-    $payload = is_array($row)
-      ? json_decode((string) ($row['dungeon_data'] ?? '{}'), TRUE)
-      : [];
+    if ($snapshot === NULL) {
+      $row = $this->database->select('dc_campaign_dungeons', 'd')
+        ->fields('d', ['dungeon_data'])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('dungeon_id', $dungeon_id)
+        ->range(0, 1)
+        ->execute()
+        ->fetchAssoc();
+      $payload = is_array($row)
+        ? json_decode((string) ($row['dungeon_data'] ?? '{}'), TRUE)
+        : [];
+    }
+    else {
+      $payload = $snapshot;
+    }
     if (!is_array($payload)) {
       $payload = [];
     }

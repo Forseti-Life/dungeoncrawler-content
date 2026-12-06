@@ -6,8 +6,11 @@ namespace Drupal\dungeoncrawler_content\Service\Generation;
 
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Query\Merge;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
+use Drupal\dungeoncrawler_content\Service\InventoryManagementService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
@@ -23,6 +26,7 @@ class CanonicalRoomProjectionService {
   public function __construct(
     private readonly ?Connection $database = NULL,
     private readonly ?TimeInterface $time = NULL,
+    private readonly ?InventoryManagementService $inventory = NULL,
   ) {}
 
   /**
@@ -56,6 +60,7 @@ class CanonicalRoomProjectionService {
 
     $layout = $this->buildCampaignRoomLayout($room, $placement, $row, $source_kind, is_array($resolved['selection'] ?? NULL) ? $resolved['selection'] : []);
     $contents = $this->buildCampaignRoomContents($room, $placement, $row, $source_kind);
+    $this->placeDoorsOnHexes($layout, $contents);
     $environment_tags = array_values(array_unique(array_filter(array_map(
       'strval',
       array_merge((array) ($room['metadata']['tags'] ?? []), (array) ($placement['tags'] ?? []))
@@ -94,11 +99,84 @@ class CanonicalRoomProjectionService {
   }
 
   /**
+   * Materialize authored doors into their campaign-owned hex containers.
+   */
+  private function placeDoorsOnHexes(array &$layout, array &$contents): void {
+    $door_ids = [];
+    $other_obstacles = [];
+    foreach ($contents['obstacles'] as $obstacle) {
+      $definition = $obstacle['definition_snapshot']['payload'] ?? NULL;
+      if (!is_array($definition) || ($definition['category'] ?? NULL) !== 'door') {
+        $other_obstacles[] = $obstacle;
+        continue;
+      }
+      $id = (string) ($obstacle['instance_id'] ?? '');
+      $position = $obstacle['position'] ?? NULL;
+      $footprint = $obstacle['footprint'] ?? [['q' => 0, 'r' => 0]];
+      $movement = $definition['movement'] ?? NULL;
+      $passable = $obstacle['overrides']['passable']
+        ?? $obstacle['state_defaults']['passable']
+        ?? $movement['passable']
+        ?? NULL;
+      if ($id === '' || isset($door_ids[$id]) || !is_array($position)
+        || !is_int($position['q'] ?? NULL) || !is_int($position['r'] ?? NULL)
+        || !is_array($footprint) || count($footprint) !== 1
+        || ($footprint[0]['q'] ?? NULL) !== 0 || ($footprint[0]['r'] ?? NULL) !== 0
+        || !is_array($movement)
+        || !is_bool($passable)) {
+        throw new \UnexpectedValueException('Published door placement requires one anchored hex and a boolean passable state.');
+      }
+      $indices = [];
+      foreach ($layout['hexes'] as $index => $hex) {
+        if (is_array($hex) && ($hex['q'] ?? NULL) === $position['q'] && ($hex['r'] ?? NULL) === $position['r']) {
+          $indices[] = $index;
+        }
+      }
+      if (count($indices) !== 1) {
+        throw new \UnexpectedValueException('Published door placement requires one matching hex.');
+      }
+      $index = $indices[0];
+      if (isset($layout['hexes'][$index]['objects']) && !is_array($layout['hexes'][$index]['objects'])) {
+        throw new \UnexpectedValueException('Published hex objects must be an array.');
+      }
+      $layout['hexes'][$index]['objects'][] = [
+        'object_id' => (string) $obstacle['content_id'],
+        'object_instance_id' => $id,
+        'category' => 'door',
+        'label' => (string) ($definition['label'] ?? $obstacle['content_id']),
+        'description' => (string) ($definition['description'] ?? ''),
+        'movable' => (bool) ($definition['movable'] ?? FALSE),
+        'visual' => (array) ($definition['visual'] ?? []),
+        'passable' => $passable,
+        'blocks_movement' => !$passable,
+      ];
+      $door_ids[$id] = TRUE;
+    }
+    $contents['obstacles'] = $other_obstacles;
+    $contents['entities'] = array_values(array_filter(
+      $contents['entities'],
+      static fn(array $entity): bool => !isset($door_ids[(string) ($entity['instance_id'] ?? '')])
+    ));
+  }
+
+  /**
    * Persist a projected room and state row into campaign runtime tables.
    *
    * @return array{room:array<string,mixed>,layout_data:array<string,mixed>,contents_data:array<string,mixed>}
    */
   public function persistProjectedRoom(int $campaign_id, array $runtime_room, ?int $timestamp = NULL): array {
+    $this->requireDatabase();
+    $transaction = $this->database->startTransaction();
+    try {
+      return $this->persistProjectedRoomInTransaction($campaign_id, $runtime_room, $timestamp);
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+  }
+
+  private function persistProjectedRoomInTransaction(int $campaign_id, array $runtime_room, ?int $timestamp): array {
     $this->requireDatabase();
     $room_id = trim((string) ($runtime_room['room_id'] ?? ''));
     if ($campaign_id <= 0 || $room_id === '') {
@@ -109,10 +187,41 @@ class CanonicalRoomProjectionService {
     $layout = is_array($runtime_room['_layout_data'] ?? NULL) ? $runtime_room['_layout_data'] : $this->layoutFromRuntimeRoom($runtime_room);
     $contents = is_array($runtime_room['_contents_data'] ?? NULL) ? $runtime_room['_contents_data'] : $this->contentsFromRuntimeRoom($runtime_room);
     $this->assertCampaignRoomPersistencePayload($runtime_room, $layout, $contents);
+    $existing = $this->database->select('dc_campaign_rooms', 'r')
+      ->fields('r', ['layout_data', 'contents_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('room_id', $room_id)
+      ->forUpdate()->execute()->fetchAssoc();
+    if ($existing) {
+      $stored_layout = json_decode((string) $existing['layout_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+      $stored_contents = json_decode((string) $existing['contents_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+      if (!is_array($stored_layout) || !is_array($stored_contents)) {
+        throw new \UnexpectedValueException('Existing campaign room state is invalid: ' . $room_id);
+      }
+      $this->assertCampaignRoomPersistencePayload($runtime_room, $stored_layout, $stored_contents);
+      foreach (['placement_id', 'source_room_id', 'room_version_id'] as $key) {
+        if ($stored_layout['metadata']['campaign_source'][$key] !== $layout['metadata']['campaign_source'][$key]
+          || $stored_contents['_source'][$key] !== $contents['_source'][$key]) {
+          throw new \UnexpectedValueException('Campaign room publication identity changed: ' . $room_id);
+        }
+      }
+      $layout = $stored_layout;
+      $contents = $stored_contents;
+      foreach (['hexes', 'entry_points', 'exit_points', 'exits', 'terrain', 'lighting', 'room_type', 'size_category', 'metadata'] as $key) {
+        if (array_key_exists($key, $layout)) {
+          $runtime_room[$key] = $layout[$key];
+        }
+      }
+      foreach (['entities', 'npcs', 'creatures', 'items', 'obstacles', 'traps', 'hazards', 'interactables'] as $key) {
+        if (array_key_exists($key, $contents)) {
+          $runtime_room[$key] = $contents[$key];
+        }
+      }
+    }
     $environment_tags = is_array($runtime_room['_environment_tags'] ?? NULL) ? $runtime_room['_environment_tags'] : (array) ($runtime_room['metadata']['tags'] ?? []);
     $now = $timestamp ?? (int) ($this->time?->getRequestTime() ?? time());
-    $encoded_layout = json_encode($layout, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-    $encoded_contents = json_encode($contents, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $encoded_layout = json_encode($layout, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
+    $encoded_contents = json_encode($contents, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
     $encoded_tags = json_encode(array_values(array_map('strval', $environment_tags)), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     if (!is_string($encoded_layout) || !is_string($encoded_contents) || !is_string($encoded_tags)) {
       throw new RuntimeGenerationException('campaign_source_room_instantiation_invalid', [
@@ -129,7 +238,7 @@ class CanonicalRoomProjectionService {
       'source_room_id' => (string) ($runtime_room['source_room_id'] ?? $room_id),
       'updated' => $now,
     ];
-    $this->database->merge('dc_campaign_rooms')
+    $room_result = $this->database->merge('dc_campaign_rooms')
       ->keys([
         'campaign_id' => $campaign_id,
         'room_id' => $room_id,
@@ -157,7 +266,9 @@ class CanonicalRoomProjectionService {
         'campaign_id' => $campaign_id,
         'room_id' => $room_id,
       ])
-      ->fields([
+      ->insertFields([
+        'campaign_id' => $campaign_id,
+        'room_id' => $room_id,
         'is_cleared' => 0,
         'fog_state' => $fog_state,
         'last_visited' => $now,
@@ -165,8 +276,123 @@ class CanonicalRoomProjectionService {
       ])
       ->execute();
 
+    $items = (array) ($contents['items'] ?? []);
+    if ($room_result === Merge::STATUS_INSERT && $items !== []) {
+      if ($this->inventory === NULL) {
+        throw new \LogicException('Campaign room item initialization requires the inventory owner.');
+      }
+      $this->inventory->initializeRoomItems($campaign_id, $room_id, $items, TRUE);
+    }
+
+    if ($room_result === Merge::STATUS_INSERT) {
+      $this->instantiatePlacedActors($campaign_id, $room_id, $layout, $contents);
+    }
+
     unset($runtime_room['_layout_data'], $runtime_room['_contents_data'], $runtime_room['_environment_tags']);
     return ['room' => $runtime_room, 'layout_data' => $layout, 'contents_data' => $contents];
+  }
+
+  /**
+   * Create room-owned actors from their pinned placement snapshots.
+   */
+  private function instantiatePlacedActors(int $campaign_id, string $room_id, array $layout, array $contents): void {
+    $actors = array_merge((array) ($contents['npcs'] ?? []), (array) ($contents['creatures'] ?? []));
+    if ($actors === []) {
+      return;
+    }
+    $authority = \Drupal::service('dungeoncrawler_content.actor_command_processor');
+    if (!$authority instanceof ActorCommandProcessor) {
+      throw new \LogicException('Campaign room actor instantiation requires the actor authority.');
+    }
+    foreach ($actors as $actor) {
+      if (!is_array($actor)) {
+        throw new \UnexpectedValueException('campaign_room_actor_placement_invalid:' . $room_id);
+      }
+      $authority->createPrepared(
+        'actor.campaign.instantiate',
+        $this->buildPlacedActorFields($campaign_id, $room_id, $layout, $actor),
+        \Drupal::currentUser()
+      );
+    }
+  }
+
+  /**
+   * Prepare actor authority fields using the immutable published snapshot.
+   */
+  private function buildPlacedActorFields(int $campaign_id, string $room_id, array $layout, array $actor): array {
+    $placement_id = trim((string) ($actor['instance_id'] ?? ''));
+    $content_id = trim((string) ($actor['content_id'] ?? ''));
+    $snapshot = $actor['definition_snapshot']['payload'] ?? NULL;
+    $state = is_array($snapshot) ? ($snapshot['state_data'] ?? NULL) : NULL;
+    $position = $actor['position'] ?? NULL;
+    if ($placement_id === '' || $content_id === '' || !is_array($state)
+      || !is_array($position) || !is_int($position['q'] ?? NULL) || !is_int($position['r'] ?? NULL)
+      || ($snapshot['actor_type'] ?? NULL) !== 'npc') {
+      throw new \UnexpectedValueException('campaign_room_actor_placement_invalid:' . $room_id . ':' . $placement_id);
+    }
+    $state = array_replace($state, $actor['state_defaults'] ?? []);
+    if (array_key_exists('hidden', $actor['overrides'] ?? [])) {
+      if (!is_bool($actor['overrides']['hidden'])) {
+        throw new \UnexpectedValueException('campaign_room_actor_hidden_invalid:' . $room_id . ':' . $placement_id);
+      }
+      $state['hidden'] = $actor['overrides']['hidden'];
+    }
+    $name = trim((string) ($snapshot['display_name'] ?? $state['name'] ?? ''));
+    foreach (['hp_current', 'max_hp', 'ac', 'level'] as $field) {
+      if (!is_int($state[$field] ?? NULL)) {
+        throw new \UnexpectedValueException('campaign_room_actor_snapshot_invalid:' . $content_id . ':' . $field);
+      }
+    }
+    if ($name === '') {
+      throw new \UnexpectedValueException('campaign_room_actor_snapshot_invalid:' . $content_id . ':name');
+    }
+    $matches = array_values(array_filter((array) ($layout['hexes'] ?? []), static fn($hex): bool =>
+      is_array($hex) && ($hex['q'] ?? NULL) === $position['q'] && ($hex['r'] ?? NULL) === $position['r']
+    ));
+    if (count($matches) !== 1 || !is_string($matches[0]['h3_index_res14'] ?? NULL)
+      || trim($matches[0]['h3_index_res14']) === '') {
+      throw new \UnexpectedValueException('campaign_room_actor_position_invalid:' . $room_id . ':' . $placement_id);
+    }
+    $state['content_id'] = $content_id;
+    $state['quests'] = $actor['quests'] ?? [];
+    $state['_spawn'] = [
+      'room_id' => $room_id,
+      'placement_instance_id' => $placement_id,
+      'definition_version' => (string) ($actor['version'] ?? ''),
+      'definition_hash' => (string) ($actor['definition_snapshot']['payload_hash'] ?? ''),
+      'state_defaults' => $actor['state_defaults'] ?? [],
+      'overrides' => $actor['overrides'] ?? [],
+      'orientation' => $actor['orientation'] ?? 0,
+    ];
+    $character = $state;
+    $character['name'] = $name;
+    $character['type'] = 'npc';
+    $character['step'] = 8;
+    return [
+      'campaign_id' => $campaign_id,
+      'instance_id' => 'placed-' . hash('sha256', $room_id . "\0" . $placement_id),
+      'type' => 'npc',
+      'role' => (string) ($state['role'] ?? 'npc'),
+      'name' => $name,
+      'level' => $state['level'],
+      'ancestry' => (string) ($state['ancestry'] ?? ''),
+      'class' => (string) ($state['class'] ?? ''),
+      'hp_current' => $state['hp_current'],
+      'hp_max' => $state['max_hp'],
+      'armor_class' => $state['ac'],
+      'experience_points' => (int) ($state['experience_points'] ?? 0),
+      'position_q' => $position['q'],
+      'position_r' => $position['r'],
+      'position_h3' => strtolower($matches[0]['h3_index_res14']),
+      'last_room_id' => $room_id,
+      'location_type' => 'room',
+      'location_ref' => $room_id,
+      'is_active' => 1,
+      'status' => 1,
+      'lifecycle_state' => 'campaign_npc',
+      'character_data' => json_encode($character, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+      'state_data' => json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+    ];
   }
 
   /**
@@ -181,6 +407,12 @@ class CanonicalRoomProjectionService {
       throw new RuntimeGenerationException('campaign_source_room_instantiation_invalid', [
         $this->finding('campaign_source_room_instantiation_invalid', '/dungeon_id', 'Published source dungeon id is required for H3 projection.'),
       ]);
+    }
+    if (!$this->database->inTransaction()) {
+      throw new \LogicException('Published dungeon H3 projection requires a transaction.');
+    }
+    if (($published['aggregate']['kind'] ?? 'dungeon') === 'district') {
+      return $this->instantiatePublishedDistrictSurface($campaign_id, $published, $now);
     }
     $rooms = [];
     $rooms_by_placement_id = [];
@@ -199,13 +431,14 @@ class CanonicalRoomProjectionService {
           $this->finding('campaign_source_placement_id_conflict', '/room_placements', sprintf('Duplicate or blank runtime room id "%s".', $placement_id)),
         ]);
       }
-      $existing = (int) $this->database->select('dc_campaign_rooms', 'r')
+      $existing = $this->database->select('dc_campaign_rooms', 'r')
+        ->fields('r', ['room_id'])
         ->condition('campaign_id', $campaign_id)
         ->condition('room_id', $placement_id)
-        ->countQuery()
+        ->forUpdate()
         ->execute()
         ->fetchField();
-      if ($existing !== 0) {
+      if ($existing !== FALSE) {
         throw new RuntimeGenerationException('campaign_source_placement_id_conflict', [
           $this->finding('campaign_source_placement_id_conflict', '/room_placements/' . $placement_id, sprintf('Campaign %d room_id %s already exists.', $campaign_id, $placement_id)),
         ]);
@@ -216,10 +449,12 @@ class CanonicalRoomProjectionService {
           $this->finding('campaign_source_room_version_not_found', '/room_versions_by_placement/' . $placement_id, 'Published room version was not resolved.'),
         ]);
       }
-      $source_room = $this->withAuthoritativeH3RoomHexes(
+      $source_room = $this->withProjectedH3RoomHexes(
         $source_dungeon_id,
-        $source_room_id,
-        $room_version['room']
+        $room_version['room'],
+        $placement,
+        (string) ($published['aggregate']['kind'] ?? 'dungeon'),
+        H3SpatialHelper::districtOrigin($published['aggregate'])
       );
       $runtime = $this->buildRuntimeRoom([
         'room_id' => $source_room_id,
@@ -231,6 +466,14 @@ class CanonicalRoomProjectionService {
         'placement' => $placement,
         'source_kind' => 'published_dungeon',
       ]);
+      $runtime['metadata']['campaign_source']['h3_normalization'] = 'native_h3_level_space';
+      $runtime['_layout_data']['metadata']['campaign_source']['h3_normalization'] = 'native_h3_level_space';
+      $transform = [
+        'origin' => $placement['origin'],
+        'rotation_steps' => $placement['rotation_steps'],
+      ];
+      $runtime['metadata']['campaign_source']['level_placement'] = $transform;
+      $runtime['_layout_data']['metadata']['campaign_source']['level_placement'] = $transform;
       $persisted = $this->persistProjectedRoom($campaign_id, $runtime, $now);
       $runtime_room = $persisted['room'];
       $rooms[] = $runtime_room;
@@ -254,6 +497,102 @@ class CanonicalRoomProjectionService {
       'rooms_by_placement_id' => $rooms_by_placement_id,
       'footprints' => $footprints,
       'sparse_h3_rooms' => $sparse_h3_rooms,
+    ];
+  }
+
+  /**
+   * Materialize a published district as one campaign surface.
+   *
+   * Campaigns never see rooms: every placement maps to the compiled surface.
+   */
+  private function instantiatePublishedDistrictSurface(int $campaign_id, array $published, int $now): array {
+    $aggregate = $published['aggregate'];
+    $dungeon_id = (string) $aggregate['dungeon_id'];
+    $surface = $aggregate['metadata']['compiled_surface'] ?? NULL;
+    if (!is_array($surface) || ($surface['schema_version'] ?? NULL) !== DistrictSurfaceCompiler::SCHEMA_VERSION) {
+      throw new RuntimeGenerationException('district_surface_not_compiled', [
+        $this->finding('district_surface_not_compiled', '/metadata/compiled_surface', sprintf('District %s must be republished to compile its surface.', $dungeon_id)),
+      ]);
+    }
+    $surface_id = trim((string) ($surface['surface_id'] ?? ''));
+    $version_id = (string) ($published['source']['version_id'] ?? $published['version_row']['version_id'] ?? '');
+    if ($surface_id === '' || $version_id === '') {
+      throw new RuntimeGenerationException('district_surface_not_compiled', [
+        $this->finding('district_surface_not_compiled', '/metadata/compiled_surface/surface_id', 'Compiled surface requires surface_id and a published version.'),
+      ]);
+    }
+    $existing = $this->database->select('dc_campaign_rooms', 'r')
+      ->fields('r', ['room_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('room_id', $surface_id)
+      ->forUpdate()
+      ->execute()
+      ->fetchField();
+    if ($existing !== FALSE) {
+      throw new RuntimeGenerationException('campaign_source_placement_id_conflict', [
+        $this->finding('campaign_source_placement_id_conflict', '/metadata/compiled_surface/surface_id', sprintf('Campaign %d already has district surface %s.', $campaign_id, $surface_id)),
+      ]);
+    }
+    $identity = [
+      'placement_id' => $surface_id,
+      'room_id' => $dungeon_id,
+      'version_id' => $version_id,
+      'origin' => ['q' => 0, 'r' => 0],
+      'rotation_steps' => 0,
+    ];
+    $source_room = $this->withProjectedH3RoomHexes($dungeon_id, $surface, $identity, 'district', H3SpatialHelper::districtOrigin($aggregate));
+    $runtime = $this->buildRuntimeRoom([
+      'room_id' => $dungeon_id,
+      'room_version_id' => $version_id,
+      'room_payload' => $source_room,
+      'row' => [
+        'room_id' => $dungeon_id,
+        'version_id' => $version_id,
+        'version' => (string) ($published['version_row']['version'] ?? ''),
+      ],
+    ], [
+      'runtime_room_id' => $surface_id,
+      'placement' => $identity,
+      'source_kind' => 'published_dungeon',
+    ]);
+    $groups = array_values((array) ($surface['groups'] ?? []));
+    $surface_meta = static function (array $metadata) use ($identity, $surface, $groups): array {
+      $metadata['campaign_source']['h3_normalization'] = 'native_h3_level_space';
+      $metadata['campaign_source']['level_placement'] = ['origin' => $identity['origin'], 'rotation_steps' => 0];
+      $metadata['district_surface'] = [
+        'schema_version' => DistrictSurfaceCompiler::SCHEMA_VERSION,
+        'entrance_group_id' => (string) ($surface['entrance_group_id'] ?? ''),
+        'groups' => $groups,
+      ];
+      return $metadata;
+    };
+    $runtime['metadata'] = $surface_meta($runtime['metadata']);
+    $runtime['_layout_data']['metadata'] = $surface_meta($runtime['_layout_data']['metadata']);
+    $persisted = $this->persistProjectedRoom($campaign_id, $runtime, $now);
+    $room = $persisted['room'];
+
+    $rooms_by_placement_id = [];
+    foreach ((array) ($aggregate['room_placements'] ?? []) as $placement) {
+      $rooms_by_placement_id[(string) $placement['placement_id']] = $room;
+    }
+    $location_by_group = array_column($groups, 'location_id', 'group_id');
+    $footprints = [];
+    foreach ((array) ($surface['hexes'] ?? []) as $hex) {
+      $location_id = (string) ($location_by_group[$hex['group_id'] ?? ''] ?? '');
+      if ($location_id === '') {
+        throw new RuntimeGenerationException('district_surface_not_compiled', [
+          $this->finding('district_surface_not_compiled', '/metadata/compiled_surface/hexes', 'Surface hex has no known group.'),
+        ]);
+      }
+      $footprints[$location_id][RoomPlacementTransformer::hexKey($hex)] = [$surface_id];
+    }
+
+    return [
+      'rooms' => [$room],
+      'rooms_by_placement_id' => $rooms_by_placement_id,
+      'footprints' => $footprints,
+      'sparse_h3_rooms' => [$surface_id => $this->buildPublishedCampaignSparseH3Room($identity, $source_room)],
+      'district_surface' => $surface,
     ];
   }
 
@@ -306,12 +645,10 @@ class CanonicalRoomProjectionService {
       }
       $anchor_metadata = [
         'status' => 'h3_index_assigned',
-        'h3_index_source' => 'published_room_version',
-        'normalization' => 'published_dungeon_level_space',
-        'normalization_version' => 'published-dungeon-runtime-persist-v1',
+        'h3_index_source' => 'canonical_room_placement',
+        'normalization' => 'native_h3_level_space',
         'source' => 'campaign_initialization_published_dungeon',
         'source_room_id' => (string) ($room['source_room_id'] ?? ''),
-        'source_room_version_id' => (string) ($room['source_room_version_id'] ?? ''),
       ];
       $this->database->insert('dungeoncrawler_content_h3_room_anchors')
         ->fields([
@@ -323,7 +660,7 @@ class CanonicalRoomProjectionService {
           'center_longitude' => isset($anchor['lng']) && is_numeric($anchor['lng']) ? (float) $anchor['lng'] : NULL,
           'reference_q' => (int) ($anchor['q'] ?? 0),
           'reference_r' => (int) ($anchor['r'] ?? 0),
-          'hex_size_meters' => H3SpatialHelper::H3_HEX_SIZE_METERS,
+          'hex_size_meters' => NULL,
           'metadata' => json_encode($anchor_metadata, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
           'created' => $timestamp,
           'updated' => $timestamp,
@@ -346,6 +683,7 @@ class CanonicalRoomProjectionService {
             'cell_role' => 'room_hex',
             'h3_resolution' => self::H3_ACTIVE_RESOLUTION,
             'h3_index' => $cell_h3,
+            'h3_chunk_res11' => H3SpatialHelper::h3CellCenterIndex($cell_h3, 11),
             'source_q' => (int) $hex['q'],
             'source_r' => (int) $hex['r'],
             'center_latitude' => isset($hex['lat']) && is_numeric($hex['lat']) ? (float) $hex['lat'] : NULL,
@@ -360,63 +698,19 @@ class CanonicalRoomProjectionService {
   }
 
   /**
-   * Add authoritative H3 indexes from the room-cell table to canonical hexes.
-   *
-   * R5 dungeon runtime projection uses published room versions as source
-   * content, but older canonical room payloads may not embed H3 columns. The
-   * room-cell table remains the authoritative H3 source for those versions.
+   * Project a canonical room placement into its native H3 level space.
    *
    * @return array<string,mixed>
    */
-  private function withAuthoritativeH3RoomHexes(string $dungeon_id, string $room_id, array $room): array {
-    $this->requireDatabase();
-    $dungeon_id = trim($dungeon_id);
-    $room_id = trim($room_id);
-    if ($dungeon_id === '' || $room_id === '') {
-      throw new RuntimeGenerationException('campaign_source_room_instantiation_invalid', [
-        $this->finding('campaign_source_room_instantiation_invalid', '/room_id', 'Source dungeon and room ids are required for H3 projection.'),
-      ]);
-    }
+  private function withProjectedH3RoomHexes(string $dungeon_id, array $room, array $placement, string $kind, ?array $district_origin = NULL): array {
     $hexes = is_array($room['hexes'] ?? NULL) ? $room['hexes'] : [];
-    if ($hexes === []) {
-      return $room;
-    }
-    $h3_by_coordinate = [];
-    $rows = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
-      ->fields('c', ['source_q', 'source_r', 'h3_index', 'h3_resolution'])
-      ->condition('room_id', $room_id)
-      ->condition('cell_role', ['room_hex', 'exit_gateway'], 'IN')
-      ->orderBy('h3_resolution', 'DESC')
-      ->orderBy('id', 'ASC')
-      ->execute();
-    foreach ($rows as $row) {
-      $key = ((int) $row->source_q) . ':' . ((int) $row->source_r);
-      $h3_by_coordinate[$key] ??= strtolower(trim((string) $row->h3_index));
-    }
     foreach ($hexes as $index => $hex) {
-      if (!is_array($hex) || !is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL)) {
-        throw new RuntimeGenerationException('campaign_source_room_instantiation_invalid', [
-          $this->finding('campaign_source_room_instantiation_invalid', '/hexes/' . $index, 'Published room hex has invalid q/r for H3 projection.'),
-        ]);
-      }
-      $current = strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? '')));
-      if ($current === '') {
-        $current = $h3_by_coordinate[((int) $hex['q']) . ':' . ((int) $hex['r'])] ?? '';
-      }
-      if ($current === '') {
-        $lat_lng = H3SpatialHelper::projectAxialHexToLatLng(
-          $dungeon_id,
-          (int) $hex['q'],
-          (int) $hex['r']
-        );
-        $current = H3SpatialHelper::latLngToH3Index(
-          (float) $lat_lng['latitude'],
-          (float) $lat_lng['longitude'],
-          self::H3_ACTIVE_RESOLUTION
-        );
-      }
-      $hexes[$index]['h3_index_res14'] = $current;
-      $hexes[$index]['h3_index'] = $current;
+      $level_hex = RoomPlacementTransformer::toLevel($hex, $placement);
+      $cell = H3SpatialHelper::projectDungeonLevelCell($dungeon_id, $level_hex['q'], $level_hex['r'], $kind, $district_origin);
+      $hexes[$index]['h3_index_res14'] = $cell['h3_index'];
+      $hexes[$index]['h3_index'] = $cell['h3_index'];
+      $hexes[$index]['lat'] = $cell['latitude'];
+      $hexes[$index]['lng'] = $cell['longitude'];
     }
     $room['hexes'] = $hexes;
     return $room;
@@ -497,7 +791,6 @@ class CanonicalRoomProjectionService {
     return [
       'room_id' => $placement_id,
       'source_room_id' => (string) ($placement['room_id'] ?? ''),
-      'source_room_version_id' => (string) ($placement['version_id'] ?? ''),
       'anchor' => [
         'q' => (int) $anchor_coordinate['q'],
         'r' => (int) $anchor_coordinate['r'],

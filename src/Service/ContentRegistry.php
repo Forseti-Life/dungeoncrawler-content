@@ -122,6 +122,9 @@ class ContentRegistry {
             }
           }
           catch (\Exception $e) {
+            if ($type === 'item') {
+              throw $e;
+            }
             $logger->error('Error loading @file: @message', [
               '@file' => $file,
               '@message' => $e->getMessage(),
@@ -418,7 +421,7 @@ class ContentRegistry {
    *   Normalized registry record.
    */
   protected function upsertRegistryRecord(string $content_type, array $record): void {
-    $this->database->merge('dungeoncrawler_content_registry')
+    $write = fn() => $this->database->merge('dungeoncrawler_content_registry')
       ->keys([
         'content_type' => $content_type,
         'content_id' => $record['content_id'],
@@ -435,6 +438,18 @@ class ContentRegistry {
       ])
       ->expression('created', 'COALESCE(created, :time)', [':time' => time()])
       ->execute();
+    $this->writeWithItemVersions($content_type, (string) $record['content_id'], $write);
+  }
+
+  /**
+   * Preserves item sources before and after a registry write.
+   */
+  private function writeWithItemVersions(string $content_type, string $content_id, callable $write): mixed {
+    if ($content_type !== 'item') {
+      return $write();
+    }
+
+    return (new CanonicalItemVersionStorage($this->database))->writeCurrent($content_id, $write);
   }
   
   /**
@@ -865,7 +880,7 @@ class ContentRegistry {
     }
     
     try {
-      $num_updated = $this->database->update('dungeoncrawler_content_registry')
+      $num_updated = $this->writeWithItemVersions($content_type, $content_id, fn() => $this->database->update('dungeoncrawler_content_registry')
         ->fields([
           'name' => $content_data['name'],
           'level' => $content_data['level'] ?? NULL,
@@ -877,11 +892,14 @@ class ContentRegistry {
         ])
         ->condition('content_type', $content_type)
         ->condition('content_id', $content_id)
-        ->execute();
+        ->execute());
       
       return $num_updated > 0;
       
     } catch (\Exception $e) {
+      if ($content_type === 'item') {
+        throw $e;
+      }
       $this->loggerFactory->get('dungeoncrawler_content')
         ->error('Error updating content @type/@id: @message', [
           '@type' => $content_type,

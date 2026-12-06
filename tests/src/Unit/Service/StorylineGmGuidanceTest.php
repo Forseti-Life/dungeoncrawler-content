@@ -7,6 +7,7 @@ use Drupal\Core\Logger\LoggerChannelInterface;
 use Drupal\ai_conversation\Service\AIApiService;
 use Drupal\dungeoncrawler_content\Service\AgentHarness\AgentHarnessManagementService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmHarnessService;
+use Drupal\dungeoncrawler_content\Service\EditorGm\CanonicalSiteTopologyContract;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmIntentParser;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmSurfaceInterface;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolRegistry;
@@ -28,6 +29,16 @@ use Drupal\Tests\UnitTestCase;
  * @group dungeoncrawler_content
  */
 class StorylineGmGuidanceTest extends UnitTestCase {
+
+  public function testDistrictTopologyGuidanceDoesNotRequireWalkingGateways(): void {
+    $contract = CanonicalSiteTopologyContract::describe();
+    $this->assertStringContainsString('does not by itself require a separate district', $contract['boundary_rule']);
+    $guidance = implode(' ', $contract['separate_district_process']);
+    $this->assertStringContainsString('Do not require a hub, gateway, or waypoint', $guidance);
+    $this->assertStringContainsString('walks across their shared border', $guidance);
+    $this->assertStringContainsString('quick-travel', $guidance);
+    $this->assertStringContainsString('extend across district borders', implode(' ', $contract['cross_border_rule']));
+  }
 
   public function testOwnerConflictAppearsInGmContextWithoutOfferingARepair(): void {
     $payload = ['storyline_id' => 'dependent', 'process_flow' => ['tasks' => [['task_id' => 'quest']]]];
@@ -54,6 +65,9 @@ class StorylineGmGuidanceTest extends UnitTestCase {
     $result = $assembler->assemble($context);
     $this->assertSame([], $result['authoring_workflow']['linked_quest_reference_repairs']);
     $this->assertSame([$blocker], $result['authoring_workflow']['linked_quest_reference_blockers']);
+    $finalization = $result['authoring_workflow']['finalization']['instructions'];
+    $this->assertStringContainsString('not an attested complete set of frozen linked objects', $finalization);
+    $this->assertStringContainsString('completion percentage measures authoring', $finalization);
     $plan = $planner->execute(['expected_revision' => 1, 'scope' => 'quest_storyline_references'], $context);
     $this->assertTrue($plan['blocked']);
     $this->assertFalse($plan['has_changes']);
@@ -487,7 +501,7 @@ class StorylineGmGuidanceTest extends UnitTestCase {
         ]],
       ],
     ], 'Storyline Builder');
-    $this->assertStringContainsString('This needs the site built in the Dungeon Editor, not a draft edit.', $response['next_steps'][0]);
+    $this->assertStringContainsString('This needs a change in the District Editor, not a Storyline draft edit.', $response['next_steps'][0]);
   }
 
   public function testNextConflictWarningProposesAnAuthoredResolution(): void {
@@ -675,7 +689,7 @@ class StorylineGmGuidanceTest extends UnitTestCase {
     $this->assertSame([], $service::actorSheetFindings($payload($spec)));
     $this->assertSame(
       ['actor_sheet_outdated'],
-      array_column($service::actorSheetFindings($payload(['role' => 'shaman'] + $spec)), 'code'),
+      array_column($service::actorSheetFindings($payload(['class' => 'shaman'] + $spec)), 'code'),
     );
   }
 
@@ -728,7 +742,7 @@ class StorylineGmGuidanceTest extends UnitTestCase {
     $snapshot['validation_summary']['stages'][0]['errors'] = ['A site is not published.'];
     $snapshot['validation_summary']['stages'][0]['findings'] = [$publish];
     $this->assertSame(
-      'Validation finding: A site is not published. This needs the site built in the Dungeon Editor, not a draft edit. Options: ask the GM to open that site in the Dungeon Editor, where its GM builds it from the story brief, or continue story changes.',
+      'Validation finding: A site is not published. This needs a change in the District Editor, not a Storyline draft edit. Options: ask the GM to open the referenced site in the District Editor and address its validation, or continue story changes.',
       $management->storylineNextStepFromSavedState($snapshot)[0],
     );
   }
@@ -831,6 +845,47 @@ class StorylineGmGuidanceTest extends UnitTestCase {
       'error_count' => 28,
       'warning_count' => 10,
     ]));
+  }
+
+  public function testDungeonOwnedStorylineFindingRoutesToDungeonEditor(): void {
+    $management = new AgentHarnessManagementService();
+    $message = 'Dungeon room placements overlap.';
+    $step = $management->storylineNextStepFromSavedState([
+      'current_state' => ['error_count' => 2],
+      'validation_summary' => [
+        'error_count' => 2,
+        'stages' => [[
+          'stage' => 'dungeon_room_validation',
+          'route' => 'dungeon_editor',
+          'errors' => [$message, 'Dungeon "district-central" is not validation-clean.'],
+          'findings' => [
+            [
+              'severity' => 'error',
+              'code' => 'placement_overlap',
+              'message' => $message,
+              'route' => 'draft_command',
+              'guidance_route' => 'dungeon_editor',
+              'source_owner' => 'DungeonEditorService',
+              'storyline_dungeon_id' => 'district-central',
+              'entity_type' => 'dungeon',
+              'entity_id' => 'district-central',
+            ],
+            [
+              'severity' => 'error',
+              'code' => 'storyline_dungeon_invalid',
+              'message' => 'Dungeon "district-central" is not validation-clean.',
+              'route' => 'dungeon_editor',
+              'entity_type' => 'dungeon',
+              'entity_id' => 'district-central',
+            ],
+          ],
+        ]],
+      ],
+    ])[0];
+
+    $this->assertStringContainsString('overlap on the map', $step);
+    $this->assertStringContainsString('District Editor', $step);
+    $this->assertStringContainsString('not a Storyline draft edit', $step);
   }
 
   /**

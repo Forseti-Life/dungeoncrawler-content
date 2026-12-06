@@ -8,6 +8,99 @@ namespace Drupal\dungeoncrawler_content\Service;
 final class StorylineAdditiveOverlayService {
 
   /**
+   * Adds missing attributes to a stored JSON object, or returns NULL unchanged.
+   */
+  public function addToJsonObject(?string $json, array $additions, string $context): ?string {
+    try {
+      $document = $json === NULL || $json === ''
+        ? (object) []
+        : json_decode($json, FALSE, 512, JSON_THROW_ON_ERROR);
+    }
+    catch (\JsonException $e) {
+      throw new \UnexpectedValueException('Invalid ' . $context, 0, $e);
+    }
+    if (!$document instanceof \stdClass && $document !== []) {
+      throw new \UnexpectedValueException('Invalid ' . $context);
+    }
+    $current = (array) $document;
+    $operations = $this->additiveDiff($current, $additions);
+    if ($operations === []) {
+      return NULL;
+    }
+    return $this->encode((object) $this->apply($current, $operations));
+  }
+
+  /**
+   * Finds additions without replacing values already present in the campaign.
+   */
+  public function additiveDiff(array|\stdClass $campaign, array|\stdClass $additions): array {
+    $current = json_decode($this->encode($campaign === [] ? (object) [] : $campaign), FALSE, 512, JSON_THROW_ON_ERROR);
+    $incoming = json_decode($this->encode($additions === [] ? (object) [] : $additions), FALSE, 512, JSON_THROW_ON_ERROR);
+    if (!$current instanceof \stdClass || !$incoming instanceof \stdClass) {
+      throw new \InvalidArgumentException('storyline_overlay_source_invalid');
+    }
+    $operations = [];
+    $this->diffValues($current, $incoming, '', $operations);
+    return $operations;
+  }
+
+  private function diffValues(\stdClass $current, \stdClass $incoming, string $path, array &$operations): void {
+    foreach (get_object_vars($incoming) as $key => $value) {
+      $child = $path . '/' . str_replace(['~', '/'], ['~0', '~1'], (string) $key);
+      if (!property_exists($current, (string) $key)) {
+        $operations[] = ['op' => 'add', 'path' => $child, 'value' => $value];
+      }
+      elseif ($current->{$key} instanceof \stdClass && $value instanceof \stdClass) {
+        $this->diffValues($current->{$key}, $value, $child, $operations);
+      }
+      elseif (is_array($current->{$key}) && is_array($value)) {
+        $existing = $current->{$key};
+        foreach ($value as $entry) {
+          $found = FALSE;
+          foreach ($existing as $prior) {
+            if ($this->sameValue($prior, $entry)) {
+              $found = TRUE;
+              break;
+            }
+          }
+          if (!$found) {
+            $operations[] = ['op' => 'add', 'path' => $child . '/-', 'value' => $entry];
+            $existing[] = $entry;
+          }
+        }
+      }
+    }
+  }
+
+  private function sameValue(mixed $left, mixed $right): bool {
+    if ($left instanceof \stdClass && $right instanceof \stdClass) {
+      $left = get_object_vars($left);
+      $right = get_object_vars($right);
+      if (count($left) !== count($right)) {
+        return FALSE;
+      }
+      foreach ($left as $key => $value) {
+        if (!array_key_exists($key, $right) || !$this->sameValue($value, $right[$key])) {
+          return FALSE;
+        }
+      }
+      return TRUE;
+    }
+    if (is_array($left) && is_array($right)) {
+      if (count($left) !== count($right)) {
+        return FALSE;
+      }
+      foreach ($left as $key => $value) {
+        if (!array_key_exists($key, $right) || !$this->sameValue($value, $right[$key])) {
+          return FALSE;
+        }
+      }
+      return TRUE;
+    }
+    return $left === $right;
+  }
+
+  /**
    * Adds absent object properties or appends to existing arrays.
    *
    * This validates structural additivity only; object-specific validation and
@@ -15,11 +108,11 @@ final class StorylineAdditiveOverlayService {
    *
    * @param array<int, array{op:string,path:string,value:mixed}> $operations
    */
-  public function apply(array $source, array $operations): array {
+  public function apply(array|\stdClass $source, array $operations): array {
     if (!array_is_list($operations)) {
       throw new \InvalidArgumentException('storyline_overlay_operations_invalid');
     }
-    $document = json_decode($this->encode($source), FALSE, 512, JSON_THROW_ON_ERROR);
+    $document = json_decode($this->encode($source === [] ? (object) [] : $source), FALSE, 512, JSON_THROW_ON_ERROR);
     if (!$document instanceof \stdClass) {
       throw new \InvalidArgumentException('storyline_overlay_source_invalid');
     }
@@ -69,6 +162,9 @@ final class StorylineAdditiveOverlayService {
       unset($parent);
     }
     $result = $this->toPhp($document);
+    if ($result instanceof \stdClass) {
+      $result = (array) $result;
+    }
     if (!is_array($result)) {
       throw new \UnexpectedValueException('storyline_overlay_result_invalid');
     }

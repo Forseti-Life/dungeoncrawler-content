@@ -1,5 +1,14 @@
 # H3 placement matrix, resolution reference and bounded queries
 
+This is a deferred geometry-matrix proposal, not the current map-loading
+contract. The map MVP uses the simple whole-scope request described in
+`H3_SPATIAL_SCOPE_PROTOCOL.md`.
+
+**Superseded in part:** The per-axial-cell polygon/matrix proposal below is
+not the selected native-H3 map design. H3 indexes identify map hexes; the
+existing sparse table remains a legacy mapping until explicitly reconciled.
+See the [revised direction](H3_RESOLUTION_SCOPE_IMPLEMENTATION_PLAN.md).
+
 Updated: 2026-12-03
 
 Status: P3.1 specification. No runtime/schema migration or native installation
@@ -25,9 +34,10 @@ objects. There is one mandatory envelope candidate query and one shared
 post-filter; no experimental-fill coverage table, second query engine or
 runtime error-triggered alternative is introduced.
 
-H3 still provides point anchors, parent lineage, player scope disks and their
-boundaries. Scope is the closed union of the complete requested disk's
-polygons. Candidate geometry is selected by certified envelope intersection,
+H3 still provides point anchors, parent lineage, neighborhood enumeration
+and boundaries. A current scope query covers one requested r11 chunk's
+closed polygon; the desired group is the current cell plus actual neighbors.
+Candidate geometry is selected by certified envelope intersection,
 then filtered by geometry, context, vertical, temporal and audience policy.
 The experimental fill APIs are qualification evidence, not required runtime
 FFI additions for this design. A future cell-coverage optimization requires
@@ -197,9 +207,10 @@ cell dimensions, hierarchical descendant bound or padding heuristic appears
 in this completeness argument.
 
 Select exact-rational/interval operations using PHP GMP inside the existing
-shared geometry/index normalization boundary. GMP is currently absent; P8.1
-must declare/provision it and deployment must verify it before activation.
-No substitute float-only predicate is permitted when it is missing.
+shared geometry/index normalization boundary. GMP is arbitrary-precision
+arithmetic used by this selected proof, not an H3 resolution or placement
+format. Verify the capability in focused development tests (P0.2/V19).
+Do not silently substitute an unproven float-only predicate if it is missing.
 The stdlib-only Python `Fraction` probe validates the design independently;
 it is not a second PHP runtime implementation.
 
@@ -215,6 +226,11 @@ Unsupported geometry fails explicitly; arbitrary polygons are not silently
 substituted for unrecognized curves.
 
 ## MX04 - Resolution reference and initial support
+
+2026-12-04: district sizing and browser load units are specified by
+`H3_DISTRICT_CHUNK_PLAN.md`. r9 remains the map-design target; r11 is the
+browser chunk, distinct from the r14 gameplay/display default. The former per-display-resolution
+disk and ring presets are superseded by P9.1's district-neighbor design.
 
 Official [H3 resolution statistics](https://h3geo.org/docs/core-library/restable/)
 give these approximate average hexagon areas and edge lengths. They are
@@ -246,23 +262,33 @@ Cell count at resolution r is `2 + 120*7^r`, including twelve pentagons.
 - Reference/known-point anchors: r0-r15. Direct indexing at each resolution.
 - Lineage from default r14: parents r0-r14, NULL at r15. A known point can
   have a direct r15 anchor; an opaque r14-only value cannot invent a child.
-- Initial selectable scope: r9-r15, entirely within one level context.
-  r0-r8 remain informational conversions, not enabled strategic/world views.
-  Geographic frames/seams/poles and actual world linkage are not qualified.
-- r9-r11: default k1, allowed integer k0-k4.
-  r12-r13: default k4, allowed k0-k8.
-  r14: default k8, allowed k0-k16.
-  r15: default k16, allowed k0-k16.
-  UI shortcuts are selected from these ranges; P7.1 owns presentation.
-- Initial map default is r14/k8. This does not redefine placement precision.
-  An object authored as a coarser polygon keeps that polygon at every view.
+- A player-selectable view must be a designated grouping, not merely a
+  resolution that can be indexed. r14 tactical and r9 district are selected;
+  the initial selector exposes only these two views. Other resolutions are
+  logical groupings of existing placements, not independent placement layers.
+  Geographic frames/seams/poles and actual world linkage are not
+  qualified. These conversions do not themselves enable world views.
+- Candidate radius bounds for planning: r9-r11 k0-k4, r12-r13 k0-k8,
+  r14 k0-k16, r15 k0-k16. Only selected grouping views get UI controls
+  and approved defaults; bounds do not make a resolution selectable.
+- Initial map display is r14. The simple MVP loads the current r11 chunk and
+  all neighbors in one whole-scope request. This does not redefine placement
+  precision.
+  An owner-authored polygon keeps its geometry at every view.
   P4.1 selects display/aggregate/action policy, not the conversion table.
 
-These are versioned initial limits, not measurements of browser capacity.
-No automatic scope shrink. Unsupported/out-of-budget requests return an
-explicit result under P5.1's requested/accepted scope protocol.
+These are geometry reference values, not map request parameters. The MVP uses
+the server's existing whole-scope response and output budget; it does not add
+resolution-specific load radii or request-version negotiation.
 
 ## MX05 - Query, consistency and completeness
+
+P9.1/P5.1 must adapt this query from a display-resolution disk to the selected
+r11 chunks. Its geometry-completeness and snapshot requirements are
+retained; no claim is made that the current per-query caps fit a district.
+The [district plan](H3_DISTRICT_CHUNK_PLAN.md) records district-scale
+projector evidence and the conditional per-cell query/publication budget
+conflict; these are unresolved, not authorization to raise caps.
 
 In one read-only REPEATABLE READ database transaction on the same connection:
 
@@ -271,10 +297,11 @@ In one read-only REPEATABLE READ database transaction on the same connection:
    policy/knowledge revisions and one authoritative evaluation time.
    Do not rely on autocommit or mix current locking reads into this snapshot.
 2. Resolve the controlled actor through its owner in that snapshot.
-   Validate context/frame/resolution/radius; enumerate the complete gridDisk,
-   ignoring native zero slots only after success, and read every boundary.
-   Enforce allocation limits before native allocation.
-3. Form scope envelope S from those boundary vertices. Retrieve **every**
+   Validate context/frame and the requested r11 chunk against the actor's
+   current cell and actual radius-one gridDisk neighbors. Ignore native zero
+   slots only after success; enforce allocation limits before native
+   allocation. Read the complete requested chunk boundary.
+3. Form scope envelope S from that chunk's boundary vertices. Retrieve **every**
    matching role geometry in the context/generation with:
 
    ```text
@@ -285,7 +312,7 @@ In one read-only REPEATABLE READ database transaction on the same connection:
    All geometries participate. An object's anchor being outside is irrelevant.
    No H3-parent/anchor join or experimental filling can omit the envelope arm.
 4. Resolve bindings/dependencies and domain facts, requiring matching
-   revisions. Apply complete support-versus-disk geometry tests, vertical/
+   revisions. Apply complete support-versus-chunk geometry tests, vertical/
    temporal eligibility, authorization/knowledge and field policy before
    public counts, aggregates or serialization. Deduplicate logical identity.
 5. Finish a complete budgeted result or return an explicit failure.
@@ -309,16 +336,28 @@ Readiness mismatch is an explicit contract error, never a skipped object.
 
 ## MX06 - Initial hard safety budgets
 
-These are conservative admission caps, not production throughput claims.
-P3.2/P5/P6/P8.2 must measure functional/latency/memory costs before cutover
-and change limits only through a new budget/manifest version.
+These are admission caps, not production throughput claims. The shared
+`H3ScopeBudget` now accounts for the four query counts/byte limits and
+provides a shared predicate-pair budget. `NativeH3ScopeService` now applies
+limit-plus-one retrieval to indexed room-cell rows and reserves their row,
+metadata-byte work before returning its scope. The controller applies the
+encoded-output cap to the complete native response using the same request
+budget. Polygon candidates and exact predicates are not yet integrated, and
+the current database index bounds returned rows but not all scan work. Other
+callers must enforce limit-plus-one retrieval and reserve their actual work
+before returning a result. Publication, per-geometry and database-scan limits
+are not implemented by that budget. The initial 4,096 geometry-row cap was a conservative
+design choice, not an H3, database or measured hardware limit. The user
+selected 8,192 geometry rows per query. P3.2/P5/P6/P8.2 must measure
+functional/latency/memory costs before acceptance and record the selected
+limits in the budget/manifest version.
 
 - Scope radius <=16: `maxGridDiskSize` bound <=817, hard allocation cap
   1,024 uint64 slots = 8,192 bytes, plus boundary buffers.
 - One geometry: <=4,096 vertices over <=64 rings/components.
   Canonical geometry/interval data <=256 KiB. No output-sized descendant
   allocation; each geometry has 16 small conversion rows, one envelope.
-- One query: <=4,096 envelope-matching geometry rows, <=8,192 resolved
+- One query: <=8,192 envelope-matching geometry rows, <=8,192 resolved
   bindings, <=262,144 geometry-edge/scope-edge predicate pairs,
   <=4 MiB canonical geometry input and <=2 MiB authorized encoded output.
   Predicate refinement: at most 160 arctangent terms per comparison;
@@ -352,7 +391,7 @@ than return incomplete maps; do not promise unconstrained city-scale loads.
   parent, boundary, bounded disk and pinned ABI capability validation.
   No new H3 bridge and no runtime experimental-fill requirement.
 - **MX-E03:** Implement shared geometry normalization/enclosure/predicates,
-  GMP deployment validation and canonical serialization; reuse C03/G01
+  GMP capability validation and canonical serialization; reuse C03/G01
   producers, preserve holes/components and hard-fail unsupported shapes.
 - **MX-E04:** Reconcile all owner mutations with M01-M10; publish geometry,
   conversions, dependencies and readiness atomically. Share legitimate
@@ -386,5 +425,5 @@ Required acceptance, with executed probes distinguished from future runtime:
     publication; owner facts, readiness and index cannot mix generations.
 11. Candidate/binding/predicate/payload/transaction caps fail without
     partial success or partial publication; counts remain audience-safe.
-12. Cutover leaves one active core, no room-only reader/cron repair lane,
-    and no installed native/GMP dependency until P8.1's controlled rollout.
+12. Cutover leaves one active core and no room-only reader/cron repair lane;
+    native/GMP capability satisfies the focused runtime checks.

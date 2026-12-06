@@ -96,11 +96,20 @@
       <div class="game-shell__content">
     <div class="game-shell__panel" id="game-panel-map" role="tabpanel" aria-labelledby="game-tab-map" hidden>
       <div class="game-shell__map-panel">
+        <div class="hexmap-resolution-control">
+          <label for="map-h3-resolution">{{ 'Map resolution'|t }}</label>
+          <select id="map-h3-resolution" data-map-resolution hidden aria-describedby="map-h3-resolution-status">
+            <option value="14">{{ 'Tactical (r14)'|t }}</option>
+            <option value="9">{{ 'District (r9)'|t }}</option>
+          </select>
+          <span id="map-h3-resolution-status" data-status="map-resolution" role="status" aria-live="polite"></span>
+        </div>
         <div class="hexmap-stage">
     <div id="hexmap-canvas-container" class="hexmap-canvas-wrapper" data-hexmap-canvas>
       <!-- PixiJS canvas will be inserted here -->
 
       <div class="hexmap-hud-overlays">
+        <button type="button" id="refocus-player" class="hexmap-hud__refocus">{{ 'Refocus on player'|t }}</button>
         <span data-status="zoom" class="hexmap-hud__zoom" hidden></span>
         <span data-status="hex-info" class="hexmap-hud__hex-info" hidden></span>
         <div id="map-target-pick-prompt" class="hexmap-hud__target-pick" hidden>{{ 'Pick target'|t }}</div>

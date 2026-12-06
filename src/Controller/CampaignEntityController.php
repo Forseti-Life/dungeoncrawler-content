@@ -10,7 +10,10 @@ use Drupal\dungeoncrawler_content\Access\CampaignAccessCheck;
 use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
 use Drupal\dungeoncrawler_content\Service\CampaignRuntimeStateStore;
 use Drupal\dungeoncrawler_content\Service\HazardService;
+use Drupal\dungeoncrawler_content\Service\NativeHexMovementService;
 use Drupal\dungeoncrawler_content\Service\StorylineActorSourceBindingStorage;
+use Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver;
+use Drupal\dungeoncrawler_content\Service\RoomStateService;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -25,6 +28,8 @@ class CampaignEntityController extends ControllerBase {
   private CampaignAuthorizationService $campaignAuthorization;
   private HazardService $hazardService;
   private CampaignRuntimeStateStore $runtimeStateStore;
+  private NativeHexMovementService $nativeMovement;
+  private RoomStateService $roomState;
   protected $currentUser;
 
   public function __construct(
@@ -33,7 +38,9 @@ class CampaignEntityController extends ControllerBase {
     CampaignAuthorizationService $campaign_authorization,
     HazardService $hazard_service,
     CampaignRuntimeStateStore $runtime_state_store,
-    AccountInterface $current_user
+    AccountInterface $current_user,
+    NativeHexMovementService $native_movement,
+    RoomStateService $room_state
   ) {
     $this->database = $database;
     $this->campaignAccessCheck = $campaign_access_check;
@@ -41,6 +48,8 @@ class CampaignEntityController extends ControllerBase {
     $this->hazardService = $hazard_service;
     $this->runtimeStateStore = $runtime_state_store;
     $this->currentUser = $current_user;
+    $this->nativeMovement = $native_movement;
+    $this->roomState = $room_state;
   }
 
   public static function create(ContainerInterface $container) {
@@ -50,7 +59,9 @@ class CampaignEntityController extends ControllerBase {
       $container->get('dungeoncrawler_content.campaign_authorization'),
       $container->get('dungeoncrawler_content.hazard_service'),
       $container->get('dungeoncrawler_content.campaign_runtime_state_store'),
-      $container->get('current_user')
+      $container->get('current_user'),
+      $container->get('dungeoncrawler_content.native_hex_movement'),
+      $container->get('dungeoncrawler_content.room_state_service')
     );
   }
 
@@ -227,6 +238,8 @@ class CampaignEntityController extends ControllerBase {
    *   "locationRef": "room-id-456",
    *   "stateData": { ... optional updated state including position }
    * }
+   * Native movement may instead supply only "targetH3"; its placement is
+   * resolved from the server's loaded scope.
    * 
    * Updates location and position hot columns (position_q, position_r, last_room_id)
    * if position data is provided in stateData.
@@ -260,11 +273,23 @@ class CampaignEntityController extends ControllerBase {
     $location_type = (string) ($data['locationType'] ?? '');
     $location_ref = (string) ($data['locationRef'] ?? '');
     $new_state_data = is_array($data['stateData'] ?? NULL) ? $data['stateData'] : NULL;
+    $legacy_missing_coordinates = FALSE;
+    $target_h3 = NULL;
+    if (array_key_exists('targetH3', $data)) {
+      if (!is_string($data['targetH3']) || trim($data['targetH3']) === ''
+        || isset($data['stateData']) || ($location_type !== '' && $location_type !== 'room')) {
+        return new JsonResponse(['success' => FALSE, 'error' => 'H3 movement requires only a target hex.'], 400);
+      }
+      $target_h3 = strtolower(trim($data['targetH3']));
+      $location_type = 'room';
+    }
 
     // Backward compatibility for the existing hexmap room-transition payload.
     if (($location_type === '' || $location_ref === '') && !empty($data['room_id'])) {
       $location_type = 'room';
       $location_ref = (string) $data['room_id'];
+      $legacy_missing_coordinates = !isset($data['q'], $data['r'])
+        || !is_int($data['q']) || !is_int($data['r']);
       $placement_state = [
         'placement' => [
           'room_id' => $location_ref,
@@ -283,8 +308,12 @@ class CampaignEntityController extends ControllerBase {
     if ($location_type === '') {
       return new JsonResponse(['success' => FALSE, 'error' => 'locationType is required'], 400);
     }
-    if ($location_ref === '') {
+    if ($location_ref === '' && $target_h3 === NULL) {
       return new JsonResponse(['success' => FALSE, 'error' => 'locationRef is required'], 400);
+    }
+
+    if ($location_type === 'room') {
+      $this->nativeMovement->lockActiveActors($campaign_id);
     }
 
     // Check if entity exists.
@@ -323,6 +352,22 @@ class CampaignEntityController extends ControllerBase {
 
     // Update location and hot columns.
     try {
+      $planned_route = NULL;
+      if ($target_h3 !== NULL) {
+        $planned_route = $this->nativeMovement->planMove($campaign_id, $instance_id, $target_h3, PHP_INT_MAX);
+        if (isset($planned_route['error'])) {
+          $transaction->rollBack();
+          return new JsonResponse(['success' => FALSE, 'error' => $planned_route['error']], 422);
+        }
+        $destination = $planned_route['destination'];
+        $location_ref = $destination['room_id'];
+        $new_state_data = [
+          'placement' => [
+            'room_id' => $location_ref,
+            'hex' => $destination['local_hex'],
+          ],
+        ];
+      }
       $existing_state = json_decode((string) ($entity['state_data'] ?? ''), TRUE);
       (new StorylineActorSourceBindingStorage($this->database))->validateStateMarkers(
         (int) $entity['id'],
@@ -336,6 +381,17 @@ class CampaignEntityController extends ControllerBase {
         'updated' => time(),
       ];
       $hazard_events = [];
+      $native_position = NULL;
+
+      $placement_hex = $new_state_data['placement']['hex'] ?? NULL;
+      $state_position = $new_state_data['position'] ?? NULL;
+      $has_room_coordinates = is_array($placement_hex)
+        && (array_key_exists('q', $placement_hex) || array_key_exists('r', $placement_hex))
+        || is_array($state_position)
+        && (array_key_exists('q', $state_position) || array_key_exists('r', $state_position));
+      if ($location_type === 'room' && (!$has_room_coordinates || $legacy_missing_coordinates)) {
+        (new NativeRoomPositionResolver($this->database))->resolve($campaign_id, $location_ref, NULL, NULL);
+      }
       
       // If stateData is provided, merge with existing and update hot columns.
       if ($new_state_data !== NULL && is_array($new_state_data)) {
@@ -360,9 +416,83 @@ class CampaignEntityController extends ControllerBase {
           $update_fields['position_q'] = $hot_columns['position_q'];
           $update_fields['position_r'] = $hot_columns['position_r'];
         }
+
+        if ($location_type === 'room' && $has_explicit_position) {
+          $position = $new_state_data['placement']['hex'] ?? $new_state_data['position'] ?? NULL;
+          if (!is_array($position) || !is_int($position['q'] ?? NULL) || !is_int($position['r'] ?? NULL)) {
+            throw new \InvalidArgumentException('Room movement requires integer q and r coordinates.');
+          }
+          $placement_room = $new_state_data['placement']['room_id'] ?? $location_ref;
+          if ($placement_room !== $location_ref) {
+            throw new \InvalidArgumentException('Room movement placement does not match the target room.');
+          }
+          $native_position = (new NativeRoomPositionResolver($this->database))->resolveWithDungeon($campaign_id, $location_ref, $position['q'], $position['r']);
+          if ($native_position !== NULL) {
+            $room_state = $this->roomState->getState($campaign_id, $location_ref, FALSE);
+            $layout_data = $this->database->select('dc_campaign_rooms', 'r')
+              ->fields('r', ['layout_data'])
+              ->condition('campaign_id', $campaign_id)
+              ->condition('room_id', $location_ref)
+              ->execute()->fetchField();
+            $layout = json_decode((string) $layout_data, TRUE, 512, JSON_THROW_ON_ERROR);
+            $hexes = array_values(array_filter((array) ($layout['hexes'] ?? []), static fn($hex): bool =>
+              is_array($hex) && ($hex['q'] ?? NULL) === $position['q'] && ($hex['r'] ?? NULL) === $position['r']));
+            if (count($hexes) !== 1 || !RoomStateService::isHexVisible(
+              $room_state['state'],
+              $location_ref,
+              $location_ref === (string) $entity['location_ref'],
+              $hexes[0]
+            )) {
+              $transaction->rollBack();
+              return new JsonResponse(['success' => FALSE, 'error' => 'The destination hex is not visible.'], 422);
+            }
+            $route = $planned_route ?? $this->nativeMovement->planMove($campaign_id, $instance_id, $native_position['h3_index'], PHP_INT_MAX);
+            if (isset($route['error'])) {
+              $transaction->rollBack();
+              return new JsonResponse(['success' => FALSE, 'error' => $route['error']], 422);
+            }
+            $destination = $route['destination'];
+            $location_ref = $destination['room_id'];
+            $position = $destination['local_hex'];
+            $native_position = [
+              'h3_index' => $destination['h3_index_res14'],
+              'dungeon_id' => $destination['dungeon_id'],
+            ];
+            $native_h3 = $destination['h3_index_res14'];
+            $update_fields['location_ref'] = $location_ref;
+            $update_fields['position_q'] = $position['q'];
+            $update_fields['position_r'] = $position['r'];
+            $update_fields['position_h3'] = $native_h3;
+            $update_fields['last_room_id'] = $location_ref;
+            if (isset($merged_state['placement']) && is_array($merged_state['placement'])) {
+              $merged_state['placement']['room_id'] = $location_ref;
+              $merged_state['placement']['h3_index_res14'] = $native_h3;
+              if (array_key_exists('h3_index', $merged_state['placement'])) {
+                $merged_state['placement']['h3_index'] = $native_h3;
+              }
+            }
+            if (isset($merged_state['placement']['hex']) && is_array($merged_state['placement']['hex'])) {
+              $merged_state['placement']['hex']['q'] = $position['q'];
+              $merged_state['placement']['hex']['r'] = $position['r'];
+              $merged_state['placement']['hex']['h3_index_res14'] = $native_h3;
+              if (array_key_exists('h3_index', $merged_state['placement']['hex'])) {
+                $merged_state['placement']['hex']['h3_index'] = $native_h3;
+              }
+            }
+            if (isset($merged_state['position']) && is_array($merged_state['position'])) {
+              $merged_state['position']['q'] = $position['q'];
+              $merged_state['position']['r'] = $position['r'];
+              $merged_state['position']['h3_index_res14'] = $native_h3;
+              if (array_key_exists('h3_index', $merged_state['position'])) {
+                $merged_state['position']['h3_index'] = $native_h3;
+              }
+            }
+            $update_fields['state_data'] = json_encode($merged_state, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+          }
+        }
         
         // Update last_room_id if a room location is provided.
-        if (!empty($hot_columns['last_room_id'])) {
+        if (!isset($update_fields['last_room_id']) && !empty($hot_columns['last_room_id'])) {
           $update_fields['last_room_id'] = $hot_columns['last_room_id'];
         }
         
@@ -379,6 +509,15 @@ class CampaignEntityController extends ControllerBase {
         }
       }
       
+      if ($location_type === 'room' && isset($update_fields['position_q'], $update_fields['position_r'])) {
+        $this->runtimeStateStore->synchronizeRoomScenePosition(
+          $campaign_id,
+          $instance_id,
+          $location_ref,
+          (int) $update_fields['position_q'],
+          (int) $update_fields['position_r'],
+        );
+      }
       $this->database->update('dc_campaign_characters')
         ->fields($update_fields)
         ->condition('campaign_id', $campaign_id)
@@ -389,7 +528,10 @@ class CampaignEntityController extends ControllerBase {
       $moved_q = isset($update_fields['position_q']) ? (int) $update_fields['position_q'] : NULL;
       $moved_r = isset($update_fields['position_r']) ? (int) $update_fields['position_r'] : NULL;
       if ($location_type === 'room' && $moved_q !== NULL && $moved_r !== NULL) {
-        $dungeon_record = $this->loadLatestCampaignDungeonRecord($campaign_id);
+        $dungeon_record = $this->loadCampaignDungeonRecord($campaign_id, $native_position['dungeon_id'] ?? NULL);
+        if ($native_position !== NULL && $dungeon_record === NULL) {
+          throw new \RuntimeException(sprintf('Campaign %d destination dungeon %s is missing.', $campaign_id, $native_position['dungeon_id']));
+        }
         if ($dungeon_record !== NULL && is_numeric($dungeon_record['id'] ?? NULL)) {
           $dungeon_data = json_decode((string) ($dungeon_record['dungeon_data'] ?? '{}'), TRUE);
           if (is_array($dungeon_data)) {
@@ -681,16 +823,19 @@ class CampaignEntityController extends ControllerBase {
   }
 
   /**
-   * Load the most recently updated dungeon payload for a campaign.
+   * Load the owning dungeon, or the latest dungeon for legacy movement.
    */
-  private function loadLatestCampaignDungeonRecord(int $campaign_id): ?array {
-    $record = $this->database->select('dc_campaign_dungeons', 'd')
+  private function loadCampaignDungeonRecord(int $campaign_id, ?string $dungeon_id): ?array {
+    $query = $this->database->select('dc_campaign_dungeons', 'd')
       ->fields('d', ['id', 'dungeon_data'])
-      ->condition('campaign_id', $campaign_id)
-      ->orderBy('updated', 'DESC')
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
+      ->condition('campaign_id', $campaign_id);
+    if ($dungeon_id !== NULL) {
+      $query->condition('dungeon_id', $dungeon_id);
+    }
+    else {
+      $query->orderBy('updated', 'DESC');
+    }
+    $record = $query->range(0, 1)->execute()->fetchAssoc();
 
     return is_array($record) ? $record : NULL;
   }

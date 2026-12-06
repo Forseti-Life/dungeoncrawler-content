@@ -29,6 +29,40 @@ class NavigationService {
   }
 
   /**
+   * Resolve the primary campaign arrival among a room's placed waypoints.
+   *
+   * @return array{q: int, r: int}|null
+   *   The room-local arrival hex, or NULL when no primary is designated.
+   */
+  public static function primaryCampaignArrival(array $entities, string $room_id): ?array {
+    $primary = NULL;
+    foreach ($entities as $entity) {
+      if (!is_array($entity) || !is_array($entity['overrides'] ?? NULL)
+        || !array_key_exists('primary_campaign_start', $entity['overrides'])) {
+        continue;
+      }
+      $flag = $entity['overrides']['primary_campaign_start'];
+      if (!is_bool($flag)
+        || ($entity['definition_ref']['family'] ?? NULL) !== 'obstacle'
+        || ($entity['definition_ref']['definition_id'] ?? NULL) !== 'arrival_waypoint') {
+        throw new \UnexpectedValueException('campaign_start_waypoint_invalid:' . $room_id);
+      }
+      if (!$flag) {
+        continue;
+      }
+      $anchor = $entity['anchor_hex'] ?? NULL;
+      if ($primary !== NULL) {
+        throw new \UnexpectedValueException('campaign_start_waypoint_ambiguous:' . $room_id);
+      }
+      if (!is_array($anchor) || !is_int($anchor['q'] ?? NULL) || !is_int($anchor['r'] ?? NULL)) {
+        throw new \UnexpectedValueException('campaign_start_waypoint_anchor_invalid:' . $room_id);
+      }
+      $primary = ['q' => $anchor['q'], 'r' => $anchor['r']];
+    }
+    return $primary;
+  }
+
+  /**
    * Build formalized navigation capabilities for one active room.
    *
    * @deprecated

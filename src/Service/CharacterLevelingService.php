@@ -8,6 +8,8 @@ use Drupal\Core\Database\Connection;
  * Handles XP-gated PF2e character leveling with auditable draft/apply records.
  */
 class CharacterLevelingService {
+  private array $recordCampaignIds = [];
+
 
   const MAX_LEVEL = 20;
 
@@ -687,7 +689,7 @@ class CharacterLevelingService {
    */
   public function adminResetLevelUp(string $character_id): array {
     $record = $this->loadRecord($character_id);
-    $canonical_id = (string) $record->id;
+    $record_id = (string) $record->id;
     $char_data = $this->decodeCharacterData($record);
     $active_advancement = $this->loadActiveAdvancement((int) $record->id);
 
@@ -714,7 +716,7 @@ class CharacterLevelingService {
         )),
       ];
       $char_data['progression']['pendingAdvancementId'] = NULL;
-      $this->persistCharacterData($canonical_id, $char_data);
+      $this->persistCharacterData($record_id, $char_data);
       return [
         'success' => TRUE,
         'message' => 'Active level-up draft cancelled',
@@ -762,12 +764,11 @@ class CharacterLevelingService {
 
     $this->database->update('dc_campaign_characters')
       ->fields(['level' => $previous_level])
-      ->condition('id', $canonical_id)
-      ->condition('campaign_id', 0)
+      ->condition('id', $record_id)
       ->execute();
 
     $this->markAdvancementCancelled((int) $applied_advancement['id']);
-    $this->persistCharacterData($canonical_id, $char_data);
+    $this->persistCharacterData($record_id, $char_data);
 
     return [
       'success' => TRUE,
@@ -1093,6 +1094,36 @@ class CharacterLevelingService {
       ];
       $catalog_ids[] = $known_id;
     }
+    usort(
+      $catalog,
+      static function (mixed $left, mixed $right): int {
+        $left_rank = (int) (
+          is_array($left)
+            ? ($left['level'] ?? $left['rank'] ?? 0)
+            : 0
+        );
+        $right_rank = (int) (
+          is_array($right)
+            ? ($right['level'] ?? $right['rank'] ?? 0)
+            : 0
+        );
+        if ($left_rank !== $right_rank) {
+          return $left_rank <=> $right_rank;
+        }
+        return strcasecmp(
+          (string) (
+            is_array($left)
+              ? ($left['name'] ?? $left['id'] ?? '')
+              : ''
+          ),
+          (string) (
+            is_array($right)
+              ? ($right['name'] ?? $right['id'] ?? '')
+              : ''
+          )
+        );
+      }
+    );
     $slots = SpellcastingTables::isCaster($class)
       ? SpellcastingTables::slots(
           $class,
@@ -1887,7 +1918,7 @@ class CharacterLevelingService {
   // ── Private helpers ─────────────────────────────────────────────────────────
 
   /**
-   * Load the canonical/library character record.
+   * Load the exact canonical or campaign runtime character requested.
    */
   private function loadRecord(string $character_id): object {
     $record = $this->database->select('dc_campaign_characters', 'c')
@@ -1900,29 +1931,10 @@ class CharacterLevelingService {
       throw new \InvalidArgumentException("Character not found: {$character_id}", 404);
     }
 
-    if ((int) ($record->campaign_id ?? 0) === 0) {
-      return $record;
-    }
-
-    $source_id = (int) ($record->source_character_id ?? 0);
-    if ($source_id <= 0) {
-      $source_id = (int) ($record->character_id ?? 0);
-    }
-    if ($source_id <= 0) {
-      throw new \InvalidArgumentException("Character is not linked to a library progression record: {$character_id}", 422);
-    }
-
-    $source = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c')
-      ->condition('id', $source_id)
-      ->condition('campaign_id', 0)
-      ->execute()
-      ->fetchObject();
-    if (!$source) {
-      throw new \InvalidArgumentException("Library character not found for runtime character: {$character_id}", 404);
-    }
-
-    return $source;
+    $this->recordCampaignIds[(string) $record->id] = (int) (
+      $record->campaign_id ?? 0
+    );
+    return $record;
   }
 
   /**
@@ -1930,6 +1942,12 @@ class CharacterLevelingService {
    */
   private function decodeCharacterData(object $record): array {
     $char_data = json_decode((string) ($record->character_data ?? '{}'), TRUE) ?? [];
+    if ((int) ($record->campaign_id ?? 0) > 0) {
+      $runtime_state = json_decode((string) ($record->state_data ?? '{}'), TRUE);
+      if (is_array($runtime_state)) {
+        $char_data = array_replace_recursive($char_data, $runtime_state);
+      }
+    }
     $char_data['basicInfo'] = is_array($char_data['basicInfo'] ?? NULL) ? $char_data['basicInfo'] : [];
     $char_data['basicInfo']['level'] = (int) ($char_data['basicInfo']['level'] ?? $record->level ?? 1);
     $char_data['basicInfo']['experiencePoints'] = (int) ($char_data['basicInfo']['experiencePoints'] ?? $record->experience_points ?? 0);
@@ -1945,11 +1963,36 @@ class CharacterLevelingService {
   }
 
   /**
-   * Persist character_data back to the canonical record.
+   * Persist progression to the exact character instance requested.
    */
   private function persistCharacterData(string $character_id, array $char_data): void {
     $this->syncLegacyMirrors($char_data);
     $now = time();
+    $campaign_id = $this->recordCampaignIds[$character_id]
+      ?? (int) ($this->loadRecord($character_id)->campaign_id ?? 0);
+    if ($campaign_id > 0) {
+      $hit_points = is_array(
+        $char_data['resources']['hitPoints'] ?? NULL
+      ) ? $char_data['resources']['hitPoints'] : [];
+      $this->database->update('dc_campaign_characters')
+        ->fields([
+          'state_data' => json_encode(
+            $char_data,
+            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+          ),
+          'level' => (int) ($char_data['basicInfo']['level'] ?? 1),
+          'experience_points' => (int) (
+            $char_data['basicInfo']['experiencePoints'] ?? 0
+          ),
+          'hp_current' => (int) ($hit_points['current'] ?? 0),
+          'hp_max' => (int) ($hit_points['max'] ?? 0),
+          'updated' => $now,
+          'changed' => $now,
+        ])
+        ->condition('id', $character_id)
+        ->execute();
+      return;
+    }
     $this->database->update('dc_campaign_characters')
       ->fields([
         'character_data' => json_encode($char_data),
@@ -1957,10 +2000,7 @@ class CharacterLevelingService {
         'changed' => $now,
       ])
       ->condition('id', $character_id)
-      ->condition('campaign_id', 0)
       ->execute();
-
-    $this->syncRuntimeRowsFromCanonical((int) $character_id, $char_data, $now);
   }
 
   /**
@@ -1970,180 +2010,6 @@ class CharacterLevelingService {
     $char_data['level'] = (int) ($char_data['basicInfo']['level'] ?? $char_data['level'] ?? 1);
     $char_data['experiencePoints'] = (int) ($char_data['basicInfo']['experiencePoints'] ?? $char_data['experiencePoints'] ?? 0);
     $char_data = CharacterManager::normalizePersistentCharacterPayload($char_data);
-  }
-
-  /**
-   * Propagate canonical progression changes onto campaign runtime rows.
-   */
-  private function syncRuntimeRowsFromCanonical(int $character_id, array $char_data, int $now): void {
-    if ($character_id <= 0) {
-      return;
-    }
-
-    foreach ($this->loadRuntimeRows($character_id) as $runtime_row) {
-      $runtime_state = json_decode((string) ($runtime_row['state_data'] ?? ''), TRUE);
-      $runtime_state = is_array($runtime_state) ? $runtime_state : [];
-
-      $runtime_state['basicInfo'] = array_replace(
-        is_array($runtime_state['basicInfo'] ?? NULL) ? $runtime_state['basicInfo'] : [],
-        array_filter([
-          'name' => (string) ($char_data['basicInfo']['name'] ?? ''),
-          'level' => (int) ($char_data['basicInfo']['level'] ?? 1),
-          'experiencePoints' => (int) ($char_data['basicInfo']['experiencePoints'] ?? 0),
-          'ancestry' => (string) ($char_data['basicInfo']['ancestry'] ?? ''),
-          'heritage' => (string) ($char_data['basicInfo']['heritage'] ?? ''),
-          'background' => (string) ($char_data['basicInfo']['background'] ?? ''),
-          'class' => (string) ($char_data['basicInfo']['class'] ?? ''),
-          'alignment' => (string) ($char_data['basicInfo']['alignment'] ?? ''),
-          'deity' => $char_data['basicInfo']['deity'] ?? NULL,
-          'age' => $char_data['basicInfo']['age'] ?? NULL,
-          'appearance' => $char_data['basicInfo']['appearance'] ?? NULL,
-          'personality' => $char_data['basicInfo']['personality'] ?? NULL,
-          'backstory' => $char_data['basicInfo']['backstory'] ?? NULL,
-        ], static fn($value) => $value !== NULL)
-      );
-
-      if (isset($char_data['abilities']) && is_array($char_data['abilities'])) {
-        $runtime_state['abilities'] = $char_data['abilities'];
-      }
-      if (isset($char_data['skills']) && is_array($char_data['skills'])) {
-        $runtime_state['skills'] = $char_data['skills'];
-      }
-      if (isset($char_data['features']) && is_array($char_data['features'])) {
-        $runtime_state['features'] = $char_data['features'];
-      }
-      if (isset($char_data['spells']) && is_array($char_data['spells'])) {
-        $runtime_state['spells'] = $char_data['spells'];
-      }
-      if (isset($char_data['class_proficiencies']) && is_array($char_data['class_proficiencies'])) {
-        $runtime_state['class_proficiencies'] = $char_data['class_proficiencies'];
-      }
-      if (isset($char_data['weapon_group_proficiencies']) && is_array($char_data['weapon_group_proficiencies'])) {
-        $runtime_state['weapon_group_proficiencies'] = $char_data['weapon_group_proficiencies'];
-      }
-      if (isset($char_data['subclass'])) {
-        $runtime_state['subclass'] = $char_data['subclass'];
-        $runtime_state['basicInfo']['subclass'] = $char_data['subclass'];
-      }
-      if (isset($char_data['class_key_ability'])) {
-        $runtime_state['class_key_ability'] = $char_data['class_key_ability'];
-        $runtime_state['basicInfo']['keyAbility'] = $char_data['class_key_ability'];
-      }
-
-      $runtime_state['progression'] = is_array($char_data['progression'] ?? NULL) ? $char_data['progression'] : [];
-      $runtime_state['levelUpState'] = is_array($char_data['levelUpState'] ?? NULL) ? $char_data['levelUpState'] : [];
-      $runtime_state['resources'] = $this->mergeRuntimeResources($char_data, $runtime_state, $runtime_row);
-      $runtime_state['level'] = (int) ($char_data['level'] ?? $char_data['basicInfo']['level'] ?? 1);
-      $runtime_state['experiencePoints'] = (int) ($char_data['experiencePoints'] ?? $char_data['basicInfo']['experiencePoints'] ?? 0);
-
-      $this->syncLegacyMirrors($runtime_state);
-
-      $runtime_hp = is_array($runtime_state['resources']['hitPoints'] ?? NULL) ? $runtime_state['resources']['hitPoints'] : [];
-      $this->database->update('dc_campaign_characters')
-        ->fields([
-          'state_data' => json_encode($runtime_state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-          'level' => (int) ($runtime_state['basicInfo']['level'] ?? $runtime_state['level'] ?? 1),
-          'hp_current' => (int) ($runtime_hp['current'] ?? ($runtime_row['hp_current'] ?? 0)),
-          'hp_max' => (int) ($runtime_hp['max'] ?? ($runtime_row['hp_max'] ?? 0)),
-          'experience_points' => (int) ($runtime_state['basicInfo']['experiencePoints'] ?? $runtime_state['experiencePoints'] ?? 0),
-          'updated' => $now,
-          'changed' => $now,
-        ])
-        ->condition('id', (int) ($runtime_row['id'] ?? 0))
-        ->condition('campaign_id', (int) ($runtime_row['campaign_id'] ?? 0))
-        ->execute();
-    }
-  }
-
-  /**
-   * Load active campaign runtime rows for a canonical character.
-   *
-   * @return array<int, array<string, mixed>>
-   */
-  private function loadRuntimeRows(int $character_id): array {
-    return $this->database->select('dc_campaign_characters', 'cc')
-      ->fields('cc', ['id', 'campaign_id', 'instance_id', 'state_data', 'hp_current', 'hp_max', 'experience_points'])
-      ->condition('character_id', $character_id)
-      ->condition('campaign_id', 0, '>')
-      ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC) ?: [];
-  }
-
-  /**
-   * Merge canonical resources into runtime state while preserving runtime deficits.
-   */
-  private function mergeRuntimeResources(array $canonical_data, array $runtime_state, array $runtime_row): array {
-    $canonical_resources = is_array($canonical_data['resources'] ?? NULL) ? $canonical_data['resources'] : [];
-    $runtime_resources = is_array($runtime_state['resources'] ?? NULL) ? $runtime_state['resources'] : [];
-    $merged = array_replace_recursive($runtime_resources, $canonical_resources);
-
-    $canonical_hit_points = is_array($canonical_resources['hitPoints'] ?? NULL) ? $canonical_resources['hitPoints'] : [];
-    if ($canonical_hit_points !== []) {
-      $old_max = (int) (($runtime_resources['hitPoints']['max'] ?? NULL) ?? ($runtime_row['hp_max'] ?? 0));
-      $old_current = (int) (($runtime_resources['hitPoints']['current'] ?? NULL) ?? ($runtime_row['hp_current'] ?? 0));
-      $new_max = (int) ($canonical_hit_points['max'] ?? $old_max);
-      $merged['hitPoints'] = array_replace($canonical_hit_points, [
-        'max' => $new_max,
-        'current' => $this->preserveRuntimeDeficit($old_current, $old_max, $new_max),
-        'temporary' => (int) ($runtime_resources['hitPoints']['temporary'] ?? $canonical_hit_points['temporary'] ?? 0),
-      ]);
-    }
-
-    $merged['spellSlots'] = $this->preserveResourceDeficits(
-      is_array($canonical_resources['spellSlots'] ?? NULL) ? $canonical_resources['spellSlots'] : [],
-      is_array($runtime_resources['spellSlots'] ?? NULL) ? $runtime_resources['spellSlots'] : []
-    );
-
-    if (!empty($canonical_resources['focusPoints']) && is_array($canonical_resources['focusPoints'])) {
-      $focus_max = (int) ($canonical_resources['focusPoints']['max'] ?? 0);
-      $old_focus_max = (int) ($runtime_resources['focusPoints']['max'] ?? $focus_max);
-      $old_focus_current = (int) ($runtime_resources['focusPoints']['current'] ?? $focus_max);
-      $merged['focusPoints'] = array_replace($canonical_resources['focusPoints'], [
-        'max' => $focus_max,
-        'current' => $this->preserveRuntimeDeficit($old_focus_current, $old_focus_max, $focus_max),
-      ]);
-    }
-
-    return $merged;
-  }
-
-  /**
-   * Preserve spent-resource deficit when the canonical max changes.
-   */
-  private function preserveRuntimeDeficit(int $old_current, int $old_max, int $new_max): int {
-    $deficit = max(0, $old_max - $old_current);
-    return max(0, min($new_max, $new_max - $deficit));
-  }
-
-  /**
-   * Preserve slot deficits across spell-slot max changes.
-   *
-   * @param array<string, array<string, int>> $canonical_slots
-   * @param array<string, array<string, int>> $runtime_slots
-   *
-   * @return array<string, array<string, int>>
-   */
-  private function preserveResourceDeficits(array $canonical_slots, array $runtime_slots): array {
-    if ($canonical_slots === []) {
-      return $runtime_slots;
-    }
-
-    $merged = [];
-    foreach ($canonical_slots as $slot_key => $slot_state) {
-      if (!is_array($slot_state)) {
-        continue;
-      }
-      $new_max = (int) ($slot_state['max'] ?? $slot_state['current'] ?? 0);
-      $old_state = is_array($runtime_slots[$slot_key] ?? NULL) ? $runtime_slots[$slot_key] : [];
-      $old_max = (int) ($old_state['max'] ?? $new_max);
-      $old_current = (int) ($old_state['current'] ?? $old_max);
-      $merged[$slot_key] = array_replace($slot_state, [
-        'max' => $new_max,
-        'current' => $this->preserveRuntimeDeficit($old_current, $old_max, $new_max),
-      ]);
-    }
-
-    return $merged;
   }
 
   /**
@@ -2265,7 +2131,6 @@ class CharacterLevelingService {
     $this->database->update('dc_campaign_characters')
       ->fields(['level' => $target_level])
       ->condition('id', $record->id)
-      ->condition('campaign_id', 0)
       ->execute();
 
     $this->completeAdvancement((int) $advancement['id'], $plan, $applied_summary);
@@ -3301,7 +3166,6 @@ class CharacterLevelingService {
         'updated' => $now,
       ])
       ->condition('character_id', (int) $record->id)
-      ->condition('campaign_id', 0)
       ->condition('target_level', $target_level)
       ->condition('is_active', 1)
       ->execute();
@@ -3310,7 +3174,7 @@ class CharacterLevelingService {
       ->fields([
         'character_id' => (int) $record->id,
         'uid' => (int) ($record->uid ?? 0),
-        'campaign_id' => 0,
+        'campaign_id' => (int) ($record->campaign_id ?? 0),
         'target_level' => $target_level,
         'status' => $status,
         'is_active' => 1,
@@ -3397,7 +3261,6 @@ class CharacterLevelingService {
     $query = $this->database->select('dc_character_advancement', 'a')
       ->fields('a')
       ->condition('character_id', $record_id)
-      ->condition('campaign_id', 0)
       ->condition('is_active', 1)
       ->orderBy('id', 'DESC')
       ->range(0, 1);
@@ -3415,7 +3278,6 @@ class CharacterLevelingService {
     $row = $this->database->select('dc_character_advancement', 'a')
       ->fields('a')
       ->condition('character_id', $record_id)
-      ->condition('campaign_id', 0)
       ->orderBy('id', 'DESC')
       ->range(0, 1)
       ->execute()
@@ -3430,7 +3292,6 @@ class CharacterLevelingService {
     $row = $this->database->select('dc_character_advancement', 'a')
       ->fields('a')
       ->condition('character_id', $record_id)
-      ->condition('campaign_id', 0)
       ->condition('status', 'applied')
       ->orderBy('id', 'DESC')
       ->range(0, 1)

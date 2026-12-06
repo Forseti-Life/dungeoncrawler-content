@@ -11,8 +11,8 @@ namespace Drupal\dungeoncrawler_content\Service;
  * subjects and hierarchy to CampaignSubjectRegistryService, and
  * institution->institution stances to InstitutionDispositionMatrixService.
  *
- * Only institutions at least one contact is tied to (any standing) are
- * realized, and only stances and parents between realized institutions.
+ * All institutions authored in the storyline are realized, including those
+ * without contact affiliations.
  */
 class StorylineInstitutionRealizationService {
 
@@ -73,7 +73,6 @@ class StorylineInstitutionRealizationService {
 
     $contacts_by_entity_id = [];
     $ties = [];
-    $tied = [];
     foreach ($contacts as $contact) {
       $entity_id = trim((string) ($contact['entity_id'] ?? ''));
       $contacts_by_entity_id[$entity_id] = $contact;
@@ -83,7 +82,6 @@ class StorylineInstitutionRealizationService {
           throw new \InvalidArgumentException(sprintf('Storyline "%s" contact "%s" is tied to institution "%s", which the storyline does not define.', $storyline_id, $entity_id, $institution_id));
         }
         $standing = (string) ($affiliation['standing'] ?? 'member');
-        $tied[$institution_id] = TRUE;
         if (in_array($standing, self::MEMBER_STANDINGS, TRUE)) {
           continue;
         }
@@ -94,16 +92,20 @@ class StorylineInstitutionRealizationService {
       }
     }
 
-    // An institution a contact is tied to brings the institutions it sits
-    // inside with it: membership is inherited up the hierarchy.
-    foreach (array_keys($tied) as $institution_id) {
+    foreach (array_keys($institutions) as $institution_id) {
       $parent_id = trim((string) ($institutions[$institution_id]['parent_institution_id'] ?? ''));
-      while ($parent_id !== '' && !isset($tied[$parent_id])) {
-        if (!isset($institutions[$parent_id])) {
-          throw new \InvalidArgumentException(sprintf('Storyline "%s" institution "%s" sits inside "%s", which the storyline does not define.', $storyline_id, $institution_id, $parent_id));
+      if ($parent_id !== '' && !isset($institutions[$parent_id])) {
+        throw new \InvalidArgumentException(sprintf('Storyline "%s" institution "%s" sits inside "%s", which the storyline does not define.', $storyline_id, $institution_id, $parent_id));
+      }
+      foreach (array_filter((array) ($institutions[$institution_id]['stances'] ?? []), 'is_array') as $stance) {
+        $toward = trim((string) ($stance['toward_institution_id'] ?? ''));
+        if (!isset($institutions[$toward]) || $toward === $institution_id) {
+          throw new \InvalidArgumentException(sprintf('Storyline "%s" institution "%s" has invalid stance target "%s".', $storyline_id, $institution_id, $toward));
         }
-        $tied[$parent_id] = TRUE;
-        $parent_id = trim((string) ($institutions[$parent_id]['parent_institution_id'] ?? ''));
+        $attitude = (string) ($stance['attitude'] ?? '');
+        if (DispositionAuthorityContract::attitudeToScore($attitude) === NULL) {
+          throw new \InvalidArgumentException(sprintf('Storyline "%s" institution "%s" has unsupported stance attitude "%s" toward "%s".', $storyline_id, $institution_id, $attitude, $toward));
+        }
       }
     }
     // Parents first, so a member's inherited memberships resolve.
@@ -116,11 +118,11 @@ class StorylineInstitutionRealizationService {
       }
       return $steps;
     };
-    uksort($tied, static fn(string $a, string $b): int => $depth($a) <=> $depth($b));
+    uksort($institutions, static fn(string $a, string $b): int => $depth($a) <=> $depth($b));
 
     $summary = ['subjects' => 0, 'memberships_synced' => 0, 'stances' => 0, 'ties' => 0];
 
-    foreach (array_keys($tied) as $institution_id) {
+    foreach (array_keys($institutions) as $institution_id) {
       $institution = $institutions[$institution_id];
       $normalized = $this->institutionNormalization->normalizeInstitutionInput([
         'domain' => (string) ($institution['domain'] ?? ''),
@@ -135,32 +137,26 @@ class StorylineInstitutionRealizationService {
         'display_name' => $normalized['display_name'],
         'source_asset_type' => InstitutionLibraryService::CAMPAIGN_SOURCE_ASSET_TYPE,
         'source_asset_id' => $normalized['normalized_label'],
-        'parent_subject_id' => isset($tied[$parent_id]) ? $parent_id : '',
-        'metadata' => [
+        'parent_subject_id' => isset($institutions[$parent_id]) ? $parent_id : '',
+        'metadata' => array_filter([
           'source_storyline_id' => $storyline_id,
           'description' => trim((string) ($institution['description'] ?? '')),
           'purpose' => trim((string) ($institution['purpose'] ?? '')),
           'seat_id' => trim((string) ($institution['seat_id'] ?? '')),
           'leader' => $this->buildLeader($storyline_id, $institution_id, trim((string) ($institution['leader_actor_id'] ?? '')), $contacts_by_entity_id),
-        ],
-      ], TRUE);
+        ], static fn(mixed $value): bool => $value !== NULL && $value !== ''),
+      ], TRUE, TRUE);
       if ((string) $subject['subject_id'] !== $institution_id) {
         throw new \RuntimeException(sprintf('Storyline "%s" institution "%s" resolved to campaign subject "%s"; an institution_id must equal the subject id of its domain and name.', $storyline_id, $institution_id, (string) $subject['subject_id']));
       }
       $summary['subjects']++;
     }
 
-    foreach (array_keys($tied) as $institution_id) {
+    foreach (array_keys($institutions) as $institution_id) {
       foreach (array_filter((array) ($institutions[$institution_id]['stances'] ?? []), 'is_array') as $stance) {
         $toward = trim((string) ($stance['toward_institution_id'] ?? ''));
-        if (!isset($tied[$toward])) {
-          continue;
-        }
         $attitude = (string) ($stance['attitude'] ?? '');
         $score = DispositionAuthorityContract::attitudeToScore($attitude);
-        if ($score === NULL) {
-          throw new \InvalidArgumentException(sprintf('Storyline "%s" institution "%s" has unsupported stance attitude "%s" toward "%s".', $storyline_id, $institution_id, $attitude, $toward));
-        }
         $this->institutionDispositionMatrix->seedAuthoredInstitutionDispositionEdge(
           $campaign_id,
           $institution_id,

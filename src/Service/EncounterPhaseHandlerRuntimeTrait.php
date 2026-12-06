@@ -29,6 +29,21 @@ trait EncounterPhaseHandlerRuntimeTrait {
           break;
         }
       }
+      if (strtolower($type) === 'cast_spell') {
+        $spell_id = trim((string) (
+          $params['spell_id'] ?? $params['spell_name'] ?? ''
+        ));
+        $spell = $spell_id !== '' ? $this->spellCatalog->getSpell($spell_id) : NULL;
+        if (is_array($spell)) {
+          $traits = array_merge(
+            $traits,
+            array_map(
+              static fn($trait): string => strtolower(trim((string) $trait)),
+              (array) ($spell['traits'] ?? [])
+            )
+          );
+        }
+      }
     }
     $type_traits = match (strtolower($type)) {
       'stride', 'step', 'leap', 'high_jump', 'long_jump', 'climb', 'swim', 'fly', 'crawl',
@@ -59,14 +74,126 @@ trait EncounterPhaseHandlerRuntimeTrait {
     $target_id = is_scalar($intent['target'] ?? NULL) ? trim((string) $intent['target']) : NULL;
     $target_id = $target_id !== '' ? $target_id : NULL;
     $params = $intent['params'] ?? [];
+    $treasure = is_string($actor_id)
+      && $this->combatEffectModifier !== NULL
+      ? $this->combatEffectModifier->treasureCompulsion($actor_id)
+      : NULL;
+    if (is_array($treasure)) {
+      $allowed = in_array(
+        strtolower((string) $type),
+        ['stride', 'interact', 'talk'],
+        TRUE
+      );
+      if (!$allowed) {
+        return [
+          'success' => FALSE,
+          'result' => [
+            'error' => 'Phantasmal Treasure requires every action focus on the treasure.',
+          ],
+          'mutations' => [],
+          'events' => [],
+          'phase_transition' => NULL,
+          'narration' => NULL,
+        ];
+      }
+      if (isset($treasure['treasure_hex'])
+        && !empty($treasure['treasure_hex'])
+        && is_array($params['to_hex'] ?? NULL)
+        && $params['to_hex'] !== $treasure['treasure_hex']) {
+        return [
+          'success' => FALSE,
+          'result' => [
+            'error' => 'Movement must approach the phantasmal treasure.',
+          ],
+          'mutations' => [],
+          'events' => [],
+          'phase_transition' => NULL,
+          'narration' => NULL,
+        ];
+      }
+    }
     $normalized_target_refs = $this->actionTargetingService->normalizeTargetRefs($target_id, $params);
     if ($normalized_target_refs !== []) {
       $params['selected_targets'] = $normalized_target_refs;
       $target_id = $normalized_target_refs[0] ?? $target_id;
     }
+    if ($this->combatEffectModifier !== NULL
+      && is_string($actor_id)
+      && in_array(
+        'concentrate',
+        $this->inferReactionTriggerTraits($type, $params),
+        TRUE
+      )) {
+      $dc = $this->combatEffectModifier
+        ->resolveConcentrateDisruptionDc($actor_id);
+      if ($dc > 0) {
+        $roll = $this->numberGenerationService
+          ->rollPathfinderDie(20);
+        if ($roll < $dc) {
+          return [
+            'success' => FALSE,
+            'result' => [
+              'error' => sprintf(
+                'Concentrate action disrupted by Veil of Dreams (DC %d flat check: %d).',
+                $dc,
+                $roll
+              ),
+            ],
+            'mutations' => [],
+            'events' => [],
+            'phase_transition' => NULL,
+            'narration' => NULL,
+          ];
+        }
+      }
+    }
+    $action_replay_error = $this->processTurnActionReplayIntent(
+      $type,
+      $actor_id,
+      $target_id,
+      $params,
+      $game_state,
+      $dungeon_data
+    );
+    if ($action_replay_error !== NULL) {
+      return [
+        'success' => FALSE,
+        'result' => ['error' => $action_replay_error],
+        'mutations' => [],
+        'events' => [],
+        'phase_transition' => NULL,
+        'narration' => NULL,
+      ];
+    }
     $encounter_id = isset($game_state['encounter_id']) && is_numeric($game_state['encounter_id'])
       ? (int) $game_state['encounter_id']
       : NULL;
+    if ($type === 'gift_item') {
+      $gift = $this->routeGiftItemIntentExecution(
+        (int) ($encounter_id ?? 0),
+        (string) $actor_id,
+        $target_id,
+        $params,
+        $game_state,
+        $campaign_id
+      );
+      return isset($gift['abort_response'])
+        ? $gift['abort_response']
+        : $gift;
+    }
+    if ($type === 'share_infectious_enthusiasm') {
+      $shared = $this->routeShareInfectiousEnthusiasm(
+        $actor_id,
+        $target_id,
+        $params,
+        $game_state,
+        $dungeon_data,
+        $campaign_id
+      );
+      return isset($shared['abort_response'])
+        ? $shared['abort_response']
+        : $shared;
+    }
 
     if ($encounter_id
       && $type !== 'reaction'
@@ -603,7 +730,14 @@ trait EncounterPhaseHandlerRuntimeTrait {
         $params,
         $game_state,
         $this->routeHideIntentExecution(...),
-        $this->routeSneakIntentExecution(...),
+        fn(?string $actor, array $sneak_params, array &$sneak_state) =>
+          $this->routeSneakIntentExecution(
+            $actor,
+            $sneak_params,
+            $sneak_state,
+            $dungeon_data,
+            $campaign_id
+          ),
         $this->routeConcealObjectIntentExecution(...),
         $this->routePalmObjectIntentExecution(...),
         $this->routeStealIntentExecution(...),
@@ -657,8 +791,26 @@ trait EncounterPhaseHandlerRuntimeTrait {
         $this->routeActivateItemIntentExecution(...),
         $this->routeSustainActivationIntentExecution(...),
         $this->routeDismissActivationIntentExecution(...),
-        $this->routeSustainSpellIntentExecution(...),
-        $this->routeDismissSpellIntentExecution(...),
+        function (?string $aid, array $action_params, array &$state) use ($encounter_id, $campaign_id, &$dungeon_data): array {
+          return $this->routeSustainSpellIntentExecution(
+            $aid,
+            $action_params,
+            $state,
+            (int) $encounter_id,
+            $campaign_id,
+            $dungeon_data
+          );
+        },
+        function (?string $aid, array $action_params, array &$state) use ($encounter_id, $campaign_id, &$dungeon_data): array {
+          return $this->routeDismissSpellIntentExecution(
+            $aid,
+            $action_params,
+            $state,
+            (int) $encounter_id,
+            $campaign_id,
+            $dungeon_data
+          );
+        },
         $this->routeCastFromScrollIntentExecution(...),
         $this->routeCastFromStaffIntentExecution(...),
         $this->routeCastFromWandIntentExecution(...),

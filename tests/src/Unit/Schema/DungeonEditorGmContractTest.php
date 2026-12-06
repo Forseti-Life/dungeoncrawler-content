@@ -18,6 +18,7 @@ use Drupal\dungeoncrawler_content\Service\EditorSuite\EditorSuiteService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmIntentParser;
 use Drupal\dungeoncrawler_content\Service\EditorGm\RoomEditorGmSurface;
 use Drupal\dungeoncrawler_content\Service\EditorGm\RoomEditorGmToolContext;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\PlanDungeonCommandsTool;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomBuildService;
 use Drupal\dungeoncrawler_content\Service\RoomEditorService;
 use PHPUnit\Framework\TestCase;
@@ -32,6 +33,19 @@ use PHPUnit\Framework\TestCase;
  * @group dungeoncrawler_content
  */
 class DungeonEditorGmContractTest extends TestCase {
+
+  public function testSharedMapContextPlansExistingMetadataCommand(): void {
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('describe')->willReturn([]);
+    $editor->method('getDraft')->willReturn(['revision' => 3]);
+    $context = new DungeonEditorGmToolContext('draft', 'editing', $editor, $this->createMock(CanonicalDefinitionService::class));
+    $result = (new PlanDungeonCommandsTool())->execute([
+      'goal' => 'set_metadata',
+      'parameters' => ['name' => 'District', 'map_context_id' => 'world-a'],
+    ], $context);
+    $this->assertSame('set_dungeon_metadata', $result['command_plan']['steps'][0]['command_type']);
+    $this->assertSame(['changes' => ['name' => 'District', 'metadata' => ['map_context_id' => 'world-a']]], $result['command_plan']['steps'][0]['payload']);
+  }
 
   private const DUNGEON_TOOLS = [
     'load_dungeon_draft',

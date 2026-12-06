@@ -7,6 +7,126 @@ namespace Drupal\dungeoncrawler_content\Service;
  */
 trait EncounterPhaseHandlerRouteExecutionSupportTrait {
   /**
+   * Add one active spell-owned restricted action pool for this request.
+   *
+   * @return array{source_id:string,added:bool}|null
+   */
+  protected function prepareActiveRestrictedActionPool(
+    ?string $actor_id,
+    string $scope,
+    array &$turn,
+    int $cost = 1
+  ): ?array {
+    if ($actor_id === NULL
+      || $actor_id === ''
+      || $this->combatEffectModifier === NULL
+      || (int) ($turn['actions_remaining'] ?? 0) >= $cost
+      || TurnActionPoolService::canSpend($turn, $scope, $cost)) {
+      return NULL;
+    }
+    foreach ($this->combatEffectModifier->activeTargetPayloads(
+      $actor_id,
+      'restricted_action_pool'
+    ) as $payload) {
+      $allowed = array_map(
+        'strtolower',
+        array_map('strval', (array) ($payload['allowed_scopes'] ?? []))
+      );
+      $remaining = max(0, (int) ($payload['remaining'] ?? 0));
+      if (!in_array($scope, $allowed, TRUE) || $remaining < $cost) {
+        continue;
+      }
+      $source_id = 'active-effect:'
+        . (string) ($payload['definition_id'] ?? 'restricted-action')
+        . ':'
+        . (string) ($payload['instance_id'] ?? '0');
+      $turn['restricted_action_pools'] = array_values(array_filter(
+        (array) ($turn['restricted_action_pools'] ?? []),
+        static fn(mixed $pool): bool => !is_array($pool)
+          || (string) ($pool['source_id'] ?? '') !== $source_id
+      ));
+      $turn['restricted_action_pools'][] = [
+        'source_id' => $source_id,
+        'allowed_scope' => '',
+        'allowed_scopes' => $allowed,
+        'remaining' => $remaining,
+        'expires' => (string) ($payload['expires'] ?? 'end_of_turn'),
+      ];
+      return ['source_id' => $source_id, 'added' => TRUE];
+    }
+    return NULL;
+  }
+
+  protected function consumePreparedActiveRestrictedActionPool(
+    ?string $actor_id,
+    ?array $prepared
+  ): void {
+    if ($actor_id === NULL
+      || $actor_id === ''
+      || !is_array($prepared)
+      || $this->combatEffectModifier === NULL) {
+      return;
+    }
+    $this->combatEffectModifier->consumeTargetUse(
+      $actor_id,
+      'restricted_action_pool'
+    );
+  }
+
+  protected function removePreparedActiveRestrictedActionPool(
+    array &$turn,
+    ?array $prepared
+  ): void {
+    if (!is_array($prepared)) {
+      return;
+    }
+    $source_id = (string) ($prepared['source_id'] ?? '');
+    $turn['restricted_action_pools'] = array_values(array_filter(
+      (array) ($turn['restricted_action_pools'] ?? []),
+      static fn(mixed $pool): bool => !is_array($pool)
+        || (string) ($pool['source_id'] ?? '') !== $source_id
+    ));
+  }
+
+  protected function resolveSharedSkillCheckBonus(
+    ?string $actor_id,
+    string $skill,
+    array $context = []
+  ): int {
+    if ($actor_id === NULL
+      || $actor_id === ''
+      || $this->combatEffectModifier === NULL) {
+      return 0;
+    }
+    return (int) (
+      $this->combatEffectModifier->resolve(
+        $actor_id,
+        'skill:' . strtolower(trim($skill)),
+        $context
+      )['value'] ?? 0
+    );
+  }
+
+  protected function resolveSharedSkillDcBonus(
+    ?string $target_id,
+    string $skill,
+    ?string $against_actor_id = NULL
+  ): int {
+    if ($target_id === NULL
+      || $target_id === ''
+      || $this->combatEffectModifier === NULL) {
+      return 0;
+    }
+    return (int) (
+      $this->combatEffectModifier->resolve(
+        $target_id,
+        'skill:' . strtolower(trim($skill)) . '_dc',
+        ['against_entity_ref' => (string) ($against_actor_id ?? '')]
+      )['value'] ?? 0
+    );
+  }
+
+  /**
    * Normalize combat team aliases to canonical buckets.
    */
   protected function normalizeCombatTeam(?string $team): string {
@@ -997,27 +1117,45 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
    */
   protected function processSeek(int $encounter_id, string $actor_id, array $params, array &$game_state): array {
     $perception_bonus = (int) ($params['perception_bonus'] ?? 0);
-    $target_ids = $params['target_ids'] ?? [];
-    $is_imprecise = !empty($params['imprecise_sense']);
+    if ($this->combatEffectModifier !== NULL) {
+      $perception_bonus += (int) (
+        $this->combatEffectModifier->resolve(
+          $actor_id,
+          'perception'
+        )['value'] ?? 0
+      );
+    }
+    $encounter = $this->encounterStore->loadEncounter($encounter_id);
+    $participants = (array) ($encounter['participants'] ?? []);
+    $participant_map = [];
+    foreach ($participants as $participant) {
+      if (is_array($participant)) {
+        $participant_ref = (string) (
+          $participant['entity_id'] ?? $participant['id'] ?? ''
+        );
+        if ($participant_ref !== '') {
+          $participant_map[$participant_ref] = $participant;
+        }
+      }
+    }
+    $observer = $participant_map[$actor_id] ?? [];
+    if ($observer === []) {
+      throw new \RuntimeException(
+        "Seek sensory contract requires observer '{$actor_id}'."
+      );
+    }
+    $target_ids = array_values((array) ($params['target_ids'] ?? []));
+    $requested_senses = array_values(array_filter(array_map(
+      'strval',
+      (array) ($params['senses'] ?? [])
+    )));
+    if ($requested_senses === []) {
+      $requested_senses = [
+        (string) ($params['sense'] ?? 'vision'),
+      ];
+    }
     // stealth_dcs: assoc array of target_id → DC; defaults to 15 if not provided.
     $stealth_dcs = $params['stealth_dcs'] ?? [];
-
-    // AC-001–004: Sensate Gnome scent range + wind modifier.
-    // scent_ft: base scent range of the actor (0 = no scent sense).
-    // target_distances: optional assoc array of target_id → distance_ft for range check.
-    $base_scent_ft = (int) ($params['scent_ft'] ?? 0);
-    $target_distances = $params['target_distances'] ?? [];
-    $effective_scent_ft = $base_scent_ft;
-    if ($base_scent_ft > 0) {
-      $wind_direction = $game_state['environment']['wind_direction'] ?? 'neutral';
-      if ($wind_direction === 'downwind') {
-        $effective_scent_ft = $base_scent_ft * 2;
-      }
-      elseif ($wind_direction === 'upwind') {
-        $effective_scent_ft = (int) round($base_scent_ft / 2);
-      }
-      // neutral: no change.
-    }
 
     if (!isset($game_state['visibility'])) {
       $game_state['visibility'] = [];
@@ -1028,41 +1166,97 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
 
     $seek_results = [];
     foreach ($target_ids as $tid) {
+      $target = $participant_map[$tid] ?? [];
+      if ($target === []) {
+        throw new \RuntimeException(
+          "Seek sensory contract requires target '{$tid}'."
+        );
+      }
+      $best_sense = NULL;
+      foreach ($requested_senses as $requested_sense) {
+        $sensory_perception = $this->sensoryPerception
+          ?? new SensoryPerceptionService($this->combatEffectModifier);
+        $sense_result = $sensory_perception->resolveCheckContext(
+          $observer,
+          $target,
+          array_replace(
+            $params,
+            [
+              'sense' => $requested_sense,
+              'distance_ft' => $params['target_distances'][$tid] ?? NULL,
+              'wind_direction' => (string) (
+                $game_state['environment']['wind_direction']
+                ?? 'neutral'
+              ),
+              'light_level' => (string) (
+                $game_state['environment']['light_level']
+                ?? 'bright'
+              ),
+              'speaker_ref' => (string) $tid,
+              'sound_volume' => strtolower(
+                (string) $requested_sense
+              ) === 'hearing'
+                ? (string) ($params['sound_volume'] ?? 'movement')
+                : (string) ($params['sound_volume'] ?? ''),
+            ]
+          )
+        );
+        if (empty($sense_result['available'])) {
+          continue;
+        }
+        $priority = match (strtolower((string) (
+          $sense_result['precision'] ?? 'vague'
+        ))) {
+          'precise' => 3,
+          'imprecise' => 2,
+          default => 1,
+        };
+        if ($best_sense === NULL
+          || $priority > (int) $best_sense['priority']) {
+          $best_sense = $sense_result + ['priority' => $priority];
+        }
+      }
+      if ($best_sense === NULL) {
+        $seek_results[$tid] = [
+          'degree' => 'failure',
+          'new_visibility' => $game_state['visibility'][$actor_id][$tid]
+            ?? 'undetected',
+          'sensory_denial' => 'no_available_sense',
+        ];
+        continue;
+      }
       $stealth_dc = (int) ($stealth_dcs[$tid] ?? 15);
       $current = $game_state['visibility'][$actor_id][$tid] ?? 'undetected';
 
-      // +2 circumstance bonus when actor has scent and target is undetected and within scent range.
       $roll_perception = $perception_bonus;
-      if ($effective_scent_ft > 0 && $current === 'undetected') {
-        $target_dist = isset($target_distances[$tid]) ? (int) $target_distances[$tid] : NULL;
-        if ($target_dist === NULL || $target_dist <= $effective_scent_ft) {
-          $roll_perception += 2;
-        }
+      if (($best_sense['sense'] ?? '') === 'scent'
+        && $current === 'undetected') {
+        $roll_perception += 2;
       }
 
       $d20 = $this->numberGenerationService->rollPathfinderDie(20);
       $total = $d20 + $roll_perception;
       $degree = $this->combatCalculator->calculateDegreeOfSuccess($total, $stealth_dc, $d20);
 
-      $new_visibility = $current;
-
-      // REQ 2208: detection rules.
-      if ($degree === 'critical_success' && in_array($current, ['undetected', 'hidden'], TRUE)) {
-        $new_visibility = 'observed';
-      }
-      elseif ($degree === 'success' && $current === 'undetected') {
-        $new_visibility = 'hidden';
-      }
-      // failure / crit fail: no change.
-
-      // REQ 2210: Imprecise sense cap — cannot exceed hidden.
-      if ($is_imprecise && $new_visibility === 'observed') {
-        $new_visibility = 'hidden';
-      }
+      $sensory_perception = $this->sensoryPerception
+        ?? new SensoryPerceptionService($this->combatEffectModifier);
+      $new_visibility = $sensory_perception->resolvePerceptionTransition(
+        'hidden_target',
+        $current,
+        $degree,
+        (string) ($best_sense['precision'] ?? 'precise')
+      )['state'];
 
       $game_state['visibility'][$actor_id][$tid] = $new_visibility;
       // Secret: d20/total not included in returned result (GM-only).
-      $seek_results[$tid] = ['degree' => $degree, 'new_visibility' => $new_visibility];
+      $seek_results[$tid] = [
+        'degree' => $degree,
+        'new_visibility' => $new_visibility,
+        'sense' => $best_sense['sense'],
+        'precision' => $best_sense['precision'],
+        'distance_ft' => $best_sense['distance_ft'],
+        'interaction_zone' => $best_sense['interaction_zone'],
+      ];
     }
 
     return ['sought' => TRUE, 'results' => $seek_results];
@@ -1080,6 +1274,20 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
 
     $aiding_actor = $params['aiding_actor'] ?? $actor_id;
     $aid_prepared = $game_state['turn']['aid_prepared'][$aiding_actor][$target_id] ?? NULL;
+    $effect_preparation = NULL;
+    if (!$aid_prepared
+      && $target_id !== NULL
+      && $this->combatEffectModifier !== NULL) {
+      $effect_preparation = $this->combatEffectModifier
+        ->consumeTargetUse(
+          (string) $target_id,
+          'aid_preparation',
+          ['source_id' => (string) $aiding_actor]
+        );
+      $aid_prepared = is_array($effect_preparation)
+        ? (string) ($effect_preparation['skill'] ?? 'skill')
+        : NULL;
+    }
     if (!$aid_prepared) {
       return ['error' => 'Aid has not been prepared for this target.', 'mutations' => []];
     }
@@ -1090,6 +1298,20 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
     $d20 = $this->numberGenerationService->rollPathfinderDie(20);
     $total = $d20 + $skill_bonus;
     $degree = $this->combatCalculator->calculateDegreeOfSuccess($total, 20, $d20);
+    if (is_array($effect_preparation)) {
+      if ($proficiency_rank >= 4
+        && !empty(
+          $effect_preparation['legendary_critical_success']
+        )) {
+        $degree = 'critical_success';
+      }
+      elseif ($degree === 'failure'
+        && !empty(
+          $effect_preparation['failure_becomes_success']
+        )) {
+        $degree = 'success';
+      }
+    }
 
     // REQ 2191: Aid bonus by degree and proficiency rank.
     $aid_bonus = 0;
@@ -1935,18 +2157,33 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
       return ['error' => 'Treat Wounds requires valid room participants.'];
     }
 
+    $actor_entity = &$dungeon_data['entities'][$actor_index];
+    $target_entity = &$dungeon_data['entities'][$target_index];
     $actor_character_state = $this->loadCanonicalCharacterState($actor_entity, $campaign_id);
     $medicine_skill = $this->resolveCharacterSkillData($actor_character_state, 'medicine');
     $rank = (int) ($medicine_skill['rank'] ?? 0);
     if ($rank < 1) {
       return ['error' => 'Treat Wounds requires Medicine training.'];
     }
-    if (!$this->characterHasInventoryItem($actor_character_state, $actor_entity, ['healers_tools'], ['healer', 'tool'])) {
+    $has_healers_tools = $this->characterHasInventoryItem(
+      $actor_character_state,
+      $actor_entity,
+      ['healers_tools'],
+      ['healer', 'tool']
+    );
+    $healing_plaster = NULL;
+    if (!$has_healers_tools && $this->transientCampaignItems !== NULL) {
+      $healing_plaster = $this->transientCampaignItems->findUsable(
+        (string) $actor_id,
+        'spell:healing_plaster',
+        $campaign_id,
+        'treat_wounds'
+      );
+    }
+    if (!$has_healers_tools && $healing_plaster === NULL) {
       return ['error' => 'Treat Wounds requires healer\'s tools.'];
     }
 
-    $actor_entity = &$dungeon_data['entities'][$actor_index];
-    $target_entity = &$dungeon_data['entities'][$target_index];
     $now = $this->resolveCurrentCampaignTimestamp($game_state);
     $last_treated_at = (string) ($target_entity['state']['rest_activity']['last_treat_wounds_at'] ?? '');
     if ($last_treated_at !== '' && ($last_timestamp = strtotime($last_treated_at)) !== FALSE && ($now - $last_timestamp) < 3600) {
@@ -1954,6 +2191,17 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
     }
 
     $medicine_bonus = (int) ($medicine_skill['bonus'] ?? 0);
+    if ($healing_plaster !== NULL) {
+      $used_plaster = $this->transientCampaignItems->use(
+        (string) $healing_plaster['item_instance_id'],
+        (string) $actor_id,
+        $campaign_id,
+        'treat_wounds'
+      );
+      $medicine_bonus += (int) (
+        $used_plaster['benefits']['medicine_item_bonus'] ?? 0
+      );
+    }
     $requested_dc = 15;
     $roll = $this->numberGenerationService->rollPathfinderDie(20);
     $total = $roll + $medicine_bonus;
@@ -2922,9 +3170,9 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
   /**
    * Builds combat encounter context if the room has untriggered hostile content.
    */
-  protected function buildCombatEncounterContext(string $room_id, array &$dungeon_data, array $game_state, int $campaign_id, ?string $preferred_actor_id = NULL): array {
+  protected function buildCombatEncounterContext(string $room_id, array &$dungeon_data, array $game_state, int $campaign_id, ?string $preferred_actor_id = NULL, bool $preserve_native_actor_placement = FALSE): array {
     $room = $this->findRoomById($dungeon_data, $room_id);
-    $room_entities = $this->awaitBootstrapRoomEntityHydration($room_id, $dungeon_data, $campaign_id, $preferred_actor_id);
+    $room_entities = $this->awaitBootstrapRoomEntityHydration($room_id, $dungeon_data, $campaign_id, $preferred_actor_id, $preserve_native_actor_placement);
     $gameplay_state = is_array($room['gameplay_state'] ?? NULL) ? $room['gameplay_state'] : [];
     $encounter_template = $gameplay_state['encounter_template'] ?? NULL;
     if (!$this->roomHasBootstrapPlayerCombatant($room_entities, $room_id)) {
@@ -3142,7 +3390,7 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
    * @return array<int, array<string,mixed>>
    *   Hydrated active-room entities.
    */
-  protected function awaitBootstrapRoomEntityHydration(string $room_id, array &$dungeon_data, int $campaign_id, ?string $preferred_actor_id = NULL): array {
+  protected function awaitBootstrapRoomEntityHydration(string $room_id, array &$dungeon_data, int $campaign_id, ?string $preferred_actor_id = NULL, bool $preserve_native_actor_placement = FALSE): array {
     $room_id = trim($room_id);
     if ($campaign_id <= 0 || $room_id === '') {
       return [];
@@ -3160,7 +3408,7 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
     ];
 
     for ($attempt = 1; $attempt <= $max_attempts; $attempt++) {
-      $this->synchronizeBootstrapRoomEntities($room_id, $dungeon_data, $campaign_id, $preferred_actor_id);
+      $this->synchronizeBootstrapRoomEntities($room_id, $dungeon_data, $campaign_id, $preferred_actor_id, $preserve_native_actor_placement);
       $room_entities = $this->collectBootstrapRoomEntities($room_id, $dungeon_data, $campaign_id, $preferred_actor_id);
       $readiness = $this->evaluateBootstrapRoomEntityReadiness($room_entities, $room_hints);
       $last_readiness = $readiness + ['entities' => $room_entities];
@@ -3199,7 +3447,7 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
   /**
    * Synchronize canonical room actors into the compatibility payload/runtime slice.
    */
-  protected function synchronizeBootstrapRoomEntities(string $room_id, array &$dungeon_data, int $campaign_id, ?string $preferred_actor_id = NULL): void {
+  protected function synchronizeBootstrapRoomEntities(string $room_id, array &$dungeon_data, int $campaign_id, ?string $preferred_actor_id = NULL, bool $preserve_native_actor_placement = FALSE): void {
     $room_id = trim($room_id);
     if ($campaign_id <= 0 || $room_id === '') {
       return;
@@ -3212,7 +3460,7 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
       $dungeon_data = $runtime_sync->syncActiveRoomPlayerEntities($dungeon_data, $campaign_id, $preferred_actor_id, [
         'trace_id' => 'bootstrap_room_entity_hydration',
         'membership_projection_mode' => TRUE,
-      ]);
+      ], $preserve_native_actor_placement);
     }
 
     $actor_store = $this->resolveActorRuntimeStateStoreService();
@@ -4130,6 +4378,437 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
    * Processes a Grapple action (REQ 1626–1631).
    * 1 action, Attack trait; size limit = target no more than 1 size larger.
    */
+  protected function processTurnActionReplayIntent(
+    string $type,
+    ?string $actor_id,
+    ?string $target_id,
+    array $params,
+    array &$game_state,
+    array $dungeon_data
+  ): ?string {
+    $actor_id = trim((string) $actor_id);
+    if ($actor_id === ''
+      || (string) ($game_state['turn']['entity'] ?? '') !== $actor_id
+      || in_array(
+        strtolower($type),
+        ['end_turn', 'choose_not_to_act'],
+        TRUE
+      )) {
+      return NULL;
+    }
+    $contract = $game_state['turn_action_replays'][$actor_id] ?? NULL;
+    if (!is_array($contract)) {
+      return NULL;
+    }
+    $stage = strtolower((string) ($contract['stage'] ?? 'waiting'));
+    $action = $this->normalizeTurnActionReplayIntent(
+      $type,
+      $target_id,
+      $params
+    );
+    if ($stage === 'capture') {
+      $contract['captured_actions'][] = $action;
+      $game_state['turn_action_replays'][$actor_id] = $contract;
+      return NULL;
+    }
+    if ($stage !== 'replay') {
+      return NULL;
+    }
+    $expected = $contract['replay_actions'][0] ?? NULL;
+    if (!is_array($expected)) {
+      unset($game_state['turn_action_replays'][$actor_id]);
+      return NULL;
+    }
+    if (!$this->isTurnActionReplayIntentPossible(
+      $expected,
+      $actor_id,
+      $game_state,
+      $dungeon_data
+    )) {
+      array_shift($contract['replay_actions']);
+      $this->applyTurnActionReplayImpossibleCondition(
+        $actor_id,
+        $game_state,
+        $contract
+      );
+      if ($contract['replay_actions'] === []) {
+        unset($game_state['turn_action_replays'][$actor_id]);
+      }
+      else {
+        $game_state['turn_action_replays'][$actor_id] = $contract;
+      }
+      return NULL;
+    }
+    if (!$this->turnActionReplayIntentsMatch($expected, $action)) {
+      $expected_type = trim((string) ($expected['type'] ?? 'action'));
+      return sprintf(
+        "Déjà Vu requires the next action to repeat %s.",
+        $expected_type
+      );
+    }
+    array_shift($contract['replay_actions']);
+    if ($contract['replay_actions'] === []) {
+      unset($game_state['turn_action_replays'][$actor_id]);
+    }
+    else {
+      $game_state['turn_action_replays'][$actor_id] = $contract;
+    }
+    return NULL;
+  }
+
+  protected function expireDimTheLightHiddenState(
+    string $actor_id,
+    int $encounter_id,
+    array &$game_state
+  ): void {
+    $observer_ids = array_values(array_filter(array_map(
+      'strval',
+      (array) ($game_state['dim_the_light_hidden'][$actor_id] ?? [])
+    )));
+    if ($observer_ids === []) {
+      return;
+    }
+    $encounter = $this->encounterStore->loadEncounter($encounter_id);
+    $participant = is_array($encounter)
+      ? $this->findEncounterParticipantByEntityId(
+        $encounter,
+        $actor_id
+      )
+      : NULL;
+    $participant_id = (int) ($participant['id'] ?? 0);
+    $still_concealed = $participant_id > 0
+      && $this->conditionManager->hasCondition(
+        $participant_id,
+        'concealed',
+        $encounter_id
+      );
+    $has_cover = !empty(
+      $game_state['entities'][$actor_id]['cover_active']
+    );
+    if (!$still_concealed && !$has_cover) {
+      foreach ($observer_ids as $observer_id) {
+        $game_state['visibility'][$observer_id][$actor_id] =
+          'observed';
+      }
+    }
+    unset($game_state['dim_the_light_hidden'][$actor_id]);
+  }
+
+  protected function expireCurrentTurnReactionConditions(
+    string $actor_id,
+    array &$game_state
+  ): void {
+    foreach ((array) (
+      $game_state['reaction_condition_expirations'][$actor_id] ?? []
+    ) as $expiration) {
+      if (!is_array($expiration)) {
+        continue;
+      }
+      $this->conditionManager->removeCondition(
+        (int) ($expiration['participant_id'] ?? 0),
+        (int) ($expiration['condition_id'] ?? 0),
+        (int) ($expiration['encounter_id'] ?? 0)
+      );
+    }
+    unset(
+      $game_state['reaction_condition_expirations'][$actor_id]
+    );
+  }
+
+  protected function expireTemporaryHpAtSourceTurnStart(
+    string $source_actor_id,
+    int $encounter_id,
+    array &$game_state
+  ): void {
+    $current_round = (int) ($game_state['round'] ?? 1);
+    $remaining = [];
+    foreach ((array) (
+      $game_state['temporary_hp_expirations'][$source_actor_id] ?? []
+    ) as $expiration) {
+      if (!is_array($expiration)
+        || $current_round < (int) (
+          $expiration['expires_at_round'] ?? 0
+        )) {
+        $remaining[] = $expiration;
+        continue;
+      }
+      $participant_id = (int) (
+        $expiration['participant_id'] ?? 0
+      );
+      $amount = max(0, (int) ($expiration['amount'] ?? 0));
+      if ($participant_id <= 0) {
+        throw new \RuntimeException(
+          'Temporary Hit Point expiration requires a participant.'
+        );
+      }
+      $participant = $this->encounterStore->loadEncounter(
+        $encounter_id
+      );
+      $target = is_array($participant)
+        ? $this->canonicalProjectionService
+          ->findEncounterParticipantByEntityId(
+            $participant,
+            (string) ($expiration['target_id'] ?? '')
+          )
+        : NULL;
+      if (is_array($target)
+        && (int) ($target['temp_hp'] ?? 0) <= $amount) {
+        $this->hpManager->replaceTemporaryHP(
+          $participant_id,
+          0,
+          'temporary_hp_expiration',
+          $encounter_id
+        );
+      }
+    }
+    if ($remaining === []) {
+      unset(
+        $game_state['temporary_hp_expirations'][$source_actor_id]
+      );
+    }
+    else {
+      $game_state['temporary_hp_expirations'][$source_actor_id] =
+        $remaining;
+    }
+  }
+
+  protected function applyTurnStartFastHealing(
+    string $actor_id,
+    int $encounter_id
+  ): void {
+    if ($this->combatEffectModifier === NULL) {
+      return;
+    }
+    $amount = $this->combatEffectModifier->resolveFastHealing(
+      $actor_id
+    );
+    if ($amount <= 0) {
+      return;
+    }
+    $encounter = $this->encounterStore->loadEncounter($encounter_id);
+    $participant = is_array($encounter)
+      ? $this->findEncounterParticipantByEntityId(
+        $encounter,
+        $actor_id
+      )
+      : NULL;
+    if (!is_array($participant)) {
+      throw new \RuntimeException(
+        'Fast healing requires an encounter participant.'
+      );
+    }
+    $this->hpManager->applyHealing(
+      (int) ($participant['id'] ?? 0),
+      $amount,
+      ['action_id' => 'fast_healing'],
+      $encounter_id
+    );
+  }
+
+  protected function finishTurnActionReplayTurn(
+    string $actor_id,
+    array &$game_state
+  ): void {
+    $contract = $game_state['turn_action_replays'][$actor_id] ?? NULL;
+    if (!is_array($contract)) {
+      return;
+    }
+    $stage = strtolower((string) ($contract['stage'] ?? 'waiting'));
+    if ($stage === 'capture') {
+      $captured = array_values(array_filter(
+        (array) ($contract['captured_actions'] ?? []),
+        'is_array'
+      ));
+      if ($captured === []) {
+        unset($game_state['turn_action_replays'][$actor_id]);
+        return;
+      }
+      $contract['stage'] = 'replay';
+      $contract['replay_actions'] = $captured;
+      $contract['captured_actions'] = [];
+      $game_state['turn_action_replays'][$actor_id] = $contract;
+      return;
+    }
+    if ($stage === 'replay') {
+      unset($game_state['turn_action_replays'][$actor_id]);
+    }
+  }
+
+  protected function startTurnActionReplayTurn(
+    string $actor_id,
+    array &$game_state
+  ): void {
+    $contract = $game_state['turn_action_replays'][$actor_id] ?? NULL;
+    if (!is_array($contract)
+      || strtolower((string) ($contract['stage'] ?? '')) !== 'waiting') {
+      return;
+    }
+    $contract['stage'] = 'capture';
+    $contract['captured_actions'] = [];
+    $game_state['turn_action_replays'][$actor_id] = $contract;
+  }
+
+  /**
+   * @return array<string,mixed>
+   */
+  private function normalizeTurnActionReplayIntent(
+    string $type,
+    ?string $target_id,
+    array $params
+  ): array {
+    $specificity_keys = [
+      'spell_id',
+      'spell_name',
+      'skill_id',
+      'skill_name',
+      'feat_id',
+      'option_id',
+      'item_id',
+      'item_instance_id',
+      'weapon_id',
+      'weapon_name',
+      'target_hex',
+      'to_hex',
+      'direction',
+      'distance_ft',
+      'selected_targets',
+      'selected_target_set',
+    ];
+    $specifics = array_intersect_key(
+      $params,
+      array_flip($specificity_keys)
+    );
+    $weapon = is_array($params['weapon'] ?? NULL)
+      ? array_intersect_key(
+        $params['weapon'],
+        array_flip(['weapon_id', 'weapon_name', 'option_id'])
+      )
+      : [];
+    if ($weapon !== []) {
+      $specifics['weapon'] = $weapon;
+    }
+    return [
+      'type' => strtolower(trim($type)),
+      'target_id' => trim((string) $target_id),
+      'specifics' => $specifics,
+    ];
+  }
+
+  private function turnActionReplayIntentsMatch(
+    array $expected,
+    array $actual
+  ): bool {
+    return strtolower((string) ($expected['type'] ?? ''))
+      === strtolower((string) ($actual['type'] ?? ''))
+      && trim((string) ($expected['target_id'] ?? ''))
+        === trim((string) ($actual['target_id'] ?? ''))
+      && json_encode(
+        $expected['specifics'] ?? [],
+        JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+      ) === json_encode(
+        $actual['specifics'] ?? [],
+        JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+      );
+  }
+
+  private function isTurnActionReplayIntentPossible(
+    array $expected,
+    string $actor_id,
+    array $game_state,
+    array $dungeon_data
+  ): bool {
+    $availability = $this->actionAvailability->resolveEncounterAvailability(
+      $game_state,
+      $dungeon_data,
+      $actor_id
+    );
+    $type = strtolower((string) ($expected['type'] ?? ''));
+    if (!in_array(
+      $type,
+      (array) ($availability['available_actions'] ?? []),
+      TRUE
+    )) {
+      return FALSE;
+    }
+    $target_id = trim((string) ($expected['target_id'] ?? ''));
+    if ($target_id !== '') {
+      $encounter_id = (int) ($game_state['encounter_id'] ?? 0);
+      $encounter = $encounter_id > 0
+        ? $this->encounterStore->loadEncounter($encounter_id)
+        : NULL;
+      $target = is_array($encounter)
+        ? $this->findEncounterParticipantByEntityId(
+          $encounter,
+          $target_id
+        )
+        : NULL;
+      if (!is_array($target) || !empty($target['is_defeated'])) {
+        return FALSE;
+      }
+    }
+    if ($type === 'cast_spell') {
+      $spell_id = strtolower(trim((string) (
+        $expected['specifics']['spell_id'] ?? ''
+      )));
+      $options = (array) (
+        $availability['action_contract']['action_option_families']
+          ['cast_spell']['options']
+        ?? []
+      );
+      if ($spell_id !== '' && !array_filter(
+        $options,
+        static fn(mixed $option): bool =>
+          is_array($option)
+          && strtolower((string) ($option['id'] ?? '')) === $spell_id
+      )) {
+        return FALSE;
+      }
+    }
+    return TRUE;
+  }
+
+  private function applyTurnActionReplayImpossibleCondition(
+    string $actor_id,
+    array $game_state,
+    array $contract
+  ): void {
+    $encounter_id = (int) ($game_state['encounter_id'] ?? 0);
+    $encounter = $encounter_id > 0
+      ? $this->encounterStore->loadEncounter($encounter_id)
+      : NULL;
+    $participant = is_array($encounter)
+      ? $this->findEncounterParticipantByEntityId(
+        $encounter,
+        $actor_id
+      )
+      : NULL;
+    $participant_id = (int) ($participant['id'] ?? 0);
+    if ($participant_id <= 0) {
+      throw new \RuntimeException(sprintf(
+        'Action replay contract for actor "%s" has no encounter participant.',
+        $actor_id
+      ));
+    }
+    $condition = strtolower(trim((string) (
+      $contract['impossible_action_condition'] ?? 'stupefied'
+    )));
+    $this->conditionManager->applyCondition(
+      $participant_id,
+      $condition,
+      max(1, (int) (
+        $contract['impossible_action_condition_value'] ?? 1
+      )),
+      (string) (
+        $contract['impossible_action_condition_duration']
+        ?? 'end_of_turn'
+      ),
+      (string) (
+        $contract['definition_id'] ?? 'turn-action-replay'
+      ),
+      $encounter_id
+    );
+  }
+
   protected function processGrapple(int $encounter_id, string $actor_id, ?string $target_id, array $params, array &$game_state): array {
     $enc = $this->encounterStore->loadEncounter($encounter_id);
     if (!$enc) {

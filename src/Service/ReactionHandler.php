@@ -52,6 +52,8 @@ class ReactionHandler {
   protected ?AttackModifierResolverService $attackModifierResolver;
   protected ChampionRuntimeService $championRuntime;
   protected ?EffectApplicationService $effectApplication;
+  protected ?CombatEffectModifierService $combatEffectModifier;
+  protected ?EffectLifecycleService $effectLifecycle;
 
   /**
    * Action traits that trigger Attack of Opportunity.
@@ -72,7 +74,9 @@ class ReactionHandler {
     ConditionManager $condition_manager,
     ?AttackModifierResolverService $attack_modifier_resolver = NULL,
     ?ChampionRuntimeService $champion_runtime = NULL,
-    ?EffectApplicationService $effect_application = NULL
+    ?EffectApplicationService $effect_application = NULL,
+    ?CombatEffectModifierService $combat_effect_modifier = NULL,
+    ?EffectLifecycleService $effect_lifecycle = NULL
   ) {
     $this->database = $database;
     $this->calculator = $calculator;
@@ -83,6 +87,8 @@ class ReactionHandler {
     $this->attackModifierResolver = $attack_modifier_resolver;
     $this->championRuntime = $champion_runtime ?? new ChampionRuntimeService();
     $this->effectApplication = $effect_application;
+    $this->combatEffectModifier = $combat_effect_modifier;
+    $this->effectLifecycle = $effect_lifecycle;
   }
 
   // -----------------------------------------------------------------------
@@ -165,6 +171,155 @@ class ReactionHandler {
       }
 
       $entity_ref = $participant_entity_ref;
+      if (!empty($participant['reaction_available'])
+        && $pid === (int) $actor_id
+        && in_array($action_type, ['cast_spell', 'spell'], TRUE)
+        && array_intersect(
+          $action_traits,
+          ['darkness', 'shadow']
+        ) !== []
+        && $this->participantKnowsFocusSpell($entity_ref, 'dim_the_light')) {
+        $available[] = [
+          'participant_id' => $pid,
+          'participant_entity_id' => (string) (
+            $participant['entity_id']
+            ?? $participant['entity_ref']
+            ?? $pid
+          ),
+          'participant_name' => $participant['name'] ?? 'Unknown',
+          'reaction_type' => 'dim_the_light',
+          'trigger_match' => ['darkness_or_shadow_spell'],
+        ];
+      }
+      if (!empty($participant['reaction_available'])
+        && in_array($action_type, ['attack', 'strike'], TRUE)
+        && $this->participantKnowsFocusSpell(
+          $entity_ref,
+          'genies_veil'
+        )) {
+        $attacked = $this->findActionTargetParticipant(
+          $encounter,
+          $action
+        );
+        if (is_array($attacked)
+          && $this->participantsWithinHexFeet(
+            $participant,
+            $attacked,
+            30
+          )) {
+          $available[] = [
+            'participant_id' => $pid,
+            'participant_entity_id' => (string) (
+              $participant['entity_id']
+              ?? $participant['entity_ref']
+              ?? $pid
+            ),
+            'participant_name' => $participant['name'] ?? 'Unknown',
+            'reaction_type' => 'genies_veil',
+            'trigger_match' => ['willing_creature_attacked'],
+          ];
+        }
+      }
+      if (!empty($participant['reaction_available'])
+        && $action_type === 'damage'
+        && $this->participantKnowsFocusSpell(
+          $entity_ref,
+          'phase_familiar'
+        )) {
+        $damaged = $this->findActionTargetParticipant(
+          $encounter,
+          $action
+        );
+        if (is_array($damaged)
+          && $this->participantOwnedByActor(
+            $damaged,
+            $participant
+          )
+          && $this->participantsWithinHexFeet(
+            $participant,
+            $damaged,
+            60
+          )) {
+          $available[] = [
+            'participant_id' => $pid,
+            'participant_entity_id' => (string) (
+              $participant['entity_id']
+              ?? $participant['entity_ref']
+              ?? $pid
+            ),
+            'participant_name' => $participant['name'] ?? 'Unknown',
+            'reaction_type' => 'phase_familiar',
+            'trigger_match' => ['familiar_damage'],
+          ];
+        }
+      }
+      if (!empty($participant['reaction_available'])
+        && $pid === (int) $actor_id
+        && $action_type === 'recall_knowledge'
+        && $this->participantKnowsFocusSpell(
+          $entity_ref,
+          'hunters_luck'
+        )) {
+        $available[] = [
+          'participant_id' => $pid,
+          'participant_entity_id' => (string) (
+            $participant['entity_id']
+            ?? $participant['entity_ref']
+            ?? $pid
+          ),
+          'participant_name' => $participant['name'] ?? 'Unknown',
+          'reaction_type' => 'hunters_luck',
+          'trigger_match' => ['recall_knowledge'],
+        ];
+      }
+      if (!empty($participant['reaction_available'])
+        && $action_type === 'damage'
+        && $this->participantKnowsFocusSpell(
+          $entity_ref,
+          'blood_vendetta'
+        )) {
+        $damaged = $this->findActionTargetParticipant(
+          $encounter,
+          $action
+        );
+        $damage_types = array_map(
+          'strtolower',
+          array_map('strval', (array) (
+            $action['damage_types'] ?? (
+              isset($action['damage_type'])
+                ? [$action['damage_type']]
+                : []
+            )
+          ))
+        );
+        if (is_array($damaged)
+          && is_array($triggering_participant)
+          && (int) ($damaged['id'] ?? 0) === $pid
+          && array_intersect(
+            $damage_types,
+            ['piercing', 'slashing', 'bleed']
+          ) !== []
+          && $this->participantsWithinHexFeet(
+            $participant,
+            $triggering_participant,
+            30
+          )) {
+          $available[] = [
+            'participant_id' => $pid,
+            'participant_entity_id' => (string) (
+              $participant['entity_id']
+              ?? $participant['entity_ref']
+              ?? $pid
+            ),
+            'participant_name' => $participant['name'] ?? 'Unknown',
+            'reaction_type' => 'blood_vendetta',
+            'trigger_match' => array_values(array_intersect(
+              $damage_types,
+              ['piercing', 'slashing', 'bleed']
+            )),
+          ];
+        }
+      }
       if ($pid !== (int) $actor_id
         && (int) ($action['target_id'] ?? 0) === $pid
         && !empty($entity_ref['rage_state']['come_and_get_me'])
@@ -249,6 +404,36 @@ class ReactionHandler {
           'feat_action' => $reaction,
         ];
       }
+      if ($this->combatEffectModifier !== NULL) {
+        $participant_ref = (string) (
+          $participant['entity_id'] ?? $participant['entity_ref'] ?? $pid
+        );
+        foreach ($this->combatEffectModifier->activeTargetPayloads(
+          $participant_ref,
+          'protect_companion_reaction'
+        ) as $payload) {
+          $protected_target = trim((string) (
+            $payload['protected_target_ref'] ?? ''
+          ));
+          if ($action_type !== 'strike'
+            || $protected_target === ''
+            || (string) (
+              $action['target_entity_id'] ?? $action['target_id'] ?? ''
+            ) !== $protected_target) {
+            continue;
+          }
+          $available[] = [
+            'participant_id' => $pid,
+            'participant_entity_id' => $participant_ref,
+            'participant_name' => $participant['name'] ?? 'Unknown',
+            'reaction_type' => 'life_block',
+            'trigger_match' => [
+              'protected_companion_would_take_damage',
+            ],
+            'active_payload' => $payload,
+          ];
+        }
+      }
     }
 
     return $available;
@@ -303,6 +488,162 @@ class ReactionHandler {
     ];
   }
 
+  /**
+   * Resolve Protect Companion's Life Block reaction after strike damage.
+   */
+  protected function processLifeBlock(
+    int $participant_id,
+    array $trigger_action,
+    int $encounter_id
+  ): array {
+    if ($this->combatEffectModifier === NULL
+      || $this->effectLifecycle === NULL) {
+      throw new \RuntimeException(
+        'Life Block requires shared effect and reaction lifecycle services.'
+      );
+    }
+    $caster = $this->database->select('combat_participants', 'p')
+      ->fields('p')
+      ->condition('id', $participant_id)
+      ->condition('encounter_id', $encounter_id)
+      ->execute()
+      ->fetchAssoc();
+    if (!is_array($caster)) {
+      throw new \RuntimeException(
+        'Life Block caster participant is unavailable.'
+      );
+    }
+    $caster_ref = trim((string) (
+      $caster['entity_id'] ?? $caster['entity_ref'] ?? $participant_id
+    ));
+    $payloads = $this->combatEffectModifier->activeTargetPayloads(
+      $caster_ref,
+      'protect_companion_reaction'
+    );
+    if (count($payloads) !== 1) {
+      throw new \RuntimeException(
+        "Life Block requires exactly one active Protect Companion effect for '{$caster_ref}'."
+      );
+    }
+    $payload = $payloads[0];
+    $protected_target_ref = trim((string) (
+      $payload['protected_target_ref'] ?? ''
+    ));
+    $trigger_target_ref = trim((string) (
+      $trigger_action['target_entity_id']
+      ?? $trigger_action['target_id']
+      ?? ''
+    ));
+    if ($protected_target_ref === ''
+      || $trigger_target_ref !== $protected_target_ref) {
+      throw new \RuntimeException(
+        'Life Block trigger does not target the protected companion.'
+      );
+    }
+    $protected = $this->findParticipantInEncounter(
+      $this->store->loadEncounter($encounter_id) ?: [],
+      $trigger_action['target_id'] ?? $trigger_target_ref
+    );
+    if (!is_array($protected)) {
+      throw new \RuntimeException(
+        'Life Block protected companion is unavailable.'
+      );
+    }
+    $incoming_damage = max(
+      0,
+      (int) ($trigger_action['damage'] ?? 0)
+    );
+    $reduction = min(
+      $incoming_damage,
+      max(0, (int) ($payload['damage_reduction'] ?? 10))
+    );
+    $caster_damage = max(
+      0,
+      (int) ($payload['caster_hp_loss'] ?? 5)
+    );
+    $target_heal = $this->applyReactionHealingBatch(
+      $participant_id,
+      (int) ($protected['id'] ?? 0),
+      $encounter_id,
+      $reduction,
+      'protect_companion:life_block'
+    );
+    $caster_damage_result = $this->applyReactionMutationBatch(
+      (int) ($protected['id'] ?? 0),
+      $participant_id,
+      $encounter_id,
+      [[
+        'kind' => 'damage',
+        'delivery' => 'reaction',
+        'components' => [[
+          'amount' => $caster_damage,
+          'damage_type' => 'force',
+        ]],
+      ]],
+      'protect_companion:life_block'
+    );
+    $consumed = $this->effectLifecycle->consumeTargetEffect(
+      (int) ($payload['instance_id'] ?? 0)
+    );
+    $ended_effects = $this->combatEffectModifier->expireTargetEffects(
+      'participant',
+      $protected_target_ref,
+      array_map(
+        'strval',
+        (array) ($payload['end_definitions'] ?? [])
+      )
+    );
+    $immunity = $this->effectLifecycle->grantTargetEffect(
+      [
+        'scope' => 'participant',
+        'id' => $caster_ref,
+        'entity_ref' => $caster_ref,
+        'participant_id' => $participant_id,
+      ],
+      [
+        'scope' => 'participant',
+        'id' => $caster_ref,
+        'entity_ref' => $caster_ref,
+      ],
+      [
+        'kind' => 'modifier_effect',
+        'definition_id' =>
+          'spell-protect-companion-immunity',
+        'duration' => [
+          'type' => 'fixed_seconds',
+          'seconds' => 600,
+        ],
+        'value_payload' => [
+          'kind' => 'temporary_immunity',
+          'spell_id' => 'protect_companion',
+        ],
+      ],
+      [
+        'encounter_id' => $encounter_id,
+        'campaign_id' => NULL,
+        'action_id' =>
+          'spell:protect_companion:immunity',
+        'source' => [
+          'scope' => 'participant',
+          'id' => $caster_ref,
+          'entity_ref' => $caster_ref,
+        ],
+      ]
+    );
+    return [
+      'type' => 'life_block',
+      'protected_target_ref' => $protected_target_ref,
+      'incoming_damage' => $incoming_damage,
+      'damage_reduction' => $reduction,
+      'caster_hp_loss' => $caster_damage,
+      'protected_healing' => $target_heal,
+      'caster_damage' => $caster_damage_result,
+      'spell_ended' => $consumed,
+      'ended_effects' => $ended_effects,
+      'temporary_immunity' => $immunity,
+    ];
+  }
+
   // -----------------------------------------------------------------------
   // Reaction execution.
   // -----------------------------------------------------------------------
@@ -340,6 +681,81 @@ class ReactionHandler {
     ]);
 
     switch ($reaction_type) {
+      case 'dim_the_light':
+        return [
+          'type' => 'dim_the_light',
+          'post_reaction_effects' => [[
+            'effect' => 'hide',
+            'source_entity_ref' => (string) (
+              $trigger_action['actor_entity_id']
+              ?? $trigger_action['actor_id']
+              ?? ''
+            ),
+            'ignore_cover_concealment' => TRUE,
+            'expires_end_of_turn' => TRUE,
+          ]],
+        ];
+      case 'genies_veil':
+        return [
+          'type' => 'genies_veil',
+          'post_reaction_effects' => [[
+            'effect' => 'condition_apply',
+            'condition' => 'concealed',
+            'source_entity_ref' => (string) (
+              $trigger_action['actor_entity_id']
+              ?? $trigger_action['actor_id']
+              ?? ''
+            ),
+            'target_entity_ref' => (string) (
+              $trigger_action['target_entity_id']
+              ?? $trigger_action['target_id']
+              ?? ''
+            ),
+            'value' => 0,
+            'duration' => 'end_of_current_turn',
+          ]],
+        ];
+      case 'phase_familiar':
+        return [
+          'type' => 'phase_familiar',
+          'post_reaction_effects' => [[
+            'effect' => 'damage_reduction',
+            'target_entity_ref' => (string) (
+              $trigger_action['target_entity_id']
+              ?? $trigger_action['target_id']
+              ?? ''
+            ),
+            'amount' => 5,
+            'precision_immune' => TRUE,
+            'damage' => (int) ($trigger_action['damage'] ?? 0),
+          ]],
+        ];
+      case 'blood_vendetta':
+        return [
+          'type' => 'blood_vendetta',
+          'post_reaction_effects' => [[
+            'effect' => 'cast_reaction_spell',
+            'spell_id' => 'blood_vendetta',
+            'target_entity_ref' => (string) (
+              $trigger_action['actor_entity_id']
+              ?? $trigger_action['actor_id']
+              ?? ''
+            ),
+          ]],
+        ];
+      case 'hunters_luck':
+        return [
+          'type' => 'hunters_luck',
+          'post_reaction_effects' => [[
+            'effect' => 'pending_roll_fortune',
+            'actor_entity_ref' => (string) (
+              $trigger_action['actor_entity_id']
+              ?? $trigger_action['actor_id']
+              ?? ''
+            ),
+            'check_kind' => 'recall_knowledge',
+          ]],
+        ];
       case 'opportune_riposte':
         if (strtolower((string) (
           $trigger_action['choice'] ?? 'strike'
@@ -373,6 +789,12 @@ class ReactionHandler {
           is_numeric($trigger_action['target_id'] ?? NULL)
             ? (int) $trigger_action['target_id']
             : NULL
+        );
+      case 'life_block':
+        return $this->processLifeBlock(
+            (int) $participant_id,
+            $trigger_action,
+            (int) $encounter_id
         );
 
       default:
@@ -883,6 +1305,105 @@ class ReactionHandler {
         }
         return ['error' => "Unknown reaction type: {$reaction_type}"];
     }
+  }
+
+  private function participantKnowsFocusSpell(
+    array $entity,
+    string $spell_id
+  ): bool {
+    $expected = preg_replace(
+      '/[^a-z0-9]+/',
+      '',
+      strtolower($spell_id)
+    );
+    $spell_sources = [
+      $entity['focus_spells'] ?? NULL,
+      $entity['known_spells'] ?? NULL,
+      $entity['spells']['focus_spells'] ?? NULL,
+      $entity['spells']['known_spells'] ?? NULL,
+      $entity['spellcasting']['entries'] ?? NULL,
+    ];
+    foreach ($spell_sources as $spells) {
+      foreach ((array) $spells as $spell) {
+        $id = is_array($spell)
+          ? (string) (
+            $spell['id']
+            ?? $spell['spell_id']
+            ?? $spell['name']
+            ?? ''
+          )
+          : (string) $spell;
+        if (preg_replace(
+          '/[^a-z0-9]+/',
+          '',
+          strtolower($id)
+        ) === $expected) {
+          return TRUE;
+        }
+      }
+    }
+    return FALSE;
+  }
+
+  private function findActionTargetParticipant(
+    array $encounter,
+    array $action
+  ): ?array {
+    $target = trim((string) (
+      $action['target_entity_id'] ?? $action['target_id'] ?? ''
+    ));
+    if ($target === '') {
+      return NULL;
+    }
+    foreach ((array) ($encounter['participants'] ?? []) as $participant) {
+      if (!is_array($participant)) {
+        continue;
+      }
+      if ((string) ($participant['entity_id'] ?? '') === $target
+        || (string) ($participant['id'] ?? '') === $target) {
+        return $participant;
+      }
+    }
+    return NULL;
+  }
+
+  private function participantsWithinHexFeet(
+    array $source,
+    array $target,
+    int $maximum_feet
+  ): bool {
+    $dq = (int) ($source['position_q'] ?? 0)
+      - (int) ($target['position_q'] ?? 0);
+    $dr = (int) ($source['position_r'] ?? 0)
+      - (int) ($target['position_r'] ?? 0);
+    $distance = max(
+      abs($dq),
+      abs($dr),
+      abs($dq + $dr)
+    ) * 5;
+    return $distance <= max(0, $maximum_feet);
+  }
+
+  private function participantOwnedByActor(
+    array $participant,
+    array $actor
+  ): bool {
+    $participant_entity = $this->decodeEntityRef($participant);
+    $actor_entity = $this->decodeEntityRef($actor);
+    $owner_refs = array_filter(array_map('strval', [
+      $participant_entity['owner_character_id'] ?? '',
+      $participant_entity['owner_id'] ?? '',
+      $participant_entity['state']['metadata']['owner_character_id'] ?? '',
+      $participant_entity['state']['metadata']['owner_id'] ?? '',
+    ]));
+    $actor_refs = array_filter(array_map('strval', [
+      $actor['entity_id'] ?? '',
+      $actor['character_id'] ?? '',
+      $actor_entity['character_id'] ?? '',
+      $actor_entity['entity_id'] ?? '',
+      $actor_entity['instance_id'] ?? '',
+    ]));
+    return array_intersect($owner_refs, $actor_refs) !== [];
   }
 
   /**

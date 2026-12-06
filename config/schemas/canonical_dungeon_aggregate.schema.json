@@ -13,7 +13,7 @@
     "description": {"type": "string", "maxLength": 8000},
     "depth": {"type": "integer", "minimum": 0, "maximum": 100},
     "theme": {"type": "string", "maxLength": 100},
-    "kind": {"enum": ["dungeon", "district"], "description": "Absent means dungeon. A district has one walkable street room that buildings open onto at doors directly beside the street."},
+    "kind": {"enum": ["dungeon", "district"], "description": "Absent means dungeon. A district may have one walkable street room that buildings open onto at doors directly beside the street."},
     "hex_grid": {
       "type": "object",
       "additionalProperties": false,
@@ -48,7 +48,16 @@
       "properties": {
         "tags": {"type": "array", "uniqueItems": true, "maxItems": 50, "items": {"type": "string"}},
         "provenance": {"type": "object"},
-        "catalog_version": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+        "catalog_version": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "h3_origin": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["latitude", "longitude"],
+          "properties": {
+            "latitude": {"type": "number", "minimum": -90, "maximum": 90},
+            "longitude": {"type": "number", "minimum": -180, "maximum": 180}
+          }
+        }
       }
     }
   },

@@ -53,10 +53,7 @@ class DungeonStateService implements ObjectStateProviderInterface {
       throw new \InvalidArgumentException('Dungeon not found', 404);
     }
 
-    $decoded = json_decode($record['dungeon_data'] ?? '', TRUE);
-    if (!is_array($decoded)) {
-      $decoded = [];
-    }
+    $decoded = $this->decodeStoredPayload((string) ($record['dungeon_data'] ?? ''), $dungeon_id, $campaign_id);
 
     $state = $decoded['state'] ?? ($decoded['dungeon_state'] ?? []);
     if (is_array($state)) {
@@ -112,13 +109,9 @@ class DungeonStateService implements ObjectStateProviderInterface {
     $record = $query->execute()->fetchAssoc();
 
     $now = time();
-    $dungeon_data = [];
-    if ($record && !empty($record['dungeon_data'])) {
-      $decoded = json_decode($record['dungeon_data'], TRUE);
-      if (is_array($decoded)) {
-        $dungeon_data = $decoded;
-      }
-    }
+    $dungeon_data = $record
+      ? $this->decodeStoredPayload((string) ($record['dungeon_data'] ?? ''), $dungeon_id, $campaign_id)
+      : [];
 
     $next_version = $current_version + 1;
     $meta = [
@@ -134,11 +127,12 @@ class DungeonStateService implements ObjectStateProviderInterface {
     $name = $record['name'] ?? ($dungeon_data['name'] ?? ('Dungeon ' . $dungeon_id));
     $description = $record['description'] ?? ($dungeon_data['description'] ?? NULL);
     $theme = $record['theme'] ?? ($dungeon_data['theme'] ?? NULL);
+    $encoded = json_encode($dungeon_data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
 
     if ($record) {
       $this->database->update('dc_campaign_dungeons')
         ->fields([
-          'dungeon_data' => json_encode($dungeon_data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE),
+          'dungeon_data' => $encoded,
           'name' => $name,
           'description' => $description,
           'theme' => $theme,
@@ -156,7 +150,7 @@ class DungeonStateService implements ObjectStateProviderInterface {
           'name' => $name,
           'description' => $description,
           'theme' => $theme,
-          'dungeon_data' => json_encode($dungeon_data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE),
+          'dungeon_data' => $encoded,
           'created' => $now,
           'updated' => $now,
         ])
@@ -170,6 +164,23 @@ class DungeonStateService implements ObjectStateProviderInterface {
       'version' => $next_version,
       'updatedAt' => date('c', $now),
     ];
+  }
+
+  /**
+   * Requires an intact dungeon object before reading or replacing its state.
+   */
+  private function decodeStoredPayload(string $encoded, string $dungeon_id, int $campaign_id): array {
+    try {
+      $object = json_decode($encoded, FALSE, 512, JSON_THROW_ON_ERROR);
+      $payload = json_decode($encoded, TRUE, 512, JSON_THROW_ON_ERROR);
+    }
+    catch (\JsonException $exception) {
+      throw new \UnexpectedValueException("dungeon_state_payload_invalid:{$campaign_id}:{$dungeon_id}", 0, $exception);
+    }
+    if (!$object instanceof \stdClass || !is_array($payload)) {
+      throw new \UnexpectedValueException("dungeon_state_payload_invalid:{$campaign_id}:{$dungeon_id}");
+    }
+    return $payload;
   }
 
   /**

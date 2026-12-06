@@ -507,12 +507,7 @@ class MapGeneratorService {
       $r = (int) $hex['r'];
       $existing_h3 = trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? ''));
       if ($existing_h3 === '') {
-        $latlng = H3SpatialHelper::projectAxialHexToLatLng($dungeon_id, $q, $r);
-        $existing_h3 = H3SpatialHelper::latLngToH3Index(
-          (float) $latlng['latitude'],
-          (float) $latlng['longitude'],
-          self::H3_ACTIVE_RESOLUTION
-        );
+        $existing_h3 = H3SpatialHelper::projectDungeonLevelCell($dungeon_id, $q, $r)['h3_index'];
       }
 
       $hex['h3_index_res14'] = strtolower($existing_h3);

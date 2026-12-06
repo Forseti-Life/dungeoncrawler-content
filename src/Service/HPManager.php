@@ -14,11 +14,13 @@ class HPManager {
   protected $database;
   protected $conditionManager;
   protected $zeroHpTransitionService;
+  protected ?CombatEffectModifierService $combatEffectModifier;
 
-  public function __construct(Connection $database, ConditionManager $condition_manager, ZeroHpTransitionService $zero_hp_transition_service = NULL) {
+  public function __construct(Connection $database, ConditionManager $condition_manager, ZeroHpTransitionService $zero_hp_transition_service = NULL, ?CombatEffectModifierService $combat_effect_modifier = NULL) {
     $this->database = $database;
     $this->conditionManager = $condition_manager;
     $this->zeroHpTransitionService = $zero_hp_transition_service ?: new ZeroHpTransitionService();
+    $this->combatEffectModifier = $combat_effect_modifier;
   }
 
   /**
@@ -100,12 +102,114 @@ class HPManager {
         );
       }
     }
+    if (!$bypass_all_resistance
+      && $this->combatEffectModifier !== NULL
+      && in_array('physical', $damage_categories, TRUE)) {
+      $entity_ref = (string) (
+        $participant['entity_id']
+        ?? $participant['entity_ref']
+        ?? $participant_id
+      );
+      $active = $this->combatEffectModifier->resolve(
+        $entity_ref,
+        'physical_resistance',
+        ['against_entity_ref' => (string) (
+          is_array($source)
+            ? ($source['entity_ref'] ?? $source['actor_id'] ?? '')
+            : ''
+        )]
+      );
+      $resistance_value = max(
+        $resistance_value,
+        (int) ($active['value'] ?? 0)
+      );
+    }
+    if (!$bypass_all_resistance
+      && $this->combatEffectModifier !== NULL) {
+      $entity_ref = (string) (
+        $participant['entity_id']
+        ?? $participant['entity_ref']
+        ?? $participant_id
+      );
+      foreach (array_unique(array_merge(
+        [$damage_type_str],
+        $damage_categories
+      )) as $resistance_type) {
+        if ($resistance_type === '') {
+          continue;
+        }
+        $active = $this->combatEffectModifier->resolve(
+          $entity_ref,
+          'resistance:' . $resistance_type,
+          ['against_entity_ref' => (string) (
+            is_array($source)
+              ? ($source['entity_ref'] ?? $source['actor_id'] ?? '')
+              : ''
+          )]
+        );
+        $resistance_value = max(
+          $resistance_value,
+          (int) ($active['value'] ?? 0)
+        );
+      }
+    }
     $damage = max(0, $damage - $resistance_value);
     // PF2E req 2114: after resistances, original damage > 0 means final must be >= 1.
     foreach ($weaknesses as $w) {
       if (strtolower((string) ($w['type'] ?? '')) === $damage_type_str) {
         $damage += (int) ($w['value'] ?? 0);
         break;
+      }
+    }
+    if ($this->combatEffectModifier !== NULL
+      && is_array($source)
+      && (
+        !array_key_exists('apply_contextual_weakness', $source)
+        || !empty($source['apply_contextual_weakness'])
+      )) {
+      $entity_ref = (string) (
+        $participant['entity_id']
+        ?? $participant['entity_ref']
+        ?? $participant_id
+      );
+      $damage += $this->combatEffectModifier
+        ->resolveElementalWeaknessBonus(
+          $entity_ref,
+          $damage_type_str,
+          (array) ($source['traits'] ?? [])
+        );
+    }
+    if ($this->combatEffectModifier !== NULL) {
+      $entity_ref = (string) (
+        $participant['entity_id']
+        ?? $participant['entity_ref']
+        ?? $participant_id
+      );
+      foreach ($this->combatEffectModifier
+        ->resolveDamageWeaknessPayloads($entity_ref) as $payload) {
+        $types = array_map(
+          'strtolower',
+          array_map('strval', (array) (
+            $payload['damage_types'] ?? []
+          ))
+        );
+        $linked = strtolower(trim((string) (
+          $payload['linked_condition'] ?? ''
+        )));
+        if (($types === []
+            || in_array($damage_type_str, $types, TRUE)
+            || array_intersect(
+              $types,
+              $damage_categories
+            ) !== [])
+          && ($linked === ''
+            || $this->conditionManager->hasCondition(
+              (int) $participant_id,
+              $linked,
+              (int) $encounter_id
+            ))) {
+          $damage += max(0, (int) ($payload['value'] ?? 0));
+        }
       }
     }
     if (!$immune
@@ -278,6 +382,69 @@ class HPManager {
       }
     }
 
+    $damage_consequences = [];
+    if ($damage > 0 && $this->combatEffectModifier !== NULL) {
+      $source_ref = $this->resolveDamageSourceParticipantRef(
+        $source,
+        (int) $encounter_id
+      );
+      $target_ref = (string) (
+        $participant['entity_id']
+        ?? $participant['entity_ref']
+        ?? $participant_id
+      );
+      if ($source_ref !== NULL) {
+        $damage_consequences = $this->combatEffectModifier
+          ->resolveDamageConsequences(
+            (string) ($source_ref['entity_ref'] ?? ''),
+            $target_ref,
+            (int) $damage
+          );
+        foreach ($damage_consequences as $consequence) {
+          $this->conditionManager->applyCondition(
+            (int) ($source_ref['participant_id'] ?? 0),
+            (string) $consequence['condition'],
+            (int) $consequence['value'],
+            (array) $consequence['duration'],
+            [
+              'action_id' => (string) (
+                is_array($source)
+                  ? ($source['action_id'] ?? 'damage_consequence')
+                  : 'damage_consequence'
+              ),
+              'effect_definition_id' => (string) (
+                $consequence['definition_id'] ?? ''
+              ),
+              'against_entity_ref' => $target_ref,
+            ],
+            (int) $encounter_id
+          );
+        }
+      }
+    }
+
+    $temporary_hp_transfer = NULL;
+    if (is_array($source)
+      && !empty($source['transfer_damage_as_temporary_hp_to_source'])) {
+      $source_ref = $this->resolveDamageSourceParticipantRef(
+        $source,
+        (int) $encounter_id
+      );
+      $transferred = max(0, $base_hp - $new_hp);
+      if ($source_ref !== NULL && $transferred > 0) {
+        $temporary_hp_transfer = $this->applyTemporaryHP(
+          (int) ($source_ref['participant_id'] ?? 0),
+          $transferred,
+          [
+            'action_id' => (string) (
+              $source['action_id'] ?? 'damage_transfer'
+            ),
+          ],
+          (int) $encounter_id
+        );
+      }
+    }
+
     return [
       'final_damage' => $damage,
       'hp_damage' => $remaining_damage,
@@ -287,6 +454,8 @@ class HPManager {
       'new_status' => $is_dead ? 'dead' : ($is_defeated ? 'defeated' : 'active'),
       'hero_defiance_used' => $hero_defiance_used,
       'death_reason' => $death_reason,
+      'damage_consequences' => $damage_consequences,
+      'temporary_hp_transfer' => $temporary_hp_transfer,
     ];
   }
 
@@ -313,6 +482,17 @@ class HPManager {
     $base_hp = (int) ($participant['hp'] ?? 0);
     $max_hp = (int) ($participant['max_hp'] ?? $base_hp);
     $healing = max(0, (int) $healing);
+    if ($this->combatEffectModifier !== NULL) {
+      $entity_ref_id = (string) (
+        $participant['entity_id']
+        ?? $participant['entity_ref']
+        ?? $participant_id
+      );
+      $healing = (int) floor(
+        $healing * $this->combatEffectModifier
+          ->healingMultiplier($entity_ref_id)
+      );
+    }
     $new_hp = $max_hp > 0 ? min($base_hp + $healing, $max_hp) : $base_hp + $healing;
     $entity_ref = json_decode((string) ($participant['entity_ref'] ?? '{}'), TRUE);
     $entity_ref = is_array($entity_ref) ? $entity_ref : [];
@@ -845,6 +1025,59 @@ class HPManager {
     }
 
     return 0;
+  }
+
+  /**
+   * Resolve the canonical participant that produced damage.
+   *
+   * @return array{participant_id:int,entity_ref:string}|null
+   */
+  protected function resolveDamageSourceParticipantRef(
+    mixed $source,
+    int $encounter_id
+  ): ?array {
+    $source = is_array($source) ? $source : [];
+    $participant_id = $this->extractAttackerParticipantId($source);
+    $participant = NULL;
+    if ($participant_id > 0) {
+      $participant = $this->database->select('combat_participants', 'p')
+        ->fields('p', ['id', 'entity_id', 'entity_ref'])
+        ->condition('id', $participant_id)
+        ->condition('encounter_id', $encounter_id)
+        ->execute()
+        ->fetchAssoc();
+    }
+    else {
+      $actor_ref = trim((string) (
+        $source['entity_ref']
+        ?? $source['actor_id']
+        ?? ''
+      ));
+      if ($actor_ref !== '') {
+        $participant = $this->database->select('combat_participants', 'p')
+          ->fields('p', ['id', 'entity_id', 'entity_ref'])
+          ->condition('encounter_id', $encounter_id)
+          ->condition('entity_id', $actor_ref)
+          ->range(0, 1)
+          ->execute()
+          ->fetchAssoc();
+      }
+    }
+    if (!is_array($participant)) {
+      return NULL;
+    }
+    $entity_ref = trim((string) (
+      $participant['entity_id']
+      ?? $participant['entity_ref']
+      ?? ''
+    ));
+    if ($entity_ref === '') {
+      return NULL;
+    }
+    return [
+      'participant_id' => (int) ($participant['id'] ?? 0),
+      'entity_ref' => $entity_ref,
+    ];
   }
 
   protected function shiftInitiativeAfterAttacker(int $encounter_id, int $target_id, int $attacker_id): void {

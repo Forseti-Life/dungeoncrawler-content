@@ -552,7 +552,7 @@ class ConnectorDefinitionService {
     }
 
     $room_rows = $this->database->select('dc_campaign_rooms', 'r')
-      ->fields('r', ['room_id', 'name', 'layout_data'])
+      ->fields('r', ['room_id', 'name', 'layout_data', 'contents_data'])
       ->condition('campaign_id', $campaign_id)
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
@@ -593,6 +593,10 @@ class ConnectorDefinitionService {
       $from_room_name = trim((string) ($room_row['name'] ?? ''));
       if ($from_room_name !== '' && !isset($room_name_map[$from_room_id])) {
         $room_name_map[$from_room_id] = $from_room_name;
+      }
+      $contents_data = json_decode((string) $room_row['contents_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+      if (($contents_data['_source']['kind'] ?? NULL) === 'published_dungeon') {
+        continue;
       }
       $layout_data = json_decode((string) ($room_row['layout_data'] ?? '{}'), TRUE);
       if (!is_array($layout_data)) {

@@ -219,6 +219,10 @@ class DungeoncrawlerContentServiceProvider extends ServiceProviderBase {
     // Polymorphic participant adapter: sole encounter target mutation
     // dispatcher beneath EffectApplicationService.
     'dungeoncrawler_content.participant_effect_target_adapter' => 'participant effect mutation adapter',
+    // Summon lifecycle orchestrates participant creation and dismissal.
+    'dungeoncrawler_content.summoned_creature' => 'summoned creature participant write lane',
+    // Cached companion placement deactivates and restores encounter participants.
+    'dungeoncrawler_content.cached_actor_placement' => 'cached actor placement write lane',
     // Canonical projection/sync support used inside the combat write lane.
     'dungeoncrawler_content.canonical_projection_service' => 'canonical projection/sync write-lane support',
   ];

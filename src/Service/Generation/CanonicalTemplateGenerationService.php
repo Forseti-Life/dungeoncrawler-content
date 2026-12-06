@@ -64,11 +64,28 @@ final class CanonicalTemplateGenerationService {
    * Publish one quest template payload to canonical quest storage.
    *
    * @param array<string,mixed> $template
+   *   Validated quest template payload.
    */
   public function publishQuestTemplate(array $template): array {
     $this->assertValid('quest_template', $template);
-    $this->questTemplates->saveGeneratedQuestRecord($template);
-    return ['template_id' => (string) $template['template_id'], 'version' => (string) $template['version'], 'name' => (string) $template['name']];
+    $transaction = $this->database->startTransaction();
+    try {
+      $source = $this->questTemplates->saveGeneratedQuestRecord($template);
+      $published = $this->questTemplates->publishQuestVersion(
+        (string) $template['template_id'],
+        $source['version'],
+        (string) ($template['storyline_template_id'] ?? ''),
+      );
+      return [
+        'template_id' => $published['template_id'],
+        'version' => $published['version'],
+        'name' => (string) $template['name'],
+      ];
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
   }
 
   private function storylineResult(array $decoded, array $provenance, array $input, bool $bootstrap): array {
@@ -92,11 +109,27 @@ final class CanonicalTemplateGenerationService {
 
     $transaction = $this->database->startTransaction();
     try {
-      $this->publishStorylineTemplate($storyline_template);
       $published_quests = [];
-      foreach ($quest_templates as $quest_template) {
-        $published_quests[] = $this->publishQuestTemplate($quest_template);
+      $captures = [];
+      foreach ($quest_templates as $index => $quest_template) {
+        $source = $this->questTemplates->saveGeneratedQuestRecord($quest_template);
+        $published = $this->questTemplates->publishStorylineQuestVersion(
+          $quest_template['template_id'], $source['version'], $storyline['template_id'],
+        );
+        $published_quests[] = [
+          'template_id' => $published['template_id'],
+          'version' => $published['version'],
+          'name' => $quest_template['name'],
+        ];
+        $quest_templates[$index]['version'] = $published['version'];
+        $captures[] = [
+          'quest_id' => $published['template_id'],
+          'version' => $published['version'],
+        ];
       }
+      $storyline_template['metadata']['quest_capture_contract'] = 'published-v1';
+      $storyline_template['metadata']['quest_source_captures'] = $captures;
+      $published_storyline = $this->publishStorylineTemplate($storyline_template);
     }
     catch (\Throwable $exception) {
       $transaction->rollBack();
@@ -105,6 +138,15 @@ final class CanonicalTemplateGenerationService {
 
     $runtime_storyline = $storyline;
     $runtime_storyline['schema_version'] = 'storyline-definition-v1';
+    $runtime_storyline['metadata']['version'] = $published_storyline['version'];
+    $runtime_storyline['metadata']['quest_capture_contract'] = 'published-v1';
+    $runtime_storyline['metadata']['quest_source_captures'] = $captures;
+    $runtime_storyline['metadata']['source_template'] = [
+      'template_id' => $storyline['template_id'],
+      'snapshot_id' => $published_storyline['publication_id'],
+      'version' => $published_storyline['version'],
+      'is_publication' => TRUE,
+    ];
     unset($runtime_storyline['version']);
     return [
       'storyline_definition' => $runtime_storyline,
@@ -112,14 +154,14 @@ final class CanonicalTemplateGenerationService {
       'generation_source' => 'canonical_generation',
       'campaign_outline' => $runtime_storyline['metadata']['generated_outline'] ?? [],
       'published_templates' => [
-        'storyline' => ['template_id' => $storyline['template_id'], 'version' => $storyline['version']],
+        'storyline' => ['template_id' => $storyline['template_id'], 'version' => $published_storyline['version']],
         'quests' => $published_quests,
       ],
     ];
   }
 
-  private function publishStorylineTemplate(array $template): void {
-    $this->storylineManager->saveGeneratedTemplate($template);
+  private function publishStorylineTemplate(array $template): array {
+    return $this->storylineManager->saveGeneratedTemplate($template);
   }
 
   private function buildStorylineDefinition(array $compact, array $quest_template, array $input, array $generated_by, bool $bootstrap): array {

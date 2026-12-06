@@ -26,6 +26,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
       percent: storylineStatusPercent,
       progress: storylineStatusProgress,
       validity: storylineStatusValidity,
+      attestation: storylineStatusAttestation,
       focus: storylineStatusFocus,
       counts: storylineStatusCounts,
       tabs: storylineStatusTabs,
@@ -46,6 +47,13 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
           ? `Valid · ${Number(current.warning_count || 0)} warnings`
           : `${Number(current.error_count || 0)} validation errors`
         : 'No draft';
+    }
+    if (storylineStatusAttestation) {
+      storylineStatusAttestation.textContent = !current.draft_id
+        ? 'Not evaluated'
+        : current.object_publication_attestation === 'not_available'
+          ? 'Not verified; full publication checks are not yet available.'
+          : 'Not verified';
     }
     if (storylineStatusFocus) {
       storylineStatusFocus.textContent = Number(current.current_stage || 1) <= 7
@@ -258,6 +266,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
         const storylineStatusPercent = document.querySelector('[data-storyline-status-percent]');
         const storylineStatusProgress = document.querySelector('[data-storyline-status-progress]');
         const storylineStatusValidity = document.querySelector('[data-storyline-status-validity]');
+        const storylineStatusAttestation = document.querySelector('[data-storyline-status-attestation]');
         const storylineStatusFocus = document.querySelector('[data-storyline-status-focus]');
         const storylineStatusCounts = document.querySelector('[data-storyline-status-counts]');
         const storylineStatusMissing = document.querySelector('[data-storyline-status-missing]');
@@ -266,6 +275,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
           percent: storylineStatusPercent,
           progress: storylineStatusProgress,
           validity: storylineStatusValidity,
+          attestation: storylineStatusAttestation,
           focus: storylineStatusFocus,
           counts: storylineStatusCounts,
           tabs: stepTabs,
@@ -1464,6 +1474,24 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
               unique.set(`${object.kind}:${object.id}`, object);
             }
           });
+          const districtLinks = wizard.querySelector('[data-storyline-district-links]');
+          if (districtLinks) {
+            districtLinks.replaceChildren();
+            unique.forEach((object) => {
+              if (object.kind !== 'dungeon') return;
+              const item = document.createElement('li');
+              const link = document.createElement('a');
+              link.href = dungeonEditorHref(objectEditorTemplates.dungeon, object.id);
+              link.textContent = object.label;
+              item.appendChild(link);
+              districtLinks.appendChild(item);
+            });
+            if (!districtLinks.children.length) {
+              const empty = document.createElement('li');
+              empty.textContent = 'No districts or sites linked to this storyline.';
+              districtLinks.appendChild(empty);
+            }
+          }
           const sceneCount = (blueprint.process_flow?.journal_entries || []).length;
           if (sceneCount > 0 && draftId && draftsSettings.sceneReviewUrl) {
             const sceneItem = document.createElement('li');
@@ -2797,6 +2825,26 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             return;
           }
           const toolLink = target.closest('a.gm-storyline-wizard__tool-chip');
+          if (toolLink && toolLink.closest('[data-storyline-world-link]')) {
+            event.preventDefault();
+            if (draftId && !draftCanEdit) {
+              if (draftLifecycle === 'published' && draftTemplateId && viewedRevision === null) {
+                const destination = new URL(toolLink.href, window.location.href);
+                destination.searchParams.set('storyline_template_id', draftTemplateId);
+                window.location.assign(destination.toString());
+                return;
+              }
+              setDraftStatus('Open an editable working draft before linking districts.');
+              return;
+            }
+            const destination = new URL(toolLink.href, window.location.href);
+            Promise.resolve().then(async () => {
+              if (!draftId || draftDirty) await saveDraft();
+              destination.searchParams.set('storyline_draft_id', draftId);
+              window.location.assign(destination.toString());
+            }).catch((error) => setDraftStatus(`Cannot open World Editor: ${error.message}`));
+            return;
+          }
           if (toolLink && draftDirty) {
             event.preventDefault();
             const destination = new URL(toolLink.href, window.location.href);

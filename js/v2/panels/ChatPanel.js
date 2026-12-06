@@ -16,7 +16,8 @@
 
 import { ChatSessionApi } from '../../ChatSessionApi.js';
 import { escapeQuestHtml } from '../utils/quest-utils.js';
-import { describeResolutionOutcome } from '../utils/action-result-utils.js';
+import { describeResolutionOutcome } from '../utils/action-result-utils.js?v=20261204-effect-removal-summary-1';
+import { levelUpSheetHref } from '../utils/level-up-ui-utils.js';
 
 // --- parseGm* helpers (module-level in original hexmap.js, used internally) ---
 
@@ -198,6 +199,7 @@ export class ChatPanel {
       this.bus.on('chat:history-loaded',   (d) => this.renderRoomChatHistory(d)),
       this.bus.on('chat:message-received',  (d) => this.handleBusChatMessageReceived(d)),
       this.bus.on('chat:system-message',    (d) => this.handleBusSystemMessage(d)),
+      this.bus.on('chat:choice-prompt',     (d) => this.handleChoicePrompt(d)),
       this.bus.on('room:changed', (d) => this.handleRoomChanged(d)),
       this.bus.on('room:occupants-membership-changed', (d) => this.handleRoomOccupantsChanged(d)),
       // Legacy compatibility event during bus migration.
@@ -226,7 +228,13 @@ export class ChatPanel {
     const actorName = String(payload?.actorName || 'Actor').trim();
     label.textContent =
       `${actorName} is ready to level up.`;
-    link.href = `/characters/${characterId}`;
+    const campaignId = Number(
+      payload?.campaignId
+      || this.stateManager?.hexmap?.resolveCampaignId?.()
+      || 0
+    ) || 0;
+    link.href = String(payload?.sheetHref || '').trim()
+      || levelUpSheetHref(characterId, campaignId);
     link.setAttribute(
       'aria-label',
       `Open ${actorName}'s character sheet to level up`
@@ -473,6 +481,48 @@ export class ChatPanel {
       authority: payload.authority || 'local',
       messageClass: payload.messageClass || 'local_ui_notice',
     });
+  }
+
+  handleChoicePrompt(payload = {}) {
+    const choices = Array.isArray(payload?.choices) ? payload.choices : [];
+    if (!payload?.text || choices.length === 0 || typeof payload.onChoice !== 'function') {
+      throw new Error('chat:choice-prompt requires text, choices, and an onChoice callback.');
+    }
+    const lines = [];
+    const render = (log) => {
+      const line = document.createElement('div');
+      line.className = 'chat-line chat-line--system chat-line--choice-prompt';
+      const speaker = document.createElement('span');
+      speaker.className = 'chat-line__speaker';
+      speaker.textContent = `${payload.speaker || 'System'}:`;
+      const message = document.createElement('span');
+      message.className = 'chat-line__message';
+      message.textContent = payload.text;
+      const actions = document.createElement('div');
+      actions.className = 'chat-line__choices';
+      choices.forEach((choice) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-secondary chat-line__choice';
+        button.textContent = choice.label;
+        button.addEventListener('click', () => {
+          lines.forEach((node) => node.querySelectorAll('button').forEach((b) => { b.disabled = true; }));
+          payload.onChoice(choice.id);
+        });
+        actions.appendChild(button);
+      });
+      line.append(speaker, message, actions);
+      const placeholder = log.firstElementChild;
+      if (log.children.length === 1 && String(placeholder?.textContent || '').trim() === this._mapInitiativeFeedPlaceholderText) {
+        log.removeChild(placeholder);
+      }
+      log.appendChild(line);
+      log.scrollTop = log.scrollHeight;
+      lines.push(line);
+    };
+    const mapLog = this._el?.mapInitiativeChatLog || document.getElementById('map-initiative-chat-log');
+    if (mapLog) render(mapLog);
+    if (this._el?.chatLog && this.activeSessionView === 'room') render(this._el.chatLog);
   }
 
   setupChatLog() {

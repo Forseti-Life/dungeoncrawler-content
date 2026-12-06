@@ -9,6 +9,7 @@ use Drupal\dungeoncrawler_content\Service\ObjectState\ObjectStateProviderInterfa
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\dungeoncrawler_content\Event\RoomDiscoveredEvent;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
@@ -18,6 +19,52 @@ use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 class RoomStateService implements ObjectStateProviderInterface {
 
   public const OBJECT_TYPE = 'room';
+
+  /**
+   * Normalize the canonical room visibility identifiers.
+   */
+  public static function visibleHexIds(array $state): array {
+    $visible = $state['visible_hex_ids'] ?? $state['visibleHexIds'] ?? [];
+    if (!is_array($visible)) {
+      throw new \UnexpectedValueException('Room visible hex IDs must be an array.');
+    }
+    return array_values(array_filter(array_map(
+      static fn($id): string => strtolower(trim((string) $id)),
+      $visible
+    )));
+  }
+
+  /**
+   * Check a room hex against the canonical room visibility state.
+   */
+  public static function isHexVisible(array $state, string $room_id, bool $active_room, array $hex): bool {
+    return self::isHexVisibleInLookup(
+      array_fill_keys(self::visibleHexIds($state), TRUE),
+      $room_id,
+      $active_room,
+      $hex
+    );
+  }
+
+  /**
+   * Check visibility using previously normalized visible hex IDs.
+   */
+  public static function isHexVisibleInLookup(array $visible_lookup, string $room_id, bool $active_room, array $hex): bool {
+    if ($visible_lookup === []) {
+      return $active_room;
+    }
+    $ids = [
+      (string) ($hex['h3_index_res14'] ?? ''),
+      trim((string) ($hex['hex_id'] ?? $hex['hexId'] ?? $hex['id'] ?? '')),
+      sprintf('%s:%d:%d', $room_id, $hex['q'], $hex['r']),
+    ];
+    foreach (array_filter($ids) as $id) {
+      if (isset($visible_lookup[strtolower($id)])) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
 
   private Connection $database;
   private LoggerInterface $logger;
@@ -37,14 +84,145 @@ class RoomStateService implements ObjectStateProviderInterface {
   }
 
   /**
+   * Toggle a placed door in the campaign's hex container.
+   *
+   * The caller authorizes the actor and owns the action transaction.
+   */
+  public function toggleHexDoor(int $campaign_id, string $actor_id, string $room_id, array $coordinates, string $hex_id, string $object_id, bool $expected_passable): bool {
+    if (!$this->database->inTransaction()) {
+      throw new \LogicException('Hex door changes require an action transaction.');
+    }
+    if ($campaign_id <= 0 || $actor_id === '' || $room_id === '' || $hex_id === '' || $object_id === ''
+      || !is_int($coordinates['q'] ?? NULL) || !is_int($coordinates['r'] ?? NULL)) {
+      throw new \InvalidArgumentException('Hex door change requires campaign, hex and object identities.');
+    }
+    CampaignActorLock::acquire($this->database, $campaign_id);
+    $actor = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['location_type', 'location_ref', 'position_q', 'position_r', 'position_h3', 'is_active'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('instance_id', $actor_id)
+      ->range(0, 2)->forUpdate()->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($actor) !== 1 || empty($actor[0]['is_active']) || ($actor[0]['location_type'] ?? NULL) !== 'room'
+      || !is_numeric($actor[0]['position_q'] ?? NULL) || !is_numeric($actor[0]['position_r'] ?? NULL)) {
+      throw new \DomainException('The actor has no valid hex position.');
+    }
+    $resolver = new NativeRoomPositionResolver($this->database);
+    $from = $resolver->resolveWithDungeon($campaign_id, (string) $actor[0]['location_ref'], (int) $actor[0]['position_q'], (int) $actor[0]['position_r']);
+    $target = $resolver->resolveWithDungeon($campaign_id, $room_id, $coordinates['q'], $coordinates['r']);
+    if ($from === NULL || $target === NULL
+      || $target['h3_index'] !== strtolower($hex_id)
+      || strtolower((string) ($actor[0]['position_h3'] ?? '')) !== $from['h3_index']
+      || H3SpatialHelper::h3GridDistance($from['h3_index'], $target['h3_index']) > 1) {
+      throw new \DomainException('The door is not within reach.');
+    }
+    if ($from['dungeon_id'] !== $target['dungeon_id']) {
+      $dungeons = $this->database->select('dc_campaign_dungeons', 'd')
+        ->fields('d', ['dungeon_id', 'dungeon_data'])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('dungeon_id', [$from['dungeon_id'], $target['dungeon_id']], 'IN')
+        ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+      if (count($dungeons) !== 2) {
+        throw new \RuntimeException('Door reach requires two unique campaign districts.');
+      }
+      $contexts = [];
+      foreach ($dungeons as $dungeon) {
+        $contexts[(string) $dungeon['dungeon_id']] = NativeH3ScopeService::mapContextId((string) $dungeon['dungeon_data']);
+      }
+      if (count($contexts) !== 2 || ($contexts[$from['dungeon_id']] ?? NULL) === NULL
+        || $contexts[$from['dungeon_id']] !== ($contexts[$target['dungeon_id']] ?? NULL)) {
+        throw new \DomainException('The door is not within reach.');
+      }
+    }
+    $room = $this->database->select('dc_campaign_rooms', 'r')
+      ->fields('r', ['layout_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('room_id', $room_id)
+      ->forUpdate()
+      ->execute()->fetchAssoc();
+    if (!$room) {
+      throw new \DomainException('The door hex is unavailable.');
+    }
+    $layout = json_decode((string) $room['layout_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($layout) || !is_array($layout['hexes'] ?? NULL)) {
+      throw new \UnexpectedValueException('The door hex container is invalid.');
+    }
+    $matches = [];
+    foreach ($layout['hexes'] as $hex_index => $hex) {
+      if (!is_array($hex) || strtolower((string) ($hex['h3_index_res14'] ?? '')) !== strtolower($hex_id)) {
+        continue;
+      }
+      foreach ((array) ($hex['objects'] ?? []) as $index => $object) {
+        if (!is_array($object)) {
+          throw new \UnexpectedValueException('Hex objects must be objects.');
+        }
+        $definition_id = (string) ($object['object_id'] ?? $object['id'] ?? $object['content_id'] ?? '');
+        $instance_id = (string) ($object['object_instance_id'] ?? $object['instance_id'] ?? '');
+        if ($instance_id === '') {
+          $instance_id = sprintf('%s:%d:%d:%s:%d', $room_id, $hex['q'], $hex['r'], $definition_id, $index);
+        }
+        if ($instance_id === $object_id) {
+          $matches[] = [$hex_index, $index];
+        }
+      }
+    }
+    if (count($matches) !== 1) {
+      throw new \DomainException('The door object is unavailable or ambiguous.');
+    }
+    [$hex_index, $object_index] = $matches[0];
+    $fog_state = $this->database->select('dc_campaign_room_states', 's')
+      ->fields('s', ['fog_state'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('room_id', $room_id)
+      ->forUpdate()
+      ->execute()->fetchField();
+    if ($fog_state === FALSE) {
+      throw new \RuntimeException('The door hex has no room visibility state.');
+    }
+    $state = json_decode((string) $fog_state, TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($state)) {
+      throw new \UnexpectedValueException('The door hex visibility state is invalid.');
+    }
+    if (!self::isHexVisible($state, $room_id, $room_id === (string) $actor[0]['location_ref'], $layout['hexes'][$hex_index])) {
+      throw new \DomainException('The door hex is not visible.');
+    }
+    $object = &$layout['hexes'][$hex_index]['objects'][$object_index];
+    if (($object['category'] ?? NULL) !== 'door' || !is_bool($object['passable'] ?? NULL)
+      || $object['passable'] !== $expected_passable) {
+      throw new \DomainException('The door is unavailable or its state has changed.');
+    }
+    $object['passable'] = !$expected_passable;
+    $object['blocks_movement'] = $expected_passable;
+    unset($object);
+    $updated = $this->database->update('dc_campaign_rooms')
+      ->fields([
+        'layout_data' => json_encode($layout, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+        'updated' => time(),
+      ])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('room_id', $room_id)
+      ->execute();
+    if ((int) $updated !== 1) {
+      throw new \RuntimeException('Failed to persist the door hex.');
+    }
+    return !$expected_passable;
+  }
+
+  /**
    * Get room state for a campaign.
+   *
+   * @param bool $include_layout
+   *   Whether to load the room layout in the returned room data.
    *
    * @throws \InvalidArgumentException 404 when not found.
    */
-  public function getState(int $campaign_id, string $room_id): array {
+  public function getState(int $campaign_id, string $room_id, bool $include_layout = TRUE): array {
     // Static room definition (layout, contents, tags).
+    $room_fields = ['room_id', 'campaign_id', 'name', 'description', 'environment_tags', 'contents_data'];
+    if ($include_layout) {
+      $room_fields[] = 'layout_data';
+    }
     $room = $this->database->select('dc_campaign_rooms', 'c')
-      ->fields('c', ['room_id', 'campaign_id', 'name', 'description', 'environment_tags', 'layout_data', 'contents_data'])
+      ->fields('c', $room_fields)
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_id)
       ->range(0, 1)
@@ -84,7 +262,7 @@ class RoomStateService implements ObjectStateProviderInterface {
       $environment_tags = [];
     }
 
-    $layout = json_decode($room['layout_data'] ?? '', TRUE);
+    $layout = $include_layout ? json_decode($room['layout_data'] ?? '', TRUE) : [];
     if (!is_array($layout)) {
       $layout = [];
     }
@@ -160,13 +338,13 @@ class RoomStateService implements ObjectStateProviderInterface {
           return FALSE;
         }
 
-        return $this->shouldShowEntity($ent);
+        return self::shouldShowEntity($ent);
       }));
     }
     elseif (isset($contents['entities']) && is_array($contents['entities'])) {
       // Even without visibility filtering, apply detection rules.
       $contents['entities'] = array_values(array_filter($contents['entities'], function ($ent) {
-        return $this->shouldShowEntity($ent);
+        return self::shouldShowEntity($ent);
       }));
     }
 
@@ -426,9 +604,10 @@ class RoomStateService implements ObjectStateProviderInterface {
    * @return bool
    *   TRUE if entity should be visible, FALSE otherwise.
    */
-  private function shouldShowEntity(array $entity): bool {
-    $entity_type = $entity['type'] ?? '';
-    $is_hidden = !empty($entity['hidden']) || !empty($entity['state']['hidden']);
+  public static function shouldShowEntity(array $entity): bool {
+    $entity_type = $entity['type'] ?? $entity['entity_type'] ?? '';
+    $is_hidden = !empty($entity['hidden']) || !empty($entity['state']['hidden'])
+      || !empty($entity['state']['metadata']['hidden']);
     $is_detected = !empty($entity['detected']) || !empty($entity['state']['detected']);
 
     // Traps are hidden by default unless detected.

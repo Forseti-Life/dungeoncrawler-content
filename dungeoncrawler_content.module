@@ -346,6 +346,7 @@ function dungeoncrawler_content_theme(array $existing, string $type, string $the
         // Default AC of 10 represents baseline unarmored AC in Pathfinder 2e.
         // Controllers should always calculate and pass the actual value.
         'ac' => 10,
+        'ac_breakdown' => [],
         'saves' => [],
         'perception' => [],
         'skills' => [],
@@ -359,7 +360,14 @@ function dungeoncrawler_content_theme(array $existing, string $type, string $the
         'personality' => [],
         'psychology_dimensions' => [],
         'psychology_profile' => [],
+        'gm_summary' => [],
+        'gm_history' => [],
         'story_ties' => NULL,
+        'relationships' => [
+          'outgoing' => [],
+          'incoming' => [],
+        ],
+        'relationship_graph' => [],
         'quest_payload' => [],
         'actor_meta' => [],
         'npc_data' => NULL,
@@ -472,6 +480,11 @@ function dungeoncrawler_content_theme(array $existing, string $type, string $the
         'back_label' => NULL,
       ],
       'template' => 'dungeon-editor',
+      'path' => $path . '/templates',
+    ],
+    'world_editor' => [
+      'variables' => [],
+      'template' => 'world-editor',
       'path' => $path . '/templates',
     ],
     'editor_library_list' => [

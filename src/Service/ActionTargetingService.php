@@ -92,6 +92,15 @@ class ActionTargetingService {
           $normalized_refs[] = $normalized;
         }
       }
+      if (is_array($params['target_hex'] ?? NULL)
+        && is_numeric($params['target_hex']['q'] ?? NULL)
+        && is_numeric($params['target_hex']['r'] ?? NULL)) {
+        $normalized_refs[] = sprintf(
+          '%d:%d',
+          (int) $params['target_hex']['q'],
+          (int) $params['target_hex']['r']
+        );
+      }
     }
 
     $target_rows = $params['targets'] ?? NULL;
@@ -131,6 +140,18 @@ class ActionTargetingService {
           }
           $row_refs[] = $normalized;
           break;
+        }
+        if ($row_refs === []
+          && is_array($row['target_hex'] ?? $row['targetHex'] ?? NULL)) {
+          $hex = $row['target_hex'] ?? $row['targetHex'];
+          if (is_numeric($hex['q'] ?? NULL)
+            && is_numeric($hex['r'] ?? NULL)) {
+            $row_refs[] = sprintf(
+              '%d:%d',
+              (int) $hex['q'],
+              (int) $hex['r']
+            );
+          }
         }
       }
       if ($row_refs !== []) {

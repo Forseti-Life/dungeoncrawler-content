@@ -23,6 +23,8 @@ const ACTION_RAIL_DIRECT_ROUTE_BUILDERS = Object.freeze({
 const ACTION_RAIL_SELECTABLE_ACTIONS = new Set([
   'attack',
   'cast_spell',
+  'sustain_spell',
+  'dismiss_spell',
   'stride',
   'step',
   'interact',
@@ -42,6 +44,7 @@ const ACTION_RAIL_SELECTABLE_ACTIONS = new Set([
   'treat_poison',
   'battle_medicine',
   'treat_wounds',
+  'share_infectious_enthusiasm',
   'refocus',
   'repair',
   'daily_preparations',
@@ -53,6 +56,8 @@ const ACTION_RAIL_SELECTABLE_ACTIONS = new Set([
 export const ACTION_SELECTION_HANDLERS = Object.freeze({
   attack: 'executeDirectAttack',
   cast_spell: 'executeDirectSpell',
+  sustain_spell: 'executeDirectSustainSpell',
+  dismiss_spell: 'executeDirectDismissSpell',
   stride: 'executeDirectStride',
   step: 'executeDirectStep',
   interact: 'executeDirectInteract',
@@ -72,6 +77,7 @@ export const ACTION_SELECTION_HANDLERS = Object.freeze({
   administer_first_aid: 'executeDirectAdministerFirstAid',
   treat_poison: 'executeDirectTreatPoison',
   battle_medicine: 'executeDirectBattleMedicine',
+  share_infectious_enthusiasm: 'executeDirectShareInfectiousEnthusiasm',
   // Backward-compatible aliases while older markup drains.
   spell: 'executeDirectSpell',
   consumable: 'executeDirectConsumable',

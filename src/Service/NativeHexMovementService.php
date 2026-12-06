@@ -1,0 +1,151 @@
+<?php
+
+namespace Drupal\dungeoncrawler_content\Service;
+
+use Drupal\Core\Database\Connection;
+
+/**
+ * Resolves movement against the actor's loaded native hexes.
+ */
+class NativeHexMovementService {
+
+  public function __construct(
+    private readonly Connection $database,
+    private readonly NativeRoomPositionResolver $positions,
+    private readonly NativeH3ScopeService $scopes,
+    private readonly MovementResolverService $movement,
+  ) {}
+
+  /**
+   * Lock active room actors in a consistent order for movement and occupancy.
+   */
+  public function lockActiveActors(int $campaign_id): array {
+    return CampaignActorLock::acquire($this->database, $campaign_id);
+  }
+
+  /**
+   * Plan an authorized actor's movement using locked campaign hex state.
+   *
+   * The caller owns the transaction and persists the resulting placement.
+   */
+  public function planMove(
+    int $campaign_id,
+    string $actor_id,
+    string $target_h3,
+    int $max_distance,
+    string $movement_type = 'land',
+    int $diagonal_count = 0,
+    ?array $participant = NULL,
+  ): array {
+    if (!$this->database->inTransaction()) {
+      throw new \LogicException('Native hex movement requires a transaction.');
+    }
+    if ($campaign_id <= 0 || $actor_id === '' || $target_h3 === '') {
+      throw new \InvalidArgumentException('Native hex movement requires campaign, actor and target identities.');
+    }
+    $occupants = $this->lockActiveActors($campaign_id);
+    $actors = array_values(array_filter($occupants, static fn(array $actor): bool => (string) $actor['instance_id'] === $actor_id));
+    if (count($actors) !== 1
+      || !is_numeric($actors[0]['position_q'] ?? NULL) || !is_numeric($actors[0]['position_r'] ?? NULL)) {
+      throw new \DomainException('The actor has no valid hex position.');
+    }
+    $actor = $actors[0];
+    $position = $this->positions->resolveWithDungeon(
+      $campaign_id,
+      (string) $actor['location_ref'],
+      (int) $actor['position_q'],
+      (int) $actor['position_r']
+    );
+    if ($position === NULL || strtolower((string) $actor['position_h3']) !== $position['h3_index']) {
+      throw new \DomainException('The actor has no valid hex position.');
+    }
+    $native_scope = $this->scopes->forAuthorizedActor($campaign_id, $position['dungeon_id'], (int) $actor['id']);
+    if ($native_scope === NULL
+      || ($native_scope['h3_index_res14'] ?? NULL) !== $position['h3_index']
+      || ($native_scope['level_q'] ?? NULL) !== $position['level_q']
+      || ($native_scope['level_r'] ?? NULL) !== $position['level_r']) {
+      throw new \RuntimeException('Native movement scope does not match the actor hex.');
+    }
+    $room_ids = array_keys($native_scope['cells_by_room']);
+    sort($room_ids, SORT_STRING);
+    if ($room_ids === []) {
+      throw new \RuntimeException('Native movement scope has no loaded hexes.');
+    }
+    $rows = $this->database->select('dc_campaign_rooms', 'r')
+      ->fields('r', ['room_id', 'layout_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('room_id', $room_ids, 'IN')
+      ->orderBy('room_id')
+      ->forUpdate()->execute();
+    $rooms = [];
+    while (($row = $rows->fetchAssoc()) !== FALSE) {
+      $room_id = (string) $row['room_id'];
+      if (isset($rooms[$room_id]) || !isset($native_scope['cells_by_room'][$room_id])) {
+        throw new \RuntimeException('Native movement scope has ambiguous room hex state.');
+      }
+      $layout = json_decode((string) $row['layout_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+      if (!is_array($layout) || !is_array($layout['hexes'] ?? NULL)) {
+        throw new \RuntimeException(sprintf('Native movement room %s has invalid hex state.', $room_id));
+      }
+      $rooms[$room_id] = ['room_id' => $room_id] + $layout;
+    }
+    unset($rows, $row, $layout);
+    if (count($rooms) !== count($room_ids)) {
+      throw new \RuntimeException('Native movement scope is missing room hex state.');
+    }
+    $scope = $this->movement->buildNativeH3MovementScope($native_scope, array_values($rooms), TRUE);
+    unset($rooms);
+    if ($participant !== NULL) {
+      $scope['participant'] = $participant;
+    }
+    $target_h3 = strtolower($target_h3);
+    $target = NULL;
+    $needed_cells = [$position['h3_index'] => TRUE, $target_h3 => TRUE];
+    foreach ($occupants as $occupant) {
+      if ((string) $occupant['instance_id'] !== $actor_id) {
+        $needed_cells[strtolower((string) ($occupant['position_h3'] ?? ''))] = TRUE;
+      }
+    }
+    $positions_by_h3 = [];
+    foreach ($scope['indexed_owners'] as $key => $owner) {
+      if (!isset($needed_cells[$owner['h3_index_res14']])) {
+        continue;
+      }
+      [$q, $r] = array_map('intval', explode(':', $key, 2));
+      $positions_by_h3[$owner['h3_index_res14']] = ['q' => $q, 'r' => $r];
+      if ($owner['h3_index_res14'] === $target_h3) {
+        $target = ['q' => $q, 'r' => $r];
+      }
+    }
+    if (($positions_by_h3[$position['h3_index']] ?? NULL) !== ['q' => 0, 'r' => 0]) {
+      throw new \RuntimeException('Native movement scope is missing the actor hex.');
+    }
+    if ($target === NULL) {
+      return ['error' => 'The destination hex is not loaded.'];
+    }
+    $occupied = [];
+    foreach ($occupants as $occupant) {
+      if ((string) $occupant['instance_id'] === $actor_id) {
+        continue;
+      }
+      $cell = strtolower((string) ($occupant['position_h3'] ?? ''));
+      if ($cell === '' && isset($native_scope['cells_by_room'][$occupant['location_ref']])) {
+        throw new \RuntimeException('An active actor in the movement scope has no hex position.');
+      }
+      if (isset($positions_by_h3[$cell])) {
+        $occupied[] = $positions_by_h3[$cell];
+      }
+    }
+    $from = ['q' => 0, 'r' => 0];
+    $route = $this->movement->findMovementPath($from, $target, $scope, $max_distance, $occupied, $diagonal_count, $movement_type);
+    if (isset($route['error'])) {
+      return $route;
+    }
+    $destination = $this->movement->resolveLevelMovementDestination($target, $scope);
+    if ($destination === NULL || !$destination['passable']) {
+      throw new \RuntimeException('Native movement destination changed while planning.');
+    }
+    return $route + ['destination' => $destination];
+  }
+
+}

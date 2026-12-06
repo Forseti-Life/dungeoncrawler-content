@@ -2,12 +2,20 @@
 
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
+use Drupal\Core\Session\AccountProxyInterface;
+use Drupal\Core\DependencyInjection\ContainerBuilder;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorDefinitionMirror;
+use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterStateService;
 use Drupal\dungeoncrawler_content\Service\DungeonConnectorSnapshotStorage;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\CanonicalQuestTemplateService;
+use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 use Drupal\dungeoncrawler_content\Service\InstitutionLibraryService;
 use Drupal\dungeoncrawler_content\Service\InstitutionMembershipService;
+use Drupal\dungeoncrawler_content\Service\InventoryManagementService;
 use Drupal\dungeoncrawler_content\Service\QuestGeneratorService;
+use Drupal\dungeoncrawler_content\Service\QuestGoalContract;
 use Drupal\dungeoncrawler_content\Service\QuestValidatorService;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeCanonicalContentResolver;
 use Drupal\dungeoncrawler_content\Service\StorylineDungeonManifestService;
@@ -229,6 +237,20 @@ final class StorylineDungeonManifestServiceTest extends UnitTestCase {
     $service->assertDirectDefinitionCompatibility($manifest, [$first, $second]);
   }
 
+  /**
+   * Site comparison must not conflate an integer with an integral float.
+   */
+  public function testSiteDefinitionComparisonDetectsNumericTypeConflicts(): void {
+    $snapshot = $this->definitionSnapshot('item', 'key', '1.0.0', 'Key');
+    $snapshot['placeable']['multiplier'] = 1.0;
+    [$service, $storage] = $this->fixture([$this->placement($snapshot)]);
+    $storage->record('site', 'v1', []);
+    $manifest = $service->describeSet([['dungeon_id' => 'site', 'version_id' => 'v1']]);
+    $snapshot['placeable']['multiplier'] = 1;
+    $this->expectExceptionMessage('storyline_direct_definition_site_conflict:item:key');
+    $service->assertDirectDefinitionCompatibility($manifest, [$snapshot]);
+  }
+
   public function testCandidateCombinesExactSourcesWithoutClaimingCompleteness(): void {
     [$service, $site_pin, $quest_pin] = $this->candidateFixture();
     $result = $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
@@ -245,6 +267,155 @@ final class StorylineDungeonManifestServiceTest extends UnitTestCase {
     $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $result['candidate_content_hash']);
   }
 
+  public function testCandidateCanSelectRecordedQuestSourceWithoutCurrentRow(): void {
+    [$quests, $db, $pin] = $this->recordedQuestFixture();
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture(quest_authority: $quests);
+    $quest_pin['source_hash'] = $pin['snapshot_hash'];
+    $candidate = $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
+    $this->assertSame($pin, $candidate['quests']['quest']);
+    $this->assertSame(
+      ['status' => 'matched', 'source_owner' => 'story', 'authority_owner' => 'story'],
+      $candidate['unresolved_quest_ownership_evidence']['quest'],
+    );
+    $this->assertFalse($candidate['complete']);
+    $db->delete('dc_canonical_quest_source_versions')->execute();
+    $this->expectExceptionMessage('storyline_quest_source_history_missing:quest:');
+    $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
+  }
+
+  /**
+   * Candidates use the captured source even if the current quest is absent.
+   */
+  public function testCandidateUsesQuestCaptureFromStorylineDefinition(): void {
+    [$quests, , $pin] = $this->recordedQuestFixture();
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture(quest_authority: $quests);
+    $definition = [
+      'template_id' => 'story',
+      'metadata' => [
+        'quest_source_captures' => [
+          [
+            'quest_id' => 'quest',
+            'version' => 'quest-v1',
+            'source_hash' => $pin['snapshot_hash'],
+          ],
+        ],
+      ],
+    ];
+    $candidate = $service->describeCandidate($definition, [$site_pin], [$quest_pin]);
+    $this->assertSame($pin, $candidate['quests']['quest']);
+    $this->assertFalse($candidate['complete']);
+    $explicit_pin = $quest_pin + ['source_hash' => $pin['snapshot_hash']];
+    $this->assertSame($pin, $service->describeCandidate($definition, [$site_pin], [$explicit_pin])['quests']['quest']);
+    $this->assertSame($pin, $service->describeCandidate($definition, [$site_pin], [])['quests']['quest']);
+    foreach ([
+      ['quest_id' => 'quest', 'version' => 'quest-v2'],
+      ['quest_id' => 'quest', 'version' => 'quest-v1', 'source_hash' => str_repeat('a', 64)],
+    ] as $conflicting_pin) {
+      try {
+        $service->describeCandidate($definition, [$site_pin], [$conflicting_pin]);
+        $this->fail('A conflicting quest pin must not replace the captured source.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_object_manifest_quest_capture_conflict:quest', $exception->getMessage());
+      }
+    }
+  }
+
+  public function testCandidateUsesPublishedQuestVersionWithoutHash(): void {
+    [$quests, $db, $pin] = $this->recordedQuestFixture();
+    $db->query('CREATE TABLE {dc_canonical_quest_publications} (template_id TEXT NOT NULL, version TEXT NOT NULL, source_hash TEXT NOT NULL, PRIMARY KEY (template_id, version))');
+    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT)');
+    $db->insert('dc_canonical_quest_publications')->fields([
+      'template_id' => 'quest', 'version' => 'quest-v1', 'source_hash' => $pin['snapshot_hash'],
+    ])->execute();
+    $db->insert('dc_canonical_quests')->fields([
+      'template_id' => 'quest', 'version' => 'quest-v1', 'name' => 'Mutable current row',
+    ])->execute();
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture(quest_authority: $quests);
+    $definition = [
+      'template_id' => 'story',
+      'metadata' => [
+        'quest_capture_contract' => 'published-v1',
+        'quest_source_captures' => [['quest_id' => 'quest', 'version' => 'quest-v1']],
+      ],
+    ];
+    $this->assertSame($pin, $service->describeCandidate($definition, [$site_pin], [])['quests']['quest']);
+    $quest_pin['source_hash'] = str_repeat('a', 64);
+    $this->assertSame($pin, $service->describeCandidate($definition, [$site_pin], [$quest_pin])['quests']['quest']);
+    $quest_pin['source_hash'] = 'obsolete';
+    $this->assertSame($pin, $service->describeCandidate($definition, [$site_pin], [$quest_pin])['quests']['quest']);
+    $db->delete('dc_canonical_quest_publications')->execute();
+    $this->expectExceptionMessage('quest_published_version_missing:quest:quest-v1');
+    $service->describeCandidate($definition, [$site_pin], [$quest_pin]);
+  }
+
+  public function testLegacyQuestCaptureStillRequiresItsSourceHash(): void {
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture();
+    $definition = [
+      'template_id' => 'story',
+      'metadata' => ['quest_source_captures' => [['quest_id' => 'quest', 'version' => 'quest-v1']]],
+    ];
+    $this->expectExceptionMessage('storyline_object_manifest_quest_capture_invalid:quest');
+    $service->describeCandidate($definition, [$site_pin], [$quest_pin]);
+  }
+
+  public function testCandidateRejectsQuarantinedRecordedQuest(): void {
+    [$quests, $db, $pin] = $this->recordedQuestFixture();
+    $db->insert('dungeoncrawler_content_definition_quarantine')->fields([
+      'family' => 'quest', 'definition_id' => 'quest',
+    ])->execute();
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture(quest_authority: $quests);
+    $quest_pin['source_hash'] = $pin['snapshot_hash'];
+    $this->expectExceptionMessage('quest_template_quarantined:quest');
+    $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
+  }
+
+  public function testCandidateRecordsQuestOwnershipConflictAsUnresolvedEvidence(): void {
+    [$quests, $db, $pin] = $this->recordedQuestFixture();
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture(quest_authority: $quests);
+    $quest_pin['source_hash'] = $pin['snapshot_hash'];
+    $before = $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
+    $db->update('dc_canonical_quest_owners')->fields(['storyline_template_id' => 'other'])->execute();
+    $after = $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
+    $this->assertSame($before['quests'], $after['quests']);
+    $this->assertSame('mismatch', $after['unresolved_quest_ownership_evidence']['quest']['status']);
+    $this->assertNotSame($before['candidate_content_hash'], $after['candidate_content_hash']);
+    $this->assertFalse($after['complete']);
+  }
+
+  public function testCandidateRequiresQuarantineStorageForRecordedQuest(): void {
+    [$quests, $db, $pin] = $this->recordedQuestFixture();
+    $db->schema()->dropTable('dungeoncrawler_content_definition_quarantine');
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture(quest_authority: $quests);
+    $quest_pin['source_hash'] = $pin['snapshot_hash'];
+    $this->expectExceptionMessage('quest_quarantine_storage_unavailable:quest');
+    $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
+  }
+
+  public function testCandidateRequiresQuarantineStorageForCurrentQuest(): void {
+    [$quests, $db] = $this->recordedQuestFixture();
+    $db->schema()->dropTable('dungeoncrawler_content_definition_quarantine');
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture(quest_authority: $quests);
+    $this->expectExceptionMessage('quest_quarantine_storage_unavailable:quest');
+    $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
+  }
+
+  public function testCandidateRejectsInvalidRecordedQuestHash(): void {
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture();
+    $quest_pin['source_hash'] = NULL;
+    $this->expectExceptionMessage('storyline_object_manifest_quest_source_hash_invalid:quest');
+    $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
+  }
+
+  public function testCandidateRejectsRecordedQuestWithWrongVersion(): void {
+    [$quests, , $pin] = $this->recordedQuestFixture();
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture(quest_authority: $quests);
+    $quest_pin['version'] = 'quest-v2';
+    $quest_pin['source_hash'] = $pin['snapshot_hash'];
+    $this->expectExceptionMessage('storyline_quest_source_history_invalid:quest:');
+    $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
+  }
+
   public function testCandidateHashBindsTemplateAndObjectContents(): void {
     [$first, $site_pin, $quest_pin] = $this->candidateFixture();
     [$second] = $this->candidateFixture('room', 'Key', TRUE);
@@ -254,6 +425,286 @@ final class StorylineDungeonManifestServiceTest extends UnitTestCase {
     $this->assertSame($first_candidate['candidate_content_hash'], $first->describeCandidate($definition, [$site_pin], [$quest_pin])['candidate_content_hash']);
     $this->assertSame($first_candidate['template_hash'], $second_candidate['template_hash']);
     $this->assertNotSame($first_candidate['candidate_content_hash'], $second_candidate['candidate_content_hash']);
+  }
+
+  /**
+   * Goal candidates bind the exact storyline and quest content.
+   */
+  public function testCandidateCapturesStorylineGoal(): void {
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture();
+    $definition = [
+      'template_id' => 'story',
+      'questline' => [
+        'quest_nodes' => [
+          [
+            'quest_id' => 'quest',
+            'goal' => ['goal_text' => 'Find a peaceful solution.', 'open_resolution' => TRUE],
+            'choices' => [],
+          ],
+        ],
+      ],
+    ];
+    $first = $service->describeCandidate($definition, [$site_pin], [$quest_pin]);
+    $source = $first['unresolved_quest_goal_sources']['quest'];
+    $this->assertSame('Find a peaceful solution.', $source['snapshot']['goal']['goal_text']);
+    $this->assertTrue($source['snapshot']['node_present']);
+    $this->assertSame($first['quests']['quest']['snapshot_hash'], $source['snapshot']['quest_source_hash']);
+    $this->assertSame($first['template_content_hash'], $source['snapshot']['template_content_hash']);
+    $goal = QuestGoalContract::requireStorylineGoalSource(
+      $definition, 'quest', $first['quests']['quest'], $source,
+    );
+    $this->assertSame('Find a peaceful solution.', $goal['goal_text']);
+    $tampered = $source;
+    $tampered['snapshot']['goal']['goal_text'] = 'Changed.';
+    try {
+      QuestGoalContract::requireStorylineGoalSource(
+        $definition, 'quest', $first['quests']['quest'], $tampered,
+      );
+      $this->fail('A modified goal capture must fail.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_quest_goal_source_integrity_invalid:quest', $exception->getMessage());
+    }
+    $tampered['snapshot_hash'] = hash('sha256', json_encode(
+      $tampered['snapshot'],
+      JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR,
+    ));
+    try {
+      QuestGoalContract::requireStorylineGoalSource(
+        $definition, 'quest', $first['quests']['quest'], $tampered,
+      );
+      $this->fail('A rehashed goal must match its exact source inputs.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_quest_goal_source_mismatch:quest', $exception->getMessage());
+    }
+    $definition['questline']['quest_nodes'][0]['goal']['goal_text'] = 'Find another solution.';
+    $second = $service->describeCandidate($definition, [$site_pin], [$quest_pin]);
+    $this->assertNotSame($source['snapshot_hash'], $second['unresolved_quest_goal_sources']['quest']['snapshot_hash']);
+    $this->assertFalse($second['complete']);
+  }
+
+  /**
+   * Explicit null goals have the same meaning as absent goals.
+   */
+  public function testCandidateCapturesAbsentStorylineGoal(): void {
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture();
+    $definition = [
+      'template_id' => 'story',
+      'questline' => [
+        'quest_nodes' => [
+          ['quest_id' => 'quest', 'goal' => NULL, 'choices' => []],
+        ],
+      ],
+    ];
+    $candidate = $service->describeCandidate($definition, [$site_pin], [$quest_pin]);
+    $source = $candidate['unresolved_quest_goal_sources']['quest']['snapshot'];
+    $this->assertTrue($source['node_present']);
+    $this->assertNull($source['goal']);
+  }
+
+  /**
+   * Ambiguous quest nodes must not be used to select a storyline goal.
+   */
+  public function testCandidateRejectsDuplicateStorylineGoalNodes(): void {
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture();
+    $definition = [
+      'template_id' => 'story',
+      'questline' => [
+        'quest_nodes' => [
+          ['quest_id' => 'quest'],
+          ['quest_id' => 'quest'],
+        ],
+      ],
+    ];
+    $this->expectExceptionMessage('storyline_quest_goal_node_ambiguous:quest');
+    $service->describeCandidate($definition, [$site_pin], [$quest_pin]);
+  }
+
+  /**
+   * A goal must not refer to objectives absent from its captured quest.
+   */
+  public function testCandidateRejectsStorylineGoalWithMissingObjective(): void {
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture();
+    $definition = [
+      'template_id' => 'story',
+      'questline' => [
+        'quest_nodes' => [
+          [
+            'quest_id' => 'quest',
+            'goal' => ['goal_text' => 'Resolve the situation.'],
+            'choices' => [
+              [
+                'choice_id' => 'approach',
+                'decision_id' => 'decision',
+                'label' => 'Negotiate',
+                'approach' => [
+                  'visibility' => 'known',
+                  'objective_ids' => ['missing'],
+                  'outcome_label' => 'Resolved',
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ];
+    $this->expectExceptionMessage('quest_goal_invalid:');
+    $service->describeCandidate($definition, [$site_pin], [$quest_pin]);
+  }
+
+  /**
+   * A quest and its storyline cannot both author the same quest goal.
+   */
+  public function testGoalCaptureRejectsMultipleGoalAuthors(): void {
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture();
+    $definition = [
+      'template_id' => 'story',
+      'questline' => [
+        'quest_nodes' => [
+          [
+            'quest_id' => 'quest',
+            'goal' => ['goal_text' => 'Story goal.', 'open_resolution' => TRUE],
+          ],
+        ],
+      ],
+    ];
+    $candidate = $service->describeCandidate($definition, [$site_pin], [$quest_pin]);
+    $source = $candidate['quests']['quest'];
+    $source['snapshot']['source']['story_impact'] = '{"goal":{"goal_text":"Quest goal."}}';
+    $source['snapshot_hash'] = hash('sha256', json_encode(
+      $source['snapshot'],
+      JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR,
+    ));
+    $this->expectExceptionMessage('quest_goal_declared_twice:');
+    QuestGoalContract::describeStorylineGoalSource($definition, 'quest', $source);
+  }
+
+  /**
+   * Quest-authored goals are checked against the same captured objectives.
+   */
+  public function testGoalCaptureValidatesQuestAuthoredGoal(): void {
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture();
+    $definition = ['template_id' => 'story'];
+    $candidate = $service->describeCandidate($definition, [$site_pin], [$quest_pin]);
+    $source = $candidate['quests']['quest'];
+    foreach ([
+      'null' => NULL,
+      'missing approaches' => ['goal_text' => 'Resolve the situation.'],
+      'unknown objective' => [
+        'goal_text' => 'Resolve the situation.',
+        'approaches' => [
+          [
+            'approach_id' => 'approach',
+            'label' => 'Negotiate',
+            'visibility' => 'known',
+            'objective_ids' => ['missing'],
+            'outcome_label' => 'Resolved',
+          ],
+        ],
+      ],
+    ] as $case => $goal) {
+      $source['snapshot']['source']['story_impact'] = json_encode(['goal' => $goal], JSON_THROW_ON_ERROR);
+      $source['snapshot_hash'] = hash('sha256', json_encode(
+        $source['snapshot'],
+        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR,
+      ));
+      try {
+        QuestGoalContract::describeStorylineGoalSource($definition, 'quest', $source);
+        $this->fail("Expected {$case} to be rejected.");
+      }
+      catch (\DomainException $exception) {
+        $this->assertStringStartsWith('quest_goal_invalid:', $exception->getMessage(), $case);
+      }
+    }
+    $source['snapshot']['source']['story_impact'] = json_encode([
+      'goal' => ['goal_text' => 'Resolve the situation.', 'open_resolution' => TRUE, 'approaches' => []],
+    ], JSON_THROW_ON_ERROR);
+    $source['snapshot_hash'] = hash('sha256', json_encode(
+      $source['snapshot'],
+      JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR,
+    ));
+    $goal_source = QuestGoalContract::describeStorylineGoalSource($definition, 'quest', $source);
+    $this->assertNull(QuestGoalContract::requireStorylineGoalSource($definition, 'quest', $source, $goal_source));
+  }
+
+  /**
+   * Both goal authors contribute their alternative reward references.
+   */
+  public function testCandidateCapturesGoalApproachRewardReferences(): void {
+    $approach = [
+      'approach_id' => 'negotiate',
+      'label' => 'Negotiate',
+      'visibility' => 'known',
+      'objective_ids' => [],
+      'outcome_label' => 'Resolved',
+      'rewards' => [
+        'xp' => 0,
+        'gold' => 0,
+        'items' => [['item_id' => 'key', 'quantity' => 1]],
+        'reputation' => [['institution' => 'child', 'amount' => 1]],
+      ],
+    ];
+    foreach (['storyline', 'quest'] as $author) {
+      $goal = ['goal_text' => 'Resolve the situation.', 'approaches' => [$approach]];
+      [$service, $site_pin, $quest_pin] = $this->candidateFixture(
+        rewards: '{"items":[]}', quest_goal: $author === 'quest' ? $goal : NULL,
+      );
+      $definition = ['template_id' => 'story'];
+      if ($author === 'storyline') {
+        $definition['questline']['quest_nodes'] = [
+          [
+            'quest_id' => 'quest',
+            'goal' => $goal,
+          ],
+        ];
+      }
+      $candidate = $service->describeCandidate($definition, [$site_pin], [$quest_pin]);
+      $prefix = $author . '_goal.approaches[0].rewards';
+      $references = [
+        ['kind' => 'item', 'path' => $prefix . '.items[0].item_id', 'value' => 'key'],
+        ['kind' => 'institution', 'path' => $prefix . '.reputation[0].institution', 'value' => 'child'],
+      ];
+      $this->assertSame($references, $candidate['unresolved_quest_goal_sources']['quest']['snapshot']['unresolved_reward_references']);
+      $this->assertSame($references, $candidate['unresolved_quest_references']['quest']);
+      $this->assertArrayHasKey('key', $candidate['unresolved_reward_inventory_registry_sources']);
+      $this->assertSame(['child' => 'institution_place_child'], $candidate['institutions']['roots']);
+      $this->assertFalse($candidate['complete']);
+    }
+  }
+
+  /**
+   * Alternate rewards must satisfy the same contract as quest completion.
+   */
+  public function testCandidateRejectsInvalidGoalApproachRewards(): void {
+    foreach ([
+      ['gold' => 0, 'items' => []],
+      ['xp' => 0, 'gold' => 0, 'items' => [['item_id' => 'key', 'quantity' => 0]]],
+      ['xp' => 0, 'gold' => 0, 'items' => [], 'reputation' => [['institution' => 'child', 'amount' => 0]]],
+      ['xp' => 0, 'gold' => 0, 'items' => ['loot_table' => 'treasure']],
+    ] as $rewards) {
+      $goal = [
+        'goal_text' => 'Resolve the situation.',
+        'approaches' => [
+          [
+            'approach_id' => 'negotiate',
+            'label' => 'Negotiate',
+            'visibility' => 'known',
+            'objective_ids' => [],
+            'outcome_label' => 'Resolved',
+            'rewards' => $rewards,
+          ],
+        ],
+      ];
+      [$service, $site_pin, $quest_pin] = $this->candidateFixture(quest_goal: $goal);
+      try {
+        $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
+        $this->fail('Invalid alternative rewards must not become a candidate.');
+      }
+      catch (\DomainException $exception) {
+        $this->assertStringStartsWith('quest_goal_invalid:goal.approaches[0].rewards: Quest reward contract violation', $exception->getMessage());
+      }
+    }
   }
 
   public function testCandidateHashDistinguishesIntegerAndFloatInTemplate(): void {
@@ -283,6 +734,51 @@ final class StorylineDungeonManifestServiceTest extends UnitTestCase {
     $without = $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
     $this->assertArrayNotHasKey('room-quest', $without['quests']);
     $this->assertSame('keeper-instance', $without['unresolved_site_actor_quest_references']['room-quest'][0]['actor_instance_id']);
+    $with = $service->describeCandidate(['template_id' => 'story'], [$site_pin], [
+      $quest_pin, ['quest_id' => 'room-quest', 'version' => '1.0.0'],
+    ]);
+    $this->assertSame('1.0.0', $with['quests']['room-quest']['snapshot']['version']);
+    $this->assertNotSame($without['candidate_content_hash'], $with['candidate_content_hash']);
+    $this->assertFalse($with['complete']);
+  }
+
+  /**
+   * A room item association permits an explicit, but not inferred, quest pin.
+   */
+  public function testCandidateCapturesExplicitQuestSourceForFrozenItemAssociation(): void {
+    $snapshot = $this->definitionSnapshot('item', 'note', '1.0.0', 'Note');
+    $snapshot['payload']['quest_association'] = ' room-quest ';
+    $snapshot['payload_hash'] = hash('sha256', json_encode($snapshot['payload'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    $item = $this->placement($snapshot);
+    $item['instance_id'] = 'note-instance';
+    $inventory = $this->createMock(InventoryManagementService::class);
+    $inventory->method('describeStorylineInventoryItemSource')->willReturnCallback(
+      static fn(string $id): array => [
+        'snapshot' => [
+          'registry_template' => $id === 'note'
+            ? ['name' => 'Note', 'schema' => $snapshot['payload']]
+            : ['name' => 'Key', 'schema' => ['name' => 'Key']],
+        ],
+      ],
+    );
+    $inventory->method('requireStorylineInventoryItemSource')->willReturnCallback(
+      static fn(string $id, array $pin): ?array => $pin['snapshot']['registry_template'],
+    );
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture(
+      inventory: $inventory,
+      inventory_snapshot: static fn(string $id): array => $snapshot,
+      site_actor: $item,
+    );
+    $without = $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
+    $this->assertSame([
+      [
+        'dungeon_id' => 'site',
+        'room_placement_id' => 'placement',
+        'item_instance_id' => 'note-instance',
+        'item_id' => 'note',
+      ],
+    ], $without['unresolved_site_item_quest_references']['room-quest']);
+    $this->assertArrayNotHasKey('room-quest', $without['quests']);
     $with = $service->describeCandidate(['template_id' => 'story'], [$site_pin], [
       $quest_pin, ['quest_id' => 'room-quest', 'version' => '1.0.0'],
     ]);
@@ -344,6 +840,187 @@ final class StorylineDungeonManifestServiceTest extends UnitTestCase {
     $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
   }
 
+  /**
+   * Candidates can select recorded actor history without attesting it.
+   */
+  public function testCandidateSelectsRecordedActorSource(): void {
+    $options = ['database' => ':memory:'];
+    $db = new Connection(Connection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, instance_id TEXT, type TEXT, status INTEGER, lifecycle_state TEXT, character_data TEXT, state_data TEXT)');
+    require_once dirname(__DIR__, 4) . '/dungeoncrawler_content.install';
+    $db->schema()->createTable('dc_canonical_actor_source_versions', dungeoncrawler_content_schema()['dc_canonical_actor_source_versions']);
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 42, 'campaign_id' => 0, 'instance_id' => 'guide', 'type' => 'npc', 'status' => 1,
+      'lifecycle_state' => 'library', 'character_data' => '{}', 'state_data' => '{"mood":"earlier"}',
+    ])->execute();
+    $history = new StorylineRealizationService($db);
+    $recorded = $history->describeStorylineActorSource('guide');
+    $history->recordCurrentStorylineActorSource('guide', $recorded['snapshot_hash']);
+    $db->update('dc_campaign_characters')->fields(['state_data' => '{"mood":"later"}'])->condition('id', 42)->execute();
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture(with_actor: TRUE, actor_history_authority: $history);
+    $pins = [['actor_id' => 'guide', 'source_hash' => $recorded['snapshot_hash']]];
+    $candidate = $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], [], [], $pins);
+    $this->assertSame($recorded, $candidate['actors']['guide']['runtime_source']);
+    $this->assertSame(['guide' => $recorded['snapshot_hash']], $candidate['unresolved_actor_source_history_pins']);
+    $this->assertFalse($candidate['complete']);
+    $current = $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
+    $this->assertNotSame($current['candidate_content_hash'], $candidate['candidate_content_hash']);
+    [$conflict] = $this->candidateFixture(
+      with_actor: TRUE,
+      actor_source: $recorded['snapshot']['source'],
+      reject_actor_conflict: TRUE,
+      actor_history_authority: $history,
+    );
+    try {
+      $conflict->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], [], [], $pins);
+      $this->fail('A recorded actor source must match its selected definition.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_actor_definition_source_conflict:guide', $exception->getMessage());
+    }
+    foreach ([
+      [[['actor_id' => 'guide', 'source_hash' => 'invalid']], 'storyline_object_manifest_actor_source_hash_invalid:guide'],
+      [[$pins[0], $pins[0]], 'storyline_object_manifest_pin_invalid:actor_id'],
+    ] as [$bad_pins, $message]) {
+      try {
+        $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], [], [], $bad_pins);
+        $this->fail('Invalid actor history pins must be rejected.');
+      }
+      catch (\InvalidArgumentException $exception) {
+        $this->assertSame($message, $exception->getMessage());
+      }
+    }
+    try {
+      $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], [], [], [
+        ['actor_id' => 'unused', 'source_hash' => str_repeat('f', 64)],
+      ]);
+      $this->fail('Unreferenced actor history pins must be rejected.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_object_manifest_actor_source_pins_unreferenced', $exception->getMessage());
+    }
+    try {
+      $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], [], [], [
+        ['actor_id' => 'guide', 'source_hash' => str_repeat('f', 64)],
+      ]);
+      $this->fail('Missing actor source history must be rejected.');
+    }
+    catch (\OutOfBoundsException $exception) {
+      $this->assertStringStartsWith('storyline_actor_source_history_missing:guide:', $exception->getMessage());
+    }
+    $db->update('dc_canonical_actor_source_versions')->fields(['source_data' => '{}'])->execute();
+    try {
+      $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], [], [], $pins);
+      $this->fail('Tampered actor source history must be rejected.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertStringStartsWith('storyline_actor_source_history_invalid:guide:', $exception->getMessage());
+    }
+  }
+
+  /**
+   * Actor placement history must match the selected source and frozen sites.
+   */
+  public function testCandidateSelectsRecordedActorDefinition(): void {
+    $snapshot = $this->definitionSnapshot('actor', 'guide', '1.0.0', 'Guide');
+    $hash = hash('sha256', json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+    $pin = ['snapshot' => $snapshot, 'snapshot_hash' => $hash];
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture(with_actor: TRUE, actor_definition_pin: $pin);
+    $pins = [['actor_id' => 'guide', 'snapshot_hash' => $hash]];
+    $candidate = $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], [], [], [], $pins);
+    $this->assertSame($snapshot, $candidate['actors']['guide']['definition_snapshot']);
+    $this->assertSame(['guide' => $hash], $candidate['unresolved_actor_definition_history_pins']);
+    $this->assertFalse($candidate['complete']);
+    foreach ([
+      [[['actor_id' => 'guide', 'snapshot_hash' => 'invalid']], 'storyline_object_manifest_actor_definition_hash_invalid:guide'],
+      [[$pins[0], $pins[0]], 'storyline_object_manifest_pin_invalid:actor_id'],
+    ] as [$bad_pins, $message]) {
+      try {
+        $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], [], [], [], $bad_pins);
+        $this->fail('Invalid actor definition pins must be rejected.');
+      }
+      catch (\InvalidArgumentException $exception) {
+        $this->assertSame($message, $exception->getMessage());
+      }
+    }
+    try {
+      $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], [], [], [], [
+        ['actor_id' => 'unused', 'snapshot_hash' => $hash],
+      ]);
+      $this->fail('Unreferenced actor definition pins must be rejected.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_object_manifest_actor_definition_pins_unreferenced', $exception->getMessage());
+    }
+    $different = $this->definitionSnapshot('actor', 'guide', '1.0.0', 'Different guide');
+    [$site_conflict] = $this->candidateFixture(
+      with_actor: TRUE,
+      site_actor: $this->placement($different),
+      actor_definition_pin: $pin,
+    );
+    try {
+      $site_conflict->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], [], [], [], $pins);
+      $this->fail('Recorded actor definitions must agree with frozen sites.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_direct_definition_site_conflict:actor:guide', $exception->getMessage());
+    }
+  }
+
+  /**
+   * Actor source and definition history replay together after library edits.
+   */
+  public function testCandidateReplaysMatchingActorHistory(): void {
+    $options = ['database' => ':memory:'];
+    $db = new Connection(Connection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, instance_id TEXT, type TEXT, status INTEGER, lifecycle_state TEXT, name TEXT, character_data TEXT, state_data TEXT, changed INTEGER)');
+    $db->query('CREATE TABLE {dc_canonical_actors} (actor_id TEXT, version TEXT, display_name TEXT, actor_type TEXT, source_module TEXT, metadata TEXT, state_data TEXT, updated_at INTEGER)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_definition_quarantine} (id INTEGER PRIMARY KEY, family TEXT, definition_id TEXT)');
+    require_once dirname(__DIR__, 4) . '/dungeoncrawler_content.install';
+    foreach (['dc_canonical_actor_source_versions', 'dc_canonical_actor_definition_versions'] as $table) {
+      $db->schema()->createTable($table, dungeoncrawler_content_schema()[$table]);
+    }
+    $character = [
+      'name' => 'Guide', 'class' => 'guard', 'level' => 2, 'hp_current' => 20, 'conditions' => [],
+      'canonical_actor_version' => '1.0.0', 'canonical_definition' => ['source_module' => NULL, 'metadata' => NULL],
+    ];
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 42, 'campaign_id' => 0, 'instance_id' => 'guide', 'type' => 'npc', 'status' => 1,
+      'lifecycle_state' => 'canonical_template', 'name' => 'Guide',
+      'character_data' => json_encode($character, JSON_THROW_ON_ERROR), 'state_data' => '{}', 'changed' => 1,
+    ])->execute();
+    $definitions = new CanonicalDefinitionService($db, new DefinitionSchemaValidator());
+    $mirror = new ActorDefinitionMirror($db, $this->createMock(CharacterManager::class), $definitions);
+    $container = new ContainerBuilder();
+    $container->set('dungeoncrawler_content.actor_definition_mirror', $mirror);
+    \Drupal::setContainer($container);
+    $history = new StorylineRealizationService($db);
+    $source = $history->describeStorylineActorSource('guide');
+    $placement = $definitions->describeStorylineActorDefinition('guide');
+    $history->recordCurrentStorylineActorSource('guide', $source['snapshot_hash']);
+    $definitions->recordCurrentStorylineActorDefinition('guide', $placement['snapshot_hash']);
+    $db->update('dc_campaign_characters')->fields(['name' => 'Changed'])->condition('id', 42)->execute();
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture(
+      with_actor: TRUE, actor_history_authority: $history, actor_definition_authority: $definitions,
+    );
+    $source_pins = [['actor_id' => 'guide', 'source_hash' => $source['snapshot_hash']]];
+    $definition_pins = [['actor_id' => 'guide', 'snapshot_hash' => $placement['snapshot_hash']]];
+    $candidate = $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], [], [], $source_pins, $definition_pins);
+    $this->assertSame($source, $candidate['actors']['guide']['runtime_source']);
+    $this->assertSame($placement['snapshot'], $candidate['actors']['guide']['definition_snapshot']);
+    foreach ([[$source_pins, []], [[], $definition_pins]] as [$sources, $definitions_pins]) {
+      try {
+        $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], [], [], $sources, $definitions_pins);
+        $this->fail('Actor source and definition must describe the same edit.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_actor_definition_source_conflict:guide', $exception->getMessage());
+      }
+    }
+    $db->delete('dc_campaign_characters')->condition('id', 42)->execute();
+    $this->assertSame($candidate, $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], [], [], $source_pins, $definition_pins));
+  }
+
   public function testCandidateIncludesDirectInstitutionSources(): void {
     [$service, $site_pin, $quest_pin] = $this->candidateFixture();
     $result = $service->describeCandidate([
@@ -363,6 +1040,56 @@ final class StorylineDungeonManifestServiceTest extends UnitTestCase {
     $this->assertSame('storyline-quest-giver-policy-source-v1', $result['unresolved_quest_giver_policy_source']['snapshot']['schema_version']);
     $this->assertSame('storyline-objective-type-source-v1', $result['unresolved_objective_type_source']['snapshot']['schema_version']);
     $this->assertFalse($result['complete']);
+  }
+
+  /**
+   * Direct and site items need registry inputs even without inventory rewards.
+   */
+  public function testCandidateCapturesDirectAndSiteItemRegistrySources(): void {
+    $options = ['database' => ':memory:'];
+    $db = new Connection(Connection::open($options), $options);
+    $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, schema_data TEXT)');
+    foreach (['key' => 'Key', 'site-key' => 'Site key'] as $id => $name) {
+      $db->insert('dungeoncrawler_content_registry')->fields([
+        'content_type' => 'item',
+        'content_id' => $id,
+        'name' => $name,
+        'schema_data' => json_encode(['name' => $name], JSON_THROW_ON_ERROR),
+      ])->execute();
+    }
+    $inventory = new InventoryManagementService(
+      $db,
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(CharacterStateService::class),
+    );
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture(
+      rewards: '{"items":[]}',
+      inventory: $inventory,
+      inventory_snapshot: fn(string $id): array => $this->definitionSnapshot('item', $id, '1.0.0', 'Site key'),
+      site_snapshot_override: $this->definitionSnapshot('item', 'site-key', '1.0.0', 'Site key'),
+    );
+    $candidate = $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
+    $this->assertSame(['key'], array_keys($candidate['unresolved_direct_item_inventory_registry_sources']));
+    $this->assertSame(['site-key'], array_keys($candidate['unresolved_site_item_inventory_registry_sources']));
+    $this->assertFalse($candidate['complete']);
+
+    $db->delete('dungeoncrawler_content_registry')->condition('content_id', 'key')->execute();
+    try {
+      $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
+      $this->fail('A direct item cannot use a missing registry source.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_inventory_definition_source_conflict:key', $exception->getMessage());
+    }
+    $db->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item',
+      'content_id' => 'key',
+      'name' => 'Key',
+      'schema_data' => '{"name":"Key"}',
+    ])->execute();
+    $db->delete('dungeoncrawler_content_registry')->condition('content_id', 'site-key')->execute();
+    $this->expectExceptionMessage('storyline_inventory_definition_source_conflict:site-key');
+    $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
   }
 
   public function testCandidateCapturesRewardRegistryAbsenceWithoutInventingAnItem(): void {
@@ -406,6 +1133,24 @@ final class StorylineDungeonManifestServiceTest extends UnitTestCase {
       ['kind' => 'uninterpreted_field', 'value' => 'custom_rule'],
     ], $result['unresolved_quest_prerequisite_references']['quest']);
     $this->assertSame(['guild' => 'institution_place_guild'], $result['institutions']['roots']);
+    $this->assertFalse($result['complete']);
+  }
+
+  /**
+   * Prerequisite items are captured separately from reward inventory sources.
+   */
+  public function testCandidateCapturesPrerequisiteInventorySources(): void {
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture(
+      prerequisites: '{"items":["key","unregistered"]}',
+      rewards: '{"items":[]}',
+    );
+    $result = $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin]);
+    $sources = $result['unresolved_prerequisite_inventory_registry_sources'];
+    $this->assertSame('Key', $sources['key']['snapshot']['registry_template']['name']);
+    $this->assertNull($sources['unregistered']['snapshot']['registry_template']);
+    $this->assertArrayHasKey('key', $result['unresolved_prerequisite_inventory_item_definitions']);
+    $this->assertArrayNotHasKey('unregistered', $result['unresolved_prerequisite_inventory_item_definitions']);
+    $this->assertSame([], $result['unresolved_reward_inventory_registry_sources']);
     $this->assertFalse($result['complete']);
   }
 
@@ -526,6 +1271,123 @@ final class StorylineDungeonManifestServiceTest extends UnitTestCase {
   }
 
   /**
+   * Explicit library affiliations bring their sources and parents along.
+   */
+  public function testCandidateCapturesLibraryBackedActorAndContactAffiliations(): void {
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture(with_actor: TRUE, actor_source: [
+      'character_data' => json_encode([
+        'institution_refs' => [
+          [
+            'source_asset_type' => 'library_faction',
+            'source_asset_id' => 'child',
+            'display_name' => 'Child',
+            'domain' => 'place',
+          ],
+          ['subject_id' => 'campaign_only'],
+        ],
+      ], JSON_THROW_ON_ERROR),
+    ]);
+    $result = $service->describeCandidate([
+      'template_id' => 'story',
+      'contacts' => [
+        [
+          'entity_id' => 'guide',
+          'relationship_state' => [
+            'affiliations' => [
+              [
+                'source_asset_type' => 'library_faction',
+                'source_asset_id' => 'guild',
+                'display_name' => 'Guild',
+                'domain' => 'place',
+              ],
+              [
+                'source_asset_type' => 'external',
+                'source_asset_id' => 'elsewhere',
+                'display_name' => 'Elsewhere',
+                'domain' => 'place',
+              ],
+            ],
+          ],
+        ],
+      ],
+    ], [$site_pin], [$quest_pin]);
+    $this->assertSame(['child', 'guild'], $result['unresolved_actor_affiliation_library_references']);
+    $this->assertSame(['child' => 'institution_place_child', 'guild' => 'institution_place_guild'], $result['institutions']['roots']);
+    $this->assertSame(['institution_place_child', 'institution_place_guild', 'institution_place_parent'], array_keys($result['institutions']['sources']));
+    $this->assertTrue($result['unresolved_actor_affiliation_inputs']['storyline_contacts'][0]['campaign_membership_context_unresolved']);
+    $this->assertFalse($result['complete']);
+  }
+
+  /**
+   * A missing explicit library source must not produce a candidate pin.
+   */
+  public function testCandidateRejectsMissingLibraryBackedAffiliationSource(): void {
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture();
+    $this->expectExceptionMessage('storyline_institution_source_missing:missing');
+    $service->describeCandidate([
+      'template_id' => 'story',
+      'contacts' => [
+        [
+          'entity_id' => 'guide',
+          'relationship_state' => [
+            'affiliations' => [
+              [
+                'source_asset_type' => 'library_faction',
+                'source_asset_id' => 'missing',
+                'display_name' => 'Missing',
+                'domain' => 'place',
+              ],
+            ],
+          ],
+        ],
+      ],
+    ], [$site_pin], [$quest_pin]);
+  }
+
+  /**
+   * Numeric-looking source IDs remain strings when used as array keys.
+   */
+  public function testCandidatePreservesNumericAffiliationReference(): void {
+    [$library, $db] = $this->institutionFixture();
+    $db->insert('dc_library_institution_manifest')->fields([
+      'source_table' => InstitutionLibraryService::SOURCE_TABLE,
+      'source_file' => InstitutionLibraryService::SOURCE_FILE,
+      'source_asset_id' => '123',
+      'row_type' => InstitutionLibraryService::ROW_TYPE,
+      'classification' => InstitutionLibraryService::CLASSIFICATION,
+      'status' => InstitutionLibraryService::STATUS_NORMALIZED,
+      'normalized_payload_json' => json_encode([
+        'canonicalLabel' => '123',
+        'canonicalSlug' => '123',
+        'domain' => 'place',
+        'librarySubjectId' => 'institution_place_123',
+        'parentSubjectId' => '',
+      ], JSON_THROW_ON_ERROR),
+    ])->execute();
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture(institution_library: $library);
+    $result = $service->describeCandidate([
+      'template_id' => 'story',
+      'contacts' => [
+        [
+          'entity_id' => 'guide',
+          'relationship_state' => [
+            'affiliations' => [
+              [
+                'source_asset_type' => 'library_faction',
+                'source_asset_id' => '123',
+                'display_name' => '123',
+                'domain' => 'place',
+              ],
+            ],
+          ],
+        ],
+      ],
+    ], [$site_pin], [$quest_pin]);
+    $this->assertSame(['123'], $result['unresolved_actor_affiliation_library_references']);
+    $this->assertSame('institution_place_123', $result['institutions']['roots']['123']);
+  }
+
+  /**
    * Actor row ancestry and class contribute to source-only membership seeds.
    */
   public function testCandidateReportsActorMembershipSeedsWithoutClaimingCampaignResolution(): void {
@@ -608,6 +1470,214 @@ final class StorylineDungeonManifestServiceTest extends UnitTestCase {
     $this->assertSame('New key', $second['unresolved_actor_inventory_registry_sources']['other-key']['snapshot']['registry_template']['name']);
     $this->assertSame('New key', $second['unresolved_actor_inventory_item_definitions']['other-key']['placeable']['label']);
     $this->assertNotSame($first['candidate_content_hash'], $second['candidate_content_hash']);
+  }
+
+  /**
+   * Candidates can select recorded item source history without attesting it.
+   */
+  public function testCandidateSelectsRecordedItemSource(): void {
+    $options = ['database' => ':memory:'];
+    $db = new Connection(Connection::open($options), $options);
+    $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, schema_data TEXT)');
+    $db->query('CREATE TABLE {dc_canonical_item_source_versions} (source_hash TEXT PRIMARY KEY, item_id TEXT NOT NULL, source_data TEXT NOT NULL, captured_at INTEGER NOT NULL)');
+    $db->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item',
+      'content_id' => 'key',
+      'name' => 'Key',
+      'schema_data' => '{"name":"Key"}',
+    ])->execute();
+    $inventory = new \Drupal\dungeoncrawler_content\Service\InventoryManagementService(
+      $db,
+      $this->createMock(\Drupal\Core\Session\AccountProxyInterface::class),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\CharacterStateService::class),
+    );
+    $pin = $inventory->describeStorylineInventoryItemSource('key');
+    $inventory->recordCurrentStorylineInventoryItemSource('key', $pin['snapshot_hash']);
+    $db->update('dungeoncrawler_content_registry')->fields(['schema_data' => '{"name": "Key"}'])
+      ->condition('content_id', 'key')->execute();
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture(inventory: $inventory);
+    $definition = ['template_id' => 'story'];
+    $current = $service->describeCandidate($definition, [$site_pin], [$quest_pin]);
+    $selected = $service->describeCandidate($definition, [$site_pin], [$quest_pin], [
+      ['item_id' => 'key', 'source_hash' => $pin['snapshot_hash']],
+    ]);
+    $this->assertSame($pin, $selected['unresolved_direct_item_inventory_registry_sources']['key']);
+    $this->assertNotSame($current['candidate_content_hash'], $selected['candidate_content_hash']);
+    $this->assertFalse($selected['complete']);
+    [$changed_definition] = $this->candidateFixture(direct_name: 'Changed key', inventory: $inventory);
+    try {
+      $changed_definition->describeCandidate($definition, [$site_pin], [$quest_pin], [
+        ['item_id' => 'key', 'source_hash' => $pin['snapshot_hash']],
+      ]);
+      $this->fail('Recorded registry history must agree with the selected definition.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_inventory_definition_source_conflict:key', $exception->getMessage());
+    }
+    try {
+      $service->describeCandidate($definition, [$site_pin], [$quest_pin], [
+        ['item_id' => 'other', 'source_hash' => $pin['snapshot_hash']],
+      ]);
+      $this->fail('Unreferenced source pins must not be accepted.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_object_manifest_item_source_pins_unreferenced', $exception->getMessage());
+    }
+    try {
+      $service->describeCandidate($definition, [$site_pin], [$quest_pin], [
+        ['item_id' => 'key', 'source_hash' => 'invalid'],
+      ]);
+      $this->fail('Invalid item source hashes must not be accepted.');
+    }
+    catch (\InvalidArgumentException $exception) {
+      $this->assertSame('storyline_object_manifest_item_source_hash_invalid:key', $exception->getMessage());
+    }
+    try {
+      $service->describeCandidate($definition, [$site_pin], [$quest_pin], [
+        ['item_id' => 'key', 'source_hash' => $pin['snapshot_hash']],
+        ['item_id' => 'key', 'source_hash' => $pin['snapshot_hash']],
+      ]);
+      $this->fail('Duplicate item source pins must not be accepted.');
+    }
+    catch (\InvalidArgumentException $exception) {
+      $this->assertSame('storyline_object_manifest_pin_invalid:item_id', $exception->getMessage());
+    }
+    try {
+      $service->describeCandidate($definition, [$site_pin], [$quest_pin], [
+        ['item_id' => 'key', 'source_hash' => str_repeat('f', 64)],
+      ]);
+      $this->fail('A source pin without recorded history must not be accepted.');
+    }
+    catch (\OutOfBoundsException $exception) {
+      $this->assertStringStartsWith('storyline_inventory_item_source_history_missing:key:', $exception->getMessage());
+    }
+    $db->update('dc_canonical_item_source_versions')->fields(['source_data' => '{}'])->execute();
+    $this->expectExceptionMessage('storyline_inventory_item_source_history_invalid:key:');
+    $service->describeCandidate($definition, [$site_pin], [$quest_pin], [
+      ['item_id' => 'key', 'source_hash' => $pin['snapshot_hash']],
+    ]);
+  }
+
+  /**
+   * Recorded definitions and sources can be selected across item references.
+   */
+  public function testCandidateSelectsRecordedItemDefinition(): void {
+    $options = ['database' => ':memory:'];
+    $db = new Connection(Connection::open($options), $options);
+    $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, version TEXT, schema_data TEXT)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_definition_quarantine} (id INTEGER PRIMARY KEY, family TEXT, definition_id TEXT)');
+    require_once dirname(__DIR__, 4) . '/dungeoncrawler_content.install';
+    $schema = dungeoncrawler_content_schema();
+    $db->schema()->createTable('dc_canonical_item_definition_versions', $schema['dc_canonical_item_definition_versions']);
+    $db->schema()->createTable('dc_canonical_item_source_versions', $schema['dc_canonical_item_source_versions']);
+    $db->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item',
+      'content_id' => 'key',
+      'name' => 'Key',
+      'version' => '1.0.0',
+      'schema_data' => '{"name":"Key"}',
+    ])->execute();
+    $definitions = new CanonicalDefinitionService($db, new DefinitionSchemaValidator());
+    $inventory = new InventoryManagementService(
+      $db,
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(CharacterStateService::class),
+    );
+    $placement = $definitions->describeStorylineItemDefinition('key');
+    $definitions->recordCurrentStorylineItemDefinition('key', $placement['snapshot_hash']);
+    $source = $inventory->describeStorylineInventoryItemSource('key');
+    $inventory->recordCurrentStorylineInventoryItemSource('key', $source['snapshot_hash']);
+    [$service, $site_pin, $quest_pin] = $this->candidateFixture(
+      with_actor: TRUE,
+      actor_source: ['character_data' => '{"inventory":{"carried":[{"id":"key"}]}}'],
+      inventory: $inventory,
+      site_snapshot_override: $placement['snapshot'],
+      definition_authority: $definitions,
+    );
+    $db->update('dungeoncrawler_content_registry')->fields(['name' => 'Changed', 'schema_data' => '{"name":"Changed"}'])->execute();
+    $source_pins = [['item_id' => 'key', 'source_hash' => $source['snapshot_hash']]];
+    $definition_pins = [['item_id' => 'key', 'snapshot_hash' => $placement['snapshot_hash']]];
+    $candidate = $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], $source_pins, $definition_pins);
+    $this->assertSame($placement['snapshot'], $candidate['items']['key']);
+    $this->assertSame($placement['snapshot'], $candidate['unresolved_actor_inventory_item_definitions']['key']);
+    $this->assertSame($placement['snapshot'], $candidate['unresolved_reward_inventory_item_definitions']['key']);
+    $this->assertSame(['key' => $placement['snapshot_hash']], $candidate['unresolved_item_definition_history_pins']);
+    $this->assertFalse($candidate['complete']);
+    [$site_only] = $this->candidateFixture(
+      rewards: '{}',
+      inventory: $inventory,
+      site_snapshot_override: $placement['snapshot'],
+      definition_authority: $definitions,
+      direct_items: FALSE,
+    );
+    $site_candidate = $site_only->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], $source_pins, $definition_pins);
+    $this->assertSame([], $site_candidate['items']);
+    $this->assertSame($source, $site_candidate['unresolved_site_item_inventory_registry_sources']['key']);
+    $this->assertSame(['key' => $placement['snapshot_hash']], $site_candidate['unresolved_item_definition_history_pins']);
+    try {
+      $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], [], $definition_pins);
+      $this->fail('A historical definition must match the selected registry source.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_inventory_definition_source_conflict:key', $exception->getMessage());
+    }
+    [$conflicting_site] = $this->candidateFixture(
+      inventory: $inventory,
+      site_snapshot_override: $definitions->placementSnapshot('item', 'key'),
+      definition_authority: $definitions,
+    );
+    try {
+      $conflicting_site->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], $source_pins, $definition_pins);
+      $this->fail('A historical definition must match the frozen site.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_direct_definition_site_conflict:item:key', $exception->getMessage());
+    }
+    $db->delete('dungeoncrawler_content_registry')->execute();
+    $this->assertSame($candidate, $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], $source_pins, $definition_pins));
+    try {
+      $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], $source_pins, [
+        $definition_pins[0],
+        ['item_id' => 'other', 'snapshot_hash' => $placement['snapshot_hash']],
+      ]);
+      $this->fail('Unreferenced definition pins must be rejected.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_object_manifest_item_definition_pins_unreferenced', $exception->getMessage());
+    }
+    foreach ([
+      [[['item_id' => 'key', 'snapshot_hash' => 'invalid']], 'storyline_object_manifest_item_definition_hash_invalid:key'],
+      [[$definition_pins[0], $definition_pins[0]], 'storyline_object_manifest_pin_invalid:item_id'],
+    ] as [$pins, $message]) {
+      try {
+        $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], $source_pins, $pins);
+        $this->fail('Invalid definition pins must be rejected.');
+      }
+      catch (\InvalidArgumentException $exception) {
+        $this->assertSame($message, $exception->getMessage());
+      }
+    }
+    try {
+      $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], [], [
+        ['item_id' => 'key', 'snapshot_hash' => 'invalid'],
+      ]);
+      $this->fail('Invalid definition hashes must fail even without source pins.');
+    }
+    catch (\InvalidArgumentException $exception) {
+      $this->assertSame('storyline_object_manifest_item_definition_hash_invalid:key', $exception->getMessage());
+    }
+    try {
+      $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], $source_pins, [
+        ['item_id' => 'key', 'snapshot_hash' => str_repeat('f', 64)],
+      ]);
+      $this->fail('Missing definition history must be rejected.');
+    }
+    catch (\OutOfBoundsException $exception) {
+      $this->assertStringStartsWith('storyline_item_definition_history_missing:key:', $exception->getMessage());
+    }
+    $db->insert('dungeoncrawler_content_definition_quarantine')->fields(['family' => 'item', 'definition_id' => 'key'])->execute();
+    $this->expectExceptionMessage('definition_quarantined:item:key');
+    $service->describeCandidate(['template_id' => 'story'], [$site_pin], [$quest_pin], $source_pins, $definition_pins);
   }
 
   /**
@@ -798,7 +1868,7 @@ final class StorylineDungeonManifestServiceTest extends UnitTestCase {
     $service->describeCandidate(['template_id' => 'story'], [$site_pin, $site_pin], [$quest_pin]);
   }
 
-  private function candidateFixture(string $room_id = 'room', string $direct_name = 'Key', bool $with_actor = FALSE, bool $with_loot = FALSE, string $prerequisites = '[]', ?InstitutionLibraryService $institution_library = NULL, ?string $rewards = NULL, ?array $actor_source = NULL, ?\Drupal\dungeoncrawler_content\Service\InventoryManagementService $inventory = NULL, bool $reject_actor_conflict = FALSE, ?callable $inventory_snapshot = NULL, ?array $site_snapshot_override = NULL, ?array $site_actor = NULL): array {
+  private function candidateFixture(string $room_id = 'room', string $direct_name = 'Key', bool $with_actor = FALSE, bool $with_loot = FALSE, string $prerequisites = '[]', ?InstitutionLibraryService $institution_library = NULL, ?string $rewards = NULL, ?array $actor_source = NULL, ?\Drupal\dungeoncrawler_content\Service\InventoryManagementService $inventory = NULL, bool $reject_actor_conflict = FALSE, ?callable $inventory_snapshot = NULL, ?array $site_snapshot_override = NULL, ?array $site_actor = NULL, ?array $quest_goal = NULL, ?CanonicalQuestTemplateService $quest_authority = NULL, ?CanonicalDefinitionService $definition_authority = NULL, bool $direct_items = TRUE, ?StorylineRealizationService $actor_history_authority = NULL, ?array $actor_definition_pin = NULL, ?CanonicalDefinitionService $actor_definition_authority = NULL): array {
     $site_snapshot = $site_snapshot_override ?? $this->definitionSnapshot('item', 'key', '1.0.0', 'Key');
     $placements = [$this->placement($site_snapshot)];
     if ($site_actor !== NULL) {
@@ -811,17 +1881,48 @@ final class StorylineDungeonManifestServiceTest extends UnitTestCase {
       'dungeons' => [['dungeon_id' => 'site']],
       'rooms' => [['room_id' => $room_id, 'dungeon_id' => 'site']],
       'actors' => $with_actor ? [['entity_ref' => 'guide']] : [],
-      'items' => [['content_id' => 'key']],
+      'items' => $direct_items ? [['content_id' => 'key']] : [],
       'quests' => [['quest_id' => 'quest']],
     ]);
     $realization->method('describeStorylineReferenceIdentities')->willReturn(['custom' => ['custom-id' => TRUE]]);
-    if ($with_actor) {
+    if ($with_actor && $actor_history_authority !== NULL && !$reject_actor_conflict) {
+      $realization->method('describeStorylineActorSource')
+        ->willReturnCallback([$actor_history_authority, 'describeStorylineActorSource']);
+      $realization->method('assertStorylineActorSourcePin')
+        ->willReturnCallback([$actor_history_authority, 'assertStorylineActorSourcePin']);
+    }
+    elseif ($with_actor) {
       $realization->method('describeStorylineActorSource')->with('guide')->willReturn([
         'snapshot' => ['source' => $actor_source ?? ['character_data' => '{"institution_refs":["institution_place_child"]}']], 'snapshot_hash' => str_repeat('c', 64),
       ]);
     }
+    if ($actor_history_authority !== NULL) {
+      $realization->method('describeRecordedStorylineActorSource')
+        ->willReturnCallback([$actor_history_authority, 'describeRecordedStorylineActorSource']);
+    }
     $definitions = $this->createMock(CanonicalDefinitionService::class);
-    $definitions->method('placementSnapshot')->willReturnCallback(function (string $family, string $id) use ($direct_name, $inventory_snapshot): array {
+    if ($actor_definition_pin !== NULL) {
+      $definitions->method('describeRecordedStorylineActorDefinition')
+        ->with('guide', $actor_definition_pin['snapshot_hash'])
+        ->willReturn($actor_definition_pin);
+    }
+    if ($actor_definition_authority !== NULL) {
+      $definitions->method('describeRecordedStorylineActorDefinition')
+        ->willReturnCallback([$actor_definition_authority, 'describeRecordedStorylineActorDefinition']);
+      $definitions->method('assertActorSnapshotMatchesSource')
+        ->willReturnCallback([$actor_definition_authority, 'assertActorSnapshotMatchesSource']);
+    }
+    if ($definition_authority !== NULL) {
+      $definitions->method('describeRecordedStorylineItemDefinition')
+        ->willReturnCallback([$definition_authority, 'describeRecordedStorylineItemDefinition']);
+    }
+    $definitions->method('placementSnapshot')->willReturnCallback(function (string $family, string $id) use ($direct_name, $inventory_snapshot, $definition_authority, $actor_definition_authority): array {
+      if ($family === 'actor' && $actor_definition_authority !== NULL) {
+        return $actor_definition_authority->placementSnapshot($family, $id);
+      }
+      if ($family === 'item' && $definition_authority !== NULL) {
+        return $definition_authority->placementSnapshot($family, $id);
+      }
       if ($family === 'item' && $id === 'key') {
         return $this->definitionSnapshot('item', 'key', '1.0.0', $direct_name);
       }
@@ -839,7 +1940,7 @@ final class StorylineDungeonManifestServiceTest extends UnitTestCase {
         ->with('guide', $this->isType('array'), $actor_source ?? ['character_data' => '{"institution_refs":["institution_place_child"]}'])
         ->willThrowException(new \UnexpectedValueException('storyline_actor_definition_source_conflict:guide'));
     }
-    $quests = $this->createMock(CanonicalQuestTemplateService::class);
+    $quests = $quest_authority ?? $this->createMock(CanonicalQuestTemplateService::class);
     $snapshot = [
       'schema_version' => 'storyline-quest-source-v1',
       'template_id' => 'quest',
@@ -851,15 +1952,23 @@ final class StorylineDungeonManifestServiceTest extends UnitTestCase {
         'rewards_schema' => $rewards ?? ($with_loot ? '{"items":{"loot_table":"treasure"}}' : '{"items":["key"]}'),
       ],
     ];
-    $quests->method('describeStorylineQuestSource')->willReturnCallback(static function (string $id, string $version) use ($snapshot): array {
-      $captured = $snapshot;
-      $captured['template_id'] = $captured['source']['template_id'] = $id;
-      $captured['version'] = $captured['source']['version'] = $version;
-      return [
-        'snapshot' => $captured,
-        'snapshot_hash' => hash('sha256', json_encode($captured, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
-      ];
-    });
+    if ($quest_goal !== NULL) {
+      $snapshot['source']['story_impact'] = json_encode(['goal' => $quest_goal], JSON_THROW_ON_ERROR);
+    }
+    if ($quest_authority === NULL) {
+      $quests->method('describeStorylineQuestOwnership')->willReturn([
+        'status' => 'unregistered', 'source_owner' => NULL, 'authority_owner' => NULL,
+      ]);
+      $quests->method('describeStorylineQuestSource')->willReturnCallback(static function (string $id, string $version) use ($snapshot): array {
+        $captured = $snapshot;
+        $captured['template_id'] = $captured['source']['template_id'] = $id;
+        $captured['version'] = $captured['source']['version'] = $version;
+        return [
+          'snapshot' => $captured,
+          'snapshot_hash' => hash('sha256', json_encode($captured, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
+        ];
+      });
+    }
     if ($institution_library === NULL) {
       [$institution_library] = $this->institutionFixture();
     }
@@ -905,6 +2014,33 @@ final class StorylineDungeonManifestServiceTest extends UnitTestCase {
       ['dungeon_id' => 'site', 'version_id' => 'v1'],
       ['quest_id' => 'quest', 'version' => 'quest-v1'],
     ];
+  }
+
+  private function recordedQuestFixture(): array {
+    $options = ['database' => ':memory:'];
+    $db = new Connection(Connection::open($options), $options);
+    $db->query('CREATE TABLE {dc_canonical_quest_source_versions} (source_hash TEXT PRIMARY KEY, template_id TEXT NOT NULL, version TEXT NOT NULL, source_data TEXT NOT NULL, captured_at INTEGER NOT NULL)');
+    $db->query('CREATE TABLE {dc_canonical_quest_owners} (template_id TEXT PRIMARY KEY, lock_marker INTEGER NOT NULL DEFAULT 0, initialized INTEGER NOT NULL DEFAULT 0, storyline_template_id TEXT)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_definition_quarantine} (id INTEGER PRIMARY KEY, family TEXT NOT NULL, definition_id TEXT NOT NULL)');
+    $snapshot = [
+      'schema_version' => 'storyline-quest-source-v1',
+      'template_id' => 'quest',
+      'version' => 'quest-v1',
+      'source' => [
+        'template_id' => 'quest', 'version' => 'quest-v1', 'name' => 'Recorded quest', 'storyline_template_id' => 'story',
+        'prerequisites' => '[]', 'objectives_schema' => '[]', 'rewards_schema' => '{"items":["key"]}',
+      ],
+    ];
+    $encoded = json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+    $hash = hash('sha256', $encoded);
+    $db->insert('dc_canonical_quest_source_versions')->fields([
+      'source_hash' => $hash, 'template_id' => 'quest', 'version' => 'quest-v1',
+      'source_data' => $encoded, 'captured_at' => 1,
+    ])->execute();
+    $db->insert('dc_canonical_quest_owners')->fields([
+      'template_id' => 'quest', 'initialized' => 1, 'storyline_template_id' => 'story',
+    ])->execute();
+    return [new CanonicalQuestTemplateService($db), $db, ['snapshot' => $snapshot, 'snapshot_hash' => $hash]];
   }
 
   private function fixture(array $entities, ?array $second = NULL, int $room_published_at = 1): array {

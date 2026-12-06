@@ -14,6 +14,8 @@ use Drupal\dungeoncrawler_content\Service\InstitutionLibraryService;
 use Drupal\dungeoncrawler_content\Form\CharacterPortraitRegenerateForm;
 use Drupal\dungeoncrawler_content\Form\CharacterPortraitUploadForm;
 use Drupal\dungeoncrawler_content\Service\CharacterManager;
+use Drupal\dungeoncrawler_content\Service\CharacterCreationGmService;
+use Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog;
 use Drupal\dungeoncrawler_content\Service\CharacterRulesUtility;
 use Drupal\dungeoncrawler_content\Service\ActorStateService;
 use Drupal\dungeoncrawler_content\Service\FeatLibraryService;
@@ -21,7 +23,10 @@ use Drupal\dungeoncrawler_content\Service\FeatEffectManager;
 use Drupal\dungeoncrawler_content\Service\FollowerSubsystemService;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
 use Drupal\dungeoncrawler_content\Service\NpcPsychologyService;
+use Drupal\dungeoncrawler_content\Service\QuestGeneratorService;
+use Drupal\dungeoncrawler_content\Service\QuestTrackerService;
 use Drupal\dungeoncrawler_content\Service\RelationshipManagerService;
+use Drupal\dungeoncrawler_content\Service\SensoryPerceptionService;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Response;
@@ -43,8 +48,12 @@ class CharacterViewController extends ControllerBase {
   protected FollowerSubsystemService $followerSubsystem;
   protected Connection $database;
   protected TimeInterface $time;
+  protected ?QuestTrackerService $questTracker;
+  protected ?QuestGeneratorService $questGenerator;
+  protected ?CharacterCreationGmService $characterCreationGm;
+  protected SensoryPerceptionService $sensoryPerception;
 
-  public function __construct(CharacterManager $character_manager, ActorStateService $actor_state_service, FeatEffectManager $feat_effect_manager, FeatLibraryService $feat_library, RelationshipManagerService $relationship_manager, ?NpcPsychologyService $npc_psychology_service, GeneratedImageRepository $image_repository, FollowerSubsystemService $follower_subsystem, Connection $database, TimeInterface $time) {
+  public function __construct(CharacterManager $character_manager, ActorStateService $actor_state_service, FeatEffectManager $feat_effect_manager, FeatLibraryService $feat_library, RelationshipManagerService $relationship_manager, ?NpcPsychologyService $npc_psychology_service, GeneratedImageRepository $image_repository, FollowerSubsystemService $follower_subsystem, Connection $database, TimeInterface $time, ?QuestTrackerService $quest_tracker = NULL, ?QuestGeneratorService $quest_generator = NULL, ?CharacterCreationGmService $character_creation_gm = NULL, ?SensoryPerceptionService $sensory_perception = NULL) {
     $this->characterManager = $character_manager;
     $this->actorStateService = $actor_state_service;
     $this->featEffectManager = $feat_effect_manager;
@@ -55,6 +64,11 @@ class CharacterViewController extends ControllerBase {
     $this->followerSubsystem = $follower_subsystem;
     $this->database = $database;
     $this->time = $time;
+    $this->questTracker = $quest_tracker;
+    $this->questGenerator = $quest_generator;
+    $this->characterCreationGm = $character_creation_gm;
+    $this->sensoryPerception = $sensory_perception
+      ?? new SensoryPerceptionService();
   }
 
   public static function create(ContainerInterface $container) {
@@ -69,6 +83,10 @@ class CharacterViewController extends ControllerBase {
       $container->get('dungeoncrawler_content.follower_subsystem'),
       $container->get('database'),
       $container->get('datetime.time'),
+      $container->get('dungeoncrawler_content.quest_tracker'),
+      $container->get('dungeoncrawler_content.quest_generator'),
+      $container->get('dungeoncrawler_content.character_creation_gm'),
+      $container->get('dungeoncrawler_content.sensory_perception'),
     );
   }
 
@@ -83,6 +101,12 @@ class CharacterViewController extends ControllerBase {
     if (!$record) {
       throw new NotFoundHttpException();
     }
+    if ($campaign_id > 0) {
+      $record = $this->resolveCampaignCharacterRecord(
+        $record,
+        $campaign_id
+      );
+    }
 
     $is_admin = $this->currentUser()->hasPermission('administer site configuration');
     $is_owner = $this->characterManager->isOwner($record);
@@ -92,6 +116,75 @@ class CharacterViewController extends ControllerBase {
     }
 
     return $this->buildCharacterSheetRenderArray($record, $campaign_id);
+  }
+
+  /**
+   * Resolve one campaign runtime row from a canonical or other-campaign row.
+   */
+  private function resolveCampaignCharacterRecord(
+    object $requested_record,
+    int $campaign_id
+  ): object {
+    if ((int) ($requested_record->campaign_id ?? 0)
+      === $campaign_id) {
+      return $requested_record;
+    }
+    $requested_character_id = (int) (
+      $requested_record->character_id ?? 0
+    );
+    $requested_source_id = (int) (
+      $requested_record->source_character_id ?? 0
+    );
+    $source_id = $requested_character_id > 0
+      ? $requested_character_id
+      : $requested_source_id;
+    $relationship_column = $requested_character_id > 0
+      ? 'character_id'
+      : 'source_character_id';
+    $instance_id = trim((string) (
+      $requested_record->instance_id ?? ''
+    ));
+    if ($source_id <= 0) {
+      $source_id = (int) ($requested_record->id ?? 0);
+      $relationship_column = 'character_id';
+    }
+    if ($source_id <= 0) {
+      throw new NotFoundHttpException(
+        'Campaign character source could not be resolved.'
+      );
+    }
+    $query = $this->database->select(
+      'dc_campaign_characters',
+      'c'
+    )->fields('c')
+      ->condition('campaign_id', $campaign_id);
+    $query->condition($relationship_column, $source_id);
+    if ($relationship_column === 'source_character_id'
+      && $instance_id !== '') {
+      $query->condition('instance_id', $instance_id);
+    }
+    $rows = $query
+      ->range(0, 2)
+      ->execute()
+      ->fetchAll();
+    if (count($rows) !== 1) {
+      throw new NotFoundHttpException(sprintf(
+        'Campaign %d has %s runtime character for canonical source %d.',
+        $campaign_id,
+        count($rows) === 0 ? 'no' : 'multiple',
+        $source_id
+      ));
+    }
+    $runtime_id = (int) ($rows[0]->id ?? 0);
+    $runtime = $this->characterManager->loadCharacter(
+      $runtime_id
+    );
+    if (!$runtime) {
+      throw new NotFoundHttpException(
+        'Resolved campaign character could not be loaded.'
+      );
+    }
+    return $runtime;
   }
 
   /**
@@ -106,8 +199,10 @@ class CharacterViewController extends ControllerBase {
 
     $state = $this->actorStateService->getState(
       (string) $record->id,
-      $campaign_id > 0 ? $campaign_id : NULL,
-      !empty($record->instance_id) ? (string) $record->instance_id : NULL
+      $campaign_id > 0 ? $campaign_id : 0,
+      $campaign_id > 0 && !empty($record->instance_id)
+        ? (string) $record->instance_id
+        : NULL
     );
     $state_basic_info = is_array($state['basicInfo'] ?? NULL) ? $state['basicInfo'] : [];
     $state_resources = is_array($state['resources'] ?? NULL) ? $state['resources'] : [];
@@ -128,10 +223,112 @@ class CharacterViewController extends ControllerBase {
     $level = $state_basic_info['level'] ?? $char_data['level'] ?? $record->level ?? 1;
     $con_mod = $abilities['constitution']['modifier'];
     
-    $ac = (int) ($char_data['armor_class'] ?? $hot['armor_class']);
-    
-    $hit_points = is_array($char_data['hit_points'] ?? NULL) ? $char_data['hit_points'] : [];
-    $max_hp = (int) ($hit_points['max'] ?? $hot['hp_max']);
+    $ac_value = $state_defenses['armorClass']
+      ?? $char_data['armor_class']
+      ?? $hot['armor_class'];
+    $ac = is_array($ac_value)
+      ? (int) (
+          $ac_value['total']
+          ?? $ac_value['value']
+          ?? $ac_value['base']
+          ?? $hot['armor_class']
+        )
+      : (int) $ac_value;
+
+    $state_hit_points = is_array(
+      $state_resources['hitPoints'] ?? NULL
+    ) ? $state_resources['hitPoints'] : [];
+    $payload_hit_points = is_array(
+      $char_data['resources']['hitPoints'] ?? NULL
+    ) ? $char_data['resources']['hitPoints'] : (
+      is_array($char_data['hit_points'] ?? NULL)
+        ? $char_data['hit_points']
+        : []
+    );
+    $hit_points = (
+      (int) ($state_hit_points['max'] ?? 0) > 0
+      || (int) ($state_hit_points['current'] ?? 0) > 0
+    ) ? $state_hit_points : (
+      (
+        (int) ($payload_hit_points['max'] ?? 0) > 0
+        || (int) ($payload_hit_points['current'] ?? 0) > 0
+      ) ? $payload_hit_points : []
+    );
+    $max_hp = (int) (
+      $hit_points['max']
+      ?? $hot['hp_max']
+    );
+    $hp_breakdown = [];
+    $current_hp = (int) (
+      $hit_points['current']
+      ?? $hot['hp_current']
+    );
+    $class_id = strtolower((string) (
+      $char_data['basicInfo']['class']
+      ?? $char_data['class']
+      ?? $record->class
+      ?? ''
+    ));
+    $inventory = is_array($char_data['inventory'] ?? NULL)
+      ? $char_data['inventory']
+      : [];
+    $worn_armor = $inventory['worn']['armor'] ?? NULL;
+    $class_armor = (array) (
+      CharacterRulesCatalog::CLASSES[$class_id]['armor_proficiency']
+      ?? []
+    );
+    if (!$worn_armor
+      && in_array('unarmored', $class_armor, TRUE)) {
+      $unarmored_rank = strtolower((string) (
+        $char_data['class_proficiencies']['unarmored']
+        ?? $char_data['class_proficiencies']['unarmored_defense']
+        ?? 'trained'
+      ));
+      $rank_bonus = match ($unarmored_rank) {
+        'expert' => 4,
+        'master' => 6,
+        'legendary' => 8,
+        default => 2,
+      };
+      $ac = 10
+        + (int) $abilities['dexterity']['modifier']
+        + (int) $level
+        + $rank_bonus;
+      $ac_breakdown = [
+        ['label' => 'Base', 'value' => 10],
+        ['label' => 'Dexterity', 'value' => (int) $abilities['dexterity']['modifier']],
+        ['label' => 'Level', 'value' => (int) $level],
+        ['label' => ucfirst($unarmored_rank) . ' proficiency bonus', 'value' => $rank_bonus],
+      ];
+    }
+    else {
+      $ac_breakdown = [];
+    }
+    $class_hp = (int) (
+      CharacterRulesCatalog::CLASSES[$class_id]['hp'] ?? 0
+    );
+    $level_hp = max(0, (int) $level)
+      * max(0, $class_hp + (int) $con_mod);
+    $ancestry_hp = max(0, $max_hp - $level_hp);
+    if ($class_hp > 0 && $ancestry_hp > 0) {
+      $hp_breakdown = [
+        [
+          'label' => 'Ancestry',
+          'value' => $ancestry_hp,
+        ],
+        [
+          'label' => (string) (
+            CharacterRulesCatalog::CLASSES[$class_id]['name']
+            ?? ucfirst($class_id)
+          ) . ' HP × level',
+          'value' => (int) $level * $class_hp,
+        ],
+        [
+          'label' => 'Constitution × level',
+          'value' => (int) $level * (int) $con_mod,
+        ],
+      ];
+    }
     
     $prof_bonus = $level + 2;
     $stored_saves = is_array($state['saves'] ?? NULL)
@@ -144,14 +341,35 @@ class CharacterViewController extends ControllerBase {
       'Fortitude' => [
         'modifier' => (int) ($fortitude['modifier'] ?? ($con_mod + $prof_bonus)),
         'proficiency' => (string) ($fortitude['proficiency'] ?? 'Trained'),
+        'breakdown' => $this->buildModifierBreakdown(
+          (int) ($fortitude['modifier'] ?? ($con_mod + $prof_bonus)),
+          'Constitution',
+          $con_mod,
+          (string) ($fortitude['proficiency'] ?? 'Trained'),
+          (int) $level
+        ),
       ],
       'Reflex' => [
         'modifier' => (int) ($reflex['modifier'] ?? ($abilities['dexterity']['modifier'] + $prof_bonus)),
         'proficiency' => (string) ($reflex['proficiency'] ?? 'Trained'),
+        'breakdown' => $this->buildModifierBreakdown(
+          (int) ($reflex['modifier'] ?? ($abilities['dexterity']['modifier'] + $prof_bonus)),
+          'Dexterity',
+          (int) $abilities['dexterity']['modifier'],
+          (string) ($reflex['proficiency'] ?? 'Trained'),
+          (int) $level
+        ),
       ],
       'Will' => [
         'modifier' => (int) ($will['modifier'] ?? ($abilities['wisdom']['modifier'] + $prof_bonus)),
         'proficiency' => (string) ($will['proficiency'] ?? 'Trained'),
+        'breakdown' => $this->buildModifierBreakdown(
+          (int) ($will['modifier'] ?? ($abilities['wisdom']['modifier'] + $prof_bonus)),
+          'Wisdom',
+          (int) $abilities['wisdom']['modifier'],
+          (string) ($will['proficiency'] ?? 'Trained'),
+          (int) $level
+        ),
       ],
     ];
 
@@ -159,7 +377,18 @@ class CharacterViewController extends ControllerBase {
       'modifier' => (int) ($state['perception'] ?? $char_data['perception'] ?? ($abilities['wisdom']['modifier'] + $prof_bonus)),
       'proficiency' => 'Trained',
       'senses' => [],
+      'sensory' => is_array($state['sensory'] ?? NULL)
+        ? $state['sensory']
+        : [],
     ];
+    $perception['breakdown'] =
+      $this->buildModifierBreakdown(
+        (int) $perception['modifier'],
+        'Wisdom',
+        (int) $abilities['wisdom']['modifier'],
+        (string) $perception['proficiency'],
+        (int) $level
+      );
 
     // Basic skills (all untrained unless specified)
     $skill_list = [
@@ -182,7 +411,12 @@ class CharacterViewController extends ControllerBase {
       'Thievery' => 'dexterity',
     ];
 
-    $skills = $this->buildSkillsDisplayData($state_skills, $abilities, $skill_list);
+    $skills = $this->buildSkillsDisplayData(
+      $state_skills,
+      $abilities,
+      $skill_list,
+      (int) $level
+    );
 
     $launch_url = Url::fromRoute('dungeoncrawler_content.hexmap_demo')
       ->setOption('query', ['character_id' => $record->id]);
@@ -248,6 +482,13 @@ class CharacterViewController extends ControllerBase {
     $perception['senses'] = array_map(static function (array $sense): string {
       return (string) ($sense['name'] ?? '');
     }, $feat_effects['senses'] ?? []);
+    $perception['sensory'] = $this->sensoryPerception->actorProfile(
+      (string) ($record->instance_id ?? $record->id ?? ''),
+      array_replace(
+        is_array($state) ? $state : [],
+        is_array($char_data) ? $char_data : []
+      )
+    );
 
     $base_max_hp = $max_hp;
     $max_hp += (int) ($feat_effects['derived_adjustments']['hp_max_bonus'] ?? 0);
@@ -273,7 +514,10 @@ class CharacterViewController extends ControllerBase {
 
     // Read inventory data (structured format from Step 7).
     $inventory = $char_data['inventory'] ?? [];
-    $equipment_items = $this->enrichEquipmentItems($inventory['carried'] ?? []);
+    $inventory_display = $this->buildInventoryDisplayData($inventory);
+    $equipment_items = $this->enrichEquipmentItems(
+      $inventory_display['items']
+    );
     $inv_currency = CharacterManager::normalizeCurrencyDenominations(
       is_array($inventory['currency'] ?? NULL) ? $inventory['currency'] : [],
       isset($char_data['gold']) ? (float) $char_data['gold'] : 15.0
@@ -357,7 +601,19 @@ class CharacterViewController extends ControllerBase {
         $location_label = $this->humanizeName($location_ref);
       }
     }
-    $quest_payload = is_array($state['quests'] ?? NULL) ? $state['quests'] : [];
+    $quest_payload = $campaign_id > 0
+      ? $this->buildCampaignQuestPayload(
+        $campaign_id,
+        (int) $record->id,
+        $default_location['ref'] ?? NULL
+      )
+      : (is_array($state['quests'] ?? NULL) ? $state['quests'] : []);
+    $gm_summary = $this->characterCreationGm
+      ? $this->characterCreationGm->buildSummary($char_data)
+      : [];
+    $gm_history = $this->characterCreationGm
+      ? $this->characterCreationGm->getChatHistory($char_data)
+      : [];
 
     $type = (string) ($state['type'] ?? $record->type ?? 'pc');
     $relationship_source_type = $type === 'pc' ? 'campaign_character' : 'campaign_npc';
@@ -367,6 +623,20 @@ class CharacterViewController extends ControllerBase {
     if ($campaign_id > 0 && $relationship_source_id !== '' && $this->relationshipManager->isRelationshipStorageReady()) {
       $relationships_outgoing = $this->relationshipManager->listEntityRelationships($campaign_id, $relationship_source_type, $relationship_source_id);
       $relationships_incoming = $this->relationshipManager->listIncomingEntityRelationships($campaign_id, $relationship_source_type, $relationship_source_id);
+      $relationships = $this->buildSheetRelationshipRows(
+        $relationships_outgoing,
+        $relationships_incoming
+      );
+      $relationships_outgoing = $this->appendNamedCampaignActorRelationships(
+        $relationships['outgoing'],
+        $campaign_id,
+        (int) $record->id
+      );
+      $relationships_outgoing = $this->appendSheetDeityRelationship(
+        $relationships_outgoing,
+        $deity
+      );
+      $relationships_incoming = $relationships['incoming'];
     }
 
     if ($campaign_id > 0 && $type !== 'pc' && $relationship_source_id !== '' && $this->npcPsychologyService) {
@@ -414,10 +684,32 @@ class CharacterViewController extends ControllerBase {
     $continue_query['step'] = max(1, (int) ($char_data['step'] ?? 1));
 
     $state_attacks = is_array($state['attacks'] ?? NULL) ? $state['attacks'] : [];
-    $attack_groups = $this->normalizeAttackCollections($state_attacks);
+    $attack_groups = $this->normalizeAttackCollections(
+      $state_attacks,
+      $char_data
+    );
     if ($attack_groups['melee'] === [] && $attack_groups['ranged'] === []) {
-      $attack_groups = $this->normalizeAttackCollections(is_array($char_data['attacks'] ?? NULL) ? $char_data['attacks'] : []);
+      $attack_groups = $this->normalizeAttackCollections(
+        is_array($char_data['attacks'] ?? NULL)
+          ? $char_data['attacks']
+          : [],
+        $char_data
+      );
     }
+    $attack_groups['melee'] = array_values(array_filter(
+      $attack_groups['melee'],
+      static fn(array $attack): bool => strcasecmp(
+        (string) ($attack['name'] ?? ''),
+        'Arcane Dart'
+      ) !== 0
+    ));
+    $attack_groups['ranged'] = array_values(array_filter(
+      $attack_groups['ranged'],
+      static fn(array $attack): bool => strcasecmp(
+        (string) ($attack['name'] ?? ''),
+        'Arcane Dart'
+      ) !== 0
+    ));
     $melee_attacks = $attack_groups['melee'];
     $ranged_attacks = $attack_groups['ranged'];
     $spell_source_data = $char_data;
@@ -427,6 +719,25 @@ class CharacterViewController extends ControllerBase {
     if (is_array($state_resources ?? NULL) && $state_resources !== []) {
       $spell_source_data['resources'] = $state_resources;
     }
+    $spells_display = $this->buildSpellsDisplayData(
+      $spell_source_data,
+      $feat_effects
+    );
+    $spell_attacks = $this->buildAttackCapableSpellEntries(
+      $spell_source_data,
+      $spells_display,
+      $char_data,
+      (int) $level
+    );
+    $attack_groups['ranged'] = array_values(array_filter(
+      array_merge(
+        $attack_groups['ranged'],
+        $spell_attacks
+      ),
+      'is_array'
+    ));
+    $melee_attacks = $attack_groups['melee'];
+    $ranged_attacks = $attack_groups['ranged'];
     $display_feats = is_array($state_features['feats'] ?? NULL) && $state_features['feats'] !== []
       ? $state_features['feats']
       : (is_array($char_data['feats'] ?? NULL) ? $char_data['feats'] : []);
@@ -527,10 +838,12 @@ class CharacterViewController extends ControllerBase {
       '#abilities' => $abilities,
       '#hp' => [
         'max' => $max_hp,
-        'current' => (int) ($hit_points['current'] ?? $hot['hp_current']),
+        'current' => $current_hp,
         'temporary' => (int) ($hit_points['temp'] ?? 0),
+        'breakdown' => $hp_breakdown,
       ],
       '#ac' => $ac,
+      '#ac_breakdown' => $ac_breakdown,
       '#saves' => $saves,
       '#perception' => $perception,
       '#skills' => $skills,
@@ -539,10 +852,30 @@ class CharacterViewController extends ControllerBase {
       '#equipment' => [
         'gold' => $equipment_gold,
         'items' => $equipment_items,
+        'currency' => $inv_currency,
+        'bulk' => [
+          'current' => (float) (
+            $inventory['totalBulk'] ?? 0
+          ),
+          'max' => (float) (
+            $inventory['bulkMax']
+            ?? $inventory['bulk_max']
+            ?? 5
+          ),
+        ],
+        'worn' => (array) (
+          $inventory['worn'] ?? []
+        ),
+        'slots' => $inventory_display['slots'],
+        'slot_framework' => $inventory_display['slot_framework'],
       ],
-      '#followers' => $this->buildFollowerDisplayData($char_data, (int) $record->id),
+      '#followers' => $this->buildFollowerDisplayData(
+        $char_data,
+        (int) $record->id,
+        $campaign_id
+      ),
       '#feats' => $display_feats,
-      '#spells' => $this->buildSpellsDisplayData($spell_source_data, $feat_effects),
+      '#spells' => $spells_display,
       '#conditions' => $state_conditions !== [] ? $state_conditions : ($char_data['conditions'] ?? []),
       '#feat_effects' => $feat_effects,
       '#sheet_effect_summary' => $sheet_effect_summary,
@@ -567,6 +900,8 @@ class CharacterViewController extends ControllerBase {
         'bonds' => $psychology_bonds,
       ],
       '#quest_payload' => $quest_payload,
+      '#gm_summary' => $gm_summary,
+      '#gm_history' => $gm_history,
       '#actor_meta' => [
         'role' => $actor_role,
         'description' => $actor_description,
@@ -578,12 +913,19 @@ class CharacterViewController extends ControllerBase {
         'outgoing' => $relationships_outgoing,
         'incoming' => $relationships_incoming,
       ],
+      '#relationship_graph' => $this->buildSheetRelationshipGraph(
+        $record,
+        $portrait_url,
+        $relationships_outgoing,
+        $relationships_incoming
+      ),
       '#story_ties' => $this->storyTies($campaign_id),
       '#actor_identity' => [
         'type' => $type,
         'role' => (string) ($record->role ?? ''),
         'lifecycle_state' => (string) ($record->lifecycle_state ?? ''),
         'campaign_id' => (int) ($record->campaign_id ?? 0),
+        'character_id' => (int) ($record->id ?? 0),
         'source_character_id' => (int) ($record->source_character_id ?? 0),
         'instance_id' => (string) ($state['instanceId'] ?? $record->instance_id ?? ''),
       ],
@@ -615,10 +957,32 @@ class CharacterViewController extends ControllerBase {
       '#effective_campaign_id' => $effective_campaign_id,
       '#back_url' => $back_url->toString(),
       '#attached' => [
-        'library' => ['dungeoncrawler_content/character-sheet'],
+        'library' => [
+          'dungeoncrawler_content/character-sheet',
+          'dungeoncrawler_content/character-creation-gm-chat',
+        ],
         'drupalSettings' => [
           'dungeoncrawlerCharacterSheet' => [
             'csrfToken' => \Drupal::service('csrf_token')->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY),
+          ],
+          'dungeoncrawlerCharacterGm' => [
+            'endpointTemplate' => Url::fromRoute(
+              'dungeoncrawler_content.api.character_creation_gm',
+              ['draft_id' => '0']
+            )->toString(),
+            'createEndpoint' => Url::fromRoute(
+              'dungeoncrawler_content.api.character_creation_draft'
+            )->toString(),
+            'referenceEndpoint' => Url::fromRoute(
+              'dungeoncrawler_content.api.character_creation_reference'
+            )->toString(),
+            'characterId' => (int) $record->id,
+            'campaignId' => $campaign_id,
+            'csrfToken' => \Drupal::service('csrf_token')
+              ->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY),
+            'history' => $gm_history,
+            'summary' => $gm_summary,
+            'shellMode' => 'character_sheet',
           ],
         ],
       ],
@@ -628,6 +992,118 @@ class CharacterViewController extends ControllerBase {
     ];
 
     return $build;
+  }
+
+  /**
+   * Build the sheet's quest list from the campaign runtime character.
+   */
+  private function buildCampaignQuestPayload(
+    int $campaign_id,
+    int $runtime_character_id,
+    ?string $location_id
+  ): array {
+    if (!$this->questTracker || !$this->questGenerator) {
+      throw new \LogicException(
+        'Quest services are required for campaign character sheets.'
+      );
+    }
+
+    $tracking = $this->questTracker->getCharacterQuestTracking(
+      $campaign_id,
+      $runtime_character_id
+    );
+    $active = [];
+    $offers = [];
+    $leads = [];
+    $completed = [];
+    foreach ($tracking as $row) {
+      if (!is_array($row)) {
+        continue;
+      }
+      $status = strtolower(trim((string) ($row['status'] ?? '')));
+      if (!empty($row['completed_at']) || $status === 'completed') {
+        $completed[] = $row;
+      }
+      elseif (in_array($status, ['active', 'ready_for_turn_in'], TRUE)) {
+        $active[] = $row;
+      }
+      elseif ($status === 'offered') {
+        $offers[] = $row;
+      }
+      elseif ($status === 'lead') {
+        $leads[] = $row;
+      }
+    }
+
+    $summary = $this->questGenerator->buildQuestSummaryPayload(
+      $location_id,
+      $active,
+      $offers,
+      $leads,
+      $campaign_id,
+      $completed
+    );
+    $quests = [];
+    foreach (['active', 'offers', 'leads', 'completed'] as $bucket) {
+      foreach ((array) ($summary[$bucket] ?? []) as $entry) {
+        if (!is_array($entry)) {
+          continue;
+        }
+        $phase = max(1, (int) ($entry['current_phase'] ?? 1));
+        $entry['objectives'] = $this->resolveQuestSheetObjectives(
+          is_array($entry['objective_states'] ?? NULL)
+            ? $entry['objective_states']
+            : [],
+          $phase
+        );
+        if ($entry['objectives'] === []) {
+          $entry['objectives'] = $this->resolveQuestSheetObjectives(
+            is_array($entry['generated_objectives'] ?? NULL)
+              ? $entry['generated_objectives']
+              : [],
+            $phase
+          );
+        }
+        $quest_data = is_array($entry['quest_data'] ?? NULL)
+          ? $entry['quest_data']
+          : [];
+        $entry['description'] = (string) (
+          $entry['description']
+          ?? $quest_data['description']
+          ?? ''
+        );
+        $quests[] = $entry;
+      }
+    }
+
+    return $quests;
+  }
+
+  /**
+   * Select the current phase's objectives for the character sheet.
+   */
+  private function resolveQuestSheetObjectives(
+    array $phases,
+    int $current_phase
+  ): array {
+    foreach ($phases as $index => $phase) {
+      if (!is_array($phase)) {
+        continue;
+      }
+      $phase_number = (int) (
+        $phase['phase']
+        ?? $phase['phase_number']
+        ?? ($index + 1)
+      );
+      if ($phase_number === $current_phase
+        && is_array($phase['objectives'] ?? NULL)) {
+        return array_values(array_filter(
+          $phase['objectives'],
+          'is_array'
+        ));
+      }
+    }
+    return [];
   }
 
   /**
@@ -1301,6 +1777,16 @@ class CharacterViewController extends ControllerBase {
       $by_rank[$rank][] = $spell;
     }
     ksort($by_rank);
+    foreach ($by_rank as &$rank_spells) {
+      usort(
+        $rank_spells,
+        static fn(array $left, array $right): int => strcasecmp(
+          (string) ($left['name'] ?? ''),
+          (string) ($right['name'] ?? '')
+        )
+      );
+    }
+    unset($rank_spells);
 
     // Build slot info per rank.
     $slots = $spells_raw['slots'] ?? [];
@@ -1550,7 +2036,8 @@ class CharacterViewController extends ControllerBase {
         'hp_max' => $this->buildStatSummary(
           $hp_max_base,
           $hp_max_final,
-          $hp_contributions
+          $hp_contributions,
+          'HP'
         ),
         'speed' => $speed_summary,
         'perception' => $this->buildStatSummary(
@@ -1827,7 +2314,12 @@ class CharacterViewController extends ControllerBase {
    *
    * @return array<int,array{name:string,modifier:int,proficiency:string}>
    */
-  private function buildSkillsDisplayData(array $state_skills, array $abilities, array $skill_list): array {
+  private function buildSkillsDisplayData(
+    array $state_skills,
+    array $abilities,
+    array $skill_list,
+    int $level = 1
+  ): array {
     $skills = [];
     if ($state_skills !== []) {
       foreach ($state_skills as $key => $entry) {
@@ -1839,6 +2331,21 @@ class CharacterViewController extends ControllerBase {
             'name' => $this->humanizeName($name),
             'modifier' => $modifier,
             'proficiency' => ucfirst(strtolower($proficiency)),
+            'breakdown' => $this->buildModifierBreakdown(
+              $modifier,
+              ucfirst((string) (
+                $skill_list[$this->humanizeName($name)]
+                ?? $skill_list[ucfirst(strtolower($name))]
+                ?? 'ability'
+              )),
+              (int) ($abilities[
+                $skill_list[$this->humanizeName($name)]
+                ?? $skill_list[ucfirst(strtolower($name))]
+                ?? 'intelligence'
+              ]['modifier'] ?? 0),
+              ucfirst(strtolower($proficiency)),
+              $level
+            ),
           ];
           continue;
         }
@@ -1847,6 +2354,19 @@ class CharacterViewController extends ControllerBase {
             'name' => $this->humanizeName((string) $key),
             'modifier' => (int) $entry,
             'proficiency' => 'Trained',
+            'breakdown' => $this->buildModifierBreakdown(
+              (int) $entry,
+              ucfirst((string) (
+                $skill_list[$this->humanizeName((string) $key)]
+                ?? 'ability'
+              )),
+              (int) ($abilities[
+                $skill_list[$this->humanizeName((string) $key)]
+                ?? 'intelligence'
+              ]['modifier'] ?? 0),
+              'Trained',
+              $level
+            ),
           ];
         }
       }
@@ -1860,10 +2380,61 @@ class CharacterViewController extends ControllerBase {
         'name' => $skill_name,
         'modifier' => (int) ($abilities[$ability_key]['modifier'] ?? 0),
         'proficiency' => 'Untrained',
+        'breakdown' => $this->buildModifierBreakdown(
+          (int) ($abilities[$ability_key]['modifier'] ?? 0),
+          ucfirst($ability_key),
+          (int) ($abilities[$ability_key]['modifier'] ?? 0),
+          'Untrained',
+          $level
+        ),
       ];
     }
 
     return $skills;
+  }
+
+  /**
+   * @return array<int,array{label:string,value:int,source:string}>
+   */
+  private function buildModifierBreakdown(
+    int $total,
+    string $ability_label,
+    int $ability_modifier,
+    string $proficiency,
+    int $level
+  ): array {
+    $rank = strtolower(trim($proficiency));
+    $rank_bonus = match ($rank) {
+      'trained' => 2,
+      'expert' => 4,
+      'master' => 6,
+      'legendary' => 8,
+      default => 0,
+    };
+    $proficiency_bonus = $rank_bonus === 0
+      ? 0
+      : max(1, $level) + $rank_bonus;
+    $parts = [[
+      'label' => ucfirst(strtolower($ability_label)) . ' modifier',
+      'value' => $ability_modifier,
+      'source' => 'ability',
+    ]];
+    if ($proficiency_bonus !== 0) {
+      $parts[] = [
+        'label' => ucfirst($rank) . ' proficiency',
+        'value' => $proficiency_bonus,
+        'source' => 'proficiency',
+      ];
+    }
+    $other = $total - $ability_modifier - $proficiency_bonus;
+    if ($other !== 0) {
+      $parts[] = [
+        'label' => 'Item / other adjustments',
+        'value' => $other,
+        'source' => 'adjustment',
+      ];
+    }
+    return $parts;
   }
 
   /**
@@ -1900,9 +2471,379 @@ class CharacterViewController extends ControllerBase {
   /**
    * Build follower display data for the character sheet.
    */
-  private function buildFollowerDisplayData(array $char_data, int $character_id): array {
+  private function buildFollowerDisplayData(
+    array $char_data,
+    int $character_id,
+    int $campaign_id = 0
+  ): array {
     $char_data['character_id'] = $character_id;
-    return $this->followerSubsystem->buildSheetFollowerDisplayData($char_data);
+    $followers = $this->followerSubsystem
+      ->buildSheetFollowerDisplayData($char_data);
+    foreach ($followers as &$follower) {
+      if (trim((string) ($follower['portrait'] ?? '')) !== '') {
+        continue;
+      }
+      $follower['portrait'] = $this->resolveFollowerPortraitUrl(
+        [],
+        [
+          'role' => (string) (
+            $follower['follower_kind']
+            ?? $follower['kind']
+            ?? ''
+          ),
+          'display_name' => (string) ($follower['name'] ?? ''),
+        ],
+        (string) ($follower['follower_kind'] ?? ''),
+        $campaign_id
+      );
+    }
+    unset($follower);
+    return $followers;
+  }
+
+  /**
+   * Filter relationship-engine edges to authored named actors and institutions.
+   */
+  private function buildSheetRelationshipRows(
+    array $outgoing,
+    array $incoming
+  ): array {
+    return [
+      'outgoing' => array_values(array_filter(array_map(
+        fn(array $row): ?array => $this->normalizeSheetRelationshipRow(
+          $row,
+          'outgoing'
+        ),
+        array_filter($outgoing, 'is_array')
+      ))),
+      'incoming' => array_values(array_filter(array_map(
+        fn(array $row): ?array => $this->normalizeSheetRelationshipRow(
+          $row,
+          'incoming'
+        ),
+        array_filter($incoming, 'is_array')
+      ))),
+    ];
+  }
+
+  /**
+   * Normalize one displayable authored relationship row.
+   */
+  private function normalizeSheetRelationshipRow(
+    array $row,
+    string $direction
+  ): ?array {
+    $other_type = (string) (
+      $direction === 'outgoing'
+        ? ($row['target_type'] ?? '')
+        : ($row['source_type'] ?? '')
+    );
+    $other_id = (string) (
+      $direction === 'outgoing'
+        ? ($row['target_id'] ?? '')
+        : ($row['source_id'] ?? '')
+    );
+    $state = is_array($row['relationship_state'] ?? NULL)
+      ? $row['relationship_state']
+      : [];
+    $relationship_type = trim((string) (
+      $row['relationship_type'] ?? ''
+    ));
+
+    $actor_types = [
+      'campaign_character',
+      'campaign_npc',
+      'character',
+      'npc',
+      'npc_template',
+    ];
+    $entity_kind = '';
+    $display_name = '';
+    if (in_array($other_type, $actor_types, TRUE)) {
+      $display_name = trim((string) (
+        $state['contact_display_name']
+        ?? $state['target_display_name']
+        ?? $state['display_name']
+        ?? ''
+      ));
+      $entity_kind = 'Character';
+    }
+    elseif ($other_type === 'institution'
+      && $relationship_type !== 'institution_sentiment') {
+      $domain = strtolower(trim((string) (
+        $state['institution_domain']
+        ?? $state['membership_domain']
+        ?? $state['sentiment_domain']
+        ?? ''
+      )));
+      if (in_array(
+        $domain,
+        ['alignment', 'allegiance', 'ancestry', 'class', 'identity', 'profession', 'vocation'],
+        TRUE
+      )) {
+        return NULL;
+      }
+      $display_name = trim((string) (
+        $state['institution_display_name']
+        ?? $state['target_display_name']
+        ?? $state['display_name']
+        ?? ''
+      ));
+      $entity_kind = 'Institution';
+    }
+
+    if ($entity_kind === '' || $display_name === '') {
+      return NULL;
+    }
+
+    $row['sheet_direction'] = $direction;
+    $row['sheet_entity_kind'] = $entity_kind;
+    $row['sheet_display_name'] = $display_name;
+    $row['sheet_notes'] = trim((string) (
+      $state['notes'] ?? ''
+    ));
+    return $row;
+  }
+
+  /**
+   * Add named actors present in the same campaign as visible contacts.
+   */
+  private function appendNamedCampaignActorRelationships(
+    array $relationships,
+    int $campaign_id,
+    int $current_character_id
+  ): array {
+    $existing_names = array_fill_keys(array_map(
+      static fn(array $row): string => strtolower(trim((string) (
+        $row['sheet_display_name'] ?? ''
+      ))),
+      $relationships
+    ), TRUE);
+
+    $actors = $this->database->select(
+      'dc_campaign_characters',
+      'c'
+    )
+      ->fields('c', [
+        'id',
+        'name',
+        'type',
+        'role',
+        'status',
+        'portrait',
+        'instance_id',
+      ])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('id', $current_character_id, '<>')
+      ->condition('status', 0, '<>')
+      ->orderBy('name')
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+
+    foreach ($actors as $actor) {
+      $name = trim((string) ($actor['name'] ?? ''));
+      if ($name === '' || isset($existing_names[strtolower($name)])) {
+        continue;
+      }
+      $role = strtolower(trim((string) (
+        $actor['role'] ?? ''
+      )));
+      $relationships[] = [
+        'sheet_direction' => 'outgoing',
+        'sheet_entity_kind' => $role === 'follower'
+          || str_contains($role, 'familiar')
+          || str_contains($role, 'companion')
+          ? 'Follower'
+          : 'Character',
+        'sheet_display_name' => $name,
+        'sheet_role' => (string) ($actor['role'] ?? $actor['type'] ?? ''),
+        'sheet_portrait' => $this->resolveCampaignCharacterPortraitUrl(
+          (int) ($actor['id'] ?? 0),
+          $campaign_id,
+          (string) ($actor['portrait'] ?? ''),
+          (string) ($actor['instance_id'] ?? '')
+        ),
+        'sheet_notes' => '',
+        'relationship_type' => 'campaign_cast',
+        'attitude' => 'indifferent',
+        'status' => 'present',
+      ];
+      $existing_names[strtolower($name)] = TRUE;
+    }
+
+    return $relationships;
+  }
+
+  /**
+   * Add the named deity from the actor's canonical profile when present.
+   */
+  private function appendSheetDeityRelationship(
+    array $relationships,
+    string $deity
+  ): array {
+    $deity = trim($deity);
+    if ($deity === '') {
+      return $relationships;
+    }
+    foreach ($relationships as $relationship) {
+      if (strcasecmp(
+        (string) ($relationship['sheet_display_name'] ?? ''),
+        $deity
+      ) === 0) {
+        return $relationships;
+      }
+    }
+    $canonical_deity = $this->database->select(
+      'dc_campaign_characters',
+      'c'
+    )
+      ->fields('c', ['id', 'portrait', 'instance_id'])
+      ->condition('campaign_id', 0)
+      ->condition('role', 'deity')
+      ->condition('name', $deity)
+      ->range(0, 1)
+      ->execute()
+      ->fetchObject();
+    $relationships[] = [
+      'sheet_direction' => 'outgoing',
+      'sheet_entity_kind' => 'Deity',
+      'sheet_display_name' => $deity,
+      'sheet_role' => 'deity',
+      'sheet_portrait' => $canonical_deity
+        ? $this->resolveCampaignCharacterPortraitUrl(
+          (int) $canonical_deity->id,
+          0,
+          (string) ($canonical_deity->portrait ?? ''),
+          (string) ($canonical_deity->instance_id ?? '')
+        )
+        : '',
+      'sheet_canonical_character_id' => $canonical_deity
+        ? (int) $canonical_deity->id
+        : NULL,
+      'sheet_notes' => '',
+      'relationship_type' => 'worships',
+      'attitude' => 'indifferent',
+      'status' => 'active',
+    ];
+    return $relationships;
+  }
+
+  /**
+   * Build a compact actor-graph projection matching the storyline actor graph.
+   */
+  private function buildSheetRelationshipGraph(
+    object $record,
+    string $portrait_url,
+    array $outgoing,
+    array $incoming
+  ): array {
+    $nodes = [[
+      'id' => 'current-' . (int) $record->id,
+      'name' => trim((string) ($record->name ?? 'Actor')),
+      'role' => trim((string) ($record->role ?? $record->type ?? 'character')),
+      'portrait' => $portrait_url,
+      'x' => 46,
+      'y' => 170,
+      'color' => '#94a3b8',
+      'is_current' => TRUE,
+    ]];
+    $edges = [];
+    $seen = [];
+    $rows = array_merge($outgoing, $incoming);
+    foreach ($rows as $row) {
+      if (!is_array($row)) {
+        continue;
+      }
+      $name = trim((string) ($row['sheet_display_name'] ?? ''));
+      if ($name === '' || isset($seen[strtolower($name)])) {
+        continue;
+      }
+      $index = count($nodes) - 1;
+      $x = 300 + (($index % 3) * 208);
+      $y = 80 + (intdiv($index, 3) * 90);
+      $attitude = strtolower(trim((string) (
+        $row['attitude'] ?? 'indifferent'
+      )));
+      $color = match ($attitude) {
+        'helpful' => '#14b8a6',
+        'friendly' => '#22c55e',
+        'unfriendly' => '#f59e0b',
+        'hostile' => '#ef4444',
+        default => '#94a3b8',
+      };
+      $node_id = 'relationship-' . count($nodes);
+      $nodes[] = [
+        'id' => $node_id,
+        'name' => $name,
+        'role' => trim((string) (
+          $row['sheet_role']
+          ?? $row['sheet_entity_kind']
+          ?? $row['relationship_type']
+          ?? 'relationship'
+        )),
+        'portrait' => trim((string) ($row['sheet_portrait'] ?? '')),
+        'x' => $x,
+        'y' => $y,
+        'color' => $color,
+        'is_current' => FALSE,
+      ];
+      $direction = (string) ($row['sheet_direction'] ?? 'outgoing');
+      $start_x = 228;
+      $start_y = 200;
+      $end_x = $x;
+      $end_y = $y + 30;
+      $edges[] = [
+        'id' => 'edge-' . count($edges),
+        'start_x' => $start_x,
+        'start_y' => $start_y,
+        'end_x' => $end_x,
+        'end_y' => $end_y,
+        'curve_x' => (int) round(($start_x + $end_x) / 2),
+        'curve_y' => (int) round(
+          (($start_y + $end_y) / 2) + (
+            $index % 2 === 0 ? 36 : -36
+          )
+        ),
+        'color' => $color,
+        'label_x' => (int) round(($start_x + $end_x) / 2),
+        'label_y' => (int) round(
+          (($start_y + $end_y) / 2) + (
+            $index % 2 === 0 ? 36 : -36
+          )
+        ),
+        'label' => trim(sprintf(
+          '%s · %s',
+          str_replace('_', ' ', (string) (
+            $row['relationship_type'] ?? 'knows'
+          )),
+          $attitude
+        )),
+        'title' => trim(sprintf(
+          '%s %s %s%s.',
+          (string) $record->name,
+          $direction === 'incoming' ? 'is regarded by' : 'is connected to',
+          $name,
+          $row['sheet_notes'] !== ''
+            ? ': ' . $row['sheet_notes']
+            : ''
+        )),
+        'direction' => $direction,
+      ];
+      $seen[strtolower($name)] = TRUE;
+    }
+
+    $height = max(366, 260 + (max(0, ceil((count($nodes) - 1) / 3) - 1) * 90));
+    return [
+      'width' => 1500,
+      'height' => $height,
+      'group_label' => sprintf(
+        'Campaign relationships (%d)',
+        count($nodes)
+      ),
+      'group_width' => 1000,
+      'nodes' => $nodes,
+      'edges' => $edges,
+    ];
   }
 
   /**
@@ -1939,10 +2880,284 @@ class CharacterViewController extends ControllerBase {
       $lookup[$row->content_id] = [
         'name' => (string) ($row->name ?? ''),
         'description' => trim((string) ($schema['description'] ?? $schema['description_snippet'] ?? '')),
+        'schema' => $schema,
       ];
     }
 
     return $lookup;
+  }
+
+  /**
+   * Build attack-section rows for known attack-capable spells.
+   *
+   * @param array<string,mixed> $spell_source
+   * @param array<string,mixed>|null $spell_display
+   * @param array<string,mixed> $character_data
+   *
+   * @return array<int,array<string,mixed>>
+   */
+  private function buildAttackCapableSpellEntries(
+    array $spell_source,
+    ?array $spell_display,
+    array $character_data,
+    int $level
+  ): array {
+    $spells = is_array($spell_source['spells'] ?? NULL)
+      ? $spell_source['spells']
+      : [];
+    $resources = is_array($spell_source['resources'] ?? NULL)
+      ? $spell_source['resources']
+      : [];
+    $known = array_values(array_unique(array_filter(array_map(
+      'strval',
+      array_merge(
+        (array) ($spells['cantrips'] ?? []),
+        (array) ($spells['first_level'] ?? []),
+        $this->flattenSpellManagementCollection(
+          $this->normalizeSpellManagementCollection(
+            $spells['spell_repertoire']
+            ?? $spells['repertoire']
+            ?? []
+          )
+        ),
+        $this->flattenSpellManagementCollection(
+          $this->normalizeSpellManagementCollection(
+            $spells['spellbook'] ?? []
+          )
+        )
+      )
+    ))));
+    if ($known === []) {
+      return [];
+    }
+    $lookup = $this->buildContentMetadataLookup(
+      $known,
+      'spell'
+    );
+    $prepared = $this->normalizeSpellManagementCollection(
+      $spells['prepared_spells'] ?? []
+    );
+    $prepared_ids = $this->flattenSpellManagementCollection(
+      $prepared
+    );
+    $casting_type = strtolower((string) (
+      $spells['casting_type']
+      ?? $spell_display['casting_type']
+      ?? ''
+    ));
+    if ($casting_type === '') {
+      $class = strtolower((string) (
+        $character_data['basicInfo']['class']
+        ?? $character_data['class']
+        ?? ''
+      ));
+      $casting_type = in_array(
+        $class,
+        ['wizard', 'cleric', 'druid', 'witch', 'magus'],
+        TRUE
+      ) ? 'prepared' : 'spontaneous';
+    }
+    $slots = is_array($resources['spellSlots'] ?? NULL)
+      ? $resources['spellSlots']
+      : [];
+    $focus = is_array($resources['focusPoints'] ?? NULL)
+      ? $resources['focusPoints']
+      : [];
+    $ability_key = strtolower((string) (
+      $spells['casting_ability'] ?? 'intelligence'
+    ));
+    $abilities = is_array($character_data['abilities'] ?? NULL)
+      ? $character_data['abilities']
+      : [];
+    $ability_score = (int) (
+      $abilities[$ability_key]
+      ?? match ($ability_key) {
+        'strength' => $abilities['str'] ?? 10,
+        'dexterity' => $abilities['dex'] ?? 10,
+        'constitution' => $abilities['con'] ?? 10,
+        'intelligence' => $abilities['int'] ?? 10,
+        'wisdom' => $abilities['wis'] ?? 10,
+        'charisma' => $abilities['cha'] ?? 10,
+        default => 10,
+      }
+    );
+    $ability_modifier = (int) floor(($ability_score - 10) / 2);
+    $spell_attack = (int) (
+      $spell_display['spell_attack']
+      ?? $spells['spell_attack']
+      ?? (max(1, $level) + 2 + $ability_modifier)
+    );
+    $entries = [];
+    foreach ($known as $spell_id) {
+      $metadata = $lookup[$spell_id] ?? NULL;
+      if (!is_array($metadata)) {
+        continue;
+      }
+      $schema = is_array($metadata['schema'] ?? NULL)
+        ? $metadata['schema']
+        : [];
+      $traits = array_map(
+        'strtolower',
+        array_map('strval', (array) ($schema['traits'] ?? []))
+      );
+      $description = (string) (
+        $metadata['description'] ?? ''
+      );
+      $damage = (array) ($schema['damage'] ?? []);
+      $attack_trait = in_array('attack', $traits, TRUE);
+      $has_structured_damage = array_filter(
+        $damage,
+        static fn(mixed $component): bool => is_array($component)
+          && trim((string) (
+            $component['formula'] ?? ''
+          )) !== ''
+          && strtolower(trim((string) (
+            $component['formula'] ?? ''
+          ))) !== 'none'
+      ) !== [];
+      $has_modifier_damage = preg_match(
+        '/\\bdeal(?:s)?\\b[^.]*spellcasting ability modifier/iu',
+        $description
+      ) === 1;
+      $damaging = $has_structured_damage || $has_modifier_damage;
+      if (!$attack_trait && !$damaging) {
+        continue;
+      }
+      $rank = (int) (
+        $schema['rank'] ?? $schema['level'] ?? 0
+      );
+      $available = TRUE;
+      $blocker = '';
+      if ($rank > 0) {
+        if ($casting_type === 'prepared'
+          && !in_array($spell_id, $prepared_ids, TRUE)) {
+          $available = FALSE;
+          $blocker = 'Not prepared';
+        }
+        elseif (!$this->spellRankHasResource(
+          $rank,
+          $slots
+        )) {
+          $available = FALSE;
+          $blocker = 'No rank ' . $rank . ' spell slots remaining';
+        }
+      }
+      if (($schema['spell_type'] ?? '') === 'focus') {
+        $available = (int) ($focus['current'] ?? 0) > 0;
+        if (!$available) {
+          $blocker = 'No Focus Points remaining';
+        }
+      }
+      $damage_parts = [];
+      foreach ($damage as $component) {
+        if (!is_array($component)) {
+          continue;
+        }
+        $formula = trim((string) (
+          $component['formula'] ?? ''
+        ));
+        if ($formula === '' || strtolower($formula) === 'none') {
+          continue;
+        }
+        if (!empty($component['ability_modifier'])) {
+          $formula .= ' + spellcasting ability modifier';
+        }
+        $type = trim((string) (
+          $component['type'] ?? ''
+        ));
+        if ($type !== '' && strtolower($type) !== 'none') {
+          $formula .= ' ' . $type;
+        }
+        $damage_parts[] = $formula;
+      }
+      if ($damage_parts === []) {
+        $damage_parts[] = $this->extractSpellDamageDescription(
+          $description
+        );
+      }
+      $save = strtolower((string) (
+        $schema['save'] ?? $schema['save_type'] ?? ''
+      ));
+      $delivery = $attack_trait
+        ? 'Spell attack'
+        : ($save !== '' && $save !== 'none'
+          ? (str_replace('_', ' ', $save) . ' save')
+          : 'Automatic / no attack roll');
+      $entries[] = [
+        'name' => (string) (
+          $metadata['name'] ?? $spell_id
+        ),
+        'bonus' => $attack_trait ? $spell_attack : 0,
+        'damage' => implode('; ', array_filter($damage_parts)),
+        'damage_type' => implode(', ', (array) (
+          $schema['damage_type'] ?? []
+        )),
+        'range' => (string) ($schema['range'] ?? ''),
+        'traits' => $traits,
+        'is_spell' => TRUE,
+        'spell_id' => $spell_id,
+        'spell_rank' => $rank,
+        'cast_actions' => (string) (
+          $schema['cast'] ?? $schema['cast_actions'] ?? ''
+        ),
+        'delivery' => $delivery,
+        'available' => $available,
+        'availability_blocker' => $blocker,
+        'description' => $description,
+        'breakdown' => $attack_trait
+          ? $this->buildModifierBreakdown(
+              $spell_attack,
+              ucfirst($ability_key),
+              $ability_modifier,
+              'Trained',
+              $level
+            )
+          : [],
+      ];
+    }
+    return $entries;
+  }
+
+  private function spellRankHasResource(
+    int $rank,
+    array $slots
+  ): bool {
+    $keys = [
+      (string) $rank,
+      $rank === 1 ? 'first' : '',
+      $rank === 2 ? 'second' : '',
+      $rank === 3 ? 'third' : '',
+      $rank === 4 ? 'fourth' : '',
+      $rank === 5 ? 'fifth' : '',
+      $rank === 6 ? 'sixth' : '',
+      $rank === 7 ? 'seventh' : '',
+      $rank === 8 ? 'eighth' : '',
+      $rank === 9 ? 'ninth' : '',
+      $rank === 10 ? 'tenth' : '',
+    ];
+    foreach (array_filter($keys) as $key) {
+      if (!isset($slots[$key])) {
+        continue;
+      }
+      $slot = $slots[$key];
+      return is_array($slot)
+        ? (int) ($slot['current'] ?? $slot['max'] ?? 0) > 0
+        : (int) $slot > 0;
+    }
+    return FALSE;
+  }
+
+  private function extractSpellDamageDescription(
+    string $description
+  ): string {
+    if (preg_match(
+      '/deal(?:s)? (?:[^.]*? )?(?:equal to )?(?<formula>\\d+d\\d+(?:\\s*\\+\\s*[^.,;]+)?|your spellcasting ability modifier)/iu',
+      $description,
+      $match
+    ) === 1) {
+      return trim((string) $match['formula']);
+    }
+    return 'Damage described in spell text';
   }
 
   /**
@@ -1974,6 +3189,253 @@ class CharacterViewController extends ControllerBase {
     }
 
     return $items;
+  }
+
+  /**
+   * Build the full equipment-slot and item-action contract used by gameplay.
+   *
+   * @param array<string,mixed> $inventory
+   *
+   * @return array{items:array<int,array<string,mixed>>,slots:array<int,array<string,mixed>>,slot_framework:array<string,array<string,mixed>>}
+   */
+  private function buildInventoryDisplayData(array $inventory): array {
+    $framework = is_array($inventory['slotFramework'] ?? NULL)
+      ? $inventory['slotFramework']
+      : [
+        'main_hand' => ['label' => 'Main Hand', 'category' => 'held', 'count' => 1],
+        'off_hand' => ['label' => 'Off Hand', 'category' => 'held', 'count' => 1],
+        'armor' => ['label' => 'Armor', 'category' => 'worn', 'count' => 1],
+        'shield' => ['label' => 'Shield', 'category' => 'worn', 'count' => 1],
+        'head' => ['label' => 'Head', 'category' => 'worn', 'count' => 1],
+        'eyes' => ['label' => 'Eyes', 'category' => 'worn', 'count' => 1],
+        'neck' => ['label' => 'Neck', 'category' => 'worn', 'count' => 1],
+        'shoulders' => ['label' => 'Shoulders / Cloak', 'category' => 'worn', 'count' => 1],
+        'body' => ['label' => 'Body / Clothing', 'category' => 'worn', 'count' => 1],
+        'chest' => ['label' => 'Chest / Shirt', 'category' => 'worn', 'count' => 1],
+        'belt' => ['label' => 'Belt', 'category' => 'worn', 'count' => 1],
+        'wrists' => ['label' => 'Wrists / Bracers', 'category' => 'worn', 'count' => 1],
+        'hands' => ['label' => 'Hands / Gloves', 'category' => 'worn', 'count' => 1],
+        'feet' => ['label' => 'Feet / Footwear', 'category' => 'worn', 'count' => 1],
+        'ring' => ['label' => 'Ring', 'category' => 'worn', 'count' => 2],
+        'worn' => ['label' => 'Generic Worn', 'category' => 'worn', 'count' => NULL],
+      ];
+    $slot_state = is_array($inventory['slotState'] ?? NULL)
+      ? $inventory['slotState']
+      : [];
+    $slots = [];
+    $occupied_by_instance = [];
+    foreach ($framework as $slot_key => $definition) {
+      $count = $definition['count'] ?? 1;
+      if ($count === NULL) {
+        $assigned = is_array($slot_state[$slot_key] ?? NULL)
+          ? array_values(array_filter(
+              $slot_state[$slot_key],
+              'is_array'
+            ))
+          : [];
+        $slots[] = [
+          'key' => (string) $slot_key,
+          'index' => NULL,
+          'label' => (string) ($definition['label'] ?? $slot_key),
+          'item' => $assigned === []
+            ? NULL
+            : implode(', ', array_map(
+                static fn(array $item): string => (string) (
+                  $item['name'] ?? $item['item_id'] ?? 'Item'
+                ),
+                $assigned
+              )),
+          'available' => TRUE,
+          'status' => $assigned === []
+            ? 'Available'
+            : count($assigned) . ' assigned',
+        ];
+        foreach ($assigned as $item) {
+          $instance = (string) (
+            $item['item_instance_id'] ?? ''
+          );
+          if ($instance !== '') {
+            $occupied_by_instance[$instance] = [
+              'slot_key' => (string) $slot_key,
+              'slot_index' => NULL,
+            ];
+          }
+        }
+        continue;
+      }
+      $count = max(1, (int) $count);
+      for ($index = 0; $index < $count; $index++) {
+        $slot_value = $slot_state[$slot_key] ?? NULL;
+        $item = $count > 1
+          ? (is_array($slot_value[$index] ?? NULL)
+            ? $slot_value[$index]
+            : NULL)
+          : (is_array($slot_value) ? $slot_value : NULL);
+        $label = (string) ($definition['label'] ?? $slot_key);
+        if ($slot_key === 'ring') {
+          $label .= ' ' . ($index + 1);
+        }
+        $slots[] = [
+          'key' => (string) $slot_key,
+          'index' => $count > 1 ? $index : NULL,
+          'label' => $label,
+          'item' => is_array($item)
+            ? (string) ($item['name'] ?? $item['item_id'] ?? 'Item')
+            : NULL,
+          'available' => !is_array($item),
+          'status' => is_array($item)
+            ? (string) ($item['equip_slot'] ?? 'Equipped')
+            : 'Available',
+        ];
+        $instance = is_array($item)
+          ? (string) ($item['item_instance_id'] ?? '')
+          : '';
+        if ($instance !== '') {
+          $occupied_by_instance[$instance] = [
+            'slot_key' => (string) $slot_key,
+            'slot_index' => $count > 1 ? $index : NULL,
+          ];
+        }
+      }
+    }
+
+    $carried = is_array($inventory['carried'] ?? NULL)
+      ? $inventory['carried']
+      : [];
+    $items = [];
+    $seen = [];
+    $all_items = array_values(array_filter($carried, 'is_array'));
+    foreach ($slot_state as $slot_value) {
+      $candidates = is_array($slot_value)
+        && !array_is_list($slot_value)
+          ? [$slot_value]
+          : (is_array($slot_value) ? $slot_value : []);
+      foreach ($candidates as $candidate) {
+        if (is_array($candidate)) {
+          $all_items[] = $candidate;
+        }
+      }
+    }
+    foreach ($all_items as $item) {
+      $instance = (string) (
+        $item['item_instance_id'] ?? ''
+      );
+      $dedupe = $instance !== ''
+        ? $instance
+        : (string) (
+          $item['item_id'] ?? $item['id'] ?? $item['name'] ?? ''
+        );
+      if ($dedupe !== '' && isset($seen[$dedupe])) {
+        continue;
+      }
+      if ($dedupe !== '') {
+        $seen[$dedupe] = TRUE;
+      }
+      $metadata = is_array($item['inventory_metadata'] ?? NULL)
+        ? $item['inventory_metadata']
+        : [];
+      $compatible = $this->resolveInventoryCompatibleSlots(
+        $item,
+        $framework
+      );
+      $assignment = $occupied_by_instance[$instance] ?? NULL;
+      $type = strtolower((string) (
+        $item['type'] ?? $item['category'] ?? ''
+      ));
+      $category = match (TRUE) {
+        str_contains($type, 'weapon') => 'weapon',
+        str_contains($type, 'armor') => 'armor',
+        !empty($metadata['consumable'])
+          || str_contains($type, 'consumable')
+          || str_contains($type, 'potion')
+          || str_contains($type, 'elixir') => 'consumable',
+        !empty($metadata['equippable'])
+          || str_contains($type, 'tool')
+          || str_contains($type, 'gear') => 'utility',
+        default => 'misc',
+      };
+      $item['filter_category'] = $category;
+      $item['filter_icon'] = match ($category) {
+        'weapon' => 'W',
+        'armor' => 'A',
+        'consumable' => 'C',
+        'utility' => 'U',
+        default => 'M',
+      };
+      $item['compatible_slots'] = $compatible;
+      $item['equipped_assignment'] = $assignment;
+      $item['location_label'] = is_array($assignment)
+        ? 'equipped'
+        : (string) ($item['__inventoryLocation']
+          ?? $item['location']
+          ?? 'carried');
+      $items[] = $item;
+    }
+    return [
+      'items' => $items,
+      'slots' => $slots,
+      'slot_framework' => $framework,
+    ];
+  }
+
+  /**
+   * @param array<string,mixed> $item
+   * @param array<string,array<string,mixed>> $framework
+   *
+   * @return array<int,array{key:string,index:?int,label:string}>
+   */
+  private function resolveInventoryCompatibleSlots(
+    array $item,
+    array $framework
+  ): array {
+    $metadata = is_array($item['inventory_metadata'] ?? NULL)
+      ? $item['inventory_metadata']
+      : [];
+    if (empty($metadata['equippable'])) {
+      return [];
+    }
+    $equip_slot = strtolower((string) (
+      $metadata['equip_slot'] ?? ''
+    ));
+    $worn_slot = strtolower((string) (
+      $metadata['worn_slot'] ?? ''
+    ));
+    $keys = [];
+    if ($equip_slot === 'held') {
+      $keys = ['main_hand', 'off_hand'];
+    }
+    elseif ($equip_slot === 'armor') {
+      $keys = ['armor'];
+    }
+    elseif ($equip_slot === 'shield') {
+      $keys = ['shield'];
+    }
+    elseif ($worn_slot !== '') {
+      $keys = [$worn_slot];
+    }
+    elseif ($equip_slot === 'worn') {
+      $keys = ['worn'];
+    }
+    $slots = [];
+    foreach ($keys as $key) {
+      if (!isset($framework[$key])) {
+        continue;
+      }
+      $count = $framework[$key]['count'] ?? 1;
+      $count = max(1, (int) $count);
+      for ($index = 0; $index < $count; $index++) {
+        $label = (string) ($framework[$key]['label'] ?? $key);
+        if ($key === 'ring') {
+          $label .= ' ' . ($index + 1);
+        }
+        $slots[] = [
+          'key' => $key,
+          'index' => $count > 1 ? $index : NULL,
+          'label' => $label,
+        ];
+      }
+    }
+    return $slots;
   }
 
   /**
@@ -2126,19 +3588,22 @@ class CharacterViewController extends ControllerBase {
   /**
    * Normalizes attack payloads from mixed list/map shapes into melee/ranged arrays.
    */
-  private function normalizeAttackCollections(array $attacks): array {
+  private function normalizeAttackCollections(
+    array $attacks,
+    array $context = []
+  ): array {
     $melee = [];
     $ranged = [];
 
     if (is_array($attacks['melee'] ?? NULL) || is_array($attacks['ranged'] ?? NULL)) {
       foreach ((array) ($attacks['melee'] ?? []) as $entry) {
-        $normalized = $this->normalizeAttackEntry($entry);
+        $normalized = $this->normalizeAttackEntry($entry, $context);
         if ($normalized !== NULL) {
           $melee[] = $normalized;
         }
       }
       foreach ((array) ($attacks['ranged'] ?? []) as $entry) {
-        $normalized = $this->normalizeAttackEntry($entry);
+        $normalized = $this->normalizeAttackEntry($entry, $context);
         if ($normalized !== NULL) {
           $ranged[] = $normalized;
         }
@@ -2147,7 +3612,7 @@ class CharacterViewController extends ControllerBase {
     }
 
     foreach ($attacks as $entry) {
-      $normalized = $this->normalizeAttackEntry($entry);
+      $normalized = $this->normalizeAttackEntry($entry, $context);
       if ($normalized === NULL) {
         continue;
       }
@@ -2166,18 +3631,79 @@ class CharacterViewController extends ControllerBase {
   /**
    * Normalizes a single attack entry to the template contract shape.
    */
-  private function normalizeAttackEntry(mixed $entry): ?array {
+  private function normalizeAttackEntry(
+    mixed $entry,
+    array $context = []
+  ): ?array {
     if (is_string($entry)) {
       $name = trim($entry);
       if ($name === '') {
         return NULL;
       }
-      return [
+      $attack = [
         'name' => $name,
         'bonus' => 0,
         'damage' => '',
         'damage_type' => '',
+        'range' => '',
         'traits' => [],
+      ];
+      if (preg_match(
+        '/^(?<name>.+?)\\s+(?<bonus>[+-]\\d+)\\s*\\((?<detail>.+)\\)$/u',
+        $name,
+        $matches
+      ) === 1) {
+        $detail = trim((string) $matches['detail']);
+        $parts = array_values(array_filter(array_map(
+          'trim',
+          explode(',', $detail)
+        )));
+        $damage = '';
+        $damage_type = '';
+        $traits = [];
+        if ($parts !== []) {
+          if (preg_match(
+            '/^(?<dice>\\d+d\\d+(?:[+-]\\d+)?)\\s+(?<type>[a-z-]+)/iu',
+            (string) $parts[0],
+            $damage_match
+          ) === 1) {
+            $damage = (string) $damage_match['dice'];
+            $damage_type = (string) $damage_match['type'];
+            $traits = array_slice($parts, 1);
+          }
+          elseif (in_array(
+            strtolower((string) $parts[0]),
+            ['force', 'acid', 'cold', 'electricity', 'fire', 'mental',
+              'negative', 'positive', 'poison', 'sonic', 'spirit'],
+            TRUE
+          )) {
+            $damage_type = strtolower((string) $parts[0]);
+            $traits = array_slice($parts, 1);
+          }
+          else {
+            $traits = $parts;
+          }
+        }
+        $attack = [
+          'name' => trim((string) $matches['name']),
+          'bonus' => (int) $matches['bonus'],
+          'damage' => $damage,
+          'damage_type' => $damage_type,
+          'range' => '',
+          'traits' => array_values($traits),
+        ];
+        $attack['damage_unrecorded'] =
+          $damage === '' && $damage_type !== '';
+        $attack['notes'] = $attack['damage_unrecorded']
+          ? 'Stored legacy/custom attack. The damage dice are not recorded; only the damage type is known.'
+          : '';
+      }
+      $attack['breakdown'] = $this->inferStoredAttackBonusBreakdown(
+        $attack,
+        $context
+      );
+      return [
+        ...$attack,
       ];
     }
 
@@ -2197,7 +3723,172 @@ class CharacterViewController extends ControllerBase {
       'damage_type' => (string) ($entry['damage_type'] ?? ''),
       'range' => (string) ($entry['range'] ?? ''),
       'traits' => is_array($entry['traits'] ?? NULL) ? array_values($entry['traits']) : [],
+      'breakdown' => $this->normalizeAttackBonusBreakdown(
+        $entry,
+        $context
+      ),
+      'damage_unrecorded' => trim((string) (
+        $entry['damage'] ?? ''
+      )) === '' && trim((string) (
+        $entry['damage_type'] ?? ''
+      )) !== '',
+      'notes' => (string) ($entry['notes'] ?? ''),
     ];
+  }
+
+  /**
+   * Preserve an explicit attack modifier breakdown or infer a matched stored
+   * Pathfinder proficiency + level + ability + item calculation.
+   *
+   * @param array<string,mixed> $entry
+   * @param array<string,mixed> $context
+   *
+   * @return array<int,array{label:string,value:int,source:string}>
+   */
+  private function normalizeAttackBonusBreakdown(
+    array $entry,
+    array $context
+  ): array {
+    foreach ([
+      $entry['bonus_breakdown'] ?? NULL,
+      $entry['attack_bonus_breakdown'] ?? NULL,
+      $entry['breakdown'] ?? NULL,
+    ] as $raw_breakdown) {
+      if (!is_array($raw_breakdown)) {
+        continue;
+      }
+      $normalized = [];
+      foreach ($raw_breakdown as $part) {
+        if (!is_array($part) || !isset($part['value'])) {
+          continue;
+        }
+        $normalized[] = [
+          'label' => (string) (
+            $part['label'] ?? $part['source'] ?? 'modifier'
+          ),
+          'value' => (int) $part['value'],
+          'source' => (string) (
+            $part['source'] ?? $part['label'] ?? 'modifier'
+          ),
+        ];
+      }
+      if ($normalized !== []) {
+        return $normalized;
+      }
+    }
+    return $this->inferStoredAttackBonusBreakdown($entry, $context);
+  }
+
+  /**
+   * @param array<string,mixed> $attack
+   * @param array<string,mixed> $context
+   *
+   * @return array<int,array{label:string,value:int,source:string}>
+   */
+  private function inferStoredAttackBonusBreakdown(
+    array $attack,
+    array $context
+  ): array {
+    $total = (int) ($attack['bonus'] ?? $attack['attack_bonus'] ?? 0);
+    $abilities = is_array($context['abilities'] ?? NULL)
+      ? $context['abilities']
+      : [];
+    $name = strtolower((string) ($attack['name'] ?? ''));
+    $traits = array_map(
+      'strtolower',
+      array_map('strval', (array) ($attack['traits'] ?? []))
+    );
+    $spell_like = str_contains($name, 'spell')
+      || str_contains($name, 'arcane')
+      || strtolower((string) ($attack['damage_type'] ?? '')) === 'force';
+    $ability = $spell_like
+      ? 'intelligence'
+      : (
+        in_array('finesse', $traits, TRUE)
+        || str_contains($name, 'bow')
+        || str_contains($name, 'sling')
+        || str_contains($name, 'crossbow')
+        || str_contains($name, 'dagger')
+          ? 'dexterity'
+          : 'strength'
+      );
+    $ability_score = (int) (
+      $abilities[$ability]
+      ?? match ($ability) {
+        'strength' => $abilities['str'] ?? 10,
+        'dexterity' => $abilities['dex'] ?? 10,
+        'intelligence' => $abilities['int'] ?? 10,
+        default => 10,
+      }
+    );
+    $ability_modifier = (int) floor(($ability_score - 10) / 2);
+    $current_level = max(1, (int) (
+      $context['basicInfo']['level']
+      ?? $context['level']
+      ?? 1
+    ));
+    $proficiencies = [
+      ['label' => 'Trained proficiency', 'value' => 2],
+      ['label' => 'Expert proficiency', 'value' => 4],
+      ['label' => 'Master proficiency', 'value' => 6],
+      ['label' => 'Legendary proficiency', 'value' => 8],
+    ];
+
+    $match = NULL;
+    for ($level = 1; $level <= $current_level; $level++) {
+      foreach ($proficiencies as $proficiency) {
+        $residual = $total
+          - $level
+          - $ability_modifier
+          - (int) $proficiency['value'];
+        if ($residual < 0) {
+          continue;
+        }
+        $candidate = [
+          'level' => $level,
+          'ability' => $ability,
+          'ability_modifier' => $ability_modifier,
+          'proficiency' => $proficiency,
+          'item_bonus' => $residual,
+        ];
+        if ($match === NULL
+          || $candidate['level'] < $match['level']) {
+          $match = $candidate;
+        }
+      }
+    }
+    if ($match === NULL) {
+      return [[
+        'label' => 'Stored attack modifier',
+        'value' => $total,
+        'source' => 'stored',
+      ]];
+    }
+    $parts = [
+      [
+        'label' => 'Level ' . $match['level'],
+        'value' => (int) $match['level'],
+        'source' => 'level',
+      ],
+      [
+        'label' => ucfirst($ability) . ' modifier',
+        'value' => (int) $match['ability_modifier'],
+        'source' => $ability,
+      ],
+      [
+        'label' => $match['proficiency']['label'],
+        'value' => (int) $match['proficiency']['value'],
+        'source' => 'proficiency',
+      ],
+    ];
+    if ((int) $match['item_bonus'] !== 0) {
+      $parts[] = [
+        'label' => 'Item / stored adjustment',
+        'value' => (int) $match['item_bonus'],
+        'source' => 'item_or_adjustment',
+      ];
+    }
+    return $parts;
   }
 
   /**
@@ -2310,10 +4001,6 @@ class CharacterViewController extends ControllerBase {
     if ($explicit !== '') {
       return $explicit;
     }
-    if ($campaign_id <= 0) {
-      return '';
-    }
-
     $role = strtolower(trim((string) ($metadata['role'] ?? $actor['role'] ?? $follower_kind)));
     $display_name = trim((string) ($metadata['display_name'] ?? $metadata['name'] ?? $actor['display_name'] ?? ''));
 
@@ -2324,7 +4011,7 @@ class CharacterViewController extends ControllerBase {
     ];
     foreach ($queries as $query_shape) {
       $query = $this->database->select('dc_campaign_characters', 'c')
-        ->fields('c', ['id', 'portrait'])
+        ->fields('c', ['id', 'portrait', 'instance_id'])
         ->condition('c.campaign_id', $campaign_id)
         ->condition('c.type', 'npc')
         ->range(0, 1)
@@ -2341,7 +4028,8 @@ class CharacterViewController extends ControllerBase {
         return $this->resolveCampaignCharacterPortraitUrl(
           (int) ($match->id ?? 0),
           $campaign_id,
-          (string) ($match->portrait ?? '')
+          (string) ($match->portrait ?? ''),
+          (string) ($match->instance_id ?? '')
         );
       }
     }

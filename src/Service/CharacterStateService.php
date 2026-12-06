@@ -4,15 +4,16 @@ namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountProxyInterface;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
 use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
 
 /**
  * Manages character state for real-time gameplay.
- * 
+ *
  * This service implements the CharacterState management system as designed in:
  * docs/dungeoncrawler/issues/issue-4-enhanced-character-sheet-design.md
- * 
+ *
  * @see docs/dungeoncrawler/issues/issue-4-enhanced-character-sheet-design.md#characterstate-service-pseudocode
  */
 class CharacterStateService {
@@ -147,17 +148,12 @@ class CharacterStateService {
   }
 
   /**
-   * Get current character state.
-   * 
-   * @param string $character_id
-   *   The character ID.
-   * 
-   * @return array
-   *   Character state array matching CharacterState interface.
-   * 
-   * @see docs/dungeoncrawler/issues/issue-4-enhanced-character-sheet-design.md#characterstate-object
+   * Resolve the character row used for current-state reads.
+   *
+   * @return array{0:object, 1:string}
+   *   The row and its effective reference.
    */
-  public function getState(string $character_id, ?int $campaign_id = NULL, ?string $instance_id = NULL): array {
+  private function resolveCharacterRecord(string $character_id, ?int $campaign_id, ?string $instance_id): array {
     $record = $this->database->select('dc_campaign_characters', 'c')
       ->fields('c')
       ->condition('id', $character_id)
@@ -178,17 +174,97 @@ class CharacterStateService {
       throw new \InvalidArgumentException("Character not found: {$character_id}");
     }
 
+    if ((int) ($record->campaign_id ?? 0) > 0
+      && (($campaign_id !== NULL && $campaign_id > 0 && (int) $record->campaign_id !== $campaign_id)
+        || ($instance_id !== NULL && (string) $record->instance_id !== $instance_id))) {
+      $binding = (new StorylineActorSourceBindingStorage($this->database))->find((int) $record->id);
+      if ($binding !== NULL) {
+        $this->assertBoundActorScope($binding, $campaign_id, $instance_id, $character_id);
+      }
+      throw new \InvalidArgumentException("Campaign actor not found: {$character_id}");
+    }
+
     if (isset($record->campaign_id) && (int) $record->campaign_id === 0) {
       $bound_row = $this->findBoundCampaignActorForSource((int) $record->id, $campaign_id, $instance_id);
-      if ($bound_row !== NULL) {
-        $character_id = (string) $bound_row['id'];
+      $campaign_row = $bound_row ?? ($campaign_id !== NULL && $campaign_id > 0
+        ? $this->loadCampaignCharacter($campaign_id, $instance_id, (int) $record->id)
+        : NULL);
+      if ($campaign_row !== NULL) {
+        $character_id = (string) $campaign_row['id'];
         $record = $this->database->select('dc_campaign_characters', 'c')
-          ->fields('c')->condition('id', $bound_row['id'])->execute()->fetchObject();
+          ->fields('c')->condition('id', $campaign_row['id'])->execute()->fetchObject();
         if (!$record) {
           throw new \UnexpectedValueException('storyline_actor_binding_actor_missing:' . $character_id);
         }
       }
     }
+    return [$record, $character_id];
+  }
+
+  /**
+   * Reject inventory operations until source-bound inputs are composed.
+   */
+  public function assertStorylineInventoryCompositionReady(string $character_id, ?int $campaign_id, bool $lock = FALSE): void {
+    if ($lock && !$this->database->inTransaction()) {
+      throw new \LogicException('storyline_actor_runtime_guard_transaction_required');
+    }
+    [$record, $reference] = $this->resolveCharacterRecord($character_id, $campaign_id, NULL);
+    if ($lock) {
+      $record = $this->database->select('dc_campaign_characters', 'c')
+        ->fields('c')
+        ->condition('id', $record->id)
+        ->forUpdate()
+        ->execute()
+        ->fetchObject();
+      if (!$record) {
+        throw new \UnexpectedValueException('storyline_actor_binding_actor_missing:' . $reference);
+      }
+    }
+    if ((int) ($record->campaign_id ?? 0) <= 0) {
+      return;
+    }
+    $storage = new StorylineActorSourceBindingStorage($this->database);
+    $binding = $storage->find((int) $record->id, $lock);
+    if ($binding !== NULL) {
+      $this->assertBoundActorScope($binding, $campaign_id, NULL, $reference);
+    }
+    try {
+      $encoded = (string) ($record->state_data ?? '{}');
+      $object = json_decode($encoded, FALSE, 512, JSON_THROW_ON_ERROR);
+      $state = json_decode($encoded, TRUE, 512, JSON_THROW_ON_ERROR);
+    }
+    catch (\JsonException $exception) {
+      throw new \UnexpectedValueException('storyline_actor_inventory_state_invalid:' . $reference, 0, $exception);
+    }
+    if (!$object instanceof \stdClass || !is_array($state)) {
+      throw new \UnexpectedValueException('storyline_actor_inventory_state_invalid:' . $reference);
+    }
+    $source_hash = StorylineActorSourceBindingStorage::sourceHash($state, $reference);
+    if ($source_hash !== NULL && $source_hash !== ($binding['source_hash'] ?? NULL)) {
+      throw new \UnexpectedValueException('storyline_actor_source_hash_unverified:' . $reference);
+    }
+    if ($binding !== NULL) {
+      throw new \LogicException('storyline_actor_inventory_composition_unavailable:' . $reference);
+    }
+  }
+
+  /**
+   * Get current character state.
+   *
+   * @param string $character_id
+   *   The character ID.
+   * @param int|null $campaign_id
+   *   Optional campaign scope.
+   * @param string|null $instance_id
+   *   Optional runtime instance scope.
+   *
+   * @return array
+   *   Character state array matching CharacterState interface.
+   *
+   * @see docs/dungeoncrawler/issues/issue-4-enhanced-character-sheet-design.md#characterstate-object
+   */
+  public function getState(string $character_id, ?int $campaign_id = NULL, ?string $instance_id = NULL): array {
+    [$record, $character_id] = $this->resolveCharacterRecord($character_id, $campaign_id, $instance_id);
     $binding = (int) ($record->campaign_id ?? 0) > 0
       ? (new StorylineActorSourceBindingStorage($this->database))->find((int) $record->id)
       : NULL;
@@ -205,8 +281,8 @@ class CharacterStateService {
     if (!is_array($default_data)) {
       $default_data = [];
     }
-    $default_data = $this->resolveRuntimeDefaultCharacterData($record, $default_data, $binding);
-    $merged_library = array_replace_recursive($default_data, $character_data);
+    $default_data = $this->resolveRuntimeDefaultCharacterData($record, $default_data, $binding, $character_data);
+    $merged_library = $this->mergeCharacterState($default_data, $character_data);
     
     $type = $record->type ?? ($merged_library['type'] ?? 'pc');
 
@@ -235,8 +311,14 @@ class CharacterStateService {
     $state = [
       'characterId' => (string) $record->id,
       'userId' => (string) $record->uid,
-      'campaignId' => $merged_library['campaignId'] ?? NULL,
-      'instanceId' => $merged_library['instanceId'] ?? ($record->instance_id ?? NULL),
+      'campaignId' => $campaign_id !== NULL
+        ? ($campaign_id > 0 ? (string) $campaign_id : NULL)
+        : ($merged_library['campaignId'] ?? NULL),
+      'instanceId' => $campaign_id !== NULL
+        ? ($campaign_id > 0
+          ? ($instance_id ?? $record->instance_id ?? NULL)
+          : NULL)
+        : ($merged_library['instanceId'] ?? ($record->instance_id ?? NULL)),
       'type' => $type,
 
       'basicInfo' => [
@@ -313,6 +395,8 @@ class CharacterStateService {
       'progression' => is_array($merged_library['progression'] ?? NULL) ? $merged_library['progression'] : [],
       'descriptors' => $descriptors,
       'perception' => (int) ($merged_library['perception'] ?? $stats['perception'] ?? 0),
+      'sensory' => (new SensoryPerceptionService())
+        ->normalizeActorProfile($merged_library),
       'speed' => (int) ($merged_library['speed'] ?? 25),
       'traits' => $this->resolveCharacterTraits($merged_library),
       'psychology' => is_array($merged_library['psychology'] ?? NULL) ? $merged_library['psychology'] : [],
@@ -328,15 +412,22 @@ class CharacterStateService {
     if ($type !== 'pc') {
       $state['npcDefinition'] = $merged_library;
     }
+    if (isset($merged_library['additional_attributes'])) {
+      if (!is_array($merged_library['additional_attributes'])) {
+        throw new \UnexpectedValueException('storyline_actor_attributes_storage_invalid');
+      }
+      $state['additional_attributes'] = $merged_library['additional_attributes'];
+    }
 
     // If campaign runtime state exists, layer it over the library defaults.
     $campaign_row = $this->loadCampaignCharacter($campaign_id, $instance_id, (int) $record->id);
     if ($campaign_row) {
       $campaign_state = json_decode($campaign_row['state_data'] ?? '', TRUE);
       if (is_array($campaign_state) && !empty($campaign_state)) {
-        $state = array_replace_recursive($state, $campaign_state);
+        $state = $this->mergeCharacterState($state, $campaign_state);
       }
 
+      $state['characterId'] = (string) $campaign_row['id'];
       $state['campaignId'] = (string) $campaign_row['campaign_id'];
       $state['instanceId'] = $campaign_row['instance_id'];
       $state['location'] = [
@@ -373,6 +464,45 @@ class CharacterStateService {
     $state['levelUpAvailable'] = $progression_status['levelUpAvailable'];
 
     return $state;
+  }
+
+  /**
+   * Inventory collections represent the whole current slot, not a patch.
+   */
+  private function mergeCharacterState(array $base, array $overlay): array {
+    $merged = array_replace_recursive($base, $overlay);
+    if (isset($overlay['additional_attributes']) && is_array($overlay['additional_attributes'])) {
+      foreach ($overlay['additional_attributes'] as $key => $value) {
+        $merged['additional_attributes'][$key] = $value;
+      }
+    }
+    if (!isset($overlay['inventory']) || !is_array($overlay['inventory'])) {
+      return $merged;
+    }
+    $inventory = $overlay['inventory'];
+    if (array_is_list($inventory)
+      || (isset($base['inventory']) && is_array($base['inventory']) && array_is_list($base['inventory']))) {
+      $merged['inventory'] = $inventory;
+      return $merged;
+    }
+    foreach (['carried', 'equipped', 'stashed'] as $slot) {
+      if (array_key_exists($slot, $inventory)) {
+        $merged['inventory'][$slot] = $inventory[$slot];
+      }
+    }
+    if (isset($inventory['worn']) && is_array($inventory['worn'])) {
+      if ($inventory['worn'] === []) {
+        $merged['inventory']['worn'] = [];
+      }
+      else {
+        foreach (['weapons', 'armor', 'shield', 'accessories'] as $slot) {
+          if (array_key_exists($slot, $inventory['worn'])) {
+            $merged['inventory']['worn'][$slot] = $inventory['worn'][$slot];
+          }
+        }
+      }
+    }
+    return $merged;
   }
 
   /**
@@ -540,24 +670,29 @@ class CharacterStateService {
    */
   public function setState(string $character_id, array $state, ?int $expected_version = NULL, ?int $campaign_id = NULL, ?string $instance_id = NULL): array {
     $target = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['campaign_id'])->condition('id', $character_id)->execute()->fetchAssoc();
+      ->fields('c', ['campaign_id', 'instance_id'])->condition('id', $character_id)->execute()->fetchAssoc();
+    if (is_array($target) && (int) $target['campaign_id'] > 0) {
+      $binding = (new StorylineActorSourceBindingStorage($this->database))->find((int) $character_id);
+      if ($binding !== NULL) {
+        $this->assertBoundActorScope($binding, $campaign_id, $instance_id, $character_id);
+      }
+    }
+    if (is_array($target) && (int) $target['campaign_id'] > 0
+      && (($campaign_id !== NULL && $campaign_id > 0 && (int) $target['campaign_id'] !== $campaign_id)
+        || ($instance_id !== NULL && (string) $target['instance_id'] !== $instance_id))) {
+      throw new \InvalidArgumentException('Campaign actor not found: ' . $character_id);
+    }
     if (is_array($target) && (int) $target['campaign_id'] === 0) {
       $bound_row = $this->findBoundCampaignActorForSource((int) $character_id, $campaign_id, $instance_id);
       if ($bound_row !== NULL) {
         $character_id = (string) $bound_row['id'];
       }
     }
-    elseif (is_array($target) && (int) $target['campaign_id'] > 0) {
-      $binding = (new StorylineActorSourceBindingStorage($this->database))->find((int) $character_id);
-      if ($binding !== NULL) {
-        $this->assertBoundActorScope($binding, $campaign_id, $instance_id, $character_id);
-      }
-    }
-
     // Prefer campaign-scoped runtime row when available.
     $campaign_row = $this->loadCampaignCharacter($campaign_id, $instance_id, (int) $character_id);
 
     if ($campaign_row) {
+      $character_id = (string) $campaign_row['id'];
       $current_version = (int) ($campaign_row['updated'] ?? 0);
       if ($expected_version !== NULL && $expected_version !== $current_version) {
         throw new \InvalidArgumentException('Version conflict', 409);
@@ -569,6 +704,10 @@ class CharacterStateService {
 
       $this->saveState($character_id, $state, $campaign_row);
       return $this->getState($character_id, (int) $campaign_row['campaign_id'], $campaign_row['instance_id']);
+    }
+
+    if ($campaign_id !== NULL && $campaign_id > 0 && is_array($target) && (int) $target['campaign_id'] === 0) {
+      throw new \InvalidArgumentException('Campaign actor not found: ' . $character_id);
     }
 
     // Library-only fallback (PCs not attached to a campaign yet).
@@ -1783,11 +1922,25 @@ class CharacterStateService {
    * @return void
    */
   protected function saveState(string $character_id, array $state, ?array $campaign_row = NULL): void {
-    $campaign_row = $campaign_row ?? $this->loadCampaignCharacter(NULL, NULL, (int) $character_id);
+    $campaign_row = $campaign_row ?? $this->loadCampaignCharacter(
+      isset($state['campaignId']) && $state['campaignId'] !== '' ? (int) $state['campaignId'] : NULL,
+      isset($state['instanceId']) && $state['instanceId'] !== '' ? (string) $state['instanceId'] : NULL,
+      (int) ($state['characterId'] ?? $character_id),
+    );
     $now = time();
     $transaction = $this->database->startTransaction();
 
     if ($campaign_row) {
+      $campaign_row = $this->database->select('dc_campaign_characters', 'c')
+        ->fields('c')
+        ->condition('id', $campaign_row['id'])
+        ->forUpdate()
+        ->execute()
+        ->fetchAssoc();
+      if (!$campaign_row) {
+        throw new \UnexpectedValueException('campaign_actor_state_row_missing:' . $character_id);
+      }
+      $character_id = (string) $campaign_row['id'];
       $current_state = json_decode((string) ($campaign_row['state_data'] ?? ''), TRUE);
       $binding = (new StorylineActorSourceBindingStorage($this->database))->validateStateMarkers(
         (int) $campaign_row['id'],
@@ -1797,8 +1950,33 @@ class CharacterStateService {
       );
       $bound_hash = $binding['source_hash'] ?? NULL;
       if ($bound_hash !== NULL) {
-        $character_id = (string) $campaign_row['id'];
         $state['storyline_actor_source_hash'] = $bound_hash;
+      }
+      foreach (['source_canonical_actor_id', 'source_canonical_actor_version'] as $key) {
+        if (is_array($current_state) && array_key_exists($key, $current_state)) {
+          $state[$key] = $current_state[$key];
+        }
+      }
+      $current_character = json_decode((string) ($campaign_row['character_data'] ?? '{}'), TRUE);
+      $state_has_attributes = is_array($current_state) && array_key_exists('additional_attributes', $current_state);
+      $character_has_attributes = is_array($current_character) && array_key_exists('additional_attributes', $current_character);
+      foreach (['state_data' => $state_has_attributes, 'character_data' => $character_has_attributes] as $column => $present) {
+        if ($present) {
+          $stored = json_decode((string) $campaign_row[$column], FALSE, 512, JSON_THROW_ON_ERROR);
+          if (!$stored instanceof \stdClass || !$stored->additional_attributes instanceof \stdClass
+            || !ActorCommandProcessor::storylineAttributesAreValid($stored->additional_attributes)) {
+            throw new \UnexpectedValueException('storyline_actor_attributes_storage_invalid');
+          }
+        }
+      }
+      if ($state_has_attributes || $character_has_attributes) {
+        $state['additional_attributes'] = array_replace(
+          $character_has_attributes ? $current_character['additional_attributes'] : [],
+          $state_has_attributes ? $current_state['additional_attributes'] : [],
+        );
+      }
+      else {
+        unset($state['additional_attributes']);
       }
     }
 
@@ -1809,6 +1987,9 @@ class CharacterStateService {
 
     if ($type === 'pc') {
       $persisted_state = CharacterManager::normalizePersistentCharacterPayload($persisted_state);
+    }
+    if (isset($persisted_state['additional_attributes']) && is_array($persisted_state['additional_attributes'])) {
+      $persisted_state['additional_attributes'] = (object) $persisted_state['additional_attributes'];
     }
 
     // Extract fields for columns with fallbacks for non-PC entities.
@@ -1875,7 +2056,7 @@ class CharacterStateService {
         ->condition('id', $campaign_row['id'])
         ->execute();
 
-      // Keep library basics in sync for PCs/NPCs.
+      // Keep the campaign actor's sheet and indexed fields in sync.
       $character_data = $persisted_state;
       unset($character_data['characterId']);
       unset($character_data['userId']);
@@ -1921,12 +2102,18 @@ class CharacterStateService {
     unset($character_data['userId']);
 
     $target_row = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['campaign_id'])
+      ->fields('c', ['campaign_id', 'lifecycle_state'])
       ->condition('id', $character_id)
       ->execute()
       ->fetchAssoc();
 
     $is_campaign_instance_row = !empty($target_row) && ((int) ($target_row['campaign_id'] ?? 0) > 0);
+    if (!$is_campaign_instance_row && (int) ($state['campaignId'] ?? 0) > 0) {
+      throw new \InvalidArgumentException('Campaign actor not found: ' . $character_id);
+    }
+    if (!$is_campaign_instance_row && ($target_row['lifecycle_state'] ?? NULL) === 'canonical_template') {
+      throw new \DomainException('canonical_actor_state_write_forbidden:' . $character_id);
+    }
 
     $update_fields = [
       'name' => $name,
@@ -2031,7 +2218,7 @@ class CharacterStateService {
   /**
    * Backfill runtime default data from the canonical library row when missing.
    */
-  private function resolveRuntimeDefaultCharacterData(object $record, array $default_data, ?array $binding): array {
+  public function resolveRuntimeDefaultCharacterData(object $record, array $default_data, ?array $binding, array $character_data): array {
     $runtime_state = json_decode((string) ($record->state_data ?? ''), TRUE);
     $runtime_character_id = (int) ($record->id ?? 0);
     $source_hash = StorylineActorSourceBindingStorage::sourceHash(is_array($runtime_state) ? $runtime_state : [], (string) $runtime_character_id);
@@ -2050,7 +2237,8 @@ class CharacterStateService {
       return $default_data;
     }
 
-    if ($bound_hash !== NULL) {
+    if ($bound_hash !== NULL || !empty($character_data['source_canonical_actor_version'])
+      || (is_array($runtime_state) && !empty($runtime_state['source_canonical_actor_version']))) {
       return $default_data;
     }
 

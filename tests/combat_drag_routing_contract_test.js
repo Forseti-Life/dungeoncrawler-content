@@ -101,6 +101,7 @@ function extractMethod(source, signature) {
 
 const isLiveBody = extractMethod(shellSource, 'isLiveCombatEncounterActive() {');
 const handleDropBody = extractMethod(shellSource, 'async handleMapActorDrop({');
+const validateDropBody = extractMethod(shellSource, 'resolveMapDragDropValidation(entity, targetQ, targetR) {');
 
 // eslint-disable-next-line no-new-func
 const isLiveCombatEncounterActive = new Function(`return function () ${isLiveBody};`)();
@@ -108,6 +109,28 @@ const isLiveCombatEncounterActive = new Function(`return function () ${isLiveBod
 const handleMapActorDrop = new Function(
   `return async function ({ entity = null, sourceQ = 0, sourceR = 0, targetQ = 0, targetR = 0 } = {}) ${handleDropBody};`
 )();
+const validateDrop = new Function(`return function (entity, targetQ, targetR) ${validateDropBody};`)();
+
+{
+  let roomHex = { hex_id: 'neighbor', is_visible: true, h3_scope_passive: true };
+  let combat = false;
+  const shell = {
+    mapVisualState: { map_meta: { h3_scope: {} } },
+    canvas: { app: { findHexByCoords: () => roomHex ? { roomHexData: roomHex } : null } },
+    isLiveCombatEncounterActive: () => combat,
+    getActiveRoomHex: () => null,
+  };
+  assert(validateDrop.call(shell, {}, 4, -2).valid,
+    'exploration accepts a visible rendered neighboring hex for server validation');
+  roomHex = { ...roomHex, is_visible: false };
+  assert(!validateDrop.call(shell, {}, 4, -2).valid, 'exploration rejects hidden neighboring hexes');
+  roomHex = null;
+  assert(!validateDrop.call(shell, {}, 4, -2).valid, 'exploration rejects unloaded hexes');
+  roomHex = { hex_id: 'neighbor', is_visible: true, h3_scope_passive: true };
+  combat = true;
+  assert(!validateDrop.call(shell, {}, 4, -2).valid,
+    'combat does not route neighboring coordinates through the room-local stride path');
+}
 
 function buildShell(overrides = {}) {
   const calls = { combat: [], roomMove: [], systemMessages: [] };

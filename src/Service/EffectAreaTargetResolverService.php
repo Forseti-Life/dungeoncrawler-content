@@ -70,6 +70,11 @@ final class EffectAreaTargetResolverService {
         $hexes,
         $geometry_rows
       ),
+      'double_cube' => $this->areaResolver->resolveDoubleCube(
+        ['q' => (int) $origin['q'], 'r' => (int) $origin['r']],
+        (string) ($template['direction'] ?? 'E'),
+        $geometry_rows
+      ),
       'line' => $this->areaResolver->resolveLine(
         ['q' => (int) $origin['q'], 'r' => (int) $origin['r']],
         (string) ($template['direction'] ?? 'E'),
@@ -92,6 +97,10 @@ final class EffectAreaTargetResolverService {
       $policy['target_filter'] ?? $template['target_filter'] ?? 'all'
     )));
     $actor_team = strtolower((string) ($actor['team'] ?? ''));
+    $actor_id = trim((string) (
+      $actor['entity_id'] ?? $actor['id'] ?? ''
+    ));
+    $exclude_self = !empty($policy['exclude_self']);
     $resolved = [];
     foreach ($candidates as $index => $candidate) {
       if (!isset($matching[$index + 1])) {
@@ -99,6 +108,11 @@ final class EffectAreaTargetResolverService {
       }
       if ($allowed_scopes !== []
         && !in_array($candidate['scope'], $allowed_scopes, TRUE)) {
+        continue;
+      }
+      if ($exclude_self
+        && $candidate['scope'] === 'participant'
+        && trim((string) ($candidate['id'] ?? '')) === $actor_id) {
         continue;
       }
       $candidate_team = strtolower((string) ($candidate['team'] ?? ''));

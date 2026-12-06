@@ -58,6 +58,17 @@ class EffectLifecycleService {
     return $result;
   }
 
+  public function expireSourceEffectsForTrigger(
+    string $source_id,
+    string $trigger
+  ): array {
+    return $this->effectInstanceService
+      ->expireSourceTargetEffectsByTrigger(
+        $source_id,
+        $trigger
+      );
+  }
+
   /**
    * Expire all absolute-time target effects in one clock tick.
    */
@@ -76,6 +87,68 @@ class EffectLifecycleService {
   ): array {
     return $this->effectInstanceService
       ->listActiveTargetEffectInstances($scope, $target_id);
+  }
+
+  /**
+   * @return array<int, array<string,mixed>>
+   */
+  public function activeTargetEffectsByPayloadKind(
+    string $payload_kind
+  ): array {
+    return $this->effectInstanceService
+      ->listActiveTargetEffectsByPayloadKind($payload_kind);
+  }
+
+  /**
+   * Consume one use of a target effect and materialize follow-up state.
+   *
+   * @return array{expired:int,follow_ups:array<int,array<string,mixed>>}
+   */
+  public function consumeTargetEffect(int $instance_id): array {
+    return $this->effectInstanceService->consumeTargetEffectInstance(
+      $instance_id
+    );
+  }
+
+  public function grantTargetEffect(
+    array $target,
+    array $source,
+    array $mutation,
+    array $context
+  ): array {
+    return $this->effectInstanceService->upsertTargetEffectInstance(
+      $target,
+      $source,
+      $mutation,
+      $context
+    );
+  }
+
+  public function hasActiveTargetEffectDefinition(
+    string $scope,
+    string $target_id,
+    string $definition_id
+  ): bool {
+    $definition_id = strtolower(trim($definition_id));
+    foreach ($this->activeTargetEffects($scope, $target_id) as $instance) {
+      if (strtolower((string) ($instance['definition_id'] ?? ''))
+        === $definition_id) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  public function expireTargetEffectDefinition(
+    string $scope,
+    string $target_id,
+    string $definition_id
+  ): int {
+    return $this->effectInstanceService->expireTargetEffectDefinition(
+      $scope,
+      $target_id,
+      $definition_id
+    );
   }
 
   /**

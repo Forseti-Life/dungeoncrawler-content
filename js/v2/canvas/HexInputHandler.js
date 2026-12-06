@@ -28,7 +28,12 @@ export class HexInputHandler {
       this.bus.on('canvas:hex-out', ({ q, r } = {}) => {
         this.bus.emit('hex:out', { q, r });
       }),
-      this.bus.on('canvas:hex-clicked', ({ q, r, button = 0, clientX = null, clientY = null } = {}) => {
+      this.bus.on('canvas:hex-clicked', ({ q, r, button = 0, clientX = null, clientY = null, roomHex = null } = {}) => {
+        if (roomHex?.h3_scope_passive && Array.isArray(roomHex.objects)
+          && roomHex.objects.some((object) => object?.category === 'door')) {
+          this.bus.emit('hex:door-clicked', { button, roomHex });
+          return;
+        }
         const entities = this._getEntitiesAtHex(q, r);
         const top = this._pickTopEntity(entities);
         this.bus.emit('hex:clicked', {
@@ -37,6 +42,7 @@ export class HexInputHandler {
           button,
           clientX,
           clientY,
+          roomHex,
           entities: top ? [top] : [],
         });
       }),

@@ -7,6 +7,7 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\dungeoncrawler_content\Service\CampaignStateService;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeGenerationException;
+use Drupal\dungeoncrawler_content\Service\QuestGeneratorService;
 use Drupal\dungeoncrawler_content\Service\StorylineGenerationService;
 use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
 use Drupal\dungeoncrawler_content\Service\StorylineQuestLifecycleService;
@@ -21,6 +22,43 @@ use Psr\Log\LoggerInterface;
  * @group storyline
  */
 final class StorylineGenerationServiceTest extends UnitTestCase {
+
+  public function testBootstrapQuestUsesStorylinePublishedVersion(): void {
+    $generator = $this->createMock(QuestGeneratorService::class);
+    $generator->expects($this->once())->method('generateQuestFromTemplate')
+      ->with('quest', 65, $this->callback(static fn(array $context): bool => ($context['quest_template_version'] ?? NULL) === '1.0.2' && ($context['storyline_id'] ?? NULL) === 'story-instance'))
+      ->willReturn(['quest_id' => 'instance']);
+    $lifecycle = $this->createMock(StorylineQuestLifecycleService::class);
+    $lifecycle->expects($this->once())->method('ensureOfferedQuestFromTemplateAndLoad')
+      ->with(65, 'quest', $this->isType('callable'), '1.0.2', 'story-instance')
+      ->willReturnCallback(static fn(int $campaign_id, string $template_id, callable $factory): array => $factory());
+    $lifecycle->method('loadQuestById')->willReturn(['quest_id' => 'instance']);
+    $manager = $this->createMock(StorylineManagerService::class);
+    $service = new class(
+      $this->createMock(Connection::class), $this->loggerFactory(), NULL, $manager,
+      $this->createMock(CampaignStateService::class), new TreasureByLevelService(),
+      $this->createMock(UuidInterface::class), $lifecycle, NULL, $generator
+    ) extends StorylineGenerationService {
+      protected function buildGenerationContext(int $campaign_id, array $request): array {
+        return ['party_level' => 1, 'location_id' => 'start'];
+      }
+
+      public function bootstrapQuest(int $campaign_id, array $storyline): ?array {
+        return $this->materializeBootstrapQuest($campaign_id, $storyline, []);
+      }
+    };
+    $storyline = [
+      'storyline_id' => 'story-instance',
+      'storyline_data' => [
+        'questline' => ['primary_quest_id' => 'quest'],
+        'metadata' => [
+          'quest_capture_contract' => 'published-v1',
+          'quest_source_captures' => [['quest_id' => 'quest', 'version' => '1.0.2']],
+        ],
+      ],
+    ];
+    $this->assertSame(['quest_id' => 'instance'], $service->bootstrapQuest(65, $storyline));
+  }
 
   public function testStorylineGenerationHardFailsWhenCanonicalCoreMissing(): void {
     $service = $this->service();

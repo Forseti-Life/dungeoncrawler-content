@@ -660,16 +660,6 @@ class MerchantBotService {
       return;
     }
 
-    try {
-      $schema = $this->database->schema();
-      if ($schema === NULL || !$schema->tableExists('dungeoncrawler_content_registry')) {
-        return;
-      }
-    }
-    catch (\Throwable) {
-      return;
-    }
-
     foreach ($matches as $match) {
       $content_id = trim((string) ($match['id'] ?? ''));
       $name = trim((string) ($match['name'] ?? ''));
@@ -677,7 +667,7 @@ class MerchantBotService {
         continue;
       }
 
-      try {
+      (new CanonicalItemVersionStorage($this->database))->writeCurrent($content_id, fn() =>
         $this->database->merge('dungeoncrawler_content_registry')
           ->keys([
             'content_type' => 'item',
@@ -698,14 +688,8 @@ class MerchantBotService {
             'updated' => time(),
           ])
           ->expression('created', 'COALESCE(created, :created)', [':created' => time()])
-          ->execute();
-      }
-      catch (\Throwable $e) {
-        $this->logger?->warning('Unable to persist merchant catalog match @item: @error', [
-          '@item' => $content_id,
-          '@error' => $e->getMessage(),
-        ]);
-      }
+          ->execute()
+      );
     }
   }
 

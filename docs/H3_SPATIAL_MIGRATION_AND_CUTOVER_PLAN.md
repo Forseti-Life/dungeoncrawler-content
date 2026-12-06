@@ -1,7 +1,8 @@
 # H3 spatial migration, retirement and cutover plan
 
-Updated: 2026-12-03. P8.1 migration specification complete; no schema,
-runtime, deployment or production-data changes have been made.
+Updated: 2026-12-04. P8.1 is reopened for the district-scale publication
+conflict in [P9.1](H3_DISTRICT_CHUNK_PLAN.md). No schema, runtime,
+deployment or production-data changes have been made.
 
 Depends on P1.2, P2.1-P2.4, P3.1 and P4.1 in the
 [delivery plan](H3_RESOLUTION_SCOPE_IMPLEMENTATION_PLAN.md). This is the
@@ -257,20 +258,18 @@ P8.1 physical schema acceptance.
 Each numbered slice is a hard gate. A later slice cannot activate while an
 earlier validation or data classification is unresolved.
 
-1. **M0 - Safe execution and dependency manifest.** Identify a non-served
-   implementation checkout and the site's approved release/deployment
-   mechanism. Pin the H3 4.6.0 source/ABI/library hashes from
+1. **M0 - Dependency manifest and isolated capability checks.** Pin the H3
+   4.6.0 source/ABI/library hashes from
    `H3_SPATIAL_NATIVE_QUALIFICATION.md`; provision one explicit native path
-   and PHP GMP (and FFI where enabled) for CLI and web PHP. Declare
+   and PHP GMP (and FFI where enabled) in the isolated acceptance runtime. Declare
    `ext-gmp`/`ext-ffi` requirements, check `extension_loaded('gmp')`, FFI
-   policy, ABI and library hash in both SAPIs. No SONAME search, package
-   substitution, native-error fallback or production installation during
-   qualification. This host has no GMP and no module-level deployment path
-   was found; do not activate until the external deployment owner names and
-   proves these steps.
-2. **M1 - Isolated, read-only preflight.** Restore a privacy-safe data
-   snapshot into the same MySQL major/minor, SQL mode, collation, PHP ABI and
-   Drupal versions used for acceptance. Report row totals/hashes, duplicates,
+   policy, ABI and library hash for each supported SAPI. No SONAME search,
+   package substitution, native-error fallback or shared-runtime installation
+   during qualification. Repository layout and deployment are outside this
+   effort.
+2. **M1 - Isolated, read-only preflight.** Use original fixture data in
+   the same MySQL major/minor, SQL mode, collation, PHP ABI and Drupal
+   versions used for acceptance. Report row totals/hashes, duplicates,
    missing campaign authority, source pins, source cell ambiguity, exact/
    area/room-only/contained/unplaced locations, overlength or case-colliding
    identities, missing contexts, stale actor overlays, queue contents,
@@ -358,6 +357,10 @@ earlier validation or data classification is unresolved.
     Compare authoritative source counts/digests and matrix invariants after
     each batch. Run the full isolated candidate/oracle, failure/retry,
     concurrency, audience and MySQL numeric/isolation suite before activation.
+    **Open conflict:** this whole-context rule and MX06's publication caps
+    do not accommodate the proposed per-cell geometry for the district proxy.
+    Do not implement or mark this slice accepted until P9.1 selects a
+    compatible design and this migration sequence is reconciled.
 11. **M10 - Single-path activation and queue disposition.** With writers
     quiesced, verify every launchable context is ready and every unresolved
     campaign is explicitly archived/quarantined. Deploy one code path and
@@ -446,22 +449,9 @@ Focused, isolated gates:
   actor register/field-map guard, all old caller removals, one service route,
   readiness and deletion fence.
 
-Two real blockers remain before runtime implementation/cutover:
-
-1. The tracked monorepo module is a non-served implementation workspace, but
-   it is not at the same baseline as the public checkout currently loaded by
-   Drupal. Reconcile the relevant source changes and preserve its uncommitted
-   work before runtime implementation or deployment.
-2. The active PHP installation lacks GMP, and the deployment workflow does
-   not provision the pinned native H3 artifact or PHP extension. Define and
-   validate an approved forward provisioning/repair path for PHP CLI and web
-   SAPI. Do not guess or install on the shared site.
-
-These are specific source/release gates, not permission to invent an
-infrastructure path. P8.1 is complete as a forward-only migration/cutover
-specification: the source-baseline and site-specific artifact requirements
-are recorded as non-bypassable gates, not guessed. P8.2 and runtime
-implementation remain blocked until the source baseline and isolated
-same-engine environment are verified. No migration, DDL, production read,
-runtime edit, branch, worktree, commit or deployment was performed to create
-this plan.
+The user has excluded repository layout and deployment from this effort.
+They are not prerequisites for H3 work. P8.1 is reopened for the district
+publication conflict and remains forward-only. H3/numeric functionality and storage transaction behavior
+still need focused development-runtime acceptance; these checks do not
+prevent starting the implementation. Do not design a rollback or restoration
+of campaign-instance objects.

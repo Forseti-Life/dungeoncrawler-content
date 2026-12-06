@@ -1,0 +1,327 @@
+<?php
+
+namespace Drupal\dungeoncrawler_content\Service;
+
+use Drupal\Core\Database\Connection;
+use Drupal\dungeoncrawler_content\Support\H3ScopeBudget;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+
+/**
+ * Resolves the authenticated player's native r11 loading neighborhood.
+ */
+class NativeH3ScopeService {
+
+  public function __construct(
+    private readonly Connection $database,
+    private readonly CampaignAuthorizationService $authorization,
+    private readonly CampaignRuntimeStateStore $runtimeState,
+    private readonly EncounterStateService $encounters,
+    private readonly CanonicalProjectionService $projection,
+    private readonly NativeRoomPositionResolver $positions,
+    private readonly NativeH3DistrictLoader $districts,
+  ) {}
+
+  /**
+   * Builds a scope for a playable campaign actor, or NULL for a legacy room.
+   *
+   * @return array<string, mixed>|null
+   *   Native H3 neighborhood and mapped cells, not a visibility grant.
+   */
+  public function forActor(
+    int $campaign_id,
+    string $dungeon_id,
+    int $actor_id,
+    int $uid,
+    int $display_resolution = 14,
+    ?H3ScopeBudget $budget = NULL,
+    bool $follow_actor_dungeon = FALSE,
+  ): ?array {
+    if ($campaign_id <= 0 || $actor_id <= 0 || trim($dungeon_id) === '' || $uid <= 0) {
+      throw new \InvalidArgumentException('H3 scope requires campaign, dungeon, actor, and user identities.');
+    }
+    if (!in_array($display_resolution, [9, 14], TRUE)) {
+      throw new \InvalidArgumentException(sprintf('Unsupported H3 display resolution %d.', $display_resolution));
+    }
+    $access = $this->authorization->buildCampaignAccessContext($campaign_id, $uid);
+    $mode = ($access['current_mode'] ?? '') === 'gm' ? 'gm' : 'player';
+    $principals = $this->authorization->listPlayablePrincipals($campaign_id, $uid, $mode);
+    $allowed = array_filter($principals, static fn(array $principal): bool => (int) ($principal['character_id'] ?? 0) === $actor_id);
+    if (count($allowed) !== 1 || !$this->authorization->canPlayAsCharacter($campaign_id, $uid, $actor_id)) {
+      throw new AccessDeniedHttpException('The selected actor is not an authorized campaign principal.');
+    }
+    return $this->buildActorScope($campaign_id, $dungeon_id, $actor_id, $display_resolution, $budget, TRUE, $follow_actor_dungeon);
+  }
+
+  /**
+   * Builds a scope after the caller has authorized control of the actor.
+   *
+   * This internal path also supports non-player actors. It does not grant
+   * visibility or movement authority; callers must enforce both separately.
+   */
+  public function forAuthorizedActor(
+    int $campaign_id,
+    string $dungeon_id,
+    int $actor_id,
+    int $display_resolution = 14,
+    ?H3ScopeBudget $budget = NULL,
+  ): ?array {
+    if ($campaign_id <= 0 || $actor_id <= 0 || trim($dungeon_id) === '') {
+      throw new \InvalidArgumentException('H3 scope requires campaign, dungeon, and actor identities.');
+    }
+    if (!in_array($display_resolution, [9, 14], TRUE)) {
+      throw new \InvalidArgumentException(sprintf('Unsupported H3 display resolution %d.', $display_resolution));
+    }
+    return $this->buildActorScope($campaign_id, $dungeon_id, $actor_id, $display_resolution, $budget, FALSE, FALSE);
+  }
+
+  /**
+   * Build the actor-centered native H3 scope.
+   */
+  private function buildActorScope(
+    int $campaign_id,
+    string $dungeon_id,
+    int $actor_id,
+    int $display_resolution,
+    ?H3ScopeBudget $budget,
+    bool $playable_only,
+    bool $follow_actor_dungeon,
+  ): ?array {
+    $dungeons = $this->database->select('dc_campaign_dungeons', 'd')
+      ->fields('d', ['campaign_id', 'dungeon_id', 'dungeon_data'])
+      ->condition('dungeon_id', $dungeon_id)
+      ->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($dungeons) !== 1 || ($dungeons[0]['dungeon_id'] ?? NULL) !== $dungeon_id
+      || (int) ($dungeons[0]['campaign_id'] ?? 0) !== $campaign_id) {
+      throw new \RuntimeException(sprintf('Campaign %d dungeon %s is missing or ambiguous.', $campaign_id, $dungeon_id));
+    }
+    $actor_query = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['id', 'instance_id', 'location_type', 'location_ref', 'last_room_id', 'position_q', 'position_r'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('id', $actor_id);
+    if ($playable_only) {
+      $actor_query->condition('is_active', 1)->condition('type', 'pc');
+    }
+    $actor = $actor_query->execute()->fetchAssoc();
+    if (!is_array($actor) || trim((string) $actor['instance_id']) === '' || ($actor['location_type'] ?? '') !== 'room') {
+      throw new \RuntimeException(sprintf('Campaign %d actor %d has no authoritative room position.', $campaign_id, $actor_id));
+    }
+    $room_id = trim((string) ($actor['location_ref'] ?? ''));
+    $q = $this->integerCoordinate($actor['position_q'] ?? NULL);
+    $r = $this->integerCoordinate($actor['position_r'] ?? NULL);
+    if ($room_id === '' || $q === FALSE || $r === FALSE) {
+      throw new \RuntimeException(sprintf('Campaign %d actor %d has an invalid room position.', $campaign_id, $actor_id));
+    }
+
+    $combat_position = FALSE;
+    $game = $this->runtimeState->loadGameState($campaign_id);
+    if (is_array($game) && strtolower((string) ($game['phase'] ?? '')) === 'encounter'
+      && ($game['encounter_context']['mode'] ?? '') !== 'room_scene') {
+      $encounter_id = (int) ($game['encounter_id'] ?? 0);
+      $encounter = $encounter_id > 0 ? $this->encounters->tryGetState($encounter_id) : NULL;
+      if (!is_array($encounter) || (int) ($encounter['campaign_id'] ?? 0) !== $campaign_id
+        || ($encounter['status'] ?? '') !== 'active') {
+        throw new \RuntimeException(sprintf('Campaign %d has an invalid active combat encounter.', $campaign_id));
+      }
+      $matches = [];
+      foreach ((array) ($encounter['participants'] ?? []) as $participant) {
+        if (is_array($participant) && $this->projection->findEncounterParticipantByEntityId(['participants' => [$participant]], (string) $actor['instance_id']) !== NULL) {
+          $matches[] = $participant;
+        }
+      }
+      if (count($matches) > 1) {
+        throw new \RuntimeException(sprintf('Campaign %d actor %d has ambiguous combat positions.', $campaign_id, $actor_id));
+      }
+      if ($matches !== []) {
+        $combat_q = $this->integerCoordinate($matches[0]['position_q'] ?? NULL);
+        $combat_r = $this->integerCoordinate($matches[0]['position_r'] ?? NULL);
+        if (($encounter['map_id'] ?? '') !== $dungeon_id
+          || trim((string) ($encounter['room_id'] ?? '')) === ''
+          || $combat_q === FALSE || $combat_r === FALSE) {
+          throw new \RuntimeException(sprintf('Campaign %d actor %d has an invalid combat map position.', $campaign_id, $actor_id));
+        }
+        $room_id = (string) $encounter['room_id'];
+        $q = $combat_q;
+        $r = $combat_r;
+        $combat_position = TRUE;
+      }
+    }
+
+    $position = $this->positions->resolveWithDungeon($campaign_id, $room_id, $q, $r, $follow_actor_dungeon ? NULL : $dungeon_id);
+    if ($position === NULL) {
+      return NULL;
+    }
+    if ($position['dungeon_id'] !== $dungeon_id) {
+      if ($combat_position) {
+        throw new \RuntimeException(sprintf('Campaign %d actor %d has a combat position outside encounter map %s.', $campaign_id, $actor_id, $dungeon_id));
+      }
+      $actor_dungeons = $this->database->select('dc_campaign_dungeons', 'd')
+        ->fields('d', ['campaign_id', 'dungeon_id', 'dungeon_data'])
+        ->condition('dungeon_id', $position['dungeon_id'])
+        ->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+      if (count($actor_dungeons) !== 1 || (int) $actor_dungeons[0]['campaign_id'] !== $campaign_id) {
+        throw new \RuntimeException(sprintf('Campaign %d actor dungeon %s is missing or ambiguous.', $campaign_id, $position['dungeon_id']));
+      }
+      $requested_context = self::mapContextId($dungeons[0]['dungeon_data']);
+      if ($requested_context === NULL || $requested_context !== self::mapContextId($actor_dungeons[0]['dungeon_data'])) {
+        throw new AccessDeniedHttpException('The actor is not in the requested map context.');
+      }
+      $dungeon_id = $position['dungeon_id'];
+      $dungeons = $actor_dungeons;
+    }
+    $cell = $position['h3_index'];
+    $district_origin = H3SpatialHelper::h3CellParent($cell, 9);
+    $center = H3SpatialHelper::h3CellCenterIndex($cell, 11);
+    $chunks = H3SpatialHelper::r11ChunkAndNeighbors($center);
+    $budget ??= new H3ScopeBudget();
+    $dungeon_ids = $this->scopedDungeonIds($campaign_id, $dungeon_id, $dungeons[0]['dungeon_data'], $chunks);
+    $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
+      ->fields('c', ['dungeon_id', 'room_id', 'h3_index', 'h3_chunk_res11', 'source_q', 'source_r'])
+      ->condition('dungeon_id', $dungeon_ids, 'IN')
+      ->condition('cell_role', 'room_hex')
+      ->condition('h3_resolution', 14)
+      ->condition('h3_chunk_res11', $chunks, 'IN');
+    $rows = $query
+      ->range(0, H3ScopeBudget::MAX_GEOMETRIES + 1)
+      ->execute();
+    $cells = [];
+    $room_dungeons = [];
+    $district_positions = [];
+    while (($row = $rows->fetchAssoc()) !== FALSE) {
+      $budget->reserve(geometries: 1, bindings: 1);
+      $mapped_room = (string) $row['room_id'];
+      $mapped_cell = strtolower((string) $row['h3_index']);
+      if ($row['h3_chunk_res11'] !== H3SpatialHelper::h3CellCenterIndex($mapped_cell, 11)) {
+        throw new \RuntimeException(sprintf('Campaign %d room %s has an invalid chunk for H3 cell %s.', $campaign_id, $mapped_room, $mapped_cell));
+      }
+      $mapped_dungeon = (string) $row['dungeon_id'];
+      if (isset($room_dungeons[$mapped_room]) && $room_dungeons[$mapped_room] !== $mapped_dungeon) {
+        throw new \RuntimeException(sprintf('Campaign %d room %s belongs to multiple districts.', $campaign_id, $mapped_room));
+      }
+      $room_dungeons[$mapped_room] = $mapped_dungeon;
+      if ($display_resolution === 9) {
+        $district_cell = H3SpatialHelper::h3CellParent($mapped_cell, 9);
+        $district_positions[$district_cell] ??= H3SpatialHelper::h3CellOffset($district_origin, $district_cell);
+        $display_position = $district_positions[$district_cell];
+      }
+      else {
+        $display_position = H3SpatialHelper::h3CellOffset($cell, $mapped_cell);
+      }
+      $cells[$mapped_room][$mapped_cell] = implode(':', [
+        (int) $row['source_q'],
+        (int) $row['source_r'],
+        $display_position['q'],
+        $display_position['r'],
+      ]);
+    }
+    $room_ids = array_keys($cells);
+    $room_rows = $this->database->select('dc_campaign_rooms', 'r')
+      ->fields('r', ['room_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('room_id', $room_ids, 'IN')
+      ->range(0, H3ScopeBudget::MAX_BINDINGS + 1)
+      ->execute()->fetchCol();
+    $budget->reserve(bindings: count($room_rows));
+    $owned_rooms = [];
+    foreach ($room_rows as $owned_room) {
+      if (!is_string($owned_room) || !isset($cells[$owned_room]) || isset($owned_rooms[$owned_room])) {
+        throw new \RuntimeException(sprintf('Campaign %d has ambiguous room authority in dungeon %s.', $campaign_id, $dungeon_id));
+      }
+      $owned_rooms[$owned_room] = TRUE;
+    }
+    if (count($owned_rooms) !== count($room_ids)) {
+      throw new \RuntimeException(sprintf('Campaign %d is missing room authority for dungeon %s H3 scope.', $campaign_id, $dungeon_id));
+    }
+    return [
+      'dungeon_id' => $dungeon_id,
+      'room_id' => $room_id,
+      'actor_instance_id' => (string) $actor['instance_id'],
+      'q' => $q,
+      'r' => $r,
+      'level_q' => $position['level_q'],
+      'level_r' => $position['level_r'],
+      'h3_index_res14' => $cell,
+      'h3_chunk_res11' => $center,
+      'chunks' => $chunks,
+      'dungeon_ids' => $dungeon_ids,
+      'display_resolution' => $display_resolution,
+      'cells_by_room' => $cells,
+      'room_dungeons' => $room_dungeons,
+    ];
+  }
+
+  /**
+   * Decode the indexed level and display coordinates of a scoped cell.
+   *
+   * @return array{int, int, int, int}
+   *   Level q/r followed by display q/r.
+   */
+  public static function cellCoordinates(string $mapping): array {
+    if (!preg_match('/^-?\d+:-?\d+:-?\d+:-?\d+$/D', $mapping)) {
+      throw new \UnexpectedValueException('Native H3 scoped cell has invalid coordinates.');
+    }
+    return array_map('intval', explode(':', $mapping));
+  }
+
+  /**
+   * Select already-instantiated districts explicitly sharing this map context.
+   */
+  private function scopedDungeonIds(int $campaign_id, string $dungeon_id, string $dungeon_data, array $chunks): array {
+    $context = self::mapContextId($dungeon_data);
+    if ($context === NULL) {
+      return [$dungeon_id];
+    }
+
+    $this->districts->load($campaign_id, $context, $chunks);
+
+    $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c');
+    $query->innerJoin('dc_campaign_dungeons', 'd', 'd.dungeon_id = c.dungeon_id');
+    $candidate_ids = $query->distinct()
+      ->fields('d', ['dungeon_id'])
+      ->condition('d.campaign_id', $campaign_id)
+      ->condition('c.h3_chunk_res11', $chunks, 'IN')
+      ->condition('c.cell_role', 'room_hex')
+      ->condition('c.h3_resolution', 14)
+      ->execute()->fetchCol();
+    $ids = [$dungeon_id => TRUE];
+    if ($candidate_ids === []) {
+      return array_keys($ids);
+    }
+    $rows = $this->database->select('dc_campaign_dungeons', 'd')
+      ->fields('d', ['campaign_id', 'dungeon_id', 'dungeon_data'])
+      ->condition('dungeon_id', $candidate_ids, 'IN')
+      ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    $counts = array_count_values(array_column($rows, 'dungeon_id'));
+    foreach ($rows as $row) {
+      if ((int) $row['campaign_id'] !== $campaign_id) {
+        continue;
+      }
+      if (self::mapContextId((string) $row['dungeon_data']) === $context) {
+        if ($counts[$row['dungeon_id']] !== 1) {
+          throw new \RuntimeException(sprintf('Campaign %d dungeon %s is missing or ambiguous.', $campaign_id, $row['dungeon_id']));
+        }
+        $ids[(string) $row['dungeon_id']] = TRUE;
+      }
+    }
+    return array_keys($ids);
+  }
+
+  /**
+   * Read the shared map identity from a campaign district.
+   */
+  public static function mapContextId(string $dungeon_data): ?string {
+    $data = json_decode($dungeon_data, TRUE, 512, JSON_THROW_ON_ERROR);
+    $context = $data['hex_map']['metadata']['canonical_metadata']['map_context_id'] ?? NULL;
+    return is_string($context) && $context !== '' ? $context : NULL;
+  }
+
+  /**
+   * Accept database integers and integer strings without coercing other types.
+   */
+  private function integerCoordinate(mixed $value): int|false {
+    return is_int($value) || is_string($value)
+      ? filter_var($value, FILTER_VALIDATE_INT)
+      : FALSE;
+  }
+
+}

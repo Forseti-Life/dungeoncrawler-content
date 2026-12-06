@@ -42,7 +42,9 @@ class ActorNarrativeContextService {
 
     $quest_links_as_giver = $this->loadQuestLinksAsGiver($campaign_id, $actor_id, $room_id);
     $quest_links_as_contact = $this->loadQuestLinksAsContact($campaign_id, $entity_ref, $actor_name, $room_id, $actor_id);
-    $storyline_links = $this->loadStorylineLinks($campaign_id, $entity_ref, $actor_name);
+    $storyline_links = $this->loadStorylineLinks(
+      $campaign_id, $entity_ref, $actor_name, (string) ($actor_row['instance_id'] ?? ''),
+    );
     $branch_context = [];
     if ($this->storylineManager) {
       $actor_refs = $this->buildEntityRefCandidates($entity_ref);
@@ -104,7 +106,7 @@ class ActorNarrativeContextService {
     $template_id = trim((string) ($storyline['template_id'] ?? ''));
     $version = trim((string) ($storyline['template_version'] ?? ''));
     $contract_hash = trim((string) ($storyline['storyline_data']['metadata']['campaign_attachment']['template_contract_hash'] ?? ''));
-    if ($campaign_id <= 0 || $storyline_id === '' || $template_id === '' || $version === '' || $contract_hash === '') {
+    if ($campaign_id <= 0 || $storyline_id === '' || $template_id === '' || $version === '') {
       throw new \InvalidArgumentException('Storyline information delivery requires campaign, storyline, template and version identities.');
     }
     $count = 0;
@@ -469,12 +471,15 @@ class ActorNarrativeContextService {
    * @return array<int, array<string, mixed>>
    *   Storyline link summaries.
    */
-  protected function loadStorylineLinks(int $campaign_id, string $entity_ref, string $actor_name): array {
+  protected function loadStorylineLinks(int $campaign_id, string $entity_ref, string $actor_name, string $instance_id = ''): array {
     if ($campaign_id <= 0 || !$this->database->schema()->tableExists('dc_campaign_storylines')) {
       return [];
     }
 
-    $tokens = $this->buildQuestContactSearchTokens($entity_ref, $actor_name);
+    $tokens = array_values(array_unique(array_merge(
+      $this->buildQuestContactSearchTokens($entity_ref, $actor_name),
+      $this->buildEntityRefCandidates($instance_id),
+    )));
     if ($tokens === []) {
       return [];
     }
@@ -508,7 +513,7 @@ class ActorNarrativeContextService {
         if (!$has_match) {
           continue;
         }
-        $links[] = [
+        $link = [
           'storyline_id' => (string) ($row['storyline_id'] ?? ''),
           'template_id' => (string) ($row['template_id'] ?? ''),
           'name' => (string) ($row['name'] ?? ''),
@@ -520,6 +525,12 @@ class ActorNarrativeContextService {
           'current_chapter_id' => (string) ($storyline_data['current_chapter_id'] ?? ''),
           'current_scene_id' => (string) ($storyline_data['current_scene_id'] ?? ''),
         ];
+        $runtime_id = (string) ($contact['runtime_entity_id'] ?? '');
+        $attributes = $contact['relationship_state']['storyline_attributes'] ?? NULL;
+        if ($runtime_id !== '' && $runtime_id === $instance_id && is_array($attributes)) {
+          $link['additional_attributes'] = $attributes;
+        }
+        $links[] = $link;
       }
     }
 
@@ -596,6 +607,14 @@ class ActorNarrativeContextService {
           $clause .= ' (status: ' . $status . ')';
         }
         $lines[] = '  ' . $clause;
+      }
+      foreach ($storyline_links as $link) {
+        if (empty($link['additional_attributes'])) {
+          continue;
+        }
+        $lines[] = '  - Story-specific additions from ' . (string) $link['name']
+          . ' (do not replace established actor facts): '
+          . json_encode($link['additional_attributes'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
       }
     }
 

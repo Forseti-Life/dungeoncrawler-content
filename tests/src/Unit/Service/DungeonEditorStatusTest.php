@@ -5,13 +5,20 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 use Drupal\Component\Uuid\Php;
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Lock\LockBackendInterface;
 use Drupal\Core\Session\AccountProxyInterface;
+use Drupal\Core\Access\CsrfTokenGenerator;
+use Drupal\Core\Cache\CacheBackendInterface;
+use Drupal\dungeoncrawler_content\Controller\DungeonEditorController;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorDraftStatusProjection;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\HttpFoundation\Request;
 
 /**
  * Dungeon Editor findings carry a route; the status reads only saved state.
@@ -21,6 +28,201 @@ use PHPUnit\Framework\TestCase;
 class DungeonEditorStatusTest extends TestCase {
 
   private const VERSION = '00000001-0000-4000-8000-000000000001';
+
+  /**
+   * Coordinate lookup returns the real R10 point cell and native boundaries.
+   */
+  public function testDistrictLocationUsesGeographicCellAndReportsHierarchy(): void {
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('districtLocationCatalog')->willReturn([]);
+    $controller = new DungeonEditorController(
+      $editor,
+      $this->createMock(CsrfTokenGenerator::class),
+      $this->createMock(CacheBackendInterface::class),
+    );
+    $response = $controller->districtLocations(Request::create('/', 'GET', [
+      'latitude' => '40.0002',
+      'longitude' => '-73.9',
+    ]));
+    $this->assertSame(200, $response->getStatusCode());
+    $data = json_decode($response->getContent(), TRUE, 512, JSON_THROW_ON_ERROR)['data'];
+    $this->assertSame('8a2a13b322a7fff', $data['cell']);
+    $this->assertSame('8a2a13b32217fff', $data['tactical_parent']);
+    $this->assertCount(7, $data['geometry']);
+    $this->assertSame($data['cell'], $data['geometry'][0]['h3_cell']);
+    $this->assertSame(H3SpatialHelper::h3CellBoundary($data['cell']), $data['geometry'][0]['boundary']);
+    $this->assertSame(H3SpatialHelper::h3CellCenter($data['cell']), $data['geometry'][0]['center']);
+  }
+
+  /**
+   * Polar cell lookup returns native geometry and the actual neighbors.
+   */
+  public function testDistrictLocationReturnsPolarGeometry(): void {
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('districtLocationCatalog')->willReturn([]);
+    $controller = new DungeonEditorController(
+      $editor,
+      $this->createMock(CsrfTokenGenerator::class),
+      $this->createMock(CacheBackendInterface::class),
+    );
+    $response = $controller->districtLocations(Request::create('/', 'GET', ['cell' => '8a0326233ab7fff']));
+    $this->assertSame(200, $response->getStatusCode());
+    $data = json_decode($response->getContent(), TRUE, 512, JSON_THROW_ON_ERROR)['data'];
+    $this->assertSame(H3SpatialHelper::h3GridDisk($data['cell'], 1), array_column($data['geometry'], 'h3_cell'));
+    $this->assertCount(6, $data['neighbors']);
+  }
+
+  public function testWorldLocationUsesRequestedResolutionAndScopesTacticalDetail(): void {
+    $editor = $this->createMock(DungeonEditorService::class);
+    $districts = [['dungeon_id' => 'north', 'status' => 'published', 'map_context_id' => 'world']];
+    $editor->method('districtLocationCatalog')->willReturn($districts);
+    $editor->expects($this->once())->method('districtTacticalDetails')
+      ->with('world', $this->callback(static fn(array $cells): bool => count($cells) >= 6), $districts)
+      ->willReturn(['test-cell' => [['terrain_type' => 'snow']]]);
+    $controller = new DungeonEditorController(
+      $editor,
+      $this->createMock(CsrfTokenGenerator::class),
+      $this->createMock(CacheBackendInterface::class),
+    );
+    $response = $controller->districtLocations(Request::create('/', 'GET', [
+      'latitude' => '90', 'longitude' => '0', 'resolution' => '14', 'context' => 'world',
+    ]));
+    $this->assertSame(200, $response->getStatusCode());
+    $data = json_decode($response->getContent(), TRUE, 512, JSON_THROW_ON_ERROR)['data'];
+    $this->assertSame(14, $data['resolution']);
+    $this->assertSame(14, H3SpatialHelper::h3CellResolution($data['cell']));
+    $this->assertSame('snow', $data['tactical_details']['test-cell'][0]['terrain_type']);
+  }
+
+  public function testWorldLocationRejectsWrongResolutionCell(): void {
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('districtLocationCatalog')->willReturn([]);
+    $controller = new DungeonEditorController(
+      $editor,
+      $this->createMock(CsrfTokenGenerator::class),
+      $this->createMock(CacheBackendInterface::class),
+    );
+    $response = $controller->districtLocations(Request::create('/', 'GET', [
+      'cell' => '8a0326233ab7fff', 'resolution' => '9',
+    ]));
+    $this->assertSame(400, $response->getStatusCode());
+    foreach (['11', '12', '13', '15'] as $resolution) {
+      $response = $controller->districtLocations(Request::create('/', 'GET', ['resolution' => $resolution]));
+      $this->assertSame(400, $response->getStatusCode());
+    }
+  }
+
+  public function testWorldLocationGroupsDistrictsByNativeHierarchy(): void {
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('districtLocationCatalog')->willReturn([
+      ['dungeon_id' => 'north', 'name' => 'North', 'map_context_id' => 'world', 'h3_cell' => '8a0326233ab7fff'],
+      ['dungeon_id' => 'neighbor', 'name' => 'Neighbor', 'map_context_id' => 'world', 'h3_cell' => '8a032623314ffff'],
+    ]);
+    $editor->expects($this->never())->method('districtTacticalDetails');
+    $controller = new DungeonEditorController(
+      $editor,
+      $this->createMock(CsrfTokenGenerator::class),
+      $this->createMock(CacheBackendInterface::class),
+    );
+    foreach ([0, 7, 9, 10] as $resolution) {
+      $response = $controller->districtLocations(Request::create('/', 'GET', [
+        'latitude' => '90', 'longitude' => '0', 'resolution' => (string) $resolution,
+      ]));
+      $this->assertSame(200, $response->getStatusCode());
+      $data = json_decode($response->getContent(), TRUE, 512, JSON_THROW_ON_ERROR)['data'];
+      $this->assertSame(H3SpatialHelper::h3CellParent('8a0326233ab7fff', $resolution), $data['district_groups'][0]['h3_cell']);
+      $this->assertSame(H3SpatialHelper::h3CellParent('8a032623314ffff', $resolution), $data['district_groups'][1]['h3_cell']);
+      $this->assertSame([], $data['tactical_details']);
+    }
+  }
+
+  public function testWorldOverviewIncludesNonAdjacentLinkedDistrictsAndTheirNeighbors(): void {
+    $editor = $this->createMock(DungeonEditorService::class);
+    $near = '8a0326233ab7fff';
+    $far = '8a0326206c07fff';
+    $draft_cell = H3SpatialHelper::latLngToH3Index(0, 0, 10);
+    $editor->method('districtLocationCatalog')->willReturn([
+      ['dungeon_id' => 'near', 'name' => 'Near', 'status' => 'published', 'map_context_id' => 'world', 'h3_cell' => $near],
+      ['dungeon_id' => 'far', 'name' => 'Far', 'status' => 'published', 'map_context_id' => 'world', 'h3_cell' => $far],
+      ['dungeon_id' => 'far', 'name' => 'Far draft', 'status' => 'draft', 'map_context_id' => 'world', 'h3_cell' => $draft_cell],
+    ]);
+    $controller = new DungeonEditorController(
+      $editor,
+      $this->createMock(CsrfTokenGenerator::class),
+      $this->createMock(CacheBackendInterface::class),
+    );
+    $response = $controller->districtLocations(Request::create('/', 'GET', [
+      'cell' => $near, 'context' => 'world', 'overview' => 'near,far',
+    ]));
+    $this->assertSame(200, $response->getStatusCode());
+    $data = json_decode($response->getContent(), TRUE, 512, JSON_THROW_ON_ERROR)['data'];
+    $geometry = array_column($data['geometry'], 'h3_cell');
+    foreach (H3SpatialHelper::h3GridDisk($far, 1) as $cell) {
+      $this->assertContains($cell, $geometry);
+    }
+    $this->assertNotContains($draft_cell, $geometry);
+    $this->assertCount(count(array_unique($geometry)), $geometry);
+  }
+
+  /**
+   * Native child positions preserve the North Pole anchor's local footprint.
+   */
+  public function testDistrictRelocationGeometryUsesCorrespondingChild(): void {
+    $source = H3SpatialHelper::latLngToH3Index(90.0, 0.0, 14);
+    $target = '8a032623314ffff';
+    $geometry = H3SpatialHelper::districtRelocationGeometry($source, $target);
+    $this->assertTrue($geometry['same_offsets']);
+    $this->assertSame(2401, $geometry['source_count']);
+    $this->assertSame(0, $geometry['source_only']);
+    $this->assertSame($target, H3SpatialHelper::h3CellParent($geometry['target_anchor'], 10));
+    $this->assertSame($geometry['target_anchor'], H3SpatialHelper::latLngToH3Index($geometry['target_origin']['latitude'], $geometry['target_origin']['longitude'], 14));
+    $this->assertNotSame(H3SpatialHelper::h3CellCenterIndex($target, 14), $geometry['target_anchor']);
+  }
+
+  /**
+   * Pentagon footprints cannot be silently treated as full hexagon footprints.
+   */
+  public function testDistrictRelocationGeometryRejectsDifferentFootprintSizes(): void {
+    $source = H3SpatialHelper::latLngToH3Index(90.0, 0.0, 14);
+    $geometry = H3SpatialHelper::districtRelocationGeometry($source, '8a0800000007fff');
+    $this->assertFalse($geometry['same_offsets']);
+    $this->assertSame(2401, $geometry['source_count']);
+    $this->assertSame(2001, $geometry['target_count']);
+    $this->assertNull($geometry['target_anchor']);
+  }
+
+  /**
+   * Preview includes occupancy from drafts hidden from the current user.
+   */
+  public function testDistrictRelocationPreviewChecksAllDraftOccupancy(): void {
+    $source_anchor = H3SpatialHelper::latLngToH3Index(90.0, 0.0, 14);
+    $source_cell = H3SpatialHelper::h3CellParent($source_anchor, 10);
+    $target = '8a032623314ffff';
+    $source = [
+      'dungeon_id' => 'north',
+      'h3_cell' => $source_cell,
+      'h3_anchor' => $source_anchor,
+      'map_context_id' => 'world',
+    ];
+    $service = $this->createPartialMock(DungeonEditorService::class, ['districtLocationCatalog']);
+    $service->method('districtLocationCatalog')->willReturnCallback(static fn(bool $all = FALSE): array => $all
+      ? [$source, ['h3_cell' => $target, 'map_context_id' => 'world']]
+      : [$source]);
+    $result = $service->districtRelocationPreview('north', $source_cell, 'world', $target);
+    $this->assertTrue($result['target_occupied']);
+    $this->assertTrue($result['geometry']['same_offsets']);
+  }
+
+  /**
+   * Preview cannot inspect a source that is not in the accessible catalog.
+   */
+  public function testDistrictRelocationPreviewRejectsInaccessibleSource(): void {
+    $service = $this->createPartialMock(DungeonEditorService::class, ['districtLocationCatalog']);
+    $service->method('districtLocationCatalog')->willReturn([]);
+    $this->expectException(\OutOfBoundsException::class);
+    $this->expectExceptionMessage('district_relocation_source_not_found');
+    $service->districtRelocationPreview('north', '8a0326233ab7fff', 'world', '8a032623314ffff');
+  }
 
   /**
    * A service whose room-version lookups are served from memory.
@@ -110,6 +312,189 @@ class DungeonEditorStatusTest extends TestCase {
         'metadata' => ['tags' => [], 'provenance' => ['source' => 'test'], 'catalog_version' => str_repeat('a', 64)],
       ],
     ];
+  }
+
+  public function testBlankDistrictCanBeReviewedButNotPublished(): void {
+    $service = $this->service([]);
+    $draft = $this->draft([
+      'name' => 'North',
+      'description' => 'A blank district.',
+      'theme' => 'snow',
+      'kind' => 'district',
+    ], []);
+    $validation = $service->validateAggregate($draft, 'publication');
+    $this->assertFalse($validation['is_valid']);
+    $this->assertContains('dungeon_entrance_missing', array_column($validation['findings'], 'code'));
+  }
+
+  public function testDistrictFootprintRejectsChangedOriginOrRotation(): void {
+    $room = $this->room([]);
+    $room['metadata']['district_footprint_anchor'] = H3SpatialHelper::latLngToH3Index(90.0, 0.0, 14);
+    $service = $this->service([self::VERSION => $room]);
+    $placement = $this->placement(1, self::VERSION, 0, TRUE);
+    $draft = $this->draft([
+      'name' => 'North',
+      'description' => 'A district at the pole.',
+      'theme' => 'snow',
+      'kind' => 'district',
+      'metadata' => ['tags' => [], 'provenance' => ['source' => 'test'], 'catalog_version' => str_repeat('a', 64), 'h3_origin' => ['latitude' => 90.0, 'longitude' => 0.0]],
+    ], [$placement]);
+    $codes = array_column($service->validateAggregate($draft, 'publication')['findings'], 'code');
+    $this->assertNotContains('district_footprint_origin_mismatch', $codes);
+    $draft['dungeon']['metadata']['h3_origin']['latitude'] = 0.0;
+    $codes = array_column($service->validateAggregate($draft, 'publication')['findings'], 'code');
+    $this->assertContains('district_footprint_origin_mismatch', $codes);
+    $draft['dungeon']['metadata']['h3_origin']['latitude'] = 90.0;
+    $draft['dungeon']['room_placements'][0]['rotation_steps'] = 1;
+    $codes = array_column($service->validateAggregate($draft, 'publication')['findings'], 'code');
+    $this->assertContains('district_footprint_origin_mismatch', $codes);
+  }
+
+  /**
+   * Catalogs locations in their authored context without exposing drafts.
+   */
+  public function testDistrictCatalogUsesAuthoredWorldAndRestrictsDrafts(): void {
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('id')->willReturn(42);
+    $account->method('hasPermission')->willReturn(FALSE);
+    $service = new class(
+      $this->createMock(Connection::class),
+      $account,
+      new Php(),
+      new DefinitionSchemaValidator(),
+      $this->createMock(CanonicalDefinitionService::class),
+      dirname(__DIR__, 4) . '/config/schemas',
+    ) extends DungeonEditorService {
+      /**
+       * The requested draft owner.
+       */
+      public ?int $requestedAuthor = NULL;
+
+      /**
+       * {@inheritdoc}
+       */
+      public function listDungeons(): array {
+        return [
+          [
+            'dungeon_id' => 'pole',
+            'name' => 'Pole',
+            'kind' => 'district',
+            'published_version_id' => 'published',
+            'metadata' => ['h3_origin' => ['latitude' => 90.0, 'longitude' => 0.0], 'map_context_id' => 'world'],
+          ],
+          [
+            'dungeon_id' => 'other',
+            'name' => 'Dungeon',
+            'kind' => 'dungeon',
+            'published_version_id' => 'published',
+            'metadata' => [],
+          ],
+        ];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function listDrafts(?int $created_by = NULL): array {
+        $this->requestedAuthor = $created_by;
+        return [
+          [
+            'dungeon_id' => 'draft',
+            'name' => 'Draft',
+            'kind' => 'district',
+            'status' => 'active',
+            'metadata' => ['h3_origin' => ['latitude' => 0.0, 'longitude' => 0.0], 'map_context_id' => 'other-world'],
+          ],
+        ];
+      }
+
+    };
+    $catalog = $service->districtLocationCatalog();
+    $this->assertSame(42, $service->requestedAuthor);
+    $this->assertCount(2, $catalog);
+    $this->assertSame('world', $catalog[0]['map_context_id']);
+    $anchor = H3SpatialHelper::latLngToH3Index(90.0, 0.0, 14);
+    $this->assertSame(H3SpatialHelper::h3CellParent($anchor, 10), $catalog[0]['h3_cell']);
+    $this->assertSame('other-world', $catalog[1]['map_context_id']);
+    $this->assertSame('draft', $catalog[1]['status']);
+  }
+
+  /**
+   * A district is anchored by an R10 cell, not a tactical cell.
+   */
+  public function testLocatedDistrictRejectsNonDistrictResolution(): void {
+    $service = $this->service([]);
+    $cell = H3SpatialHelper::latLngToH3Index(0.0, 0.0, 14);
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessage('district_location_invalid');
+    $service->createLocatedDistrictDraft($cell, 'world', 'District');
+  }
+
+  /**
+   * A cell may be used in a different context, but not twice in one.
+   */
+  public function testLocatedDistrictRejectsOccupiedWorldCells(): void {
+    $cell = H3SpatialHelper::h3CellParent(H3SpatialHelper::latLngToH3Index(90.0, 0.0, 14), 10);
+    $service = new class(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      new Php(),
+      new DefinitionSchemaValidator(),
+      $this->createMock(CanonicalDefinitionService::class),
+      dirname(__DIR__, 4) . '/config/schemas',
+      $cell,
+    ) extends DungeonEditorService {
+
+      /**
+       * Creates the catalog fixture.
+       */
+      public function __construct(Connection $db, AccountProxyInterface $user, UuidInterface $uuid, DefinitionSchemaValidator $validator, CanonicalDefinitionService $definitions, string $schemas, private readonly string $cell) {
+        parent::__construct($db, $user, $uuid, $validator, $definitions, $schemas);
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function districtLocationCatalog(bool $include_all_drafts = FALSE): array {
+        return [['h3_cell' => $this->cell, 'map_context_id' => 'world']];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function createDistrictDraft(?array $origin = NULL, ?string $map_context_id = NULL, string $name = 'Untitled District'): array {
+        return ['origin' => $origin, 'context' => $map_context_id, 'name' => $name];
+      }
+
+    };
+    $lock = $this->createMock(LockBackendInterface::class);
+    $lock->expects($this->exactly(2))->method('acquire')->willReturn(TRUE);
+    $lock->expects($this->exactly(2))->method('release');
+    $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    $container = new ContainerBuilder();
+    $container->set('lock', $lock);
+    \Drupal::setContainer($container);
+    try {
+      try {
+        $service->createLocatedDistrictDraft($cell, 'world', 'Duplicate');
+        $this->fail('An occupied cell in the same world must be rejected.');
+      }
+      catch (\DomainException $error) {
+        $this->assertSame('district_location_occupied', $error->getMessage());
+      }
+      $draft = $service->createLocatedDistrictDraft($cell, 'other-world', 'Other World');
+      $anchor = H3SpatialHelper::latLngToH3Index($draft['origin']['latitude'], $draft['origin']['longitude'], 14);
+      $this->assertSame($cell, H3SpatialHelper::h3CellParent($anchor, 10));
+      $this->assertSame('other-world', $draft['context']);
+    }
+    finally {
+      if ($previous !== NULL) {
+        \Drupal::setContainer($previous);
+      }
+      else {
+        \Drupal::unsetContainer();
+      }
+    }
   }
 
   public function testBulkMoveSwapsPlacementsWithoutChangingTheirIdentity(): void {
@@ -318,9 +703,61 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame('no_entry_port_on_the_street', $report['buildings_without_street_access'][0]['problem']);
   }
 
-  public function testDistrictNeedsAStreetRoom(): void {
+  public function testDistrictWithoutStreetUsesNormalConnectivity(): void {
     [$service, $draft] = $this->districtDraft('district', 'chamber');
-    $this->assertContains('district_street_missing', array_column($service->validateAggregate($draft)['findings'], 'code'));
+    $codes = array_column($service->validateAggregate($draft, 'publication')['findings'], 'code');
+    $this->assertNotContains('district_street_missing', $codes);
+    $this->assertNotContains('district_building_no_street_access', $codes);
+    $this->assertContains('placement_unreachable', $codes);
+    $this->assertSame([], $service->inspectDistrict($draft)['buildings_without_street_access']);
+  }
+
+  public function testNestedDistrictReachabilityFollowsEntriesAndExplicitDirection(): void {
+    $street = $this->room([]);
+    $street['room_id'] = 'street';
+    $street['room_type'] = 'street';
+    $street['hexes'][] = ['q' => 1, 'r' => 0];
+    $street['hexes'][] = ['q' => 2, 'r' => 0];
+    $outer = $this->room([]);
+    $outer['room_id'] = 'outer';
+    $outer['hexes'][] = ['q' => 1, 'r' => 0];
+    $outer['entry_ports'] = [['port_id' => 'in', 'hex' => ['q' => 0, 'r' => 0], 'edge' => 0]];
+    $outer['exit_ports'] = [['port_id' => 'out', 'hex' => ['q' => 1, 'r' => 0], 'edge' => 0]];
+    $inner = $this->room([]);
+    $inner['room_id'] = 'inner';
+    $inner['entry_ports'] = [['port_id' => 'in', 'hex' => ['q' => 0, 'r' => 0], 'edge' => 0]];
+    $placements = [
+      ['room_id' => 'street'] + $this->placement(1, self::uuid(101), 0, TRUE),
+      ['room_id' => 'outer'] + $this->placement(2, self::uuid(102), 0, FALSE),
+      ['room_id' => 'inner'] + $this->placement(3, self::uuid(103), 0, FALSE),
+    ];
+    $draft = $this->draft(['name' => 'Town', 'description' => 'A town.', 'theme' => 'town', 'kind' => 'district'], $placements);
+    $service = $this->service([self::uuid(101) => $street, self::uuid(102) => $outer, self::uuid(103) => $inner]);
+    $codes = array_column($service->validateAggregate($draft)['findings'], 'code');
+    $this->assertNotContains('placement_unreachable', $codes);
+    $this->assertNotContains('district_building_no_street_access', $codes);
+    $this->assertSame([], $service->inspectDistrict($draft)['buildings_without_street_access']);
+
+    $inner_without_entry = $inner;
+    $inner_without_entry['entry_ports'] = [];
+    $without_entry = $this->service([self::uuid(101) => $street, self::uuid(102) => $outer, self::uuid(103) => $inner_without_entry]);
+    $codes = array_column($without_entry->validateAggregate($draft)['findings'], 'code');
+    $this->assertContains('placement_unreachable', $codes);
+
+    $draft['dungeon']['room_placements'][0]['is_level_entrance'] = FALSE;
+    $draft['dungeon']['room_placements'][2]['is_level_entrance'] = TRUE;
+    $draft['dungeon']['port_links'][] = [
+      'link_id' => self::uuid(200),
+      'from' => ['placement_id' => self::uuid(2), 'port_id' => 'out'],
+      'to' => ['placement_id' => self::uuid(3), 'port_id' => 'in'],
+      'kind' => 'door', 'direction' => 'one_way', 'default_state' => 'locked',
+      'travel_cost' => 0, 'requirements' => [], 'description' => '', 'tags' => [],
+    ];
+    $unreachable = array_values(array_filter(
+      $service->validateAggregate($draft)['findings'],
+      static fn(array $finding): bool => $finding['code'] === 'placement_unreachable',
+    ));
+    $this->assertCount(2, $unreachable);
   }
 
   public function testEveryContractCodeHasADeclaredRouteAndAnUndeclaredCodeThrows(): void {

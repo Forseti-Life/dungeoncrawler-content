@@ -3,6 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\MapGeneratorService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\Tests\UnitTestCase;
 use Psr\Log\NullLogger;
 
@@ -13,6 +14,21 @@ use Psr\Log\NullLogger;
  * @coversDefaultClass \Drupal\dungeoncrawler_content\Service\MapGeneratorService
  */
 class MapGeneratorServiceDeterminismTest extends UnitTestCase {
+
+  /**
+   * Newly indexed generated hexes are distinct adjacent native H3 cells.
+   */
+  public function testGeneratedRoomIndexesNativeCells(): void {
+    $room = $this->createService()->ensureRoomHexH3Indexes('site', [
+      'room_id' => 'room',
+      'hexes' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+    ]);
+    $first = $room['hexes'][0]['h3_index_res14'];
+    $second = $room['hexes'][1]['h3_index_res14'];
+    $this->assertNotSame($first, $second);
+    $this->assertSame(1, H3SpatialHelper::h3GridDistance($first, $second));
+    $this->assertSame($first, $room['hexes'][0]['h3_index']);
+  }
 
   protected function createService(): MapGeneratorService {
     return new class extends MapGeneratorService {

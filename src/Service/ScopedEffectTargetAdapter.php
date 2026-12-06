@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\dungeoncrawler_content\Support\PoisonInspection;
+
 /**
  * Generic lifecycle adapter for target scopes whose mutations are effects.
  */
@@ -32,6 +34,29 @@ final class ScopedEffectTargetAdapter implements EffectTargetAdapterInterface {
     array $context
   ): array {
     $kind = (string) $mutation['kind'];
+    if ($kind === 'inspect'
+      && strtolower((string) ($mutation['inspection_type'] ?? ''))
+        === 'poison') {
+      if (!array_filter([
+        $target['state'] ?? NULL,
+        $target['entity_ref'] ?? NULL,
+        $target['schema_data'] ?? NULL,
+        $target['metadata'] ?? NULL,
+      ], static fn(mixed $value): bool => $value !== NULL)) {
+        throw new \RuntimeException(sprintf(
+          "Poison inspection requires canonical state for %s target '%s'.",
+          $this->targetScope,
+          (string) ($target['id'] ?? '')
+        ));
+      }
+      return ['kind' => 'inspect'] + PoisonInspection::inspect(
+        $target,
+        !empty($mutation['include_details'])
+      ) + [
+        'target_id' => (string) ($target['id'] ?? ''),
+        'target_scope' => $this->targetScope,
+      ];
+    }
     $source = is_array($context['source'] ?? NULL)
       ? $context['source']
       : ['scope' => 'actor', 'id' => (string) (

@@ -57,6 +57,7 @@
   </div>
 
   <div class="character-setup-page__layout">
+    {% if not hide_sidebar %}
     <div class="character-setup-page__sidebar">
       <div class="character-setup-page__sidebar-stack"{% if surface %} data-{{ surface }}-gm-status{% endif %}>
         <div class="character-setup-page__sidebar-card">
@@ -115,6 +116,7 @@
         {% endblock %}
       </div>
     </div>
+    {% endif %}
 
     <div class="character-setup-page__workspace">
       <div class="character-setup-page__panel-header">

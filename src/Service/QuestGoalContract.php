@@ -133,8 +133,13 @@ final class QuestGoalContract {
         }
       }
 
-      if (isset($approach['rewards']) && !is_array($approach['rewards'])) {
-        $errors[] = "{$path}.rewards must be an object.";
+      if (isset($approach['rewards'])) {
+        try {
+          QuestRewardContract::validate($approach['rewards'], "{$path}.rewards");
+        }
+        catch (\RuntimeException $exception) {
+          $errors[] = "{$path}.rewards: " . $exception->getMessage();
+        }
       }
       if (isset($approach['branch'])) {
         $branch = $approach['branch'];
@@ -221,6 +226,134 @@ final class QuestGoalContract {
   }
 
   /**
+   * Captures a quest goal from the exact storyline and quest candidate inputs.
+   *
+   * This is an integrity-checked candidate, not publication attestation.
+   */
+  public static function describeStorylineGoalSource(array $definition, string $quest_id, array $quest_pin): array {
+    $template_id = $definition['template_id'] ?? NULL;
+    if (!is_string($template_id) || $template_id === '' || trim($template_id) !== $template_id) {
+      throw new \UnexpectedValueException('storyline_quest_goal_template_invalid');
+    }
+    $source = CanonicalQuestTemplateService::requireStorylineQuestSourcePin($quest_id, $quest_pin);
+    $phases = CanonicalQuestTemplateService::storylineQuestObjectivePhases($quest_id, $quest_pin);
+    $questline = $definition['questline'] ?? [];
+    if (!is_array($questline)) {
+      throw new \UnexpectedValueException('storyline_quest_goal_questline_invalid:' . $template_id);
+    }
+    $nodes = $questline['quest_nodes'] ?? [];
+    if (!is_array($nodes) || !array_is_list($nodes)) {
+      throw new \UnexpectedValueException('storyline_quest_goal_nodes_invalid:' . $template_id);
+    }
+    $matching_node = NULL;
+    foreach ($nodes as $node) {
+      if (!is_array($node) || !is_string($node['quest_id'] ?? NULL)
+        || $node['quest_id'] === '' || trim($node['quest_id']) !== $node['quest_id']) {
+        throw new \UnexpectedValueException('storyline_quest_goal_node_invalid:' . $template_id);
+      }
+      if ($node['quest_id'] !== $quest_id) {
+        continue;
+      }
+      if ($matching_node !== NULL) {
+        throw new \UnexpectedValueException('storyline_quest_goal_node_ambiguous:' . $quest_id);
+      }
+      $matching_node = $node;
+    }
+    $goal = NULL;
+    if ($matching_node !== NULL) {
+      if ((isset($matching_node['goal']) && !is_array($matching_node['goal']))
+        || (array_key_exists('choices', $matching_node)
+          && (!is_array($matching_node['choices']) || !array_is_list($matching_node['choices'])))) {
+        throw new \UnexpectedValueException('storyline_quest_goal_node_invalid:' . $quest_id);
+      }
+      foreach ($matching_node['choices'] ?? [] as $choice) {
+        if (!is_array($choice)
+          || (isset($choice['approach']) && (!is_array($choice['approach'])
+            || !is_string($choice['choice_id'] ?? NULL) || $choice['choice_id'] === ''
+            || !is_string($choice['decision_id'] ?? NULL) || $choice['decision_id'] === ''
+            || !is_string($choice['label'] ?? NULL) || $choice['label'] === ''))) {
+          throw new \UnexpectedValueException('storyline_quest_goal_choice_invalid:' . $quest_id);
+        }
+      }
+      $goal = self::fromStorylineNode($matching_node);
+    }
+    $impact = $source['story_impact'] ?? NULL;
+    if ($impact !== NULL && !is_string($impact)) {
+      throw new \UnexpectedValueException('storyline_quest_goal_impact_invalid:' . $quest_id);
+    }
+    $impact = $impact === NULL || $impact === '' ? [] : json_decode($impact, TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($impact)) {
+      throw new \UnexpectedValueException('storyline_quest_goal_impact_invalid:' . $quest_id);
+    }
+    if ($goal !== NULL && array_key_exists('goal', $impact)) {
+      throw new \DomainException('quest_goal_declared_twice: on the quest template and on its storyline.');
+    }
+    if ($goal !== NULL) {
+      self::assertValid($goal, $phases);
+    }
+    elseif (array_key_exists('goal', $impact)) {
+      if (!is_array($impact['goal'])) {
+        throw new \DomainException('quest_goal_invalid:goal must be an object.');
+      }
+      self::assertValid($impact['goal'], $phases);
+    }
+    $effective_goal = $goal ?? ($impact['goal'] ?? NULL);
+    $reward_references = [];
+    if ($effective_goal !== NULL) {
+      $goal_path = $goal !== NULL ? 'storyline_goal' : 'quest_goal';
+      foreach ($effective_goal['approaches'] as $index => $approach) {
+        if (isset($approach['rewards'])) {
+          array_push($reward_references, ...CanonicalQuestTemplateService::describeStorylineQuestRewardReferences(
+            $quest_id,
+            $approach['rewards'],
+            $goal_path . '.approaches[' . $index . '].rewards',
+          ));
+        }
+      }
+    }
+    $snapshot = [
+      'schema_version' => 'storyline-quest-goal-source-v1',
+      'template_id' => $template_id,
+      'template_content_hash' => hash('sha256', self::encodeSource($definition)),
+      'quest_id' => $quest_id,
+      'quest_source_hash' => $quest_pin['snapshot_hash'],
+      'node_present' => $matching_node !== NULL,
+      'goal' => $goal,
+      'unresolved_reward_references' => $reward_references,
+    ];
+    return ['snapshot' => $snapshot, 'snapshot_hash' => hash('sha256', self::encodeSource($snapshot))];
+  }
+
+  /**
+   * Requires a goal capture to match its exact storyline and quest sources.
+   *
+   * Callers must attest the inputs and enforce quarantine.
+   */
+  public static function requireStorylineGoalSource(array $definition, string $quest_id, array $quest_pin, array $goal_pin): ?array {
+    $snapshot = $goal_pin['snapshot'] ?? NULL;
+    $hash = $goal_pin['snapshot_hash'] ?? NULL;
+    if (!is_array($snapshot) || !is_string($hash) || preg_match('/^[a-f0-9]{64}$/', $hash) !== 1) {
+      throw new \UnexpectedValueException('storyline_quest_goal_source_invalid:' . $quest_id);
+    }
+    if (!hash_equals($hash, hash('sha256', self::encodeSource($snapshot)))) {
+      throw new \UnexpectedValueException('storyline_quest_goal_source_integrity_invalid:' . $quest_id);
+    }
+    $expected = self::describeStorylineGoalSource($definition, $quest_id, $quest_pin);
+    if (!hash_equals($expected['snapshot_hash'], $hash)
+      || self::encodeSource($expected['snapshot']) !== self::encodeSource($snapshot)) {
+      throw new \UnexpectedValueException('storyline_quest_goal_source_mismatch:' . $quest_id);
+    }
+    return $snapshot['goal'];
+  }
+
+  /**
+   * Encodes source content without erasing numeric type distinctions.
+   */
+  private static function encodeSource(array $value): string {
+    return json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+  }
+
+  /**
    * The goal as a campaign quest first holds it: known approaches revealed.
    */
   public static function start(array $goal): array {
@@ -233,6 +366,67 @@ final class QuestGoalContract {
     $goal['resolved'] = NULL;
 
     return $goal;
+  }
+
+  /**
+   * Validates the runtime portion of an already validated goal.
+   *
+   * This checks consistency, not evidence that the progress occurred.
+   */
+  public static function assertRuntimeState(array $goal): void {
+    $revealed = $goal['revealed'] ?? NULL;
+    if (!is_array($revealed) || !array_is_list($revealed) || !array_key_exists('resolved', $goal)) {
+      throw new \DomainException('quest_goal_runtime_invalid');
+    }
+    $approaches = [];
+    foreach ($goal['approaches'] as $approach) {
+      $id = $approach['approach_id'] ?? NULL;
+      if (!is_string($id) || $id === '' || trim($id) !== $id || isset($approaches[$id])
+        || !is_string($approach['label'] ?? NULL) || !is_string($approach['outcome_label'] ?? NULL)) {
+        throw new \DomainException('quest_goal_runtime_invalid');
+      }
+      $approaches[$id] = $approach;
+    }
+    $seen = [];
+    foreach ($revealed as $id) {
+      if (!is_string($id) || !isset($approaches[$id]) || isset($seen[$id])) {
+        throw new \DomainException('quest_goal_runtime_invalid');
+      }
+      $seen[$id] = TRUE;
+    }
+    foreach ($approaches as $id => $approach) {
+      if (($approach['visibility'] ?? NULL) === 'known' && !isset($seen[$id])) {
+        throw new \DomainException('quest_goal_runtime_invalid');
+      }
+    }
+    $resolved = $goal['resolved'];
+    if ($resolved === NULL) {
+      return;
+    }
+    if (!is_array($resolved) || count($resolved) !== 7
+      || !is_string($resolved['approach_id'] ?? NULL)
+      || !is_string($resolved['label'] ?? NULL)
+      || !is_string($resolved['outcome_label'] ?? NULL)
+      || !is_string($resolved['evidence'] ?? NULL) || trim($resolved['evidence']) === ''
+      || !in_array($resolved['resolved_by'] ?? NULL, ['gm', 'criteria'], TRUE)
+      || !is_int($resolved['character_id'] ?? NULL) || $resolved['character_id'] < 0
+      || !is_int($resolved['at'] ?? NULL) || $resolved['at'] <= 0) {
+      throw new \DomainException('quest_goal_runtime_invalid');
+    }
+    $id = $resolved['approach_id'];
+    if ($id === self::UNPLANNED) {
+      if (($goal['open_resolution'] ?? FALSE) !== TRUE
+        || $resolved['resolved_by'] !== 'gm'
+        || $resolved['label'] !== 'An unplanned way'
+        || $resolved['outcome_label'] !== $resolved['evidence']) {
+        throw new \DomainException('quest_goal_runtime_invalid');
+      }
+    }
+    elseif (!isset($approaches[$id], $seen[$id])
+      || $resolved['label'] !== $approaches[$id]['label']
+      || $resolved['outcome_label'] !== $approaches[$id]['outcome_label']) {
+      throw new \DomainException('quest_goal_runtime_invalid');
+    }
   }
 
   public static function approach(array $goal, string $approach_id): ?array {

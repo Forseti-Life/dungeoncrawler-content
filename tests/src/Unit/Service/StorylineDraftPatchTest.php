@@ -7,16 +7,39 @@ use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\Query\SelectInterface;
 use Drupal\Core\Database\StatementInterface;
+use Drupal\Core\Logger\LoggerChannelFactoryInterface;
+use Drupal\Core\Logger\LoggerChannelInterface;
+use Drupal\Core\Lock\LockBackendInterface;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\Actor\ActorDefinitionMirror;
 use Drupal\dungeoncrawler_content\Service\AgentHarness\AgentHarnessManagementService;
+use Drupal\dungeoncrawler_content\Service\CampaignStateService;
+use Drupal\dungeoncrawler_content\Service\CampaignLifecycleService;
 use Drupal\dungeoncrawler_content\Service\CanonicalQuestTemplateService;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationGmService;
+use Drupal\dungeoncrawler_content\Service\InstitutionLibraryService;
 use Drupal\dungeoncrawler_content\Service\ObjectiveTypeService;
+use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
+use Drupal\dungeoncrawler_content\Service\QuestDestinationValidatorService;
+use Drupal\dungeoncrawler_content\Service\QuestGeneratorService;
+use Drupal\dungeoncrawler_content\Service\QuestStateService;
+use Drupal\dungeoncrawler_content\Service\QuestStateStore;
+use Drupal\dungeoncrawler_content\Service\QuestTrackerService;
+use Drupal\dungeoncrawler_content\Service\QuestValidatorService;
+use Drupal\dungeoncrawler_content\Service\RoomChatService;
+use Drupal\dungeoncrawler_content\Service\StateValidationService;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
+use Drupal\dungeoncrawler_content\Service\StorylinePublicationStorage;
+use Drupal\dungeoncrawler_content\Service\StorylineGenerationService;
+use Drupal\dungeoncrawler_content\Service\StorylineQuestLifecycleService;
+use Drupal\dungeoncrawler_content\Service\StorylineQuestRecordBuilder;
+use Drupal\dungeoncrawler_content\Service\StorylineRealizationService;
+use Drupal\dungeoncrawler_content\Service\TreasureByLevelService;
 use Drupal\dungeoncrawler_content\Exception\StorylineDraftValidationException;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Tests\UnitTestCase;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
 
 /**
  * Tests revision-safe, identity-matched partial roster edits.
@@ -24,6 +47,119 @@ use Drupal\Tests\UnitTestCase;
  * @group dungeoncrawler_content
  */
 class StorylineDraftPatchTest extends UnitTestCase {
+
+  public function testDraftAffiliationsDoNotChangeLibraryActor(): void {
+    [, $draft] = $this->fixture();
+    $institution_id = 'institution_organization_village-watch';
+    $draft['payload']['objects']['institutions'] = [[
+      'institution_id' => $institution_id, 'domain' => 'organization', 'name' => 'Village Watch',
+    ]];
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_authoring_drafts} (draft_id TEXT, owner_uid INTEGER, revision INTEGER, status TEXT, updated_at INTEGER, draft_payload TEXT, payload_hash TEXT)');
+    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_draft_revisions} (draft_id TEXT, revision INTEGER, owner_uid INTEGER, draft_payload TEXT, payload_hash TEXT, created_at INTEGER)');
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, character_data TEXT)');
+    $original = '{"canonical_actor_version":"1.0.0","institution_refs":[]}';
+    $database->insert('dc_campaign_characters')->fields(['id' => 42, 'character_data' => $original])->execute();
+    $database->insert('dungeoncrawler_content_storyline_authoring_drafts')->fields([
+      'draft_id' => 'draft-1', 'owner_uid' => 1, 'revision' => 12, 'status' => 'editing',
+      'updated_at' => 1, 'draft_payload' => json_encode($draft['payload'], JSON_THROW_ON_ERROR), 'payload_hash' => '',
+    ])->execute();
+    $library = $this->createMock(InstitutionLibraryService::class);
+    $library->expects($this->exactly(2))->method('registerStorylineInstitutions');
+    $library->expects($this->never())->method('updateCharacterMemberships');
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('id')->willReturn(1);
+    $time = $this->createMock(TimeInterface::class);
+    $time->method('getRequestTime')->willReturn(100);
+    $service = $this->getMockBuilder(StorylineAuthoringDraftService::class)
+      ->setConstructorArgs([
+        $database, $this->createMock(StorylineManagerService::class), $account,
+        $this->createMock(UuidInterface::class), $time,
+        NULL, NULL, NULL, NULL, $library, NULL, NULL, $this->createMock(ActorDefinitionMirror::class),
+      ])
+      ->onlyMethods(['getDraft', 'summarizeDraftStatus'])->getMock();
+    $service->method('getDraft')->willReturnCallback(static function () use ($database): array {
+      $row = $database->select('dungeoncrawler_content_storyline_authoring_drafts', 'd')->fields('d')->execute()->fetchAssoc();
+      $row['payload'] = json_decode($row['draft_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+      return $row;
+    });
+    $service->method('summarizeDraftStatus')->willReturn([]);
+    $payload = $draft['payload'];
+    $payload['objects']['actors']['generation_specs'][0]['affiliations'] = [
+      ['institution_id' => $institution_id, 'standing' => 'member'],
+    ];
+    $saved = $service->saveDraft('draft-1', 12, $payload);
+    $contacts = (new \ReflectionMethod($service, 'contactAffiliations'))
+      ->invoke($service, $saved['payload']['objects']['actors']['generation_specs'][0], $saved['payload']);
+    $this->assertSame('village-watch', $contacts[0]['source_asset_id']);
+    unset($payload['objects']['actors']['generation_specs'][0]['affiliations']);
+    $service->saveDraft('draft-1', 13, $payload);
+    $this->assertSame($original, $database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['character_data'])->condition('id', 42)->execute()->fetchField());
+  }
+
+  /**
+   * Selects the latest edited draft when timestamps tie.
+   */
+  public function testLatestDraftUsesMostRecentRevisionWhenEditsShareASecond(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_authoring_drafts} (id INTEGER PRIMARY KEY, draft_id TEXT, source_template_id TEXT, published_template_id TEXT, revision INTEGER, status TEXT, updated_at INTEGER)');
+    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_draft_revisions} (id INTEGER PRIMARY KEY, draft_id TEXT, revision INTEGER)');
+    foreach ([[1, 'older-draft', 2], [2, 'newer-draft', 1]] as [$id, $draft_id, $revision]) {
+      $database->insert('dungeoncrawler_content_storyline_authoring_drafts')->fields([
+        'id' => $id,
+        'draft_id' => $draft_id,
+        'source_template_id' => 'story',
+        'revision' => $revision,
+        'status' => 'editing',
+        'updated_at' => 100,
+      ])->execute();
+    }
+    $database->insert('dungeoncrawler_content_storyline_draft_revisions')->fields([
+      'id' => 1,
+      'draft_id' => 'newer-draft',
+      'revision' => 1,
+    ])->execute();
+    $database->insert('dungeoncrawler_content_storyline_draft_revisions')->fields([
+      'id' => 2,
+      'draft_id' => 'older-draft',
+      'revision' => 2,
+    ])->execute();
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('id')->willReturn(1);
+    $account->method('hasPermission')->willReturn(TRUE);
+    $service = new class(
+      $database, $this->createMock(StorylineManagerService::class), $account,
+      $this->createMock(UuidInterface::class), $this->createMock(TimeInterface::class)
+    ) extends StorylineAuthoringDraftService {
+
+      /**
+       * {@inheritdoc}
+       */
+      public function getDraftForViewing(string $draft_id): array {
+        return ['draft_id' => $draft_id];
+      }
+
+      public function getDraft(string $draft_id): array {
+        return ['draft_id' => $draft_id];
+      }
+
+    };
+
+    $this->assertSame('older-draft', $service->findLatestDraftForTemplate('story', TRUE)['draft_id']);
+    $this->assertSame('older-draft', $service->createDraft('story')['draft_id']);
+    $database->update('dungeoncrawler_content_storyline_authoring_drafts')
+      ->fields(['status' => 'published'])->condition('draft_id', 'older-draft')->execute();
+    $this->assertSame('newer-draft', $service->findLatestDraftForTemplate('story', TRUE)['draft_id']);
+    $this->assertSame('older-draft', $service->findLatestDraftForTemplate('story')['draft_id']);
+    $database->update('dungeoncrawler_content_storyline_authoring_drafts')
+      ->fields(['source_template_id' => NULL, 'published_template_id' => 'story', 'updated_at' => 101])
+      ->condition('draft_id', 'newer-draft')->execute();
+    $this->assertSame('newer-draft', $service->findLatestDraftForTemplate('story', TRUE)['draft_id']);
+    $this->assertNull($service->findLatestDraftForTemplate('unrelated', TRUE));
+  }
 
   /**
    * Existing portrait URLs remain valid during draft edits.
@@ -188,12 +324,94 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame('village-square', $contact['relationship_state']['runtime_materialization']['canonical_location_id']);
   }
 
+  /**
+   * Actor additions belong to the storyline and survive draft round trips.
+   */
+  public function testStorylineActorAttributesRoundTripWithoutChangingSheet(): void {
+    [$service, $draft] = $this->fixture();
+    $manager = $this->createMock(StorylineManagerService::class);
+    $manager->method('resolveAuthoredRoomDungeonBindings')->willReturn(['rooms' => []]);
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'storylineManager'))->setValue($service, $manager);
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'actorMirror'))->setValue($service, $this->createMock(ActorDefinitionMirror::class));
+    $attributes = ['knows_secret' => TRUE, 'story_role' => 'witness', 'clues' => ['bell', 'tower']];
+    $original = $draft['payload']['objects']['actors']['generation_specs'][0];
+    $plan = $service->planDraftOperations('draft-1', 12, [$this->patch(['additional_attributes' => $attributes])]);
+    $actor = $plan['payload']['objects']['actors']['generation_specs'][0];
+    $this->assertSame(StorylineAuthoringDraftService::actorSpecHash($original), StorylineAuthoringDraftService::actorSpecHash($actor));
+
+    $build = new \ReflectionMethod($service, 'buildTemplateDefinitionFromDraftPayload');
+    $definition = $build->invoke($service, $plan['payload']);
+    $this->assertSame($attributes, $definition['contacts'][0]['relationship_state']['storyline_attributes']);
+    $hydrate = new \ReflectionMethod($service, 'hydrateDraftRowsFromCanonicalTemplate');
+    $reopened = $hydrate->invoke($service, $plan['payload'], $definition);
+    $this->assertSame($attributes, $reopened['objects']['actors']['generation_specs'][0]['additional_attributes']);
+    $reopened['canonical_template'] = $definition;
+    $updated = $build->invoke($service, $reopened);
+    $this->assertSame($attributes, $updated['contacts'][0]['relationship_state']['storyline_attributes']);
+    $this->assertArrayNotHasKey('additional_attributes', $original);
+
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_canonical_storyline_versions} (publication_id TEXT PRIMARY KEY, template_id TEXT NOT NULL, template_data TEXT NOT NULL, created_at INTEGER NOT NULL, is_publication INTEGER NOT NULL DEFAULT 0)');
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn($this->createMock(LoggerChannelInterface::class));
+    $normalizer = new StorylineManagerService(
+      $database,
+      $logger_factory,
+      $this->createMock(UuidInterface::class),
+      $this->createMock(CampaignStateService::class),
+      $this->createMock(StateValidationService::class),
+    );
+    $normalized = $normalizer->prepareStorylineDefinition($definition);
+    $storage = new StorylinePublicationStorage($database);
+    $publication_id = $storage->recordPublished($normalized['template_id'], $normalized);
+    $published = $storage->load($normalized['template_id'], $publication_id)['template_data'];
+    $this->assertSame($attributes, $published['contacts'][0]['relationship_state']['storyline_attributes']);
+    $realization = new StorylineRealizationService($database);
+    $runtime_contacts = (new \ReflectionMethod($realization, 'buildRuntimeStorylineContacts'))
+      ->invoke($realization, $published['contacts']);
+    $this->assertSame('npc_actor-first', $runtime_contacts[0]['runtime_entity_id']);
+    $this->assertSame($attributes, $runtime_contacts[0]['relationship_state']['storyline_attributes']);
+  }
+
+  /**
+   * Empty maps are omitted and unsupported structured values are rejected.
+   */
+  public function testStorylineActorAttributeValueShapes(): void {
+    [$service] = $this->fixture();
+    $values = ['text' => 'witness', 'number' => 3.5, 'flag' => FALSE, 'unknown' => NULL, 'clues' => ['bell', 'tower']];
+    $plan = $service->planDraftOperations('draft-1', 12, [$this->patch(['additional_attributes' => $values])]);
+    $this->assertSame($values, $plan['payload']['objects']['actors']['generation_specs'][0]['additional_attributes']);
+
+    $empty = $service->planDraftOperations('draft-1', 12, [$this->patch(['additional_attributes' => []])]);
+    $this->assertArrayNotHasKey('additional_attributes', $empty['payload']['objects']['actors']['generation_specs'][0]);
+    $this->assertFalse($empty['has_changes']);
+
+    [$service_with_attributes] = $this->fixture(static function (array $draft): array {
+      $draft['payload']['objects']['actors']['generation_specs'][0]['additional_attributes'] = ['fact' => 'present'];
+      return $draft;
+    });
+    $cleared = $service_with_attributes->planDraftOperations('draft-1', 12, [$this->patch(['additional_attributes' => []])]);
+    $this->assertTrue($cleared['has_changes']);
+    $this->assertArrayNotHasKey('additional_attributes', $cleared['changes'][0]['after']);
+
+    foreach ([[], ['child' => 'value'], [['child' => 'value']]] as $value) {
+      try {
+        $service->planDraftOperations('draft-1', 12, [$this->patch(['additional_attributes' => ['structured' => $value]])]);
+        $this->fail('Structured attributes must not be silently changed by JSON decoding.');
+      }
+      catch (StorylineDraftValidationException $exception) {
+        $this->assertSame('storyline_draft_schema_invalid', $exception->getMessage());
+      }
+    }
+  }
+
   public function testDependencyPinCanBeDraftedAndProjected(): void {
     [$service] = $this->fixture();
     $manager = $this->createMock(StorylineManagerService::class);
     $manager->method('resolveAuthoredRoomDungeonBindings')->willReturn(['rooms' => []]);
     (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'storylineManager'))->setValue($service, $manager);
-    $dependency = ['template_id' => 'base-story', 'publication_id' => str_repeat('a', 64)];
+    $dependency = ['template_id' => 'base-story', 'version' => '1.2.0'];
     $plan = $service->planDraftOperations('draft-1', 12, [
       ['type' => 'append', 'path' => '/dependencies', 'value' => $dependency],
     ]);
@@ -202,7 +420,7 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertSame([$dependency], $definition['metadata']['storyline_dependencies']);
   }
 
-  public function testDependencyValidationExposesUnavailableCompositionAndInvalidPins(): void {
+  public function testDependencyValidationWarnsAboutAttachmentAndRejectsMissingDependencies(): void {
     [$service] = $this->fixture();
     $manager = $this->createMock(StorylineManagerService::class);
     $manager->method('resolveTemplateDependencies')->willReturnCallback(static function (string $id): array {
@@ -217,7 +435,10 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $definition = ['template_id' => 'draft', 'metadata' => ['storyline_dependencies' => [
       ['template_id' => 'base', 'publication_id' => str_repeat('a', 64)],
     ]]];
-    $this->assertStringContainsString('pinned object composition', $validate->invoke($service, $definition)['errors'][0]);
+    $result = $validate->invoke($service, $definition);
+    $this->assertTrue($result['valid']);
+    $this->assertStringContainsString('campaign attachment', $result['warnings'][0]);
+    $this->assertSame('storyline_dependency_composition_unavailable', $result['findings'][0]['code']);
     $definition['template_id'] = 'invalid';
     $this->assertStringContainsString('storyline_publication_not_found:base', $validate->invoke($service, $definition)['errors'][0]);
   }
@@ -1020,6 +1241,51 @@ class StorylineDraftPatchTest extends UnitTestCase {
   }
 
   /**
+   * Invalid approach rewards are reported and repaired through the draft path.
+   */
+  public function testChoiceApproachRewardFindingCanBeRepaired(): void {
+    [$service, $draft] = $this->fixture(static function (array $draft): array {
+      $draft['payload']['process_flow']['tasks'] = [['task_id' => 'task', 'chapter_id' => 'chapter', 'scene_id' => 'scene']];
+      $draft['payload']['process_flow']['branch_choices'] = [
+        [
+          'decision_id' => 'decision',
+          'choice_id' => 'negotiate',
+          'source_task_id' => 'task',
+          'label' => 'Negotiate',
+          'trigger' => ['type' => 'gm_decision', 'condition' => 'The parties agree.', 'source_id' => 'task'],
+          'effects' => ['summary' => 'Peace follows.', 'actors' => [], 'environment' => [], 'storyline' => []],
+          'terminal' => TRUE,
+          'approach' => [
+            'visibility' => 'known',
+            'outcome_label' => 'Resolved',
+            'objective_ids' => [],
+            'rewards' => ['gold' => 3, 'items' => []],
+          ],
+        ],
+      ];
+      return $draft;
+    });
+    $payload = $draft['payload'];
+    $find = new \ReflectionMethod($service, 'authoredChoiceFindings');
+    $findings = $find->invoke($service, $payload);
+    $this->assertSame(['choice_approach_rewards_invalid'], array_column($findings, 'code'));
+    $this->assertSame('negotiate', $findings[0]['choice_id']);
+    $this->assertStringContainsString('missing required key "xp"', $findings[0]['message']);
+
+    $approach = $payload['process_flow']['branch_choices'][0]['approach'];
+    $approach['rewards']['xp'] = 5;
+    $operation = [
+      'type' => 'patch',
+      'path' => '/process_flow/branch_choices',
+      'match' => ['fields' => ['decision_id' => 'decision', 'choice_id' => 'negotiate']],
+      'value' => ['approach' => $approach],
+    ];
+    $plan = $service->planDraftOperations('draft-1', 12, [$operation]);
+    $this->assertSame([], $find->invoke($service, $plan['payload']));
+    $this->assertSame('known', $plan['payload']['process_flow']['branch_choices'][0]['approach']['visibility']);
+  }
+
+  /**
    * Routes rejoin on any one of them unless the task asks for all.
    */
   public function testRejoiningTaskOpensOnAnyRouteUnlessItAsksForAll(): void {
@@ -1232,6 +1498,124 @@ class StorylineDraftPatchTest extends UnitTestCase {
 
     $this->assertSame(99, $hierarchy['group_completion_percent']['items']);
     $this->assertSame(99, $hierarchy['completion_percent']);
+  }
+
+  public function testStorylineHierarchyPropagatesDungeonOwnerErrors(): void {
+    $owner_finding = [
+      'severity' => 'error',
+      'code' => 'placement_overlap',
+      'message' => 'Dungeon room placements overlap.',
+      'route' => 'draft_command',
+      'hex' => ['q' => 3, 'r' => -2],
+    ];
+    $owner_status = [
+      'valid' => FALSE,
+      'completion_percent' => 25,
+      'findings' => [
+        $owner_finding,
+        ['severity' => 'warning', 'code' => 'district_street_background_missing', 'message' => 'Optional background missing.'],
+      ],
+    ];
+    $manager = $this->createMock(StorylineManagerService::class);
+    $manager->method('validateStorylineEndToEndContract')->willReturn([
+      'valid' => TRUE,
+      'errors' => [],
+      'warnings' => [],
+      'error_count' => 0,
+      'warning_count' => 0,
+      'analysis' => [],
+      'stages' => [],
+    ]);
+    $manager->method('validateAuthoredRoomDungeonBindings')->with([])->willReturn([]);
+    $service = new class(
+      $this->createMock(Connection::class),
+      $manager,
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $this->createMock(TimeInterface::class),
+      $owner_status,
+    ) extends StorylineAuthoringDraftService {
+
+      public function __construct(
+        Connection $database,
+        StorylineManagerService $storyline_manager,
+        AccountProxyInterface $current_user,
+        UuidInterface $uuid,
+        TimeInterface $time,
+        private array $owner_status,
+      ) {
+        parent::__construct($database, $storyline_manager, $current_user, $uuid, $time);
+      }
+
+      public function previewTemplateDefinition(string $draft_id): array {
+        return [
+          'template_id' => 'district-story',
+          'metadata' => [],
+          'asset_references' => [],
+        ];
+      }
+
+      public function getDraft(string $draft_id): array {
+        return [
+          'draft_id' => $draft_id,
+          'status' => 'editing',
+          'payload' => ['objects' => ['dungeons' => ['generation_specs' => [
+            ['dungeon_id' => 'district-central'],
+          ]]]],
+        ];
+      }
+
+      protected function dungeonHierarchyStatus(string $dungeon_id): array {
+        return $this->owner_status;
+      }
+
+    };
+
+    $validation = $service->validateDraft('storyline-draft');
+    $stage = array_values(array_filter(
+      $validation['stages'],
+      static fn(array $candidate): bool => ($candidate['stage'] ?? '') === 'dungeon_room_validation',
+    ))[0];
+    $findings = $stage['findings'];
+    $this->assertSame([
+      $owner_finding + [
+        'source_owner' => 'DungeonEditorService',
+        'storyline_dungeon_id' => 'district-central',
+        'guidance_route' => 'dungeon_editor',
+      ],
+      [
+        'severity' => 'error',
+        'code' => 'storyline_dungeon_invalid',
+        'entity_type' => 'dungeon',
+        'entity_id' => 'district-central',
+        'completion_percent' => 25,
+        'message' => 'Dungeon "district-central" is not validation-clean and is 25% complete.',
+        'route' => 'dungeon_editor',
+      ],
+    ], $findings);
+    $this->assertFalse($stage['valid']);
+    $this->assertSame('draft_command', $findings[0]['route']);
+    $this->assertSame('dungeon_editor', $findings[1]['route']);
+
+    $state = $service->summarizeDraftState(
+      $service->getDraft('storyline-draft'),
+      $validation,
+    );
+    $this->assertSame('storyline-draft-status-v1', $state['schema_version']);
+    $this->assertSame($findings[0], $state['hierarchy']['findings'][0]);
+    $this->assertSame('storyline_dungeon_invalid', $state['hierarchy']['findings'][1]['code']);
+  }
+
+  /**
+   * A published draft's authoring score is not object publication proof.
+   */
+  public function testDraftStatusSeparatesAuthoringFromObjectAttestation(): void {
+    [$service] = $this->fixture();
+    foreach (['editing', 'published'] as $status) {
+      $state = $service->summarizeDraftState(['status' => $status, 'payload' => []], []);
+      $this->assertSame('authoring', $state['completion_scope']);
+      $this->assertSame('not_available', $state['object_publication_attestation']);
+    }
   }
 
   public function testActorStageUsesValidatedChildCompletion(): void {
@@ -1542,8 +1926,12 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $quest_templates = $this->createMock(CanonicalQuestTemplateService::class);
     $quest_templates->method('saveStorylineQuestRecord')->willReturnCallback(static function (array $record) use (&$written): array {
       $written[] = $record;
-      return ['template_id' => $record['template_id'], 'created' => TRUE];
+      return ['template_id' => $record['template_id'], 'version' => $record['version'], 'source_hash' => str_repeat('a', 64), 'created' => TRUE];
     });
+    $quest_templates->method('publishStorylineQuestVersion')
+      ->willReturnCallback(static fn(string $id, string $version): array => [
+        'template_id' => $id, 'version' => $version, 'source_hash' => str_repeat('a', 64),
+      ]);
     $service = new StorylineAuthoringDraftService(
       $this->createMock(Connection::class),
       $this->createMock(StorylineManagerService::class),
@@ -1576,6 +1964,826 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->expectException(\DomainException::class);
     $this->expectExceptionMessage('storyline_quest_record_objective_required:no-objective');
     $publish->invoke($service, $payload, 'the-clans-blight');
+  }
+
+  public function testPublicationPersistsQuestSourceCapturesAndReplaysLegacyReceipts(): void {
+    [$service, $database] = $this->publicationReceiptFixture([
+      'template_id' => 'report-in', 'version' => '1.0.0', 'source_hash' => str_repeat('a', 64), 'created' => TRUE,
+    ]);
+    $result = $service->publishDraft('draft-1', 1);
+    $captures = [['quest_id' => 'report-in', 'version' => '1.0.0']];
+    $this->assertSame($captures, $result['publication_receipt']['quest_source_captures']);
+    $this->assertSame($captures, $result['template']['template_data']['metadata']['quest_source_captures']);
+    $saved = json_decode($database->query('SELECT publication_receipt FROM {dungeoncrawler_content_storyline_authoring_drafts}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertSame($captures, $saved['quest_source_captures']);
+    $this->assertSame(1, (int) $database->query('SELECT COUNT(*) FROM {quest_writes}')->fetchField());
+    $this->assertSame($saved, $service->publishDraft('draft-1', 1)['publication_receipt']);
+
+    unset($saved['quest_source_captures']);
+    $database->update('dungeoncrawler_content_storyline_authoring_drafts')->fields([
+      'publication_receipt' => json_encode($saved, JSON_THROW_ON_ERROR),
+    ])->execute();
+    $replay = $service->publishDraft('draft-1', 1);
+    $this->assertTrue($replay['idempotent_replay']);
+    $this->assertSame($saved, $replay['publication_receipt']);
+  }
+
+  public function testPublicationRollsBackWhenQuestSourceReceiptIsIncomplete(): void {
+    foreach ([
+      ['template_id' => 'report-in', 'created' => TRUE],
+      ['template_id' => 'other-quest', 'version' => '1.0.0', 'source_hash' => str_repeat('a', 64), 'created' => TRUE],
+      ['template_id' => 'report-in', 'version' => '2.0.0', 'source_hash' => str_repeat('a', 64), 'created' => TRUE],
+    ] as $receipt) {
+      [$service, $database] = $this->publicationReceiptFixture($receipt);
+      try {
+        $service->publishDraft('draft-1', 1);
+        $this->fail('A publication must not persist an incomplete or mismatched quest source capture.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_publication_quest_source_receipt_invalid', $exception->getMessage());
+      }
+      $row = $database->query('SELECT status, publication_receipt FROM {dungeoncrawler_content_storyline_authoring_drafts}')->fetchAssoc();
+      $this->assertSame('editing', $row['status']);
+      $this->assertNull($row['publication_receipt']);
+      $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {quest_writes}')->fetchField());
+    }
+  }
+
+  public function testPublicationCapturesRealTransactionalQuestSource(): void {
+    [$service, $database] = $this->publicationReceiptFixture([], TRUE);
+    $result = $service->publishDraft('draft-1', 1);
+    $receipt = $result['publication_receipt'];
+    $capture = $receipt['quest_source_captures'][0];
+    $this->assertSame('1.0.1', $capture['version']);
+    $this->assertSame([$capture], $result['template']['template_data']['metadata']['quest_source_captures']);
+    $publication = (new \Drupal\dungeoncrawler_content\Service\StorylinePublicationStorage($database))
+      ->load('story', $receipt['publication_id']);
+    $this->assertSame([$capture], $publication['template_data']['metadata']['quest_source_captures']);
+    $this->assertSame('published-v1', $publication['template_data']['metadata']['quest_capture_contract']);
+    $quest_authority = new CanonicalQuestTemplateService($database);
+    $quest = $quest_authority->requirePublishedQuestTemplateRow($capture['quest_id'], $capture['version']);
+    $this->assertSame('story', $quest['storyline_template_id']);
+    $this->assertSame('report-in', $quest['template_id']);
+    $database->delete('dc_canonical_quests')->execute();
+    $this->assertSame($quest, $quest_authority->requirePublishedQuestTemplateRow($capture['quest_id'], $capture['version']));
+    $this->assertSame($receipt, $service->publishDraft('draft-1', 1)['publication_receipt']);
+  }
+
+  public function testPublicationCapturesActorVersionInTheSameTransaction(): void {
+    $definition = [
+      'template_id' => 'story', 'metadata' => [],
+      'contacts' => [['entity_type' => 'campaign_npc', 'entity_id' => 'guide', 'display_name' => 'Guide']],
+      'asset_references' => [['asset_type' => 'item', 'asset_id' => 'lantern']],
+    ];
+    foreach ([FALSE, TRUE] as $fail_save) {
+      [$service, $database, $payload] = $this->publicationReceiptFixture([], TRUE, $fail_save, $definition);
+      require_once dirname(__DIR__, 4) . '/dungeoncrawler_content.install';
+      $database->schema()->createTable('dc_campaign_characters', dungeoncrawler_content_schema()['dc_campaign_characters']);
+      $database->schema()->createTable('dc_canonical_actor_publications', dungeoncrawler_content_schema()['dc_canonical_actor_publications']);
+      $database->schema()->createTable('dungeoncrawler_content_registry', dungeoncrawler_content_schema()['dungeoncrawler_content_registry']);
+      $database->schema()->createTable('dc_canonical_item_publications', dungeoncrawler_content_schema()['dc_canonical_item_publications']);
+      $database->insert('dungeoncrawler_content_registry')->fields([
+        'content_type' => 'item', 'content_id' => 'lantern', 'version' => '1.0.0',
+        'name' => 'Lantern', 'schema_data' => '{"description":"A light"}',
+      ])->execute();
+      $database->insert('dc_campaign_characters')->fields([
+        'uuid' => 'guide-uuid', 'campaign_id' => 0, 'instance_id' => 'guide',
+        'type' => 'npc', 'name' => 'Guide', 'status' => 1, 'lifecycle_state' => 'canonical_template',
+        'character_data' => '{"canonical_actor_version":"1.0.0","backstory":"Original"}',
+        'state_data' => '{}',
+      ])->execute();
+      $draft = $service->buildCampaignDraftSource([
+        'draft_id' => '69c6ac1f-5a02-4c0d-baea-a357c233ca1c', 'revision' => 1,
+        'payload' => $payload->payload,
+      ]);
+      $this->assertSame([['actor_id' => 'guide', 'version' => '1.0.0']], $draft['template_data']['metadata']['actor_source_captures']);
+      $this->assertSame([['item_id' => 'lantern', 'version' => '1.0.0']], $draft['template_data']['metadata']['item_source_captures']);
+      $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_actor_publications}')->fetchField());
+      $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_item_publications}')->fetchField());
+      if ($fail_save) {
+        try {
+          $service->publishDraft('draft-1', 1);
+          $this->fail('A failed storyline publication must roll back actor capture.');
+        }
+        catch (\RuntimeException $exception) {
+          $this->assertSame('template_save_failed', $exception->getMessage());
+        }
+        $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_actor_publications}')->fetchField());
+        $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_item_publications}')->fetchField());
+        continue;
+      }
+      $result = $service->publishDraft('draft-1', 1);
+      $metadata = $result['template']['template_data']['metadata'];
+      $this->assertSame('published-v1', $metadata['actor_capture_contract']);
+      $this->assertSame([['actor_id' => 'guide', 'version' => '1.0.0']], $metadata['actor_source_captures']);
+      $this->assertSame([['item_id' => 'lantern', 'version' => '1.0.0']], $metadata['item_source_captures']);
+      $item = (new \Drupal\dungeoncrawler_content\Service\CanonicalItemVersionStorage($database))->load('lantern', '1.0.0');
+      $this->assertSame('{"description":"A light"}', $item['schema_data']);
+      $stored = (new \Drupal\dungeoncrawler_content\Service\Actor\CanonicalActorVersionStorage($database))->load('guide', '1.0.0');
+      $this->assertSame('Original', json_decode($stored['character_data'], TRUE)['backstory']);
+    }
+  }
+
+  /**
+   * Prerequisites follow the quest instance's immutable source version.
+   */
+  public function testPublishedQuestVersionsKeepDistinctPrerequisites(): void {
+    [, $database, $payload] = $this->publicationReceiptFixture([], TRUE);
+    $database->query('CREATE TABLE {dc_campaign_quests} (id INTEGER PRIMARY KEY, campaign_id INTEGER, quest_id TEXT, source_template_id TEXT, template_version TEXT, quest_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, instance_id TEXT, level INTEGER, character_data TEXT)');
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 7,
+      'campaign_id' => 1,
+      'instance_id' => 'player',
+      'level' => 2,
+      'character_data' => '{}',
+    ])->execute();
+    $authority = new CanonicalQuestTemplateService($database);
+    $builder = new StorylineQuestRecordBuilder(new ObjectiveTypeService());
+    $task = $payload->payload['process_flow']['tasks'][0];
+    $objectives = $payload->payload['process_flow']['objective_completion_criteria'];
+    $record = $builder->questRecord($task, $objectives, $payload->payload, 'story');
+    foreach ([1, 3] as $index => $level) {
+      $record['prerequisites'] = ['level_min' => $level];
+      $transaction = $database->startTransaction();
+      $source = $authority->saveStorylineQuestRecord($record);
+      $publication = $authority->publishStorylineQuestVersion(
+        'report-in', $source['version'], 'story',
+      );
+      unset($transaction);
+      $database->insert('dc_campaign_quests')->fields([
+        'id' => $index + 1,
+        'campaign_id' => 1,
+        'quest_id' => 'instance-' . $index,
+        'source_template_id' => 'report-in',
+        'template_version' => $publication['version'],
+        'quest_data' => '{}',
+      ])->execute();
+    }
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn($this->createMock(LoggerChannelInterface::class));
+    $validator = new QuestValidatorService($database, $logger_factory, $authority);
+    $this->assertSame(['valid' => TRUE, 'missing' => []], $validator->validatePrerequisites(1, 'instance-0', 7));
+    $this->assertSame(
+      ['valid' => FALSE, 'missing' => ['Level 3+ required']],
+      $validator->validatePrerequisites(1, 'instance-1', 7),
+    );
+    $database->update('dc_canonical_quests')->fields(['prerequisites' => '{"level_min":9}'])
+      ->condition('template_id', 'report-in')->execute();
+    $this->assertSame(['valid' => TRUE, 'missing' => []], $validator->validatePrerequisites(1, 'instance-0', 7));
+    $this->assertSame(
+      ['valid' => FALSE, 'missing' => ['Level 3+ required']],
+      $validator->validatePrerequisites(1, 'instance-1', 7),
+    );
+  }
+
+  /**
+   * Campaigns keep the quest content from their selected draft revision.
+   */
+  public function testDraftQuestRevisionMaterializesWithoutPublishing(): void {
+    [$drafts, $database, $payload] = $this->publicationReceiptFixture([], TRUE);
+    $draft = [
+      'draft_id' => '69c6ac1f-5a02-4c0d-baea-a357c233ca1c',
+      'revision' => 1,
+      'payload' => $payload->payload,
+    ];
+    $first = $drafts->buildCampaignDraftSource($draft);
+    $draft['revision'] = 2;
+    $draft['payload']['process_flow']['tasks'][0]['goal_text'] = 'Meet the quartermaster';
+    $draft['payload']['process_flow']['objective_completion_criteria'][0]['target'] = 'quartermaster';
+    $second = $drafts->buildCampaignDraftSource($draft);
+    $draft['revision'] = 3;
+    $draft['payload']['process_flow']['tasks'][0]['task_id'] = 'gather_wine';
+    $draft['payload']['process_flow']['objective_completion_criteria'][0]['task_id'] = 'gather_wine';
+    $intro = $drafts->buildCampaignDraftSource($draft);
+    $this->assertNotSame($first['version'], $second['version']);
+
+    require_once dirname(__DIR__, 4) . '/dungeoncrawler_content.install';
+    $schema = dungeoncrawler_content_schema();
+    $database->schema()->createTable('dc_campaign_quests', $schema['dc_campaign_quests']);
+    $database->schema()->createTable('dc_campaign_quest_progress', $schema['dc_campaign_quest_progress']);
+    $database->query('CREATE TABLE {dc_campaign_storylines} (campaign_id INTEGER, storyline_id TEXT, template_id TEXT, storyline_data TEXT)');
+    $first['template_data']['questline'] = ['primary_quest_id' => 'report-in'];
+    $second['template_data']['questline'] = ['primary_quest_id' => 'report-in'];
+    $second['template_data']['linked_quests'] = ['report-in' => []];
+    $intro['template_data']['questline'] = ['primary_quest_id' => 'gather_wine'];
+    foreach (['first' => $first, 'second' => $second, 'intro-instance' => $intro, 'broker-instance' => $second] as $id => $source) {
+      $database->insert('dc_campaign_storylines')->fields([
+        'campaign_id' => 1,
+        'storyline_id' => $id,
+        'template_id' => 'story',
+        'storyline_data' => json_encode($source['template_data'], JSON_THROW_ON_ERROR),
+      ])->execute();
+    }
+    $logger = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger->method('get')->willReturn($this->createMock(LoggerChannelInterface::class));
+    $authority = new CanonicalQuestTemplateService($database);
+    $generator = new class(
+      $database, $logger, $this->createMock(NumberGenerationService::class),
+      $this->createMock(StateValidationService::class), new ObjectiveTypeService(), NULL,
+      $this->createMock(QuestDestinationValidatorService::class), NULL, NULL, NULL, $authority,
+    ) extends QuestGeneratorService {
+
+      protected function getDungeonDataForContext(int $campaign_id, array $context): array {
+        return ['rooms' => []];
+      }
+
+    };
+    $lock = $this->createMock(LockBackendInterface::class);
+    $lock->method('acquire')->willReturn(TRUE);
+    $lifecycle = new class($database, $lock, $this->createMock(QuestTrackerService::class), $logger) extends StorylineQuestLifecycleService {
+
+      protected function ensureObjectiveDestinationRoomsMaterializedForQuestRow(int $campaign_id, ?array $quest_row): void {}
+
+    };
+    $manager = $this->createMock(StorylineManagerService::class);
+    $storylines = new class(
+      $database, $logger, NULL, $manager, $this->createMock(CampaignStateService::class),
+      new TreasureByLevelService(), $this->createMock(UuidInterface::class), $lifecycle, NULL, $generator,
+    ) extends StorylineGenerationService {
+
+      protected function buildGenerationContext(int $campaign_id, array $request): array {
+        return ['party_level' => 1];
+      }
+
+      public function bootstrapQuest(int $campaign_id, array $storyline): ?array {
+        return $this->materializeBootstrapQuest($campaign_id, $storyline, []);
+      }
+
+    };
+    $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    $container = new ContainerBuilder();
+    $clock = $this->createMock(TimeInterface::class);
+    $clock->method('getRequestTime')->willReturn(100);
+    $container->set('datetime.time', $clock);
+    \Drupal::setContainer($container);
+    try {
+      $quest_a = $storylines->bootstrapQuest(1, ['storyline_id' => 'first', 'storyline_data' => $first['template_data']]);
+      $quest_b = $storylines->bootstrapQuest(1, ['storyline_id' => 'second', 'storyline_data' => $second['template_data']]);
+      $intro_quest = $storylines->bootstrapQuest(1, ['storyline_id' => 'intro-instance', 'storyline_data' => $intro['template_data']]);
+      $this->assertSame('intro-instance', $intro_quest['storyline_id']);
+      $broker = new class($database, $logger->get('test'), $generator, $lifecycle) extends RoomChatService {
+
+        public function __construct($database, $logger, $generator, $lifecycle) {
+          $this->database = $database;
+          $this->logger = $logger;
+          $this->questGenerator = $generator;
+          $this->storylineQuestLifecycleService = $lifecycle;
+        }
+
+        public function offer(): array {
+          return $this->ensureBrokeredStorylineQuestRows(1, '', 7, [
+            'storyline_id' => 'broker-instance', 'template_id' => 'story',
+          ]);
+        }
+
+        protected function loadCharacterQuestLevel(int $campaign_id, int $character_id): int {
+          return 1;
+        }
+
+        protected function resolveCampaignNpcIdForBrokeredContact(int $campaign_id, array $contact): ?int {
+          return NULL;
+        }
+
+      };
+      $brokered = $broker->offer();
+      $this->assertCount(1, $brokered);
+      $this->assertSame('broker-instance', $brokered[0]['storyline_id']);
+      $this->assertSame($second['version'], $brokered[0]['template_version']);
+      $this->assertSame('Meet the quartermaster', $brokered[0]['quest_name']);
+      $this->assertSame('Speak with the captain', $quest_a['quest_name']);
+      $this->assertSame('Meet the quartermaster', $quest_b['quest_name']);
+      $this->assertSame($first['version'], $quest_a['template_version']);
+      $this->assertSame($second['version'], $quest_b['template_version']);
+      $this->assertSame('captain', json_decode($quest_a['generated_objectives'], TRUE)[0]['objectives'][0]['target']);
+      $this->assertSame('quartermaster', json_decode($quest_b['generated_objectives'], TRUE)[0]['objectives'][0]['target']);
+      $summary_a = $generator->buildQuestSummaryEntry($quest_a);
+      $summary_b = $generator->buildQuestSummaryEntry($quest_b);
+      $this->assertSame('captain', $summary_a['generated_objectives'][0]['objectives'][0]['target']);
+      $this->assertSame('quartermaster', $summary_b['generated_objectives'][0]['objectives'][0]['target']);
+      $this->assertSame('first', $generator->buildQuestSummaryEntry($summary_a)['storyline']['storyline_id']);
+      $state = new QuestStateService(new QuestStateStore($database), $authority, $this->createMock(CampaignLifecycleService::class));
+      $this->assertSame('Speak with the captain', $state->getState(1, $quest_a['quest_id'])['template']['name']);
+      $this->assertSame('Meet the quartermaster', $state->getState(1, $quest_b['quest_id'])['template']['name']);
+      $validator = new QuestValidatorService($database, $logger, $authority);
+      $this->assertTrue($validator->validatePrerequisites(1, $quest_a['quest_id'], 7)['valid']);
+      $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField());
+      $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_publications}')->fetchField());
+    }
+    finally {
+      $previous !== NULL ? \Drupal::setContainer($previous) : \Drupal::unsetContainer();
+    }
+  }
+
+  /**
+   * A draft's next task is generated from its captured revision on progress.
+   */
+  public function testDraftQuestProgressionUsesCapturedTaskSources(): void {
+    [$drafts, $database, $payload] = $this->publicationReceiptFixture([], TRUE);
+    $payload->payload['process_flow']['tasks'][] = [
+      'task_id' => 'find-guide',
+      'goal_text' => 'Find the guide',
+    ];
+    $payload->payload['process_flow']['objective_completion_criteria'][] = [
+      'task_id' => 'find-guide',
+      'objective_id' => 'meet-guide',
+      'type' => 'interact',
+      'target' => 'guide',
+      'description' => 'Meet the guide.',
+      'next_step' => 'Meet the guide.',
+    ];
+    $source = $drafts->buildCampaignDraftSource([
+      'draft_id' => '69c6ac1f-5a02-4c0d-baea-a357c233ca1c',
+      'revision' => 1,
+      'payload' => $payload->payload,
+    ]);
+    $data = $source['template_data'] + [
+      'status' => 'active',
+      'chapters' => [[
+        'chapter_id' => 'chapter',
+        'scenes' => [
+          ['scene_id' => 'entry', 'quest_ids' => ['report-in']],
+          ['scene_id' => 'ending', 'quest_ids' => ['find-guide']],
+        ],
+      ]],
+      'linked_quests' => [
+        'report-in' => ['quest_id' => 'report-in', 'status' => 'active'],
+        'find-guide' => ['quest_id' => 'find-guide', 'status' => 'available'],
+      ],
+      'questline' => [
+        'primary_quest_id' => 'report-in',
+        'ordered_quest_ids' => ['report-in', 'find-guide'],
+        'quest_nodes' => [
+          ['quest_id' => 'report-in', 'chapter_id' => 'chapter', 'scene_id' => 'entry', 'unlocks_to' => ['find-guide']],
+          ['quest_id' => 'find-guide', 'chapter_id' => 'chapter', 'scene_id' => 'ending', 'unlocks_after' => ['report-in']],
+        ],
+      ],
+    ];
+    require_once dirname(__DIR__, 4) . '/dungeoncrawler_content.install';
+    $schema = dungeoncrawler_content_schema();
+    foreach (['dc_campaign_quests', 'dc_campaign_quest_progress', 'dc_campaign_storylines', 'dc_campaign_storyline_log'] as $table) {
+      $database->schema()->createTable($table, $schema[$table]);
+    }
+    $database->insert('dc_campaign_storylines')->fields([
+      'campaign_id' => 1,
+      'storyline_id' => 'instance',
+      'template_id' => 'story',
+      'name' => 'Story',
+      'status' => 'active',
+      'current_chapter_id' => 'chapter',
+      'current_scene_id' => 'entry',
+      'activated_at' => 1,
+      'storyline_data' => json_encode($data, JSON_THROW_ON_ERROR),
+    ])->execute();
+    $logger = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger->method('get')->willReturn($this->createMock(LoggerChannelInterface::class));
+    $authority = new CanonicalQuestTemplateService($database);
+    $generator = new class(
+      $database, $logger, $this->createMock(NumberGenerationService::class),
+      $this->createMock(StateValidationService::class), new ObjectiveTypeService(), NULL,
+      $this->createMock(QuestDestinationValidatorService::class), NULL, NULL, NULL, $authority,
+    ) extends QuestGeneratorService {
+
+      protected function getDungeonDataForContext(int $campaign_id, array $context): array {
+        return ['rooms' => []];
+      }
+
+    };
+    $lock = $this->createMock(LockBackendInterface::class);
+    $lock->method('acquire')->willReturn(TRUE);
+    $lifecycle = new class($database, $lock, $this->createMock(QuestTrackerService::class), $logger) extends StorylineQuestLifecycleService {
+
+      protected function ensureObjectiveDestinationRoomsMaterializedForQuestRow(int $campaign_id, ?array $quest_row): void {}
+
+    };
+    $manager = new class(
+      $database, $logger, $this->createMock(UuidInterface::class),
+      $this->createMock(CampaignStateService::class), $this->createMock(StateValidationService::class), $lifecycle,
+    ) extends StorylineManagerService {
+
+      public QuestGeneratorService $generator;
+
+      protected function resolveQuestGeneratorService(): QuestGeneratorService {
+        return $this->generator;
+      }
+
+      protected function buildStorylineQuestGenerationContext(array $storyline_data, array $storyline_row, array $quest_link, array $triggering_quest): array {
+        return [];
+      }
+
+      protected function syncCampaignStorylineAssetLinks(int $campaign_id, string $storyline_id, array $asset_references): void {}
+
+      public function synchronizeCampaignValidationIndexes(int $campaign_id, string $storyline_id): void {}
+
+      public function validateRuntimeStorylineContract(array $storyline_data): array {
+        return ['valid' => TRUE, 'errors' => []];
+      }
+
+      public function advance(): array {
+        $row = $this->synchronizeStorylineProgress(
+          $this->database->select('dc_campaign_storylines', 's')->fields('s')->execute()->fetchAssoc()
+        );
+        $this->materializeCurrentStorylineQuestTemplates(1, 'instance', 'quest_completed', NULL, [], $row);
+        return $row;
+      }
+
+    };
+    $manager->generator = $generator;
+    $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    $container = new ContainerBuilder();
+    $clock = $this->createMock(TimeInterface::class);
+    $clock->method('getRequestTime')->willReturn(100);
+    $container->set('datetime.time', $clock);
+    \Drupal::setContainer($container);
+    try {
+      $first = $generator->generateQuestFromTemplate('report-in', 1, [
+        'storyline_id' => 'instance',
+        'quest_template_version' => $source['version'],
+      ]);
+      $first['status'] = 'completed';
+      $lifecycle->ensureOfferedQuestFromTemplate(1, 'report-in', static fn(): array => $first, NULL, NULL, $source['version'], 'instance');
+      $advanced = $manager->advance();
+      $this->assertSame('ending', $advanced['current_scene_id']);
+      $next = $lifecycle->loadQuestByTemplate(1, 'find-guide', $source['version'], 'instance');
+      $this->assertSame('Find the guide', $next['quest_name']);
+      $this->assertSame('guide', json_decode($next['generated_objectives'], TRUE)[0]['objectives'][0]['target']);
+      $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField());
+    }
+    finally {
+      $previous !== NULL ? \Drupal::setContainer($previous) : \Drupal::unsetContainer();
+    }
+  }
+
+  /**
+   * A published quest remains usable after a later storyline publication.
+   */
+  public function testPublishedQuestVersionSurvivesLaterPublicationAndBootstrap(): void {
+    [$drafts, $database, $payload] = $this->publicationReceiptFixture([], TRUE);
+    $first = $drafts->publishDraft('draft-1', 1);
+    $capture = $first['publication_receipt']['quest_source_captures'][0];
+    $database->insert('dungeoncrawler_content_storyline_authoring_drafts')->fields([
+      'draft_id' => 'draft-2',
+      'owner_uid' => 1,
+      'revision' => 1,
+      'status' => 'editing',
+    ])->execute();
+    $payload->payload['process_flow']['tasks'][0]['goal_text'] = 'Meet the quartermaster';
+    $payload->payload['process_flow']['objective_completion_criteria'][0]['target'] = 'quartermaster';
+    $payload->payload['process_flow']['objective_completion_criteria'][0]['description'] = 'Speak with the quartermaster.';
+    $second = $drafts->publishDraft('draft-2', 1);
+    $next_capture = $second['publication_receipt']['quest_source_captures'][0];
+    $this->assertNotSame($capture['version'], $next_capture['version']);
+
+    require_once dirname(__DIR__, 4) . '/dungeoncrawler_content.install';
+    $schema = dungeoncrawler_content_schema();
+    $database->schema()->createTable('dc_campaign_quests', $schema['dc_campaign_quests']);
+    $database->schema()->createTable('dc_campaign_quest_progress', $schema['dc_campaign_quest_progress']);
+    $database->query('CREATE TABLE {dc_campaign_storylines} (campaign_id INTEGER, storyline_id TEXT, storyline_data TEXT, variables TEXT, status TEXT, current_chapter_id TEXT, current_scene_id TEXT, updated_at INTEGER, activated_at INTEGER, completed_at INTEGER, revision INTEGER DEFAULT 1)');
+    $database->query('CREATE TABLE {dc_campaign_storyline_log} (campaign_id INTEGER, storyline_id TEXT, event_type TEXT, event_data TEXT, narrative_text TEXT, created_at INTEGER)');
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn($this->createMock(LoggerChannelInterface::class));
+    $templates = new CanonicalQuestTemplateService($database);
+    $generator = new class(
+      $database, $logger_factory, $this->createMock(NumberGenerationService::class),
+      $this->createMock(StateValidationService::class), new ObjectiveTypeService(), NULL,
+      $this->createMock(QuestDestinationValidatorService::class), NULL, NULL, NULL, $templates,
+    ) extends QuestGeneratorService {
+
+      /**
+       * Spatial data is outside this quest-version test.
+       */
+      protected function getDungeonDataForContext(int $campaign_id, array $context): array {
+        return ['rooms' => []];
+      }
+
+    };
+    $lock = $this->createMock(LockBackendInterface::class);
+    $lock->method('acquire')->willReturn(TRUE);
+    $lifecycle = new class($database, $lock, $this->createMock(QuestTrackerService::class), $logger_factory) extends StorylineQuestLifecycleService {
+
+      /**
+       * Spatial realization is outside this quest-version test.
+       */
+      protected function ensureObjectiveDestinationRoomsMaterializedForQuestRow(int $campaign_id, ?array $quest_row): void {}
+
+    };
+    $manager = $this->createMock(StorylineManagerService::class);
+    $storylines = new class(
+      $database, $logger_factory, NULL, $manager, $this->createMock(CampaignStateService::class),
+      new TreasureByLevelService(), $this->createMock(UuidInterface::class), $lifecycle, NULL, $generator,
+    ) extends StorylineGenerationService {
+
+      /**
+       * Supplies the campaign context without spatial setup.
+       */
+      protected function buildGenerationContext(int $campaign_id, array $request): array {
+        return ['party_level' => 1];
+      }
+
+      /**
+       * Exercises the bootstrap materialization boundary.
+       */
+      public function bootstrapQuest(int $campaign_id, array $storyline): ?array {
+        return $this->materializeBootstrapQuest($campaign_id, $storyline, []);
+      }
+
+    };
+    $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    $container = new ContainerBuilder();
+    $clock = $this->createMock(TimeInterface::class);
+    $clock->method('getRequestTime')->willReturn(100);
+    $container->set('datetime.time', $clock);
+    \Drupal::setContainer($container);
+    try {
+      $definition = $first['template']['template_data'];
+      $definition['questline'] = ['primary_quest_id' => 'report-in'];
+      $next_definition = $second['template']['template_data'];
+      $next_definition['questline'] = ['primary_quest_id' => 'report-in'];
+      foreach (['campaign-story' => $definition, 'another-story' => $definition, 'other-story' => $next_definition] as $storyline_id => $data) {
+        $database->insert('dc_campaign_storylines')->fields([
+          'campaign_id' => 1,
+          'storyline_id' => $storyline_id,
+          'storyline_data' => json_encode($data, JSON_THROW_ON_ERROR),
+        ])->execute();
+      }
+      $quest = $storylines->bootstrapQuest(1, ['storyline_id' => 'campaign-story', 'storyline_data' => $definition]);
+      $this->assertSame($capture['version'], $quest['template_version']);
+      $this->assertSame('Speak with the captain', $quest['quest_name']);
+      $this->assertSame('campaign-story', $quest['storyline_id']);
+      $objective = json_decode($quest['generated_objectives'], TRUE, 512, JSON_THROW_ON_ERROR)[0]['objectives'][0];
+      $this->assertSame('captain', $objective['target']);
+      $validator = new QuestValidatorService($database, $logger_factory, $templates);
+      $this->assertTrue($validator->validatePrerequisites(1, $quest['quest_id'], 7)['valid']);
+      $summary = $generator->buildQuestSummaryEntry($quest);
+      $this->assertSame('captain', $summary['generated_objectives'][0]['objectives'][0]['target']);
+      $state = (new QuestStateService(
+        new QuestStateStore($database), $templates, $this->createMock(CampaignLifecycleService::class)
+      ))
+        ->getState(1, $quest['quest_id']);
+      $this->assertSame($capture['version'], $state['template_version']);
+      $this->assertSame('Speak with the captain', $state['template']['name']);
+      $again = $storylines->bootstrapQuest(1, ['storyline_id' => 'campaign-story', 'storyline_data' => $definition]);
+      $this->assertSame($quest['quest_id'], $again['quest_id']);
+      $shared_version = $storylines->bootstrapQuest(1, [
+        'storyline_id' => 'another-story',
+        'storyline_data' => $definition,
+      ]);
+      $this->assertNotSame($quest['quest_id'], $shared_version['quest_id']);
+      $this->assertSame($capture['version'], $shared_version['template_version']);
+      $this->assertSame('another-story', $shared_version['storyline_id']);
+      $this->assertSame('campaign-story', $lifecycle->loadQuestById(1, $quest['quest_id'])['storyline_id']);
+      $lifecycle->promoteLeadRowsAndDetectTemplatePresence(1, 'report-in');
+      $this->assertSame('offered', $lifecycle->loadQuestById(1, $shared_version['quest_id'])['status']);
+      $this->assertSame('offered', $lifecycle->loadQuestById(1, $quest['quest_id'])['status']);
+      $next_quest = $storylines->bootstrapQuest(1, [
+        'storyline_id' => 'other-story',
+        'storyline_data' => $next_definition,
+      ]);
+      $this->assertNotSame($quest['quest_id'], $next_quest['quest_id']);
+      $this->assertSame($next_capture['version'], $next_quest['template_version']);
+      $this->assertSame('Meet the quartermaster', $next_quest['quest_name']);
+      $this->assertSame(3, (int) $database->query('SELECT COUNT(*) FROM {dc_campaign_quests}')->fetchField());
+
+      $definition['status'] = 'active';
+      $definition['chapters'] = [
+        [
+          'chapter_id' => 'chapter',
+          'scenes' => [['scene_id' => 'scene', 'quest_ids' => ['report-in']]],
+        ],
+      ];
+      $definition['linked_quests'] = ['report-in' => ['quest_id' => 'report-in', 'status' => 'active']];
+      $definition['questline'] = [
+        'primary_quest_id' => 'report-in',
+        'ordered_quest_ids' => ['report-in'],
+        'quest_nodes' => [['quest_id' => 'report-in', 'chapter_id' => 'chapter', 'scene_id' => 'scene']],
+      ];
+      $database->update('dc_campaign_storylines')->fields([
+        'status' => 'active',
+        'current_chapter_id' => 'chapter',
+        'current_scene_id' => 'scene',
+        'activated_at' => 1,
+        'storyline_data' => json_encode($definition, JSON_THROW_ON_ERROR),
+      ])->condition('campaign_id', 1)->condition('storyline_id', 'campaign-story')->execute();
+      $progression = new class(
+        $database, $logger_factory, $this->createMock(UuidInterface::class),
+        $this->createMock(CampaignStateService::class), $this->createMock(StateValidationService::class), $lifecycle,
+      ) extends StorylineManagerService {
+
+        /**
+         * Refreshes the persisted story through the progression owner.
+         */
+        public function refresh(): array {
+          $row = $this->database->select('dc_campaign_storylines', 's')->fields('s')->execute()->fetchAssoc();
+          return $this->synchronizeStorylineProgress($row);
+        }
+
+        /**
+         * Spatial indexing is outside this quest-version test.
+         */
+        protected function syncCampaignStorylineAssetLinks(int $campaign_id, string $storyline_id, array $asset_references): void {}
+
+        /**
+         * Spatial indexing is outside this quest-version test.
+         */
+        public function synchronizeCampaignValidationIndexes(int $campaign_id, string $storyline_id): void {}
+
+        /**
+         * Storyline contract validation is covered separately.
+         */
+        public function validateRuntimeStorylineContract(array $storyline_data): array {
+          return ['valid' => TRUE, 'errors' => []];
+        }
+
+      };
+      $this->assertTrue($lifecycle->setQuestStatusByQuestId(1, $quest['quest_id'], 'completed', ['offered']));
+      $this->assertSame('completed', $progression->refresh()['status']);
+      $this->assertSame('offered', $lifecycle->loadQuestById(1, $next_quest['quest_id'])['status']);
+      $this->assertSame('offered', $lifecycle->loadQuestById(1, $shared_version['quest_id'])['status']);
+      $this->assertFalse($lifecycle->hasCompletedQuestForTemplate(1, 'report-in', $capture['version'], 'another-story'));
+      $database->insert('dc_campaign_storylines')->fields([
+        'campaign_id' => 1,
+        'storyline_id' => 'late-story',
+        'storyline_data' => json_encode($definition, JSON_THROW_ON_ERROR),
+      ])->execute();
+      $late_quest = $storylines->bootstrapQuest(1, [
+        'storyline_id' => 'late-story',
+        'storyline_data' => $definition,
+      ]);
+      $this->assertNotSame($quest['quest_id'], $late_quest['quest_id']);
+      $this->assertSame('late-story', $late_quest['storyline_id']);
+      $this->assertSame('completed', $lifecycle->loadQuestById(1, $quest['quest_id'])['status']);
+    }
+    finally {
+      if ($previous !== NULL) {
+        \Drupal::setContainer($previous);
+      }
+      else {
+        \Drupal::unsetContainer();
+      }
+    }
+  }
+
+  /**
+   * A failed publication must roll back the preceding quest write.
+   */
+  public function testPublicationFailureRollsBackQuestAndSnapshot(): void {
+    [$service, $database] = $this->publicationReceiptFixture([], TRUE, TRUE);
+    try {
+      $service->publishDraft('draft-1', 1);
+      $this->fail('A failed template save must fail publication.');
+    }
+    catch (\RuntimeException $exception) {
+      $this->assertSame('template_save_failed', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField());
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_source_versions}')->fetchField());
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_publications}')->fetchField());
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_storyline_versions}')->fetchField());
+    $this->assertSame('editing', $database->query('SELECT status FROM {dungeoncrawler_content_storyline_authoring_drafts}')->fetchField());
+  }
+
+  public function testDraftQuestSourceCapturePreservesContentAndRejectsStaleOrUnlinkedSources(): void {
+    [$drafts, $database] = $this->publicationReceiptFixture([], TRUE);
+    $quests = new CanonicalQuestTemplateService($database);
+    $quests->saveGeneratedQuestRecord([
+      'template_id' => 'report-in', 'version' => '1.0.0', 'storyline_template_id' => 'story',
+      'name' => 'Original', 'description' => '', 'quest_type' => 'story', 'level_min' => 1, 'level_max' => 1,
+      'tags' => [], 'prerequisites' => [], 'estimated_duration_minutes' => 1,
+      'entry_point_actor_id' => NULL, 'entry_point_location_id' => NULL,
+      'objectives_schema' => [['phase' => 1, 'objectives' => []]], 'rewards_schema' => [], 'story_impact' => [],
+    ]);
+    $database->delete('dc_canonical_quest_source_versions')->execute();
+    $pin = $quests->describeStorylineQuestSource('report-in', '1.0.0');
+    $receipt = $drafts->recordDraftQuestSource('draft-1', 1, 'report-in', '1.0.0', $pin['snapshot_hash']);
+    $this->assertSame(['quest_id' => 'report-in', 'version' => '1.0.0', 'source_hash' => $pin['snapshot_hash']], $receipt);
+    $this->assertSame($pin, $quests->loadRecordedQuestSource('report-in', '1.0.0', $receipt['source_hash']));
+    $this->assertSame('editing', $database->query('SELECT status FROM {dungeoncrawler_content_storyline_authoring_drafts}')->fetchField());
+
+    $database->delete('dc_canonical_quest_source_versions')->execute();
+    $database->update('dc_canonical_quests')->fields(['name' => 'Changed'])->execute();
+    foreach ([
+      ['draft-1', 1, 'report-in', 'storyline_quest_source_revision_conflict:report-in:1.0.0'],
+      ['draft-1', 1, 'unlinked', 'storyline_draft_quest_template_task_unknown:unlinked'],
+      ['draft-1', 2, 'report-in', 'storyline_draft_revision_conflict'],
+    ] as [$draft_id, $revision, $quest_id, $message]) {
+      try {
+        $drafts->recordDraftQuestSource($draft_id, $revision, $quest_id, '1.0.0', $pin['snapshot_hash']);
+        $this->fail('Stale or unlinked quest sources must not be recorded.');
+      }
+      catch (\DomainException | \InvalidArgumentException $exception) {
+        $this->assertSame($message, $exception->getMessage());
+      }
+      $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_source_versions}')->fetchField());
+    }
+  }
+
+  public function testDraftQuestSourceCaptureRequiresPublisherAndDraftOwner(): void {
+    [$drafts, $database] = $this->publicationReceiptFixture([], TRUE);
+    $current_user = new \ReflectionProperty(StorylineAuthoringDraftService::class, 'currentUser');
+    $viewer = $this->createMock(AccountProxyInterface::class);
+    $viewer->method('hasPermission')->willReturn(FALSE);
+    $current_user->setValue($drafts, $viewer);
+    try {
+      $drafts->recordDraftQuestSource('draft-1', 1, 'report-in', '1.0.0', str_repeat('a', 64));
+      $this->fail('Source capture requires publishing permission.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_draft_publish_access_denied', $exception->getMessage());
+    }
+    $other = $this->createMock(AccountProxyInterface::class);
+    $other->method('hasPermission')->willReturn(TRUE);
+    $other->method('id')->willReturn(2);
+    $current_user->setValue($drafts, $other);
+    try {
+      $drafts->recordDraftQuestSource('draft-1', 1, 'report-in', '1.0.0', str_repeat('a', 64));
+      $this->fail('Source capture requires the draft owner.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_draft_not_owner', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_quest_source_versions}')->fetchField());
+  }
+
+  private function publicationReceiptFixture(array $quest_receipt, bool $real_writer = FALSE, bool $fail_save = FALSE, array $definition = []): array {
+    $options = ['database' => ':memory:'];
+    $database = new \Drupal\sqlite\Driver\Database\sqlite\Connection(
+      \Drupal\sqlite\Driver\Database\sqlite\Connection::open($options), $options,
+    );
+    $database->query('CREATE TABLE {dungeoncrawler_content_storyline_authoring_drafts} (draft_id TEXT PRIMARY KEY, owner_uid INTEGER, revision INTEGER, status TEXT, updated_at INTEGER, published_template_id TEXT, published_at INTEGER, publication_receipt TEXT)');
+    $database->query('CREATE TABLE {quest_writes} (template_id TEXT NOT NULL)');
+    $database->query('CREATE TABLE {dc_canonical_storyline_versions} (publication_id TEXT PRIMARY KEY, template_id TEXT NOT NULL, template_data TEXT NOT NULL, created_at INTEGER NOT NULL, is_publication INTEGER NOT NULL DEFAULT 0)');
+    $database->insert('dungeoncrawler_content_storyline_authoring_drafts')->fields([
+      'draft_id' => 'draft-1', 'owner_uid' => 1, 'revision' => 1, 'status' => 'editing',
+    ])->execute();
+    $manager = $this->createMock(StorylineManagerService::class);
+    $manager->method('prepareStorylineDefinition')->willReturn($definition ?: ['template_id' => 'story', 'metadata' => []]);
+    $manager->method('saveTemplate')->willReturnCallback(static function (array $definition) use ($database, $fail_save): array {
+      $publication_id = (new \Drupal\dungeoncrawler_content\Service\StorylinePublicationStorage($database))
+        ->recordPublished('story', $definition);
+      if ($fail_save) {
+        throw new \RuntimeException('template_save_failed');
+      }
+      return [
+        'template_id' => 'story',
+        'publication_id' => $publication_id,
+        'template_data' => $definition,
+      ];
+    });
+    $user = $this->createMock(AccountProxyInterface::class);
+    $user->method('hasPermission')->willReturn(TRUE);
+    $user->method('id')->willReturn(1);
+    $time = $this->createMock(TimeInterface::class);
+    $time->method('getRequestTime')->willReturn(12345);
+    if ($real_writer) {
+      $database->query('CREATE TABLE {dc_canonical_quests} (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, template_id TEXT, version TEXT, name TEXT, description TEXT, quest_type TEXT,
+        level_min INTEGER, level_max INTEGER, tags TEXT, prerequisites TEXT, estimated_duration_minutes INTEGER,
+        storyline_template_id TEXT, entry_point_actor_id TEXT, entry_point_location_id TEXT, contract_hash TEXT,
+        objectives_schema TEXT, rewards_schema TEXT, story_impact TEXT, created_at INTEGER, updated_at INTEGER,
+        UNIQUE(template_id, version)
+      )');
+      $database->query('CREATE TABLE {dc_canonical_quest_owners} (template_id TEXT PRIMARY KEY, lock_marker INTEGER NOT NULL DEFAULT 0, initialized INTEGER NOT NULL DEFAULT 0, storyline_template_id TEXT)');
+      $database->query('CREATE TABLE {dc_canonical_quest_source_versions} (source_hash TEXT PRIMARY KEY, template_id TEXT NOT NULL, version TEXT NOT NULL, source_data TEXT NOT NULL, captured_at INTEGER NOT NULL)');
+      $database->query('CREATE TABLE {dc_canonical_quest_publications} (template_id TEXT NOT NULL, version TEXT NOT NULL, source_hash TEXT NOT NULL, PRIMARY KEY(template_id, version))');
+      $database->query('CREATE TABLE {dungeoncrawler_content_definition_quarantine} (id INTEGER PRIMARY KEY, family TEXT NOT NULL, definition_id TEXT NOT NULL)');
+      $quest_templates = new CanonicalQuestTemplateService($database);
+    }
+    else {
+      $quest_templates = $this->createMock(CanonicalQuestTemplateService::class);
+      $quest_templates->method('saveStorylineQuestRecord')->willReturnCallback(static function (array $record) use ($database, $quest_receipt): array {
+        $database->insert('quest_writes')->fields(['template_id' => $record['template_id']])->execute();
+        return $quest_receipt;
+      });
+      $quest_templates->method('publishStorylineQuestVersion')
+        ->willReturnCallback(static fn(string $id, string $version): array => [
+          'template_id' => $id, 'version' => $version, 'source_hash' => str_repeat('a', 64),
+        ]);
+    }
+    $payload_state = (object) ['payload' => [
+      'storyline_id' => 'story', 'title' => 'Original story',
+      'process_flow' => [
+        'tasks' => [['task_id' => 'report-in', 'goal_text' => 'Speak with the captain']],
+        'objective_completion_criteria' => [[
+          'task_id' => 'report-in', 'objective_id' => 'speak', 'type' => 'interact', 'target' => 'captain',
+          'description' => 'Speak with the captain.', 'next_step' => 'Speak with the captain.',
+        ]],
+      ],
+    ]];
+    $service = $this->getMockBuilder(StorylineAuthoringDraftService::class)
+      ->setConstructorArgs([$database, $manager, $user, $this->createMock(UuidInterface::class), $time, NULL, $quest_templates, new ObjectiveTypeService()])
+      ->onlyMethods(['getDraft', 'validateDraft'])
+      ->getMock();
+    $service->method('validateDraft')->willReturn(['valid' => TRUE]);
+    $service->method('getDraft')->willReturnCallback(static function (string $draft_id) use ($database, $payload_state): array {
+      $row = $database->select('dungeoncrawler_content_storyline_authoring_drafts', 'd')
+        ->fields('d')->condition('draft_id', $draft_id)->execute()->fetchAssoc();
+      return [
+        'draft_id' => $draft_id, 'revision' => (int) $row['revision'], 'owner_uid' => 1, 'status' => $row['status'],
+        'payload' => $payload_state->payload, 'payload_hash' => 'draft-hash', 'published_template_id' => $row['published_template_id'],
+        'publication_receipt' => $row['publication_receipt'] === NULL ? NULL : json_decode($row['publication_receipt'], TRUE, 512, JSON_THROW_ON_ERROR),
+      ];
+    });
+    return [$service, $database, $payload_state];
   }
 
   /**

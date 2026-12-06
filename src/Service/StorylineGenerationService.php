@@ -1827,16 +1827,24 @@ class StorylineGenerationService {
     }
 
     $context = $this->buildGenerationContext($campaign_id, $request);
+    $version = StorylineManagerService::capturedQuestVersion($storyline_data, $template_id);
     $inserted = $this->storylineQuestLifecycleService->ensureOfferedQuestFromTemplateAndLoad(
       $campaign_id,
       $template_id,
-      function () use ($template_id, $campaign_id, $context, $request): array {
-        return $this->questGenerator?->generateQuestFromTemplate($template_id, $campaign_id, [
+      function () use ($template_id, $campaign_id, $context, $request, $version, $storyline_id): array {
+        $generation_context = [
           'party_level' => (int) ($context['party_level'] ?? 1),
           'difficulty' => 'moderate',
           'location' => (string) ($request['lead_location_id'] ?? ($context['location_id'] ?? '')),
-        ]) ?? [];
-      }
+        ];
+        if ($version !== NULL) {
+          $generation_context['quest_template_version'] = $version;
+          $generation_context['storyline_id'] = $storyline_id;
+        }
+        return $this->questGenerator?->generateQuestFromTemplate($template_id, $campaign_id, $generation_context) ?? [];
+      },
+      $version,
+      $version !== NULL ? $storyline_id : NULL
     );
     if (!is_array($inserted) || $inserted === []) {
       return NULL;

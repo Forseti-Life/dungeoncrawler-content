@@ -92,6 +92,15 @@ class GameCoordinatorController extends ControllerBase {
       ], 400);
     }
 
+    $params = is_array($intent['params'] ?? NULL) ? $intent['params'] : [];
+    if ($intent['type'] === 'interact'
+      && in_array($params['interaction_type'] ?? NULL, ['open_door', 'close_door'], TRUE)) {
+      $actor = trim((string) ($intent['actor'] ?? ''));
+      if (!$this->isAuthorizedPlayableActor($campaign_id, $actor)) {
+        return new JsonResponse(['success' => FALSE, 'error' => 'The selected actor is not an authorized campaign principal.'], 403);
+      }
+    }
+
     $result = $this->gameCoordinator->processAction($campaign_id, $intent);
 
     $status = ($result['success'] ?? FALSE) ? 200 : 422;
@@ -251,6 +260,10 @@ class GameCoordinatorController extends ControllerBase {
       ], 400);
     }
 
+    if (!$this->isAuthorizedPlayableActor($campaign_id, trim((string) ($profile['actor_id'] ?? '')))) {
+      return new JsonResponse(['success' => FALSE, 'error' => 'The selected actor is not an authorized campaign principal.'], 403);
+    }
+
     $run_state = is_array($payload['run_state'] ?? NULL) ? $payload['run_state'] : [];
     \Drupal::logger('dungeoncrawler_player_agent')->info(
       'Player-agent step request: campaign @campaign actor @actor character @character waits @waits/@max_waits failures @failures/@max_failures step_count @step_count talked=@talked pending=@pending active=@active',
@@ -301,6 +314,22 @@ class GameCoordinatorController extends ControllerBase {
     );
 
     return new JsonResponse($result);
+  }
+
+  /**
+   * Check the selected actor against the caller's playable principals.
+   */
+  private function isAuthorizedPlayableActor(int $campaign_id, string $actor): bool {
+    $uid = (int) $this->currentUser()->id();
+    $authorization = \Drupal::service('dungeoncrawler_content.campaign_authorization');
+    $access = $authorization->buildCampaignAccessContext($campaign_id, $uid);
+    $mode = ($access['current_mode'] ?? '') === 'gm' ? 'gm' : 'player';
+    $principals = array_values(array_filter(
+      $authorization->listPlayablePrincipals($campaign_id, $uid, $mode),
+      static fn(array $principal): bool => $actor !== '' && ($principal['instance_id'] ?? NULL) === $actor
+    ));
+    return count($principals) === 1
+      && $authorization->canPlayAsCharacter($campaign_id, $uid, (int) $principals[0]['character_id']);
   }
 
 }

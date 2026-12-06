@@ -2635,12 +2635,8 @@ class ModuleConversionReleaseService {
       if (!is_array($hex) || !is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL)) {
         continue;
       }
-      $latlng = H3SpatialHelper::projectAxialHexToLatLng($room_id, (float) $hex['q'], (float) $hex['r']);
-      $h3_index = H3SpatialHelper::latLngToH3Index(
-        (float) $latlng['latitude'],
-        (float) $latlng['longitude'],
-        14
-      );
+      $latlng = H3SpatialHelper::projectDungeonLevelCell($room_id, $hex['q'], $hex['r']);
+      $h3_index = $latlng['h3_index'];
       $command_result = $this->roomEditor->applyCommand($draft_id, [
         'command_id' => $this->uuid->generate(),
         'expected_revision' => $revision,

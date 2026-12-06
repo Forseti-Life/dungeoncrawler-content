@@ -141,6 +141,16 @@ class PlayerAgentHarnessService implements AgentHarnessInterface {
 
     if (($decision['type'] ?? 'wait') === 'intent') {
       $intent = is_array($decision['intent'] ?? NULL) ? $decision['intent'] : [];
+      if (($intent['type'] ?? '') === 'interact'
+        && in_array($intent['params']['interaction_type'] ?? NULL, ['open_door', 'close_door'], TRUE)
+        && ($intent['actor'] ?? NULL) !== $actor_id) {
+        return [
+          'success' => FALSE,
+          'error' => 'Player agent door intent actor does not match its profile.',
+          'snapshot' => $snapshot,
+          'run_state' => $run_state,
+        ];
+      }
       $intent['client_state_version'] = $intent['client_state_version'] ?? ($snapshot['state_version'] ?? 1);
       $response = $this->runtimeAdapter->submitIntent($campaign_id, $intent);
       $this->logAutomationResponse($campaign_id, $profile, $snapshot, $decision, $response, 'initial_submit');

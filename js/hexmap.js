@@ -7037,7 +7037,10 @@ import { SpriteService } from './SpriteService.js';
       }
       // "View Full Sheet" link
       if (this.elements.characterFullSheetLink && sheetCharacterId) {
-        this.elements.characterFullSheetLink.href = `/characters/${sheetCharacterId}`;
+        const campaignId = Number(this.resolveCampaignId?.() || 0) || 0;
+        this.elements.characterFullSheetLink.href = campaignId > 0
+          ? `/characters/${sheetCharacterId}?campaign_id=${campaignId}`
+          : `/characters/${sheetCharacterId}`;
         this.elements.characterFullSheetLink.style.display = '';
       }
       this.showEmbeddedCharacterSheet(sheetCharacterId);
@@ -13928,6 +13931,23 @@ import { SpriteService } from './SpriteService.js';
         return false;
       }
 
+      if (!targetEntity) {
+        this.performCombatAction({
+          actorId: actor.id,
+          actionType: 'interact',
+          interactionType: 'clear_spell_terrain',
+          definitionId: 'spell-scatter-scree',
+          actionCost: 1,
+          targetId: `${targetQ}:${targetR}`,
+          targetHex: { q: targetQ, r: targetR }
+        }).then((serverState) => {
+          if (serverState?.action_result?.interacted) {
+            this.uiManager?.appendChatLine('System', 'Cleared the scatter scree from this hex.', 'system');
+          }
+        });
+        return true;
+      }
+
       // --- Quest item collection ---
       if (targetEntity) {
         const targetState = targetEntity.dcStatePayload || {};
@@ -14257,6 +14277,10 @@ import { SpriteService } from './SpriteService.js';
 
     getConnectionHex: function (connection, side) {
       const key = side === 'to' ? 'to' : 'from';
+      const endpoint = connection?.[key];
+      if (endpoint?.q != null && endpoint?.r != null && Number.isFinite(Number(endpoint.q)) && Number.isFinite(Number(endpoint.r))) {
+        return endpoint;
+      }
       return this.parseVisualHexId(connection?.[`${key}_hex_id`]) || connection?.[`${key}_hex`] || null;
     },
 

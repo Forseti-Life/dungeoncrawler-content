@@ -1544,17 +1544,13 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
       ->fields('s', ['storyline_id', 'storyline_data'])
       ->condition('campaign_id', $campaign_id)
       ->range(0, 1);
-    $storyline_condition = $query->orConditionGroup();
     if ($storyline_id !== '') {
-      $storyline_condition->condition('storyline_id', $storyline_id);
+      $query->condition('storyline_id', $storyline_id);
     }
-    if ($template_id !== '') {
-      $storyline_condition->condition('template_id', $template_id);
+    else {
+      $query->condition('template_id', $template_id);
     }
-    $storyline_row = $query
-      ->condition($storyline_condition)
-      ->execute()
-      ->fetchAssoc();
+    $storyline_row = $query->execute()->fetchAssoc();
 
     if (!is_array($storyline_row)) {
       $this->logger->warning('Brokered storyline contact {storyline_id} is unavailable because it has not passed campaign attachment planning for campaign {campaign_id}.', [
@@ -1583,7 +1579,9 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
       throw new \RuntimeException('StorylineQuestLifecycleService is required for brokered storyline quest materialization.');
     }
     foreach ($template_ids as $template_id) {
-      $existing = $this->storylineQuestLifecycleService->loadQuestByTemplate($campaign_id, $template_id);
+      $version = StorylineManagerService::capturedQuestVersion($storyline_data, $template_id);
+      $quest_storyline_id = $version !== NULL ? (string) $storyline_row['storyline_id'] : NULL;
+      $existing = $this->storylineQuestLifecycleService->loadQuestByTemplate($campaign_id, $template_id, $version, $quest_storyline_id);
       if (!is_array($existing) || $existing === []) {
         $entry_point = is_array($storyline_data['metadata']['generated_outline']['entry_point'] ?? NULL)
           ? $storyline_data['metadata']['generated_outline']['entry_point']
@@ -1609,6 +1607,10 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
           'storyline_template_id' => (string) ($contact['template_id'] ?? ''),
           'giver_npc_id' => $this->resolveCampaignNpcIdForBrokeredContact($campaign_id, $contact),
         ];
+        if ($version !== NULL) {
+          $generation_context['quest_template_version'] = $version;
+          $generation_context['storyline_id'] = $quest_storyline_id;
+        }
         $generation_dungeon_data = [];
         if ($primary_dungeon_id !== '') {
           $generation_context['dungeon_id'] = $primary_dungeon_id;
@@ -1642,6 +1644,9 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
           $quest_data = $this->questGenerator->generateQuestFromTemplate($template_id, $campaign_id, $generation_context);
         }
         catch (\Throwable $e) {
+          if ($version !== NULL) {
+            throw $e;
+          }
           $this->logger->warning('Failed to generate brokered storyline quest from template {template_id} in campaign {campaign_id}: {message}', [
             'template_id' => $template_id,
             'campaign_id' => $campaign_id,
@@ -1670,7 +1675,9 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
         $existing = $this->storylineQuestLifecycleService->ensureOfferedQuestFromTemplateAndLoad(
           $campaign_id,
           $template_id,
-          static fn(): array => $quest_data
+          static fn(): array => $quest_data,
+          $version,
+          $quest_storyline_id
         );
       }
 
@@ -1681,7 +1688,7 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
       $this->attachStorylineReferenceToQuestRow(
         $campaign_id,
         (string) ($existing['quest_id'] ?? ''),
-        $storyline_id,
+        $quest_storyline_id ?? $storyline_id,
         is_array($storyline_data['linked_quests'][$template_id] ?? NULL) ? $storyline_data['linked_quests'][$template_id] : []
       );
       $quest_rows[] = $existing;

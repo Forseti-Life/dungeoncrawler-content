@@ -72,6 +72,12 @@ engine based on H3 or Euclidean circles.
 
 ## G03 - Ring scope is a geometric region with explicit context
 
+The initial browser query uses one requested r11 chunk, and its desired
+group is the actor's current chunk plus actual radius-one neighbors as
+specified in P9.1/SC04. The general disk construction below describes the
+geometry primitive; it does not authorize the superseded selected-resolution
+disk policy or a larger browser scope.
+
 For accepted resolution r and bounded radius k, compute the actor's
 geometric `anchor(r)` from C06 and obtain the complete `gridDisk` cell set,
 using `maxGridDiskSize` for checked allocation sizing.
@@ -189,9 +195,10 @@ Every query, count and aggregate uses MX05's mandatory all-geometry
 envelope candidates. There is no initial cell-coverage table or optional
 envelope arm that a caller can accidentally omit. MX06 budgets matching
 geometries, bindings, predicate work and publication costs explicitly.
-Coarse authored H3 polygons stay polygons; changing display resolution
-never enumerates all descendants as
-new placements. Authorization/remembered-state projections still apply
+Owner-authored extent polygons stay polygons; changing display resolution
+never enumerates all descendants as new placements. Other H3 resolutions
+are derived logical groupings, not placement authorities.
+Authorization/remembered-state projections still apply
 before any public count, extent or serialized object is returned.
 
 If either publication or a query cannot fit agreed budgets,
@@ -237,7 +244,7 @@ These are required cases, not tests of implemented new behavior.
 5. Moving/rotating a host moves attached extents and contained descendants
    at one revision; detached zones remain fixed and expiry removes influence.
 6. The C06 direct-cell/parent counterexample does not drop a coarse query
-   candidate. An opaque coarse-authored cell remains its actual polygon.
+   candidate. An owner-authored extent remains its actual geometry.
 7. Pentagon neighborhoods and face-crossing boundaries pass bounded oracle
    checks without fixed neighbor counts, distance assumptions or padding.
 8. Supported geographic frames additionally pass antimeridian/polar cases;

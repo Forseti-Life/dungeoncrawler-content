@@ -259,7 +259,7 @@ class CampaignSettingsController extends ControllerBase {
       try {
         if ($source_kind === 'module_release') {
           $resolved = is_array($resolved_module_release) ? $resolved_module_release : [];
-          $this->campaignInitialization->instantiatePublishedDungeonIntoCampaign($campaign_id, [
+          $this->campaignInitialization->instantiateOrReusePublishedDungeonIntoCampaign($campaign_id, [
             'kind' => 'published_dungeon',
             'dungeon_id' => (string) $resolved['dungeon_id'],
             'version_id' => (string) $resolved['version_id'],
@@ -271,7 +271,7 @@ class CampaignSettingsController extends ControllerBase {
         }
         else {
           $version_id = $this->publishedDungeonVersionId($published_dungeon);
-          $this->campaignInitialization->instantiatePublishedDungeonIntoCampaign($campaign_id, [
+          $this->campaignInitialization->instantiateOrReusePublishedDungeonIntoCampaign($campaign_id, [
             'kind' => 'published_dungeon',
             'dungeon_id' => $published_dungeon,
             'version_id' => $version_id,

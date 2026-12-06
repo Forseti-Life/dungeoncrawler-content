@@ -40,6 +40,18 @@
     "authored_questline_edges": {"route": "draft_operation", "resolver": "generic"}
   },
   "findings": {
+    "storyline_dependency_composition_unavailable": {
+      "resolver": "storyline_dependency_blocker",
+      "route": "draft_operation",
+      "fields": [],
+      "verification": "selected_code"
+    },
+    "choice_approach_rewards_invalid": {
+      "resolver": "storyline_choice_reward",
+      "route": "draft_operation",
+      "fields": ["approach"],
+      "verification": "same_object"
+    },
     "DCV_OBJ_PLAYABILITY_MISSING_TARGET_LABEL": {
       "resolver": "storyline_quest_objective",
       "route": "draft_operation",

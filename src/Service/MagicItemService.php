@@ -82,9 +82,14 @@ class MagicItemService {
   ];
 
   protected NumberGenerationService $numberGenerationService;
+  protected ?AreaEntryEffectService $areaEntryEffects;
 
-  public function __construct(NumberGenerationService $number_generation_service) {
+  public function __construct(
+    NumberGenerationService $number_generation_service,
+    ?AreaEntryEffectService $area_entry_effects = NULL
+  ) {
     $this->numberGenerationService = $number_generation_service;
+    $this->areaEntryEffects = $area_entry_effects;
   }
 
   // ---------------------------------------------------------------------------
@@ -1608,8 +1613,40 @@ class MagicItemService {
     array $to_hex,
     array &$game_state
   ): ?array {
+    $area_events = $this->areaEntryEffects
+      ? $this->areaEntryEffects->resolveEntry(
+        $target_id,
+        $location_id,
+        $to_hex,
+        $game_state
+      )
+      : [];
+    if ($area_events !== []) {
+      $game_state['area_entry_events'] = array_values(array_merge(
+        (array) ($game_state['area_entry_events'] ?? []),
+        $area_events
+      ));
+      foreach ($area_events as $event) {
+        $recipient = (string) ($event['source_actor_id'] ?? '');
+        if ($recipient === '') {
+          continue;
+        }
+        $game_state['pending_notifications'][$recipient][] = [
+          'kind' => 'area_entry_alert',
+          'mode' => (string) ($event['notification'] ?? 'mental'),
+          'room_id' => $location_id,
+          'message' => (string) ($event['message'] ?? ''),
+          'entered_actor_id' => $target_id,
+          'effect_instance_id' => (string) (
+            $event['effect_instance_id'] ?? ''
+          ),
+        ];
+      }
+    }
     if (empty($game_state['snares'][$location_id])) {
-      return NULL;
+      return $area_events !== []
+        ? ['kind' => 'area_entry_effects', 'events' => $area_events]
+        : NULL;
     }
 
     foreach ($game_state['snares'][$location_id] as $idx => &$snare) {
@@ -1629,11 +1666,19 @@ class MagicItemService {
       $game_state['snares'][$location_id][$idx]['triggered'] = TRUE;
 
       $effect = $this->triggerSnare($snare, $target_id, $game_state);
-      return $effect;
+      return $area_events !== []
+        ? [
+          'kind' => 'entry_trigger_batch',
+          'snare' => $effect,
+          'area_entry_effects' => $area_events,
+        ]
+        : $effect;
     }
     unset($snare);
 
-    return NULL;
+    return $area_events !== []
+      ? ['kind' => 'area_entry_effects', 'events' => $area_events]
+      : NULL;
   }
 
   /**

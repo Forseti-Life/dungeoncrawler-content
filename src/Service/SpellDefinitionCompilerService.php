@@ -33,18 +33,35 @@ final class SpellDefinitionCompilerService {
         'Spell effect compilation requires an id.'
       );
     }
-    $targeting_mode = !empty($spell['area'])
+    $area = trim((string) ($spell['area'] ?? ''));
+    if (strtolower($area) === 'none') {
+      $area = '';
+    }
+    $targeting_mode = $area !== ''
       ? 'area'
       : (($spell['targets'] ?? '') === 'self'
+        || $this->spawnsTransientItem($spell)
         ? 'self'
         : (count($targets) > 1 ? 'explicit_multi' : 'single'));
-    $selection_policy = is_array(
+    $selection_policy = $this->materializeTargetSelectionPolicy(
+      is_array(
       $spell['target_selection_policy'] ?? NULL
     ) ? $spell['target_selection_policy'] : [
       'mode' => (string) (
         $spell['target_selection_mode'] ?? 'automatic'
       ),
-    ];
+    ],
+      (int) ($context['cast_rank'] ?? 1)
+    );
+    $maximum_targets = (int) (
+      $selection_policy['maximum'] ?? 0
+    );
+    if ($maximum_targets > 0 && count($targets) > $maximum_targets) {
+      throw new \InvalidArgumentException(
+        "Spell '{$spell_id}' supports at most "
+        . $maximum_targets . ' targets.'
+      );
+    }
     $requires_attack = !empty($spell['requires_attack_roll']);
     $save_type = trim((string) (
       $spell['save_type'] ?? $spell['save'] ?? ''
@@ -64,7 +81,7 @@ final class SpellDefinitionCompilerService {
       'targeting' => [
         'mode' => $targeting_mode,
         'targets' => $validated_targets,
-        'area' => $spell['area'] ?? NULL,
+        'area' => $area !== '' ? $area : NULL,
         'selection_policy' => $selection_policy,
         'range' => $spell['range'] ?? NULL,
       ],
@@ -102,6 +119,53 @@ final class SpellDefinitionCompilerService {
       ],
       'context' => $context,
     ]);
+  }
+
+  private function spawnsTransientItem(array $spell): bool {
+    foreach ((array) ($spell['mutations'] ?? []) as $mutation) {
+      if (is_array($mutation)
+        && in_array(
+          strtolower((string) ($mutation['kind'] ?? '')),
+          ['transient_item_spawn', 'summon_creature_spawn'],
+          TRUE
+        )
+        && empty(
+          is_array($mutation['value_payload'] ?? NULL)
+            ? $mutation['value_payload']['grant_to_target']
+            : FALSE
+        )) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * Apply rank overrides to the target-selection policy.
+   *
+   * @param array<string, mixed> $selection_policy
+   *
+   * @return array<string, mixed>
+   */
+  private function materializeTargetSelectionPolicy(
+    array $selection_policy,
+    int $cast_rank
+  ): array {
+    foreach ((array) (
+      $selection_policy['rank_overrides'] ?? []
+    ) as $override) {
+      if (!is_array($override)
+        || $cast_rank < (int) ($override['minimum_rank'] ?? 0)) {
+        continue;
+      }
+      foreach (['minimum', 'maximum', 'completion_policy', 'unlimited'] as $field) {
+        if (array_key_exists($field, $override)) {
+          $selection_policy[$field] = $override[$field];
+        }
+      }
+    }
+    unset($selection_policy['rank_overrides']);
+    return $selection_policy;
   }
 
 }

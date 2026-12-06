@@ -51,6 +51,30 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     CanonicalQuestTemplateService::requireStorylineQuestSourcePin('quest', $pin);
   }
 
+  /**
+   * Rehashing a padded identity does not make it an exact source pin.
+   */
+  public function testQuestSourcePinRejectsPaddedIdentityEvenWhenRehashed(): void {
+    [$service] = $this->questSourceFixture();
+    $original = $service->describeStorylineQuestSource('quest', '1.0.0');
+    foreach ([[' quest ', '1.0.0'], ['quest', ' 1.0.0 '], ['quest', ' ']] as [$id, $version]) {
+      $pin = $original;
+      $pin['snapshot']['template_id'] = $pin['snapshot']['source']['template_id'] = $id;
+      $pin['snapshot']['version'] = $pin['snapshot']['source']['version'] = $version;
+      $pin['snapshot_hash'] = hash('sha256', json_encode(
+        $pin['snapshot'],
+        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR,
+      ));
+      try {
+        CanonicalQuestTemplateService::requireStorylineQuestSourcePin($id, $pin);
+        $this->fail('A rehashed pin must not accept a padded quest identity.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertStringStartsWith('storyline_quest_source_pin_', $exception->getMessage());
+      }
+    }
+  }
+
   public function testQuestSourceCaptureRejectsAmbiguousVersion(): void {
     [$service, $db] = $this->questSourceFixture();
     $db->insert('dc_canonical_quests')->fields([
@@ -99,11 +123,17 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
 
   public function testQuestSourceCaptureRejectsQuarantinedQuest(): void {
     [$service, $db] = $this->questSourceFixture();
-    $db->query('CREATE TABLE {dungeoncrawler_content_definition_quarantine} (id INTEGER, family TEXT, definition_id TEXT)');
     $db->insert('dungeoncrawler_content_definition_quarantine')->fields([
       'id' => 1, 'family' => 'quest', 'definition_id' => 'quest',
     ])->execute();
     $this->expectExceptionMessage('quest_template_quarantined:quest');
+    $service->describeStorylineQuestSource('quest', '1.0.0');
+  }
+
+  public function testQuestSourceCaptureRequiresQuarantineStorage(): void {
+    [$service, $db] = $this->questSourceFixture();
+    $db->schema()->dropTable('dungeoncrawler_content_definition_quarantine');
+    $this->expectExceptionMessage('quest_quarantine_storage_unavailable:quest');
     $service->describeStorylineQuestSource('quest', '1.0.0');
   }
 
@@ -267,7 +297,6 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
   public function testQuestPrerequisitesRejectQuarantinedTemplate(): void {
     [$authority, $db] = $this->questSourceFixture();
     $db->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, quest_id TEXT, source_template_id TEXT, template_version TEXT)');
-    $db->query('CREATE TABLE {dungeoncrawler_content_definition_quarantine} (id INTEGER, family TEXT, definition_id TEXT)');
     $db->insert('dc_campaign_quests')->fields([
       'campaign_id' => 1, 'quest_id' => 'instance', 'source_template_id' => 'quest', 'template_version' => NULL,
     ])->execute();
@@ -303,6 +332,295 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $this->assertSame('Updated', $row['name']);
     $this->assertFalse($service->saveStorylineQuestRecord($this->questWriteRecord('owner', 'Ignored'), TRUE)['created']);
     $this->assertSame('Updated', $db->select('dc_canonical_quests', 'q')->fields('q', ['name'])->condition('template_id', 'quest')->execute()->fetchField());
+  }
+
+  /**
+   * Same-version edits retain their distinct exact source contents.
+   */
+  public function testQuestWriterRecordsExactSourceHistory(): void {
+    [$service, $db] = $this->questWriteFixture();
+    $first = $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Original'));
+    $second = $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Updated'));
+    $this->assertNotSame($first['source_hash'], $second['source_hash']);
+    $old = $service->loadRecordedQuestSource('quest', '1.0.0', $first['source_hash']);
+    $new = $service->loadRecordedQuestSource('quest', '1.0.0', $second['source_hash']);
+    $this->assertSame('Original', $old['snapshot']['source']['name']);
+    $this->assertSame('Updated', $new['snapshot']['source']['name']);
+    $db->delete('dc_canonical_quests')->condition('template_id', 'quest')->execute();
+    $this->assertSame($old, $service->loadRecordedQuestSource('quest', '1.0.0', $first['source_hash']));
+  }
+
+  /**
+   * Published version identities continue to resolve their original content.
+   */
+  public function testPublishedQuestVersionsRemainImmutable(): void {
+    [$service, $db] = $this->questWriteFixture();
+    $db->query('CREATE TABLE {dc_canonical_quest_publications} (template_id TEXT NOT NULL, version TEXT NOT NULL, source_hash TEXT NOT NULL, PRIMARY KEY(template_id, version))');
+    $transaction = $db->startTransaction();
+    $first = $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Original'));
+    $db->insert('dc_canonical_quest_source_versions')->fields([
+      'source_hash' => str_repeat('a', 64), 'template_id' => 'quest', 'version' => '1.0.1',
+      'source_data' => '{}', 'captured_at' => 1,
+    ])->execute();
+    $db->query('CREATE TABLE {dc_campaign_quests} (source_template_id TEXT, template_version TEXT)');
+    $db->insert('dc_campaign_quests')->fields(['source_template_id' => 'quest', 'template_version' => '1.0.2'])->execute();
+    $published_first = $service->publishStorylineQuestVersion('quest', $first['version'], 'owner');
+    unset($transaction);
+    $transaction = $db->startTransaction();
+    $second = $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Updated'));
+    $published_second = $service->publishStorylineQuestVersion('quest', $second['version'], 'owner');
+    unset($transaction);
+
+    $this->assertSame('1.0.3', $published_first['version']);
+    $this->assertNotSame($published_first['version'], $published_second['version']);
+    $this->assertSame('Original', $service->requireCanonicalQuestTemplateRow('quest', $published_first['version'])['name']);
+    $this->assertSame('Updated', $service->requireCanonicalQuestTemplateRow('quest', $published_second['version'])['name']);
+    $this->assertSame('Updated', $service->requireCanonicalQuestTemplateRow('quest')['name']);
+    $replacement = $this->questWriteRecord('owner', 'Replacement');
+    $replacement['version'] = $published_first['version'];
+    try {
+      $service->saveGeneratedQuestRecord($replacement);
+      $this->fail('A published version must not be overwritten.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('quest_published_version_immutable:quest:' . $published_first['version'], $exception->getMessage());
+    }
+    $db->delete('dc_canonical_quests')->execute();
+    $this->assertSame('Original', $service->requireCanonicalQuestTemplateRow('quest', $published_first['version'])['name']);
+  }
+
+  /**
+   * Published sources use the version contract rather than a hash check.
+   */
+  public function testPublishedQuestVersionDoesNotDependOnContentHash(): void {
+    [$service, $db] = $this->questWriteFixture();
+    $db->query('CREATE TABLE {dc_canonical_quest_publications} (template_id TEXT NOT NULL, version TEXT NOT NULL, source_hash TEXT NOT NULL, PRIMARY KEY(template_id, version))');
+    $transaction = $db->startTransaction();
+    $source = $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Original'));
+    $published = $service->publishStorylineQuestVersion('quest', $source['version'], 'owner');
+    unset($transaction);
+    $key = str_repeat('f', 64);
+    $db->update('dc_canonical_quest_source_versions')->fields(['source_hash' => $key])
+      ->condition('source_hash', $published['source_hash'])->execute();
+    $db->update('dc_canonical_quest_publications')->fields(['source_hash' => $key])
+      ->condition('template_id', 'quest')->condition('version', $published['version'])->execute();
+
+    $this->assertSame('Original', $service->requirePublishedQuestTemplateRow('quest', $published['version'])['name']);
+    $db->delete('dc_canonical_quest_source_versions')->condition('source_hash', $key)->execute();
+    $this->expectExceptionMessage('quest_published_source_missing:quest:' . $published['version']);
+    $service->requireCanonicalQuestTemplateRow('quest', $published['version']);
+  }
+
+  public function testPublishedQuestPrerequisitesStayVersioned(): void {
+    [$authority, $db] = $this->questWriteFixture();
+    $db->query('CREATE TABLE {dc_canonical_quest_publications} (template_id TEXT NOT NULL, version TEXT NOT NULL, source_hash TEXT NOT NULL, PRIMARY KEY(template_id, version))');
+    $record = $this->questWriteRecord('owner', 'Original');
+    $record['prerequisites'] = ['level_min' => 3];
+    $transaction = $db->startTransaction();
+    $first = $authority->saveGeneratedQuestRecord($record);
+    $version_a = $authority->publishStorylineQuestVersion('quest', $first['version'], 'owner')['version'];
+    unset($transaction);
+    $record['prerequisites'] = ['level_min' => 5];
+    $transaction = $db->startTransaction();
+    $second = $authority->saveGeneratedQuestRecord($record);
+    $version_b = $authority->publishStorylineQuestVersion('quest', $second['version'], 'owner')['version'];
+    unset($transaction);
+    $db->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, quest_id TEXT, source_template_id TEXT, template_version TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, level INTEGER, character_data TEXT)');
+    $db->insert('dc_campaign_quests')->fields([
+      'campaign_id' => 1, 'quest_id' => 'instance', 'source_template_id' => 'quest', 'template_version' => $version_a,
+    ])->execute();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 7, 'campaign_id' => 1, 'instance_id' => 'hero', 'level' => 3, 'character_data' => '{}',
+    ])->execute();
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn(new NullLogger());
+    $validator = new QuestValidatorService($db, $logger_factory, $authority);
+    $this->assertSame(['valid' => TRUE, 'missing' => []], $validator->validatePrerequisites(1, 'instance', 7));
+    $db->update('dc_campaign_quests')->fields(['template_version' => $version_b])->execute();
+    $this->assertSame(['valid' => FALSE, 'missing' => ['Level 5+ required']], $validator->validatePrerequisites(1, 'instance', 7));
+  }
+
+  /**
+   * Corrupt history fails rather than becoming a valid source pin.
+   */
+  public function testQuestSourceHistoryRejectsTamperedContent(): void {
+    [$service, $db] = $this->questWriteFixture();
+    $receipt = $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Original'));
+    $db->update('dc_canonical_quest_source_versions')->fields(['source_data' => '{}'])
+      ->condition('source_hash', $receipt['source_hash'])->execute();
+    $this->expectException(\UnexpectedValueException::class);
+    $service->loadRecordedQuestSource('quest', '1.0.0', $receipt['source_hash']);
+  }
+
+  public function testQuestSourceHistoryRejectsTamperedMetadata(): void {
+    foreach ([
+      ['template_id' => 'QUEST'],
+      ['version' => '2.0.0'],
+      ['captured_at' => 0],
+    ] as $altered) {
+      [$service, $db] = $this->questWriteFixture();
+      $receipt = $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Original'));
+      $db->update('dc_canonical_quest_source_versions')->fields($altered)->execute();
+      try {
+        $service->loadRecordedQuestSource('quest', '1.0.0', $receipt['source_hash']);
+        $this->fail('Altered source history metadata must not be accepted.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertStringStartsWith('storyline_quest_source_history_invalid:quest:', $exception->getMessage());
+      }
+    }
+  }
+
+  public function testQuestSourceHistoryRejectsCollationEquivalentHash(): void {
+    [$service, $db] = $this->questWriteFixture();
+    $receipt = $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Original'));
+    $db->update('dc_canonical_quest_source_versions')->fields(['source_hash' => strtoupper($receipt['source_hash'])])->execute();
+    $this->expectException(\UnexpectedValueException::class);
+    $service->loadRecordedQuestSource('quest', '1.0.0', $receipt['source_hash']);
+  }
+
+  public function testLegacyQuestCanBeRecordedWithoutChangingItsCurrentSource(): void {
+    [$service, $db, $pin] = $this->legacyQuestCaptureFixture();
+    $captured = $service->recordCurrentStorylineQuestSource('quest', '1.0.0', 'owner', $pin['snapshot_hash']);
+    $this->assertSame($pin, $captured);
+    $this->assertSame($pin, $service->describeStorylineQuestSource('quest', '1.0.0'));
+    $this->assertSame($pin, $service->loadRecordedQuestSource('quest', '1.0.0', $pin['snapshot_hash']));
+    $this->assertSame($pin, $service->recordCurrentStorylineQuestSource('quest', '1.0.0', 'owner', $pin['snapshot_hash']));
+    $this->assertSame(1, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_quest_source_versions}')->fetchField());
+  }
+
+  public function testQuestOwnershipEvidenceReportsRegistrationAndConflictsWithoutWriting(): void {
+    [$service, $db] = $this->questWriteFixture();
+    $receipt = $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Original'));
+    $pin = $service->loadRecordedQuestSource('quest', '1.0.0', $receipt['source_hash']);
+    $changes = (int) $db->query('SELECT total_changes()')->fetchField();
+    $this->assertSame(
+      ['status' => 'matched', 'source_owner' => 'owner', 'authority_owner' => 'owner'],
+      $service->describeStorylineQuestOwnership('quest', $pin),
+    );
+    $this->assertSame($changes, (int) $db->query('SELECT total_changes()')->fetchField());
+    $db->delete('dc_canonical_quest_owners')->execute();
+    $this->assertSame(
+      ['status' => 'unregistered', 'source_owner' => 'owner', 'authority_owner' => NULL],
+      $service->describeStorylineQuestOwnership('quest', $pin),
+    );
+    $db->insert('dc_canonical_quest_owners')->fields([
+      'template_id' => 'quest', 'initialized' => 1, 'storyline_template_id' => 'other',
+    ])->execute();
+    $this->assertSame(
+      ['status' => 'mismatch', 'source_owner' => 'owner', 'authority_owner' => 'other'],
+      $service->describeStorylineQuestOwnership('quest', $pin),
+    );
+  }
+
+  public function testQuestOwnershipEvidenceDistinguishesUnownedAndInvalidAuthority(): void {
+    [$service, $db] = $this->questWriteFixture(':memory:', TRUE);
+    $receipt = $service->saveGeneratedQuestRecord($this->questWriteRecord('', 'Original'));
+    $pin = $service->loadRecordedQuestSource('quest', '1.0.0', $receipt['source_hash']);
+    $this->assertSame(
+      ['status' => 'unowned', 'source_owner' => NULL, 'authority_owner' => NULL],
+      $service->describeStorylineQuestOwnership('quest', $pin),
+    );
+    $db->update('dc_canonical_quest_owners')->fields(['template_id' => 'QUEST'])->execute();
+    $this->expectExceptionMessage('storyline_quest_owner_record_invalid:quest');
+    $service->describeStorylineQuestOwnership('quest', $pin);
+  }
+
+  public function testLegacyQuestCaptureRejectsStaleSourceAndRollsBackOwner(): void {
+    [$service, $db, $pin] = $this->legacyQuestCaptureFixture();
+    $db->update('dc_canonical_quests')->fields(['name' => 'Concurrent edit'])->execute();
+    try {
+      $service->recordCurrentStorylineQuestSource('quest', '1.0.0', 'owner', $pin['snapshot_hash']);
+      $this->fail('A stale quest source must not be recorded.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('storyline_quest_source_revision_conflict:quest:1.0.0', $exception->getMessage());
+    }
+    $this->assertSame('Concurrent edit', $db->query('SELECT name FROM {dc_canonical_quests}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_quest_source_versions}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_quest_owners}')->fetchField());
+  }
+
+  public function testLegacyQuestCaptureRejectsAnotherOwnerAndQuarantine(): void {
+    [$service, $db, $pin] = $this->legacyQuestCaptureFixture();
+    try {
+      $service->recordCurrentStorylineQuestSource('quest', '1.0.0', 'other', $pin['snapshot_hash']);
+      $this->fail('A source capture must not transfer quest ownership.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('storyline_quest_record_owned_elsewhere:quest:owner', $exception->getMessage());
+    }
+    $db->insert('dungeoncrawler_content_definition_quarantine')->fields(['family' => 'quest', 'definition_id' => 'quest'])->execute();
+    try {
+      $service->recordCurrentStorylineQuestSource('quest', '1.0.0', 'owner', $pin['snapshot_hash']);
+      $this->fail('A quarantined quest must not be recorded for a candidate.');
+    }
+    catch (\OutOfBoundsException $exception) {
+      $this->assertSame('quest_template_quarantined:quest', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_quest_source_versions}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_quest_owners}')->fetchField());
+  }
+
+  /**
+   * Source history rolls back with the canonical quest write.
+   */
+  public function testQuestSourceHistoryRollsBackWithCanonicalWrite(): void {
+    [$service, $db] = $this->questWriteFixture();
+    $db->getClientConnection()->exec("CREATE TRIGGER reject_source BEFORE INSERT ON dc_canonical_quest_source_versions BEGIN SELECT RAISE(FAIL, 'reject source'); END");
+    try {
+      $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Original'));
+      $this->fail('A failed history write must fail the canonical quest write.');
+    }
+    catch (\Exception $exception) {
+      $this->assertStringContainsString('reject source', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_quest_owners}')->fetchField());
+  }
+
+  public function testIgnoredQuestUpdateRollsBackSourceHistory(): void {
+    [$service, $db] = $this->questWriteFixture();
+    $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Original'));
+    $db->delete('dc_canonical_quest_source_versions')->execute();
+    $db->getClientConnection()->exec('CREATE TRIGGER ignore_quest_update BEFORE UPDATE ON dc_canonical_quests BEGIN SELECT RAISE(IGNORE); END');
+    try {
+      $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Updated'));
+      $this->fail('An ignored quest update must not return a source receipt.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_quest_source_write_mismatch:quest:name', $exception->getMessage());
+    }
+    $this->assertSame('Original', $db->query('SELECT name FROM {dc_canonical_quests}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_quest_source_versions}')->fetchField());
+  }
+
+  public function testAlteredQuestInsertRollsBackSourceHistory(): void {
+    [$service, $db] = $this->questWriteFixture();
+    $db->getClientConnection()->exec('CREATE TRIGGER alter_quest_insert AFTER INSERT ON dc_canonical_quests BEGIN UPDATE dc_canonical_quests SET created_at = 0 WHERE id = NEW.id; END');
+    try {
+      $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Original'));
+      $this->fail('An altered quest insert must not return a source receipt.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_quest_source_write_mismatch:quest:created_at', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_quests}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_quest_source_versions}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_quest_owners}')->fetchField());
+  }
+
+  public function testCreateOnlyDoesNotCaptureOrChangeAnExistingQuest(): void {
+    [$service, $db] = $this->questWriteFixture();
+    $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Original'));
+    $db->delete('dc_canonical_quest_source_versions')->execute();
+    $transaction = $db->startTransaction();
+    $receipt = $service->saveStorylineQuestRecord($this->questWriteRecord('owner', 'Ignored'), TRUE);
+    unset($transaction);
+    $this->assertFalse($receipt['created']);
+    $this->assertSame('Original', $db->query('SELECT name FROM {dc_canonical_quests}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_quest_source_versions}')->fetchField());
   }
 
   public function testGeneratedQuestWriterCannotReplaceAnotherStoryline(): void {
@@ -520,7 +838,7 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
 
   public function testQuestReferenceRepairMayAlignTheExistingOwnersMetadata(): void {
     [$service, $db] = $this->questWriteFixture();
-    $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Original'));
+    $original = $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Original'));
     $plans = $service->planStorylineReferenceRepairs(['quest'], 'owner');
     $this->assertCount(1, $plans);
     $receipt = $service->applyStorylineReferenceRepair($plans[0]);
@@ -528,6 +846,28 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $row = $db->query("SELECT storyline_template_id, story_impact FROM {dc_canonical_quests} WHERE template_id = 'quest'")->fetchAssoc();
     $this->assertSame('owner', $row['storyline_template_id']);
     $this->assertSame('owner', json_decode($row['story_impact'], TRUE, 512, JSON_THROW_ON_ERROR)['storyline_id']);
+    $before = $service->loadRecordedQuestSource('quest', '1.0.0', $original['source_hash']);
+    $after = $service->loadRecordedQuestSource('quest', '1.0.0', $receipt['source_hash']);
+    $this->assertNotSame($original['source_hash'], $receipt['source_hash']);
+    $this->assertSame([], json_decode($before['snapshot']['source']['story_impact'], TRUE, 512, JSON_THROW_ON_ERROR));
+    $this->assertSame('owner', json_decode($after['snapshot']['source']['story_impact'], TRUE, 512, JSON_THROW_ON_ERROR)['storyline_id']);
+  }
+
+  public function testIgnoredQuestReferenceRepairRollsBackSourceHistory(): void {
+    [$service, $db] = $this->questWriteFixture();
+    $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Original'));
+    $db->delete('dc_canonical_quest_source_versions')->execute();
+    $plan = $service->planStorylineReferenceRepairs(['quest'], 'owner')[0];
+    $db->getClientConnection()->exec('CREATE TRIGGER ignore_quest_update BEFORE UPDATE ON dc_canonical_quests BEGIN SELECT RAISE(IGNORE); END');
+    try {
+      $service->applyStorylineReferenceRepair($plan);
+      $this->fail('An ignored repair must not return a source receipt.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_quest_source_write_mismatch:quest:story_impact', $exception->getMessage());
+    }
+    $this->assertSame('[]', $db->query('SELECT story_impact FROM {dc_canonical_quests}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_quest_source_versions}')->fetchField());
   }
 
   public function testQuestReferenceRepairReportsMismatchedOwnerAuthority(): void {
@@ -562,6 +902,15 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_quest_owners}')->fetchField());
   }
 
+  private function legacyQuestCaptureFixture(): array {
+    [$service, $db] = $this->questWriteFixture();
+    $db->query('CREATE TABLE {dungeoncrawler_content_definition_quarantine} (id INTEGER PRIMARY KEY, family TEXT NOT NULL, definition_id TEXT NOT NULL)');
+    $service->saveGeneratedQuestRecord($this->questWriteRecord('owner', 'Original'));
+    $db->delete('dc_canonical_quest_source_versions')->execute();
+    $db->delete('dc_canonical_quest_owners')->execute();
+    return [$service, $db, $service->describeStorylineQuestSource('quest', '1.0.0')];
+  }
+
   private function questWriteFixture(string $database = ':memory:', bool $case_insensitive = FALSE): array {
     $options = ['database' => $database];
     $db = new Connection(Connection::open($options), $options);
@@ -573,6 +922,7 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
       UNIQUE(template_id, version)
     )');
     $db->query('CREATE TABLE {dc_canonical_quest_owners} (template_id TEXT' . ($case_insensitive ? ' COLLATE NOCASE' : '') . ' PRIMARY KEY, lock_marker INTEGER NOT NULL DEFAULT 0, initialized INTEGER NOT NULL DEFAULT 0, storyline_template_id TEXT)');
+    $db->query('CREATE TABLE {dc_canonical_quest_source_versions} (source_hash TEXT COLLATE NOCASE PRIMARY KEY, template_id TEXT COLLATE NOCASE NOT NULL, version TEXT NOT NULL, source_data TEXT NOT NULL, captured_at INTEGER NOT NULL)');
     return [new CanonicalQuestTemplateService($db), $db];
   }
 
@@ -616,6 +966,38 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
       ->condition('template_id', 'quest')->execute();
     $pin = $service->describeStorylineQuestSource('quest', '1.0.0');
     $this->expectExceptionMessage('storyline_quest_reference_phase_invalid:quest:0');
+    CanonicalQuestTemplateService::describeStorylineQuestReferences('quest', $pin);
+  }
+
+  /**
+   * Reference capture includes each nested field the tracker can inspect.
+   */
+  public function testQuestSourceReferencesIncludeRuntimeNestedObjectiveFields(): void {
+    [$service, $db] = $this->questSourceFixture();
+    $db->update('dc_canonical_quests')->fields([
+      'objectives_schema' => '[{"objectives":[{"type":"composite","objectives":[{"item":"key","sub_objectives":[{"location_id":"room"}]}]}]}]',
+    ])->condition('template_id', 'quest')->execute();
+    $pin = $service->describeStorylineQuestSource('quest', '1.0.0');
+    $this->assertSame([
+      ['kind' => 'item', 'path' => 'objectives_schema[0].objectives[0].objectives[0].item', 'value' => 'key'],
+      [
+        'kind' => 'location',
+        'path' => 'objectives_schema[0].objectives[0].objectives[0].sub_objectives[0].location_id',
+        'value' => 'room',
+      ],
+    ], CanonicalQuestTemplateService::describeStorylineQuestReferences('quest', $pin));
+  }
+
+  /**
+   * Object-shaped children cannot become empty lists through decoding.
+   */
+  public function testQuestSourceRejectsObjectInsteadOfNestedObjectiveList(): void {
+    [$service, $db] = $this->questSourceFixture();
+    $db->update('dc_canonical_quests')->fields([
+      'objectives_schema' => '[{"objectives":[{"type":"composite","sub_objectives":{}}]}]',
+    ])->condition('template_id', 'quest')->execute();
+    $pin = $service->describeStorylineQuestSource('quest', '1.0.0');
+    $this->expectExceptionMessage('storyline_quest_reference_children_invalid:objectives_schema[0].objectives[0]:sub_objectives');
     CanonicalQuestTemplateService::describeStorylineQuestReferences('quest', $pin);
   }
 
@@ -689,6 +1071,7 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
   private function questSourceFixture(): array {
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
+    $db->query('CREATE TABLE {dungeoncrawler_content_definition_quarantine} (id INTEGER, family TEXT, definition_id TEXT)');
     $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, quest_type TEXT, objectives_schema TEXT, rewards_schema TEXT, prerequisites TEXT, entry_point_actor_id TEXT, entry_point_location_id TEXT)');
     $db->insert('dc_canonical_quests')->fields([
       'template_id' => 'quest', 'version' => '1.0.0', 'name' => 'Quest',

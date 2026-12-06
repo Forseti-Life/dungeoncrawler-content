@@ -59,4 +59,28 @@ class TurnActionPoolServiceTest extends TestCase {
     $this->assertSame(1, $turn['restricted_action_pools'][0]['remaining']);
   }
 
+  public function testOneRestrictedPoolSupportsOneOfSeveralScopes(): void {
+    $turn = [
+      'actions_remaining' => 0,
+      'restricted_action_pools' => [[
+        'source_id' => 'spell-allegro',
+        'allowed_scopes' => ['strike', 'stride', 'step'],
+        'remaining' => 1,
+      ]],
+    ];
+
+    $this->assertTrue(TurnActionPoolService::canSpend(
+      $turn,
+      'stride'
+    ));
+    $this->assertTrue(TurnActionPoolService::spend(
+      $turn,
+      'step'
+    ));
+    $this->assertFalse(TurnActionPoolService::canSpend(
+      $turn,
+      'strike'
+    ));
+  }
+
 }

@@ -136,6 +136,7 @@ class CampaignInitializationServiceTest extends UnitTestCase {
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
     $database->query('CREATE TABLE {dc_canonical_quests} (id INTEGER PRIMARY KEY AUTOINCREMENT, template_id TEXT, version TEXT, name TEXT, description TEXT, quest_type TEXT, level_min INTEGER, level_max INTEGER, tags TEXT, prerequisites TEXT, estimated_duration_minutes INTEGER, storyline_template_id TEXT, entry_point_actor_id TEXT, entry_point_location_id TEXT, contract_hash TEXT, objectives_schema TEXT, rewards_schema TEXT, story_impact TEXT, created_at INTEGER, updated_at INTEGER, UNIQUE(template_id, version))');
     $database->query('CREATE TABLE {dc_canonical_quest_owners} (template_id TEXT PRIMARY KEY, lock_marker INTEGER NOT NULL DEFAULT 0, initialized INTEGER NOT NULL DEFAULT 0, storyline_template_id TEXT)');
+    $database->query('CREATE TABLE {dc_canonical_quest_source_versions} (source_hash TEXT PRIMARY KEY, template_id TEXT NOT NULL, version TEXT NOT NULL, source_data TEXT NOT NULL, captured_at INTEGER NOT NULL)');
     $module_list = $this->createMock(ModuleExtensionList::class);
     $module_list->method('getPath')->willReturn(dirname(__DIR__, 4));
     $service = (new \ReflectionClass(CampaignInitializationService::class))->newInstanceWithoutConstructor();
@@ -290,6 +291,31 @@ class CampaignInitializationServiceTest extends UnitTestCase {
       'missing module release id' => [['kind' => 'module_release']],
       'blank theme' => [['kind' => 'theme', 'theme' => '']],
     ];
+  }
+
+  public function testClassicStarterUsesCurrentPublishedDistrict(): void {
+    [$service, $database] = $this->starterQuestFixture();
+    $database->query('CREATE TABLE {dungeoncrawler_content_dungeons} (dungeon_id TEXT PRIMARY KEY, published_version_id TEXT)');
+    $database->insert('dungeoncrawler_content_dungeons')->fields([
+      'dungeon_id' => 'tpl_dungeon_absalom_city',
+      'published_version_id' => 'published-version',
+    ])->execute();
+    $method = new \ReflectionMethod(CampaignInitializationService::class, 'normalizeCampaignSource');
+    $expected = [
+      'kind' => 'published_dungeon',
+      'dungeon_id' => 'tpl_dungeon_absalom_city',
+      'version_id' => 'published-version',
+    ];
+    $this->assertSame($expected, $method->invoke($service, NULL, 'classic_dungeon'));
+    $this->assertSame($expected, $method->invoke($service, ['kind' => 'theme', 'theme' => 'classic_dungeon'], 'classic_dungeon'));
+  }
+
+  public function testClassicStarterRequiresPublishedDistrict(): void {
+    [$service, $database] = $this->starterQuestFixture();
+    $database->query('CREATE TABLE {dungeoncrawler_content_dungeons} (dungeon_id TEXT PRIMARY KEY, published_version_id TEXT)');
+    $this->expectExceptionMessage('starter district tpl_dungeon_absalom_city has no published version');
+    (new \ReflectionMethod(CampaignInitializationService::class, 'normalizeCampaignSource'))
+      ->invoke($service, NULL, 'classic_dungeon');
   }
 
   /**
@@ -765,7 +791,7 @@ class CampaignInitializationServiceTest extends UnitTestCase {
    * @covers ::buildPublishedDungeonCampaignConnectorPayload
    * @covers ::resolveConnectorEndpointPlacement
    */
-  public function testPublishedDungeonConnectorRemapsByTransformedFootprintAndPassesH3(): void {
+  public function testPublishedDungeonConnectorRemapsByTransformedFootprintAndProjectsH3(): void {
     $service = (new \ReflectionClass(CampaignInitializationService::class))
       ->newInstanceWithoutConstructor();
     $method = new \ReflectionMethod(CampaignInitializationService::class, 'buildPublishedDungeonCampaignConnectorPayload');
@@ -788,37 +814,38 @@ class CampaignInitializationServiceTest extends UnitTestCase {
     ], [
       'd2_fixture_room_a' => ['1:0' => ['22222222-2222-4222-8222-222222222222']],
       'd2_fixture_room_b' => ['2:0' => ['44444444-4444-4444-8444-444444444444']],
-    ]);
+    ], 'canonical-site', 'district');
 
     $this->assertSame('runtime-dungeon-id', $payload['dungeon_id']);
     $this->assertSame('22222222-2222-4222-8222-222222222222', $payload['from_room_id']);
     $this->assertSame('44444444-4444-4444-8444-444444444444', $payload['to_room_id']);
-    $this->assertSame('8f0000000000001', $payload['from_h3_index_res14']);
-    $this->assertSame('8f0000000000002', $payload['to_h3_index_res14']);
+    $this->assertSame(\Drupal\dungeoncrawler_content\Support\H3SpatialHelper::projectDungeonLevelCell('canonical-site', 1, 0, 'district')['h3_index'], $payload['from_h3_index_res14']);
+    $this->assertSame(\Drupal\dungeoncrawler_content\Support\H3SpatialHelper::projectDungeonLevelCell('canonical-site', 2, 0, 'district')['h3_index'], $payload['to_h3_index_res14']);
   }
 
-  /**
-   * @covers ::buildPublishedDungeonCampaignConnectorPayload
-   */
-  public function testPublishedDungeonConnectorHardFailsMissingH3(): void {
-    $service = (new \ReflectionClass(CampaignInitializationService::class))
-      ->newInstanceWithoutConstructor();
-    $method = new \ReflectionMethod(CampaignInitializationService::class, 'buildPublishedDungeonCampaignConnectorPayload');
-    $method->setAccessible(TRUE);
-
-    $this->expectException(\RuntimeException::class);
-    $this->expectExceptionMessage('campaign_source_connector_h3_missing');
-    $method->invoke($service, 'runtime-dungeon-id', [
-      'connection_id' => '33333333-3333-4333-8333-333333333333',
-      'from_room_id' => 'd2_fixture_room_a',
-      'to_room_id' => 'd2_fixture_room_b',
-      'from_hex_q' => 1,
-      'from_hex_r' => 0,
-      'to_hex_q' => 2,
-      'to_hex_r' => 0,
-      'from_h3_index_res14' => '',
-      'to_h3_index_res14' => '8f0000000000002',
-    ], []);
+  public function testPublishedDistrictConnectorUsesPolarOrigin(): void {
+    $service = (new \ReflectionClass(CampaignInitializationService::class))->newInstanceWithoutConstructor();
+    $payload = (new \ReflectionMethod($service, 'buildPublishedDungeonCampaignConnectorPayload'))->invoke(
+      $service, 'runtime', [
+        'connection_id' => 'connection',
+        'from_room_id' => 'a',
+        'to_room_id' => 'b',
+        'from_hex_q' => 0,
+        'from_hex_r' => 0,
+        'to_hex_q' => 1,
+        'to_hex_r' => 0,
+        'kind' => 'door',
+        'direction' => 'bidirectional',
+        'default_state' => 'open',
+        'requirements_data' => '[]',
+      ], [
+        'a' => ['0:0' => ['placement-a']],
+        'b' => ['1:0' => ['placement-b']],
+      ], 'site', 'district', ['latitude' => 90, 'longitude' => 0],
+    );
+    $origin = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::latLngToH3Index(90, 0, 14);
+    $this->assertSame($origin, $payload['from_h3_index_res14']);
+    $this->assertSame(1, \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3GridDistance($origin, $payload['to_h3_index_res14']));
   }
 
   /**
@@ -842,7 +869,7 @@ class CampaignInitializationServiceTest extends UnitTestCase {
       'to_hex_r' => 0,
       'from_h3_index_res14' => '8f0000000000001',
       'to_h3_index_res14' => '8f0000000000002',
-    ], []);
+    ], [], 'canonical-site', 'district');
   }
 
   /**

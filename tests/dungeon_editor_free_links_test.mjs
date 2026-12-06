@@ -2,6 +2,84 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DungeonEditorShell } from '../js/v2/editor/DungeonEditorShell.js';
 import { HexCanvas } from '../js/v2/canvas/HexCanvas.js';
+import { districtMapFit, projectDistrictGeometry } from '../js/district-world-map.js';
+
+test('shared canvas draws and selects native geographic cell polygons', () => {
+  const previous = globalThis.PIXI;
+  const drawn = [];
+  const emitted = [];
+  class Graphics {
+    beginFill() {}
+    lineStyle() {}
+    drawPolygon(points) { this.points = points; }
+    endFill() {}
+    addChild(child) { this.child = child; }
+    on(name, callback) { this[name] = callback; }
+  }
+  globalThis.PIXI = { Graphics };
+  try {
+    const canvas = Object.create(HexCanvas.prototype);
+    canvas.bus = { emit: (...args) => emitted.push(args) };
+    canvas.config = { hexSize: 24 };
+    canvas.hexContainer = { addChild: (shape) => drawn.push(shape) };
+    canvas._renderGeographicCells([{ id: 'cell', center: [1, 1], vertices: [[1, 1], [2, 1], [1, 2]], fillColor: 1, selected: true }]);
+    assert.deepEqual(drawn[0].points, [0, 0, 1, 0, 0, 1]);
+    assert.deepEqual([drawn[0].x, drawn[0].y], [1, 1]);
+    assert.equal(drawn[0].child.visible, false);
+    drawn[0].pointerover();
+    assert.equal(drawn[0].child.visible, true);
+    drawn[0].pointerout();
+    assert.equal(drawn[0].child.visible, false);
+    drawn[0].pointerdown({});
+    assert.deepEqual(emitted, [['canvas:geographic-cell-selected', { h3_cell: 'cell' }]]);
+    assert.throws(() => canvas.setGeographicCells([{ id: 'cell', center: [0, 0], vertices: [[0, 0], [1, 0], [NaN, 1]] }]), /Invalid geographic/);
+  } finally {
+    globalThis.PIXI = previous;
+  }
+});
+
+test('geographic tactical cells use shared terrain style and object indicators', () => {
+  const canvas = Object.create(HexCanvas.prototype);
+  const shapes = [];
+  const indicators = [];
+  canvas.config = { hexSize: 24 };
+  canvas._createHex = (...args) => shapes.push(args);
+  canvas._renderHexAttributeIndicators = (...args) => indicators.push(args);
+  const roomHex = { terrain_type: 'snow', objects: [{ name: 'waypoint' }] };
+  canvas._renderGeographicCells([
+    { id: 'snow', center: [10, 10], vertices: [[0, 0], [20, 0], [10, 20]], roomHex: { terrain_type: 'snow' }, selected: true },
+    { id: 'tactical', center: [10, 10], vertices: [[0, 0], [20, 0], [10, 20]], roomHex },
+  ]);
+  assert.equal(shapes[0][3].fillColor, 0xe9f3f8);
+  assert.equal(shapes[0][3].lineColor, 0xbb4f11);
+  assert.equal(indicators[1][2], roomHex);
+  assert.deepEqual(indicators[1][0], { x: 10, y: 10 });
+});
+
+test('district map projects native polar and date-line vertices locally', () => {
+  const radians = (degrees) => degrees * Math.PI / 180;
+  const geometry = [{
+    h3_cell: 'pole',
+    center: { latitude: 89.99, longitude: 179.99 },
+    boundary: [
+      { latitude_radians: radians(89.98), longitude_radians: radians(179.9) },
+      { latitude_radians: radians(89.99), longitude_radians: radians(-179.9) },
+      { latitude_radians: radians(89.995), longitude_radians: radians(179.9) },
+    ],
+  }];
+  const projected = projectDistrictGeometry(geometry);
+  assert.equal(projected[0].h3_cell, 'pole');
+  assert.ok(projected[0].vertices.flat().every(Number.isFinite));
+  assert.ok(projected[0].vertices.flat().every((value) => Math.abs(value) < 0.001));
+  assert.ok(Math.abs(projected[0].vertices[0][1] - projected[0].vertices[2][1]) > 0.0001);
+});
+
+test('district overview fits all cells while centering the selected starting district', () => {
+  const result = districtMapFit({ minX: 0, minY: 0, width: 300, height: 100 }, [30, 50], { width: 800, height: 600 }, 0.1, 8);
+  assert.equal(result.x + 30 * result.scale, 400);
+  assert.equal(result.y + 50 * result.scale, 300);
+  assert.ok(result.x + 300 * result.scale < 800);
+});
 
 test('right dragging pans from any map target and blocks room/link gestures', () => {
   const editor = shell();
@@ -41,6 +119,29 @@ test('left dragging moves buildings but never the district ground', () => {
   editor.model.placements[0].room.room_type = 'street';
   editor._handleHexClick(0, 0, 0, 20, 20);
   assert.equal(editor._drag, null);
+  editor.model.placements[0].room.room_type = 'entrance';
+  editor.model.placements[0].room.size_category = 'district';
+  editor._handleHexClick(0, 0, 0, 20, 20);
+  assert.equal(editor._drag, null);
+});
+
+test('new editor drafts request a district', async () => {
+  const editor = shell();
+  const requests = [];
+  editor.urls = { create: '/districts', loadProgress: null };
+  editor._setBusy = () => {};
+  editor._setLoadState = () => {};
+  editor._stopLoadProgress = () => {};
+  editor._postJson = async (url, body) => {
+    requests.push({ url, body });
+    return { data: { draft_id: 'new-draft', status: 'active' } };
+  };
+  editor.refresh = async () => { editor.model = { name: 'District', revision: 1, placements: [], dungeon_id: 'district' }; };
+  editor._refreshPlaceImage = async () => {};
+  editor._loadDungeonHistory = async () => {};
+  editor._showError = (error) => { throw error; };
+  await editor._createOrLoadDraft(null);
+  assert.deepEqual(requests, [{ url: '/districts', body: { kind: 'district' } }]);
 });
 
 test('wheel on the map zooms through the shared canvas and prevents page scroll', () => {
@@ -420,6 +521,43 @@ test('description is displayed and metadata edits issue the existing command', a
     listeners.change({ target: field });
     await Promise.resolve();
     assert.deepEqual(commands, [['set_dungeon_metadata', { changes: { description: 'A sunny city' } }]]);
+  } finally {
+    globalThis.document = originalDocument;
+  }
+});
+
+test('shared map context uses the existing dungeon metadata command', async () => {
+  const editor = Object.create(DungeonEditorShell.prototype);
+  const listeners = {};
+  const field = {
+    getAttribute: () => 'map_context_id',
+    closest() { return this; },
+  };
+  editor.model = { metadata: { map_context_id: 'world-a' } };
+  editor._dom = {
+    metadataForm: {
+      querySelectorAll: () => [field],
+      addEventListener: (type, handler) => { listeners[type] = handler; },
+    },
+  };
+  const originalDocument = globalThis.document;
+  globalThis.document = { addEventListener() {} };
+  const commands = [];
+  editor.applyCommand = async (type, payload) => { commands.push([type, payload]); return {}; };
+  try {
+    editor._renderMetadataForm();
+    assert.equal(field.value, 'world-a');
+    editor._bindAuthoringEvents();
+    listeners.change({ target: field });
+    assert.equal(commands.length, 0);
+    field.value = 'world-b';
+    listeners.change({ target: field });
+    await Promise.resolve();
+    assert.deepEqual(commands, [['set_dungeon_metadata', { changes: { metadata: { map_context_id: 'world-b' } } }]]);
+    field.value = '';
+    listeners.change({ target: field });
+    await Promise.resolve();
+    assert.deepEqual(commands[1], ['set_dungeon_metadata', { changes: { metadata: { map_context_id: '' } } }]);
   } finally {
     globalThis.document = originalDocument;
   }

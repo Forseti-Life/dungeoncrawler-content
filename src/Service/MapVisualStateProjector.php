@@ -4,6 +4,7 @@ namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\dungeoncrawler_content\Geometry\PlacementRules;
 use Drupal\dungeoncrawler_content\Service\ModuleConversion\ReviewedOriginalArt;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 /**
  * Projects the legacy hexmap payload into the canonical visual-only map state.
  *
@@ -33,17 +34,49 @@ class MapVisualStateProjector {
   }
 
   /**
+   * Retain exits only when their origin is inside the visible native scope.
+   */
+  protected function filterRoomExitsByNativeScope(array $rooms, array $cells_by_room, array $visible_hex_ids_by_room, string $active_room_id): array {
+    foreach ($rooms as $room_id => &$room) {
+      if (!is_array($room)) {
+        continue;
+      }
+      if (!isset($cells_by_room[$room_id])) {
+        $room['exits'] = [];
+        continue;
+      }
+      $visible_ids = $visible_hex_ids_by_room[$room_id] ?? [];
+      $visible_lookup = array_fill_keys($visible_ids, TRUE);
+      $room['exits'] = array_values(array_filter(
+        is_array($room['exits'] ?? NULL) ? $room['exits'] : [],
+        static function ($exit) use ($room_id, $cells_by_room, $visible_ids, $visible_lookup, $active_room_id): bool {
+          if (!is_array($exit)) {
+            throw new \DomainException(sprintf('Native H3 room %s exit must be an array.', (string) $room_id));
+          }
+          $origin = is_array($exit['origin_hex'] ?? NULL) ? $exit['origin_hex'] : [];
+          $cell = strtolower(trim((string) ($origin['hex_id'] ?? '')));
+          return isset($cells_by_room[$room_id][$cell])
+            && ($visible_ids === [] ? $room_id === $active_room_id : isset($visible_lookup[$cell]));
+        }
+      ));
+    }
+    unset($room);
+    return $rooms;
+  }
+
+  /**
    * Build canonical visual map state from the current hexmap payload.
    */
-  public function project(array $dungeon_payload, array $launch_context = [], array $launch_character = []): array {
+  public function project(array $dungeon_payload, array $launch_context = [], array $launch_character = [], ?array $native_scope = NULL): array {
     $active_room_id = trim((string) ($dungeon_payload['active_room_id'] ?? $launch_context['room_id'] ?? ''));
     $rooms = is_array($dungeon_payload['rooms'] ?? NULL) ? $dungeon_payload['rooms'] : [];
     if ($active_room_id === '' && $rooms !== []) {
       $active_room_id = (string) array_key_first($rooms);
     }
 
+    $native_hex_ids = $this->nativeRoomHexIds($rooms);
     $object_definitions = $this->normalizeObjectDefinitions($dungeon_payload);
-    $entity_hex_objects = $this->buildEntityHexObjectsIndex($dungeon_payload, $object_definitions);
+    $entity_hex_objects = $this->buildEntityHexObjectsIndex($dungeon_payload, $object_definitions, $native_hex_ids);
 
     $topology_rooms = [];
     $visibility_room_states = [];
@@ -62,6 +95,14 @@ class MapVisualStateProjector {
 
       $room_state = $this->normalizeRoomState($room, $room_id, $active_room_id);
       $visible_hex_ids = $room_state['visible_hex_ids'];
+      if ($visible_hex_ids !== [] && isset($native_hex_ids[$room_id])) {
+        $legacy_ids = array_change_key_case($native_hex_ids[$room_id]['legacy'], CASE_LOWER);
+        $visible_hex_ids = array_map(
+          static fn(string $id): string => $legacy_ids[$id] ?? $id,
+          $visible_hex_ids,
+        );
+      }
+      $visible_lookup = array_fill_keys($visible_hex_ids, TRUE);
       $hex_index = [];
       $min_q = NULL;
       $max_q = NULL;
@@ -124,11 +165,14 @@ class MapVisualStateProjector {
         $entry_port = $default_entries[0] ?? $entry_points[0];
         if (!is_array($entry_port) || !is_int($entry_port['q'] ?? NULL)
           || !is_int($entry_port['r'] ?? NULL)
-          || !isset($authored_hex_keys[$entry_port['q'] . ':' . $entry_port['r']])) {
+          || (($native_scope === NULL || !isset($native_hex_ids[$room_id]))
+            && !isset($authored_hex_keys[$entry_port['q'] . ':' . $entry_port['r']]))) {
           throw new \DomainException(sprintf('Room %s authored entry is outside its hex footprint.', $room_id));
         }
-        $entry_q = $entry_port['q'];
-        $entry_r = $entry_port['r'];
+        if (isset($authored_hex_keys[$entry_port['q'] . ':' . $entry_port['r']])) {
+          $entry_q = $entry_port['q'];
+          $entry_r = $entry_port['r'];
+        }
       }
       elseif ($authored_entry_q !== NULL && $authored_entry_r !== NULL) {
         $entry_q = (int) $authored_entry_q;
@@ -144,6 +188,8 @@ class MapVisualStateProjector {
       }
 
       $room_lighting = $this->normalizeLightingLevel($room['lighting'] ?? 'normal');
+      $scoped_cells = $native_scope !== NULL ? ($native_scope['cells_by_room'][$room_id] ?? []) : NULL;
+      $has_visibility_filter = $visible_hex_ids !== [] || $room_id !== $active_room_id;
  
       foreach ($room_hexes as $hex) {
         if (!is_array($hex)) {
@@ -152,17 +198,23 @@ class MapVisualStateProjector {
  
         $hex_q = (int) ($hex['q'] ?? 0);
         $hex_r = (int) ($hex['r'] ?? 0);
+        $hex_id = $this->resolveVisualHexId($native_hex_ids, $room_id, $hex_q, $hex_r, $hex);
+        $is_visible = RoomStateService::isHexVisibleInLookup(
+          $visible_lookup,
+          $room_id,
+          $room_id === $active_room_id,
+          ['q' => $hex_q, 'r' => $hex_r, 'hex_id' => $hex_id]
+        );
+        if ($scoped_cells !== NULL && (!isset($scoped_cells[strtolower($hex_id)])
+          || ($has_visibility_filter && !$is_visible))) {
+          continue;
+        }
         $hex_lighting = array_key_exists('lighting', $hex)
           ? $this->normalizeLightingLevel($hex['lighting'])
           : $room_lighting;
-
-        $hex_id = $this->deriveHexId($room_id, $hex_q, $hex_r, $hex);
-        $is_visible = $visible_hex_ids === []
-          ? $room_id === $active_room_id
-          : in_array($hex_id, $visible_hex_ids, TRUE);
         $is_discovered = $room_state['explored'] || $is_visible || $room_id === $active_room_id;
 
-        $authored_objects = $this->normalizeHexObjects($hex, $room_id, $hex_q, $hex_r);
+        $authored_objects = $this->normalizeHexObjects($hex, $room_id, $hex_q, $hex_r, $hex_id);
         $derived_objects = $entity_hex_objects[$room_id]["{$hex_q}:{$hex_r}"] ?? [];
 
         $hex_index["{$hex_q}:{$hex_r}"] = [
@@ -189,6 +241,32 @@ class MapVisualStateProjector {
         }
         return ((int) ($a['r'] ?? 0)) <=> ((int) ($b['r'] ?? 0));
       });
+      if ($native_scope !== NULL) {
+        $min_q = $max_q = $min_r = $max_r = NULL;
+        foreach ($topology_hexes as $hex) {
+          $min_q = $min_q === NULL ? $hex['q'] : min($min_q, $hex['q']);
+          $max_q = $max_q === NULL ? $hex['q'] : max($max_q, $hex['q']);
+          $min_r = $min_r === NULL ? $hex['r'] : min($min_r, $hex['r']);
+          $max_r = $max_r === NULL ? $hex['r'] : max($max_r, $hex['r']);
+        }
+      }
+
+      $interactables = $this->normalizeRoomInteractables($room, $room_id, $native_hex_ids[$room_id]['coordinates'] ?? NULL);
+      if (isset($native_hex_ids[$room_id])) {
+        $scoped_cells = $native_scope !== NULL ? ($native_scope['cells_by_room'][$room_id] ?? []) : NULL;
+        $has_visibility_filter = $visible_hex_ids !== [] || ($native_scope !== NULL && $room_id !== $active_room_id);
+        $interactables = array_values(array_filter($interactables, static function ($interactable) use ($hex_index, $scoped_cells, $has_visibility_filter, $visible_hex_ids): bool {
+          $position = is_array($interactable) ? ($interactable['position'] ?? NULL) : NULL;
+          if (!is_array($position)) {
+            return !$has_visibility_filter || $visible_hex_ids !== [];
+          }
+          $hex = $hex_index[$position['q'] . ':' . $position['r']] ?? NULL;
+          if (!is_array($hex) || ($scoped_cells !== NULL && !isset($scoped_cells[$hex['hex_id']]))) {
+            return FALSE;
+          }
+          return !$has_visibility_filter || !empty($hex['is_visible']);
+        }));
+      }
 
       $topology_rooms[$room_id] = [
         'room_id' => $room_id,
@@ -209,7 +287,7 @@ class MapVisualStateProjector {
           'min_r' => $min_r === NULL ? 0 : (int) $min_r,
           'max_r' => $max_r === NULL ? 0 : (int) $max_r,
         ],
-        'interactables' => $this->normalizeRoomInteractables($room),
+        'interactables' => $interactables,
         'state' => [
           'explored' => $room_state['explored'],
           'cleared' => $room_state['cleared'],
@@ -229,15 +307,34 @@ class MapVisualStateProjector {
       }
     }
 
-    $connections = $this->normalizeConnections($dungeon_payload, $topology_rooms);
+    $connections = $this->normalizeConnections($dungeon_payload, $topology_rooms, $native_hex_ids, $native_scope !== NULL);
+    if ($native_scope !== NULL) {
+      $connections = $this->filterConnectionsByNativeScope(
+        $connections,
+        $native_scope['cells_by_room'],
+        $visible_hex_ids_by_room,
+        $active_room_id
+      );
+    }
     $topology_rooms = $this->attachRoomExits($topology_rooms, $connections);
     $topology_rooms = $this->attachQuestDestinationExits($topology_rooms, $dungeon_payload, $active_room_id);
+    $topology_rooms = $this->normalizeNativeExitReferences($topology_rooms, $rooms, $native_hex_ids, $native_scope !== NULL);
+    if ($native_scope !== NULL) {
+      $topology_rooms = $this->filterRoomExitsByNativeScope(
+        $topology_rooms,
+        $native_scope['cells_by_room'],
+        $visible_hex_ids_by_room,
+        $active_room_id
+      );
+    }
     $occupants = $this->normalizeOccupants(
       $dungeon_payload,
       $active_room_id,
       $visible_hex_ids_by_room,
       $launch_character,
-      $object_definitions
+      $object_definitions,
+      $native_hex_ids,
+      $native_scope
     );
     $occupants = $this->dedupeOccupantsByLogicalIdentity($occupants);
     $actor_roster = $this->buildActorRoster(
@@ -245,8 +342,19 @@ class MapVisualStateProjector {
       $occupants,
       $active_room_id,
       $launch_context,
-      $launch_character
+      $launch_character,
+      $native_scope !== NULL
     );
+
+    if ($native_scope !== NULL) {
+      foreach ($visible_hex_ids_by_room as $room_id => $visible_ids) {
+        $scoped_cells = $native_scope['cells_by_room'][$room_id] ?? [];
+        $visible_hex_ids_by_room[$room_id] = array_values(array_filter(
+          $visible_ids,
+          static fn(string $id): bool => isset($scoped_cells[$id])
+        ));
+      }
+    }
 
     return [
       'schema_version' => self::SCHEMA_VERSION,
@@ -287,13 +395,7 @@ class MapVisualStateProjector {
       ? $room['state']
       : (is_array($room['gameplay_state'] ?? NULL) ? $room['gameplay_state'] : []);
 
-    $visible_hex_ids = [];
-    if (isset($state['visible_hex_ids']) && is_array($state['visible_hex_ids'])) {
-      $visible_hex_ids = array_values(array_filter(array_map('strval', $state['visible_hex_ids'])));
-    }
-    elseif (isset($state['visibleHexIds']) && is_array($state['visibleHexIds'])) {
-      $visible_hex_ids = array_values(array_filter(array_map('strval', $state['visibleHexIds'])));
-    }
+    $visible_hex_ids = RoomStateService::visibleHexIds($state);
 
     $explored = !empty($state['explored']) || $room_id === $active_room_id;
     $cleared = !empty($state['cleared']) || !empty($state['is_cleared']) || !empty($state['isCleared']);
@@ -323,7 +425,7 @@ class MapVisualStateProjector {
   /**
    * Normalize room-authored interactables for canonical visual consumers.
    */
-  protected function normalizeRoomInteractables(array $room): array {
+  protected function normalizeRoomInteractables(array $room, string $room_id, ?array $native_cells): array {
     $interactables = [];
     foreach ((is_array($room['interactables'] ?? NULL) ? $room['interactables'] : []) as $interactable) {
       if (is_string($interactable)) {
@@ -343,16 +445,16 @@ class MapVisualStateProjector {
         continue;
       }
 
-      $hex = is_array($interactable['hex'] ?? NULL) ? $interactable['hex'] : [];
+      $position = $this->resolveVisualPlacementHexAnchor(['hex' => $interactable['hex'] ?? NULL]);
+      if ($position !== NULL && $native_cells !== NULL) {
+        $position['hex_id'] = $native_cells[$position['q'] . ':' . $position['r']];
+      }
       $options = is_array($interactable['options'] ?? NULL) ? $interactable['options'] : [];
       $interactables[] = [
         'id' => $id !== '' ? $id : $name,
         'label' => $name !== '' ? $name : $id,
         'description' => (string) ($interactable['description'] ?? ''),
-        'position' => [
-          'q' => (int) ($hex['q'] ?? 0),
-          'r' => (int) ($hex['r'] ?? 0),
-        ],
+        'position' => $position,
         'options' => array_values(array_map(static function ($option): string {
           if (is_array($option)) {
             return (string) ($option['label'] ?? $option['id'] ?? '');
@@ -406,7 +508,7 @@ class MapVisualStateProjector {
   /**
    * Normalize connection payloads for the visual contract.
    */
-  protected function normalizeConnections(array $dungeon_payload, array $rooms = []): array {
+  protected function normalizeConnections(array $dungeon_payload, array $rooms = [], array $native_hex_ids = [], bool $scoped = FALSE): array {
     $connections = [];
     foreach ($this->extractRawConnections($dungeon_payload) as $connection) {
       if (!is_array($connection)) {
@@ -429,6 +531,31 @@ class MapVisualStateProjector {
       $from_r = (int) ($from_hex['r'] ?? 0);
       $to_q = (int) ($to_hex['q'] ?? 0);
       $to_r = (int) ($to_hex['r'] ?? 0);
+      foreach (['from', 'to'] as $side) {
+        $room_id = $side === 'from' ? $from_room_id : $to_room_id;
+        $index = strtolower(trim((string) ($connection[$side . '_h3_index_res14'] ?? '')));
+        if ($index === '' || !isset($native_hex_ids[$room_id])) {
+          continue;
+        }
+        $local_key = $native_hex_ids[$room_id]['cells'][$index] ?? NULL;
+        if ($local_key === NULL) {
+          if ($scoped) {
+            continue;
+          }
+          throw new \DomainException(sprintf('Native H3 connection %s endpoint %s does not belong to room %s.', (string) ($connection['connection_id'] ?? ''), $side, $room_id));
+        }
+        [$local_q, $local_r] = array_map('intval', explode(':', $local_key, 2));
+        if ($side === 'from') {
+          $from_q = $local_q;
+          $from_r = $local_r;
+          $has_from_hex = TRUE;
+        }
+        else {
+          $to_q = $local_q;
+          $to_r = $local_r;
+          $has_to_hex = TRUE;
+        }
+      }
 
       $type = (string) ($connection['type'] ?? 'open_passage');
       $destination_type = NavigationService::normalizeDestinationType($connection);
@@ -459,13 +586,17 @@ class MapVisualStateProjector {
       }
 
       $normalized_from_hex_id = ($from_room_id !== '' && $has_from_hex)
-        ? $this->deriveHexId($from_room_id, $from_q, $from_r, $from_hex)
+        ? ($scoped && isset($native_hex_ids[$from_room_id]) && !empty($connection['from_h3_index_res14'])
+          ? strtolower((string) $connection['from_h3_index_res14'])
+          : $this->resolveVisualHexId($native_hex_ids, $from_room_id, $from_q, $from_r, $from_hex))
         : '';
       $normalized_to_hex_id = ($to_room_id !== '' && $has_to_hex)
-        ? $this->deriveHexId($to_room_id, $to_q, $to_r, $to_hex)
+        ? ($scoped && isset($native_hex_ids[$to_room_id]) && !empty($connection['to_h3_index_res14'])
+          ? strtolower((string) $connection['to_h3_index_res14'])
+          : $this->resolveVisualHexId($native_hex_ids, $to_room_id, $to_q, $to_r, $to_hex))
         : '';
 
-      $connections[] = [
+      $visual_connection = [
         'connection_id' => $connection_id,
         'from_room_id' => $from_room_id,
         'to_room_id' => $to_room_id,
@@ -496,6 +627,7 @@ class MapVisualStateProjector {
         'visibility_state' => $is_discovered ? 'visible' : 'hidden',
         'travel_time_seconds' => is_numeric($connection['travel_time_seconds'] ?? NULL) ? max(0, (int) $connection['travel_time_seconds']) : NULL,
       ];
+      $connections[] = $visual_connection;
     }
 
     return $connections;
@@ -1063,9 +1195,8 @@ class MapVisualStateProjector {
   /**
    * Normalize room-hex objects for visual use.
    */
-  protected function normalizeHexObjects(array $hex, string $room_id, int $hex_q, int $hex_r): array {
+  protected function normalizeHexObjects(array $hex, string $room_id, int $hex_q, int $hex_r, string $hex_id): array {
     $objects = [];
-    $hex_id = $this->deriveHexId($room_id, $hex_q, $hex_r, $hex);
 
     foreach ((is_array($hex['objects'] ?? NULL) ? $hex['objects'] : []) as $object_index => $object) {
       if (!is_array($object)) {
@@ -1120,7 +1251,7 @@ class MapVisualStateProjector {
   /**
    * Derive hex "objects" from entities (items/props) when room-authored objects are absent.
    */
-  protected function buildEntityHexObjectsIndex(array $dungeon_payload, array $object_definitions): array {
+  protected function buildEntityHexObjectsIndex(array $dungeon_payload, array $object_definitions, array $native_hex_ids): array {
     $index = [];
 
     foreach ((is_array($dungeon_payload['entities'] ?? NULL) ? $dungeon_payload['entities'] : []) as $entity) {
@@ -1129,14 +1260,10 @@ class MapVisualStateProjector {
       }
 
       $placement = is_array($entity['placement'] ?? NULL) ? $entity['placement'] : [];
-      $hex = is_array($placement['hex'] ?? NULL) ? $placement['hex'] : [];
       $room_id = trim((string) ($placement['room_id'] ?? ''));
       if ($room_id === '') {
         continue;
       }
-
-      $q = (int) ($hex['q'] ?? 0);
-      $r = (int) ($hex['r'] ?? 0);
 
       $entity_type = strtolower(trim((string) ($entity['entity_type'] ?? 'unknown')));
       if ($this->resolveVisualLayer($entity_type) !== 'props') {
@@ -1148,12 +1275,19 @@ class MapVisualStateProjector {
         continue;
       }
 
+      $anchor = $this->resolveVisualPlacementHexAnchor($placement);
+      if ($anchor === NULL) {
+        continue;
+      }
+      $q = $anchor['q'];
+      $r = $anchor['r'];
+
       $content_id = trim((string) ($entity['entity_ref']['content_id'] ?? ''));
       $definition = $content_id !== '' ? ($object_definitions[$content_id] ?? []) : [];
       $metadata = is_array($entity['state']['metadata'] ?? NULL) ? $entity['state']['metadata'] : [];
 
       $object_id = $content_id !== '' ? $content_id : $object_instance_id;
-      $hex_id = $this->deriveHexId($room_id, $q, $r);
+      $hex_id = $this->resolveVisualHexId($native_hex_ids, $room_id, $q, $r);
 
       $orientation = $this->resolveOrientationFromPlacement($placement, $metadata, $definition['visual']['orientation'] ?? 'n');
 
@@ -1190,6 +1324,23 @@ class MapVisualStateProjector {
     }
 
     return $index;
+  }
+
+  /**
+   * Resolve a point anchor; room-only entities have no map marker.
+   *
+   * @return array{q:int,r:int}|null
+   *   Exact tactical cell, or NULL when the entity is room-scoped only.
+   */
+  protected function resolveVisualPlacementHexAnchor(array $placement): ?array {
+    if (empty($placement['hex'])) {
+      return NULL;
+    }
+    $hex = $placement['hex'];
+    if (!isset($hex['q']) && !isset($hex['r'])) {
+      return NULL;
+    }
+    return ['q' => $hex['q'], 'r' => $hex['r']];
   }
 
   /**
@@ -1252,11 +1403,15 @@ class MapVisualStateProjector {
   /**
    * Normalize current entities into visual occupants.
    */
-  protected function normalizeOccupants(array $dungeon_payload, string $active_room_id, array $visible_hex_ids_by_room, array $launch_character, array $object_definitions): array {
+  protected function normalizeOccupants(array $dungeon_payload, string $active_room_id, array $visible_hex_ids_by_room, array $launch_character, array $object_definitions, array $native_hex_ids, ?array $native_scope = NULL): array {
     $party = [];
     $entities = [];
     $launch_instance_id = trim((string) ($launch_character['instance_id'] ?? $launch_character['instanceId'] ?? ''));
     $launch_character_id = trim((string) ($launch_character['id'] ?? $launch_character['character_id'] ?? ''));
+    $visible_hex_lookup_by_room = [];
+    foreach ($visible_hex_ids_by_room as $room_id => $visible_hex_ids) {
+      $visible_hex_lookup_by_room[$room_id] = array_fill_keys($visible_hex_ids, TRUE);
+    }
 
     foreach ((is_array($dungeon_payload['entities'] ?? NULL) ? $dungeon_payload['entities'] : []) as $entity) {
       if (!is_array($entity)) {
@@ -1264,21 +1419,30 @@ class MapVisualStateProjector {
       }
 
       $placement = is_array($entity['placement'] ?? NULL) ? $entity['placement'] : [];
-      $hex = is_array($placement['hex'] ?? NULL) ? $placement['hex'] : [];
       $room_id = trim((string) ($placement['room_id'] ?? ''));
-      $q = (int) ($hex['q'] ?? 0);
-      $r = (int) ($hex['r'] ?? 0);
       $occupant_id = trim((string) ($entity['entity_instance_id'] ?? $entity['instance_id'] ?? $entity['id'] ?? ''));
       $content_id = trim((string) ($entity['entity_ref']['content_id'] ?? ''));
       if ($occupant_id === '' || $room_id === '') {
         continue;
       }
+      $anchor = $this->resolveVisualPlacementHexAnchor($placement);
+      if ($anchor === NULL) {
+        continue;
+      }
+      $q = $anchor['q'];
+      $r = $anchor['r'];
 
-      $hex_id = $this->deriveHexId($room_id, $q, $r);
+      $hex_id = $this->resolveVisualHexId($native_hex_ids, $room_id, $q, $r);
       $visible_hex_ids = $visible_hex_ids_by_room[$room_id] ?? [];
       $visible = $visible_hex_ids === []
         ? $room_id === $active_room_id
-        : in_array($hex_id, $visible_hex_ids, TRUE);
+        : isset($visible_hex_lookup_by_room[$room_id][strtolower($hex_id)]);
+      if ($native_scope !== NULL) {
+        $scoped_cells = $native_scope['cells_by_room'][$room_id] ?? [];
+        if (!isset($scoped_cells[$hex_id]) || !$visible) {
+          continue;
+        }
+      }
 
       $metadata = is_array($entity['state']['metadata'] ?? NULL) ? $entity['state']['metadata'] : [];
       $definition = $content_id !== '' ? ($object_definitions[$content_id] ?? []) : [];
@@ -1415,7 +1579,7 @@ class MapVisualStateProjector {
   /**
    * Build canonical actor-roster projection for active-room review surfaces.
    */
-  protected function buildActorRoster(array $dungeon_payload, array $occupants, string $active_room_id, array $launch_context, array $launch_character): array {
+  protected function buildActorRoster(array $dungeon_payload, array $occupants, string $active_room_id, array $launch_context, array $launch_character, bool $is_native_scoped = FALSE): array {
     $entries = [];
     $party_ids = [];
     $party = is_array($occupants['party'] ?? NULL) ? $occupants['party'] : [];
@@ -1433,9 +1597,18 @@ class MapVisualStateProjector {
     $launch_character_id = (int) ($launch_character['id'] ?? $launch_character['character_id'] ?? 0);
     $campaign_id = (int) ($launch_context['campaign_id'] ?? 0);
     $entities = is_array($dungeon_payload['entities'] ?? NULL) ? $dungeon_payload['entities'] : [];
+    $projected_occupant_ids = [];
+    foreach (array_merge($occupants['party'] ?? [], $occupants['entities'] ?? []) as $occupant) {
+      if (is_array($occupant) && trim((string) ($occupant['occupant_id'] ?? '')) !== '') {
+        $projected_occupant_ids[trim((string) $occupant['occupant_id'])] = TRUE;
+      }
+    }
 
     foreach ($entities as $entity) {
       if (!is_array($entity)) {
+        continue;
+      }
+      if (!empty($entity['h3_map_only'])) {
         continue;
       }
 
@@ -1445,9 +1618,12 @@ class MapVisualStateProjector {
       if ($room_id === '' || $runtime_instance_id === '') {
         continue;
       }
+      if ($is_native_scoped && !isset($projected_occupant_ids[$runtime_instance_id])) {
+        continue;
+      }
 
       $state = is_array($entity['state'] ?? NULL) ? $entity['state'] : [];
-      if (!empty($state['hidden'])) {
+      if (!RoomStateService::shouldShowEntity($entity)) {
         continue;
       }
       $metadata = is_array($state['metadata'] ?? NULL) ? $state['metadata'] : [];
@@ -1809,6 +1985,139 @@ class MapVisualStateProjector {
       'coordinate_system' => 'axial',
       'origin' => $origin,
     ];
+  }
+
+  /**
+   * Index native room cells in their room-local presentation coordinates.
+   */
+  protected function nativeRoomHexIds(array $rooms): array {
+    $result = [];
+    foreach ($rooms as $room_key => $room) {
+      if (!is_array($room) || ($room['metadata']['campaign_source']['h3_normalization'] ?? NULL) !== 'native_h3_level_space') {
+        continue;
+      }
+      $room_id = trim((string) ($room['room_id'] ?? $room_key));
+      $state = is_array($room['state'] ?? NULL)
+        ? $room['state']
+        : (is_array($room['gameplay_state'] ?? NULL) ? $room['gameplay_state'] : []);
+      $needed_legacy_ids = array_fill_keys(RoomStateService::visibleHexIds($state), TRUE);
+      $result[$room_id] = ['coordinates' => [], 'cells' => [], 'legacy' => []];
+      foreach ((array) ($room['hexes'] ?? []) as $hex) {
+        $id = $hex['h3_index_res14'];
+        $q = $hex['q'];
+        $r = $hex['r'];
+        $key = "$q:$r";
+        $result[$room_id]['coordinates'][$key] = $id;
+        $result[$room_id]['cells'][$id] = $key;
+        if ($needed_legacy_ids !== []) {
+          foreach ([$this->deriveHexId($room_id, $q, $r, $hex), sprintf('%s:%d:%d', $room_id, $q, $r)] as $legacy_id) {
+            if (isset($needed_legacy_ids[strtolower($legacy_id)])) {
+              $result[$room_id]['legacy'][$legacy_id] = $id;
+            }
+          }
+        }
+      }
+    }
+    return $result;
+  }
+
+  /**
+   * Normalize optional waypoint references after quest exits are attached.
+   */
+  protected function normalizeNativeExitReferences(array $rooms, array $source_rooms, array $native_hex_ids, bool $scoped = FALSE): array {
+    $needed = [];
+    foreach ($rooms as $room_id => $room) {
+      foreach ($room['exits'] as $exit) {
+        foreach (['origin_hex' => $room_id, 'target_hex' => (string) ($exit['target_room_id'] ?? '')] as $field => $owner) {
+          $id = (string) ($exit[$field]['hex_id'] ?? '');
+          if ($id !== '' && isset($native_hex_ids[$owner]) && !isset($native_hex_ids[$owner]['cells'][$id])) {
+            $needed[$owner][$id] = TRUE;
+          }
+        }
+      }
+    }
+    $aliases = [];
+    foreach ($source_rooms as $room_key => $source_room) {
+      if (!is_array($source_room)) {
+        continue;
+      }
+      $room_id = trim((string) ($source_room['room_id'] ?? $room_key));
+      if (!isset($needed[$room_id])) {
+        continue;
+      }
+      foreach ((array) ($source_room['hexes'] ?? []) as $hex) {
+        $q = $hex['q'];
+        $r = $hex['r'];
+        foreach ([$this->deriveHexId($room_id, $q, $r, $hex), sprintf('%s:%d:%d', $room_id, $q, $r)] as $legacy_id) {
+          if (isset($needed[$room_id][$legacy_id])) {
+            $aliases[$room_id][$legacy_id] = $hex['h3_index_res14'];
+          }
+        }
+      }
+    }
+    foreach ($rooms as $room_id => &$room) {
+      foreach ($room['exits'] as &$exit) {
+        foreach (['origin_hex' => $room_id, 'target_hex' => (string) ($exit['target_room_id'] ?? '')] as $field => $owner) {
+          if (!isset($native_hex_ids[$owner]) || !is_array($exit[$field] ?? NULL)) {
+            continue;
+          }
+          $id = (string) ($exit[$field]['hex_id'] ?? '');
+          if ($id === '' || isset($native_hex_ids[$owner]['cells'][$id])) {
+            continue;
+          }
+          if (!isset($aliases[$owner][$id])) {
+            if ($scoped) {
+              continue;
+            }
+            throw new \DomainException(sprintf('Native H3 waypoint references an unknown cell %s in room %s.', $id, $owner));
+          }
+          $exit[$field]['hex_id'] = $aliases[$owner][$id];
+        }
+      }
+      unset($exit);
+    }
+    unset($room);
+    return $rooms;
+  }
+
+  /**
+   * Retain only connections anchored to a scoped and currently visible cell.
+   */
+  protected function filterConnectionsByNativeScope(array $connections, array $cells_by_room, array $visible_hex_ids_by_room, string $active_room_id): array {
+    return array_values(array_filter($connections, static function ($connection) use ($cells_by_room, $visible_hex_ids_by_room, $active_room_id): bool {
+      if (!is_array($connection)) {
+        throw new \DomainException('Native H3 visual connection must be an array.');
+      }
+      foreach (['from', 'to'] as $side) {
+        $room_id = trim((string) ($connection[$side . '_room_id'] ?? ''));
+        if (!isset($cells_by_room[$room_id])) {
+          continue;
+        }
+        $cell = strtolower(trim((string) ($connection[$side . '_hex_id'] ?? '')));
+        if (!isset($cells_by_room[$room_id][$cell])) {
+          continue;
+        }
+        $visible_ids = $visible_hex_ids_by_room[$room_id] ?? [];
+        if ($visible_ids === [] ? $room_id === $active_room_id : in_array($cell, $visible_ids, TRUE)) {
+          return TRUE;
+        }
+      }
+      return FALSE;
+    }));
+  }
+
+  /**
+   * Resolve a visual reference using the placed room's authoritative cell.
+   */
+  protected function resolveVisualHexId(array $native_hex_ids, string $room_id, int $q, int $r, array $hex = []): string {
+    if (!isset($native_hex_ids[$room_id])) {
+      return $this->deriveHexId($room_id, $q, $r, $hex);
+    }
+    $key = "$q:$r";
+    if (!isset($native_hex_ids[$room_id]['coordinates'][$key])) {
+      throw new \DomainException(sprintf('Native H3 visual room %s has no cell at %s.', $room_id, $key));
+    }
+    return $native_hex_ids[$room_id]['coordinates'][$key];
   }
 
   /**

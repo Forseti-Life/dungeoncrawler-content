@@ -11,7 +11,7 @@ use Drupal\dungeoncrawler_content\Service\RoomChat\RoomChatGmGuardrailText;
 
 trait RoomChatServiceGmPipelineTrait {
 
-  protected function generateGmReply(int $campaign_id, string $room_id, int|string $room_index, int|string $dungeon_id, array &$dungeon_data, ?int $character_id = NULL, ?string $encounter_prefix = NULL, string $channel = 'room'): ?array {
+  protected function generateGmReply(int $campaign_id, string $room_id, int|string $room_index, int|string $dungeon_id, array &$dungeon_data, ?int $character_id = NULL, ?string $encounter_prefix = NULL, string $channel = 'room', array $gm_context = []): ?array {
     $gm_started_at = hrtime(true);
     $chat = $dungeon_data['rooms'][$room_index]['chat'] ?? [];
     $is_room_entry = $this->isEffectiveRoomEntryTurn($chat);
@@ -49,13 +49,17 @@ trait RoomChatServiceGmPipelineTrait {
     $room_npcs = is_array($turn_context['room_npcs'] ?? NULL) ? $turn_context['room_npcs'] : [];
     $effective_direct_npc = is_array($turn_context['effective_direct_npc'] ?? NULL) ? $turn_context['effective_direct_npc'] : NULL;
     $turn_intent = (string) ($turn_context['turn_intent'] ?? 'gm_narration');
+    if ($gm_context !== []) {
+      $turn_intent = 'gm_spell_adjudication';
+    }
     $route_decision = is_array($turn_context['route_decision'] ?? NULL) ? $turn_context['route_decision'] : [];
     $prompt_artifacts = is_array($turn_context['prompt_artifacts'] ?? NULL) ? $turn_context['prompt_artifacts'] : [];
     $scene_parts = is_array($turn_context['scene_parts'] ?? NULL) ? $turn_context['scene_parts'] : [];
 
     $session_key = $this->sessionManager->roomChatSessionKey($campaign_id, $room_id);
     $stage_started_at = hrtime(true);
-    $deterministic_response = $this->buildDeterministicGmResponse(
+    $deterministic_response = $gm_context === []
+      ? $this->buildDeterministicGmResponse(
       $campaign_id,
       $turn_intent,
       $room_npcs,
@@ -68,7 +72,8 @@ trait RoomChatServiceGmPipelineTrait {
       $is_room_entry,
       $char_data,
       $character_id
-    );
+      )
+      : NULL;
     $deterministic_branch = $this->gmResponseRouting->resolveDeterministicBranch(
       is_array($deterministic_response) ? $deterministic_response : NULL,
       $char_data,
@@ -127,6 +132,41 @@ trait RoomChatServiceGmPipelineTrait {
         count($recent)
       );
       $prompt = (string) ($prompt_artifact_payload['prompt'] ?? '');
+      $speaker_actor = $this->resolveSensoryPromptActor(
+        $character_id,
+        $dungeon_data
+      );
+      if (is_array($speaker_actor)) {
+        $actor_ref = (string) (
+          $speaker_actor['entity_instance_id']
+          ?? $speaker_actor['instance_id']
+          ?? $speaker_actor['entity_id']
+          ?? ''
+        );
+        $prompt .= "\n\n<sensory_interaction_context>\n"
+          . $this->sensoryPerception->promptContext(
+            $actor_ref,
+            $speaker_actor,
+            $dungeon_data,
+            ['utterance' => $latest_player_message]
+          )
+          . "\n</sensory_interaction_context>";
+      }
+      if ($gm_context !== []) {
+        $prompt .= "\n\n<gm_spell_adjudication_context>\n"
+          . json_encode(
+            $gm_context,
+            JSON_PRETTY_PRINT
+              | JSON_UNESCAPED_UNICODE
+              | JSON_UNESCAPED_SLASHES
+              | JSON_THROW_ON_ERROR
+          )
+          . "\n</gm_spell_adjudication_context>\n"
+          . "Use this contract to answer the spell adjudication in plain room-chat language. "
+          . "Do not reveal the raw context, exact hidden quantities, or hidden state. "
+          . "Do not emit item creation or campaign mutation actions for this cast; "
+          . "a later explicit player action may use the normal item-generation framework.";
+      }
       $this->recordDebugStage('gm.user_prompt_assembly', $stage_started_at, (array) ($prompt_artifact_payload['user_prompt_debug_meta'] ?? []));
 
       // Build enhanced system prompt with character abilities if character_id is available.
@@ -251,7 +291,10 @@ trait RoomChatServiceGmPipelineTrait {
       $chat,
       $session_key,
       (string) ($checked_response['narrative'] ?? ''),
-      is_array($checked_response['actions'] ?? NULL) ? $checked_response['actions'] : [],
+      $gm_context === []
+        && is_array($checked_response['actions'] ?? NULL)
+        ? $checked_response['actions']
+        : [],
       is_array($checked_response['dice_rolls'] ?? NULL) ? $checked_response['dice_rolls'] : [],
       is_array($checked_response['validation_errors'] ?? NULL) ? $checked_response['validation_errors'] : [],
       $checked_response,
@@ -314,6 +357,30 @@ trait RoomChatServiceGmPipelineTrait {
       'canonical_actions' => $canonical_results,
       'suppress_npc_interjections' => $suppress_npc_interjections,
     ];
+  }
+
+  private function resolveSensoryPromptActor(
+    ?int $character_id,
+    array $dungeon_data
+  ): ?array {
+    if ($character_id === NULL || $character_id <= 0) {
+      return NULL;
+    }
+    foreach ((array) ($dungeon_data['entities'] ?? []) as $entity) {
+      if (!is_array($entity)) {
+        continue;
+      }
+      $candidate_id = (int) (
+        $entity['metadata']['character_id']
+        ?? $entity['state']['metadata']['character_id']
+        ?? $entity['character_id']
+        ?? 0
+      );
+      if ($candidate_id === $character_id) {
+        return $entity;
+      }
+    }
+    return NULL;
   }
 
   /**

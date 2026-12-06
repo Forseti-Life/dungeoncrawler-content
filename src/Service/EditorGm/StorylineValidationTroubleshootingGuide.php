@@ -7,6 +7,19 @@ namespace Drupal\dungeoncrawler_content\Service\EditorGm;
  */
 final class StorylineValidationTroubleshootingGuide {
 
+  private const RESOLVERS = [
+    'generic',
+    'storyline_quest_objective',
+    'storyline_choice_reward',
+    'storyline_dependency_blocker',
+    'storyline_actor_materialization',
+    'storyline_actor_home',
+    'storyline_chapter_reference',
+    'storyline_actor_sheet',
+    'storyline_entry_broker',
+    'editor_route',
+  ];
+
   private static ?array $registry = NULL;
 
   /**
@@ -55,6 +68,47 @@ final class StorylineValidationTroubleshootingGuide {
         $stage,
         array_values((array) ($entry['fields'] ?? [])),
       );
+    }
+    if (($entry['resolver'] ?? 'generic') === 'storyline_choice_reward') {
+      $choice_id = $finding['choice_id'] ?? NULL;
+      $decision_id = $finding['decision_id'] ?? NULL;
+      $matches = array_values(array_filter(
+        (array) ($payload['process_flow']['branch_choices'] ?? []),
+        static fn(mixed $choice): bool => is_array($choice)
+          && ($choice['choice_id'] ?? NULL) === $choice_id
+          && ($choice['decision_id'] ?? NULL) === $decision_id,
+      ));
+      if (!is_string($choice_id) || $choice_id === '' || !is_string($decision_id) || $decision_id === ''
+        || count($matches) !== 1 || !is_array($matches[0]['approach'] ?? NULL)) {
+        throw new \UnexpectedValueException('storyline_choice_reward_finding_identity_invalid');
+      }
+      $packet += [
+        'object' => [
+          'type' => 'storyline_choice',
+          'id' => $choice_id,
+          'task_id' => (string) ($finding['task_id'] ?? ''),
+          'current_approach' => $matches[0]['approach'],
+        ],
+        'editable' => [
+          'path' => '/process_flow/branch_choices',
+          'match' => ['fields' => ['decision_id' => $decision_id, 'choice_id' => $choice_id]],
+          'fields' => ['approach'],
+          'tool' => 'plan_storyline_draft_operations',
+        ],
+        'user_action' => 'Correct the replacement reward using the intended amounts and items, or remove it to use the quest reward. Preserve the rest of the approach, then revalidate.',
+        'verification_codes' => ['choice_approach_rewards_invalid'],
+      ];
+    }
+    if (($entry['resolver'] ?? 'generic') === 'storyline_dependency_blocker') {
+      $packet['code_change_required'] = TRUE;
+      $packet['coding_handoff'] = [
+        'required' => TRUE,
+        'reason' => 'Pinned storyline object composition is not implemented.',
+        'scope' => 'Implement and verify publication attestation and pinned campaign composition; do not remove or rewrite the dependency as a workaround.',
+        'defect_tool' => 'submit_backlog_suggestion',
+        'user_action' => 'Explain that the dependency cannot yet be published or used in a campaign.',
+      ];
+      $packet['user_action'] = 'Explain that the dependency is saved but cannot yet be published or used in a campaign; do not change the story to bypass this limitation.';
     }
     if (($entry['resolver'] ?? 'generic') === 'editor_route') {
       $route_finding = $finding;
@@ -575,14 +629,14 @@ final class StorylineValidationTroubleshootingGuide {
     foreach ($registry['stages'] as $stage => $entry) {
       if (!is_array($entry)
         || !isset($registry['routes'][$entry['route'] ?? ''])
-        || !in_array($entry['resolver'] ?? '', ['generic', 'storyline_quest_objective', 'storyline_actor_materialization', 'storyline_actor_home', 'storyline_chapter_reference', 'storyline_actor_sheet', 'storyline_entry_broker', 'editor_route'], TRUE)) {
+        || !in_array($entry['resolver'] ?? '', self::RESOLVERS, TRUE)) {
         throw new \UnexpectedValueException('storyline_validation_troubleshooting_stage_invalid:' . $stage);
       }
     }
     foreach ($registry['findings'] as $code => $entry) {
       if (!is_array($entry)
         || !isset($registry['routes'][$entry['route'] ?? ''])
-        || !in_array($entry['resolver'] ?? '', ['generic', 'storyline_quest_objective', 'storyline_actor_materialization', 'storyline_actor_home', 'storyline_chapter_reference', 'storyline_actor_sheet', 'storyline_entry_broker', 'editor_route'], TRUE)) {
+        || !in_array($entry['resolver'] ?? '', self::RESOLVERS, TRUE)) {
         throw new \UnexpectedValueException('storyline_validation_troubleshooting_entry_invalid:' . $code);
       }
     }

@@ -159,7 +159,7 @@ trait EncounterNavigationTransitionCoordinatorTrait {
     ], (string) ($room['description'] ?? $room['name'] ?? ''));
     $events = array_values($events);
 
-    $bootstrap_context = $this->resolveBootstrapEncounterInitialization($target_room_id, $game_state, $dungeon_data, $campaign_id, $actor_id);
+    $bootstrap_context = $this->resolveBootstrapEncounterInitialization($target_room_id, $game_state, $dungeon_data, $campaign_id, $actor_id, FALSE);
     if (!empty($bootstrap_context['combat_context']['should_trigger'])) {
       $enter_result = $this->onEnter($bootstrap_context['combat_context'], $game_state, $dungeon_data, $campaign_id);
       $events = array_merge($events, is_array($enter_result['events'] ?? NULL) ? $enter_result['events'] : []);
@@ -252,7 +252,7 @@ trait EncounterNavigationTransitionCoordinatorTrait {
       return ['error' => 'No room specified for room-scene bootstrap.'];
     }
 
-    $bootstrap_context = $this->resolveBootstrapEncounterInitialization($room_id, $game_state, $dungeon_data, $campaign_id, $preferred_actor_id);
+    $bootstrap_context = $this->resolveBootstrapEncounterInitialization($room_id, $game_state, $dungeon_data, $campaign_id, $preferred_actor_id, TRUE);
     $room = $bootstrap_context['room'] ?? NULL;
     if (!is_array($room)) {
       return ['error' => sprintf("Room '%s' does not exist.", $room_id)];
@@ -303,7 +303,7 @@ trait EncounterNavigationTransitionCoordinatorTrait {
    * @return array{room:?array,combat_context:array<string,mixed>}
    *   Shared bootstrap context.
    */
-  protected function resolveBootstrapEncounterInitialization(string $room_id, array &$game_state, array &$dungeon_data, int $campaign_id, ?string $actor_id = NULL): array {
+  protected function resolveBootstrapEncounterInitialization(string $room_id, array &$game_state, array &$dungeon_data, int $campaign_id, ?string $actor_id = NULL, bool $preserve_native_actor_placement = FALSE): array {
     $room_id = trim($room_id);
     $room = $room_id !== '' ? $this->findRoomById($dungeon_data, $room_id) : NULL;
     if ($room === NULL && $campaign_id > 0 && $room_id !== '') {
@@ -313,7 +313,7 @@ trait EncounterNavigationTransitionCoordinatorTrait {
 
     return [
       'room' => $room,
-      'combat_context' => $this->buildCombatEncounterContext($room_id, $dungeon_data, $game_state, $campaign_id, $actor_id),
+      'combat_context' => $this->buildCombatEncounterContext($room_id, $dungeon_data, $game_state, $campaign_id, $actor_id, $preserve_native_actor_placement),
     ];
   }
 

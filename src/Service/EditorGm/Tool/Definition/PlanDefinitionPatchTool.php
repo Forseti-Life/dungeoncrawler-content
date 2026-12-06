@@ -2,6 +2,7 @@
 
 namespace Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Definition;
 
+use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\DefinitionEditorGmToolContext;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolContext;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolDefinition;
@@ -83,7 +84,7 @@ final class PlanDefinitionPatchTool implements EditorGmToolInterface {
       'findings' => $findings,
       'current_version' => $current_version,
       'affected_published_rooms' => $affected_rooms,
-      'version_after_save' => $affected_rooms === [] || $current_version === NULL
+      'version_after_save' => $current_version === NULL || !CanonicalDefinitionService::advancesVersionOnEdit($family, $current_version, $affected_rooms)
         ? $current_version
         : $context->definitions->incrementPatch($context->definitions->normalizeSemanticVersion($current_version)),
       'proposed_execution' => $findings === [] ? [

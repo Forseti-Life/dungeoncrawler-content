@@ -49,12 +49,12 @@ class RoomRuntimeStateStore {
         $state['conversation_state'] = $room['state']['conversation_state'];
       }
       if (isset($room['chat']) && is_array($room['chat'])) {
-        $state['chat'] = array_slice($room['chat'], -50);
+        $state['chat'] = array_slice($room['chat'], -RoomChatService::MAX_MESSAGES_PER_ROOM);
       }
       if (isset($room['npc_response_consumption']) && is_array($room['npc_response_consumption']) && $room['npc_response_consumption'] !== []) {
         $state['npc_response_consumption'] = $room['npc_response_consumption'];
       }
-      $encoded = json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+      $encoded = json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
       if (!is_string($encoded) || $encoded === '') {
         throw new \RuntimeException(sprintf(
           'Room runtime state store contract violation: failed to encode room state for campaign %d room %s.',
@@ -115,8 +115,15 @@ class RoomRuntimeStateStore {
       if ($room_id === '') {
         continue;
       }
-      $decoded = json_decode((string) ($row->room_state ?? '{}'), TRUE);
-      $gameplay_state = is_array($decoded) ? $decoded : [];
+      try {
+        $gameplay_state = json_decode((string) ($row->room_state ?? ''), TRUE, 512, JSON_THROW_ON_ERROR);
+      }
+      catch (\JsonException $exception) {
+        throw new \UnexpectedValueException("room_runtime_state_invalid:{$campaign_id}:{$room_id}", 0, $exception);
+      }
+      if (!is_array($gameplay_state)) {
+        throw new \UnexpectedValueException("room_runtime_state_invalid:{$campaign_id}:{$room_id}");
+      }
       $room_entry = [
         'room_id' => $room_id,
         'gameplay_state' => $gameplay_state,

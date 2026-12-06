@@ -5,6 +5,7 @@ namespace Drupal\dungeoncrawler_content\Service;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Extension\ModuleExtensionList;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
+use Drupal\dungeoncrawler_content\Service\Actor\CanonicalActorVersionStorage;
 
 /**
  * Imports template examples from file storage into template tables.
@@ -506,6 +507,8 @@ class TemplateImportService {
       'dc_canonical_storylines',
       'dc_canonical_quests',
       CanonicalQuestTemplateService::OWNER_TABLE,
+      CanonicalQuestTemplateService::SOURCE_HISTORY_TABLE,
+      CanonicalQuestTemplateService::PUBLICATION_TABLE,
       'dc_canonical_locations',
       'dc_canonical_storyline_quests',
       'dc_canonical_storyline_actors',
@@ -636,15 +639,32 @@ class TemplateImportService {
         }
 
         foreach ($this->extractStorylineActorRefs($template_data) as $actor_ref) {
-          if ($actor_ref['actor_id'] === '' || !isset($actor_map[$actor_ref['actor_id']])) {
-            throw new \RuntimeException(sprintf('Canonical storyline %s references missing actor "%s".', $template_id, $actor_ref['actor_id']));
+          $actor_id = $actor_ref['actor_id'];
+          if (($template_data['metadata']['actor_capture_contract'] ?? NULL) === 'published-v1') {
+            $actor_version = NULL;
+            foreach ((array) ($template_data['metadata']['actor_source_captures'] ?? []) as $capture) {
+              if (is_array($capture) && ($capture['actor_id'] ?? NULL) === $actor_id) {
+                $actor_version = $capture['version'] ?? NULL;
+                break;
+              }
+            }
+            if (!is_string($actor_version) || $actor_version === '') {
+              throw new \UnexpectedValueException('storyline_import_actor_version_required:' . $actor_id);
+            }
+            (new CanonicalActorVersionStorage($this->database))->load($actor_id, $actor_version);
+          }
+          else {
+            if ($actor_id === '' || !isset($actor_map[$actor_id])) {
+              throw new \RuntimeException(sprintf('Canonical storyline %s references missing actor "%s".', $template_id, $actor_id));
+            }
+            $actor_version = (string) $actor_map[$actor_id];
           }
           $this->database->merge('dc_canonical_storyline_actors')
             ->keys([
               'storyline_template_id' => $template_id,
               'storyline_version' => $version,
-              'actor_id' => $actor_ref['actor_id'],
-              'actor_version' => (string) $actor_map[$actor_ref['actor_id']],
+              'actor_id' => $actor_id,
+              'actor_version' => $actor_version,
               'actor_role' => $actor_ref['actor_role'],
               'chapter_id' => $actor_ref['chapter_id'],
               'scene_id' => $actor_ref['scene_id'],
@@ -656,11 +676,18 @@ class TemplateImportService {
         }
 
         foreach ($this->extractStorylineQuestRefs($template_data) as $quest_ref) {
+          $quest_version = NULL;
+          foreach ((array) ($template_data['metadata']['quest_source_captures'] ?? []) as $capture) {
+            if (is_array($capture) && ($capture['quest_id'] ?? NULL) === $quest_ref['quest_template_id']) {
+              $quest_version = (string) ($capture['version'] ?? '');
+              break;
+            }
+          }
           $pending_storyline_quest_links[] = [
             'storyline_template_id' => $template_id,
             'storyline_version' => $version,
             'quest_template_id' => $quest_ref['quest_template_id'],
-            'quest_version' => '1.0.0',
+            'quest_version' => $quest_version,
             'chapter_id' => $quest_ref['chapter_id'],
             'scene_id' => $quest_ref['scene_id'],
             'source_scope' => 'scene',
@@ -769,6 +796,9 @@ class TemplateImportService {
           'rewards_schema' => $decoded_fields['rewards_schema'],
           'story_impact' => $story_impact,
         ], $serialized_fields);
+        if (empty($quest_write['published_replay'])) {
+          $this->questTemplates->publishQuestVersion($template_id, $version, (string) $storyline_template_id);
+        }
         $counts['quests']++;
 
         foreach ([
@@ -1018,12 +1048,18 @@ class TemplateImportService {
       }
 
       foreach ($pending_storyline_quest_links as $quest_link) {
+        $quest_id = (string) $quest_link['quest_template_id'];
+        $quest_version = $quest_link['quest_version'];
+        if ($quest_version === NULL || $quest_version === '') {
+          throw new \UnexpectedValueException('storyline_import_quest_version_required:' . $quest_id);
+        }
+        $this->questTemplates->requirePublishedQuestTemplateRow($quest_id, $quest_version);
         $this->database->merge('dc_canonical_storyline_quests')
           ->keys([
             'storyline_template_id' => (string) ($quest_link['storyline_template_id'] ?? ''),
             'storyline_version' => (string) ($quest_link['storyline_version'] ?? '1.0.0'),
             'quest_template_id' => (string) ($quest_link['quest_template_id'] ?? ''),
-            'quest_version' => (string) ($quest_link['quest_version'] ?? '1.0.0'),
+            'quest_version' => $quest_version,
             'chapter_id' => (string) ($quest_link['chapter_id'] ?? ''),
             'scene_id' => (string) ($quest_link['scene_id'] ?? ''),
             'source_scope' => (string) ($quest_link['source_scope'] ?? 'scene'),
@@ -1144,8 +1180,8 @@ class TemplateImportService {
       if (!is_array($reference)) {
         continue;
       }
-      $asset_type = trim((string) ($reference['asset_type'] ?? ''));
-      if (!in_array($asset_type, ['npc', 'character', 'character_group'], TRUE)) {
+      $asset_type = strtolower(trim((string) ($reference['asset_type'] ?? '')));
+      if (!in_array($asset_type, ['actor', 'npc', 'npc_template', 'campaign_npc', 'character', 'character_group', 'creature'], TRUE)) {
         continue;
       }
       $asset_id = trim((string) ($reference['asset_id'] ?? ''));
@@ -1165,8 +1201,8 @@ class TemplateImportService {
         continue;
       }
       $entity_id = trim((string) ($contact['entity_id'] ?? ''));
-      $entity_type = trim((string) ($contact['entity_type'] ?? ''));
-      if ($entity_id === '' || !in_array($entity_type, ['npc_template', 'character_template'], TRUE)) {
+      $entity_type = strtolower(trim((string) ($contact['entity_type'] ?? '')));
+      if ($entity_id === '' || !in_array($entity_type, ['campaign_npc', 'npc_template', 'character_template'], TRUE)) {
         continue;
       }
       $relationship_state = is_array($contact['relationship_state'] ?? NULL) ? $contact['relationship_state'] : [];

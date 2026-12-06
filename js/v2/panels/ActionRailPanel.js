@@ -9,8 +9,12 @@ import { getActionRailCost, formatActionRailCost, getActionRailRemainingActions 
 import { collectCharacterSkillEntries, buildActionRailEntrySummary } from '../utils/inventory-utils.js';
 import { escapeQuestHtml } from '../utils/quest-utils.js';
 import { escapeTooltipAttr } from '../utils/dom-utils.js';
-import { buildActionPreview } from '../utils/action-result-utils.js';
-import { isLevelUpAvailable, levelUpLabel } from '../utils/level-up-ui-utils.js';
+import { buildActionPreview } from '../utils/action-result-utils.js?v=20261204-effect-removal-summary-1';
+import {
+  isLevelUpAvailable,
+  levelUpLabel,
+  levelUpSheetHref,
+} from '../utils/level-up-ui-utils.js';
 import { buildActionRailContext } from '../services/action-rail-context-service.js?v=20260819-v2-action-rail-api-authority-1';
 import { buildNavigateActionRailPanel } from '../services/action-rail-navigate-panel-service.js?v=20261024-campaign-storylines-1';
 import {
@@ -735,7 +739,10 @@ export class ActionRailPanel {
       && isLevelUpAvailable(context?.state)
     ) {
       window.open(
-        `/characters/${target.characterId}`,
+        levelUpSheetHref(
+          target.characterId,
+          this.stateManager?.hexmap?.resolveCampaignId?.()
+        ),
         '_blank',
         'noopener'
       );
@@ -1609,6 +1616,7 @@ export class ActionRailPanel {
       'treat_poison',
       'battle_medicine',
       'treat_wounds',
+      'share_infectious_enthusiasm',
     ]);
     const actions = Array.isArray(context?.actionContract?.actions) ? context.actionContract.actions : [];
     const selectedTarget = this.resolveSelectedEntityTargetDataset(context);
@@ -2138,6 +2146,28 @@ export class ActionRailPanel {
       const rangeFt = Number.isFinite(explicitRangeFt) && explicitRangeFt > 0
         ? Math.max(5, Math.trunc(explicitRangeFt))
         : (Number.isFinite(inferredRangeFt) && inferredRangeFt > 0 ? Math.max(5, Math.trunc(inferredRangeFt)) : 0);
+      const targetRoles = (
+        Array.isArray(metadata?.target_selection_policy?.roles)
+          ? metadata.target_selection_policy.roles
+          : []
+      )
+        .filter((role) => role && typeof role === 'object')
+        .map((role) => ({
+          id: String(role.id || '').trim().toLowerCase(),
+          targeting: String(role.targeting || '').trim().toLowerCase(),
+          minimum: Math.max(1, Number(role.minimum || 1) || 1),
+          maximum: Math.max(1, Number(role.maximum || 1) || 1),
+          label: String(role.label || role.id || 'target').trim(),
+        }))
+        .filter((role) => role.id && role.targeting);
+      const roleMinimum = targetRoles.reduce(
+        (sum, role) => sum + role.minimum,
+        0
+      );
+      const roleMaximum = targetRoles.reduce(
+        (sum, role) => sum + role.maximum,
+        0
+      );
       const explicitMinTargets = Number(
         metadata?.min_targets
         ?? metadata?.target_min
@@ -2151,18 +2181,211 @@ export class ActionRailPanel {
         ?? metadata?.target_count
         ?? 0
       );
+      const targetPolicy = metadata?.target_selection_policy
+        && typeof metadata.target_selection_policy === 'object'
+        ? metadata.target_selection_policy
+        : {};
+      const effectiveTargetRank = Number(
+        metadata?.effective_rank ?? spellLevel ?? 0
+      );
+      const rankedTargetPolicy = (
+        Array.isArray(targetPolicy.rank_overrides)
+          ? targetPolicy.rank_overrides
+          : []
+      ).reduce((policy, override) => (
+        Number(override?.minimum_rank || 0) <= effectiveTargetRank
+          ? { ...policy, ...override }
+          : policy
+      ), targetPolicy);
       const inferredMagicMissileTargets = normalizedSpellSlug === 'magic_missile'
         ? Math.max(1, Math.min(3, actionCost))
         : 0;
       const maxTargets = Number.isFinite(explicitMaxTargets) && explicitMaxTargets > 0
         ? Math.max(1, Math.trunc(explicitMaxTargets))
+        : Number.isFinite(Number(rankedTargetPolicy.maximum))
+          ? Math.max(1, Math.trunc(Number(rankedTargetPolicy.maximum)))
+        : rankedTargetPolicy.unlimited
+          ? Number.MAX_SAFE_INTEGER
+        : roleMaximum > 0
+          ? roleMaximum
+        : metadata?.target_unlimited
+          ? Number.MAX_SAFE_INTEGER
         : inferredMagicMissileTargets;
       const minTargets = Number.isFinite(explicitMinTargets) && explicitMinTargets > 0
         ? Math.max(1, Math.trunc(explicitMinTargets))
+        : Number.isFinite(Number(rankedTargetPolicy.minimum))
+          ? Math.max(1, Math.trunc(Number(rankedTargetPolicy.minimum)))
+        : roleMinimum > 0
+          ? roleMinimum
         : (maxTargets > 1 ? maxTargets : 1);
       const selectionMode = maxTargets > 1 ? 'multi' : 'single';
-      const completionPolicy = maxTargets > 1 ? 'max_targets' : 'auto';
+      const completionPolicy = String(
+        metadata?.completion_policy
+        || metadata?.target_selection_policy?.completion_policy
+        || rankedTargetPolicy.completion_policy
+        || (maxTargets > 1 ? 'max_targets' : 'auto')
+      ).trim().toLowerCase();
       const normalizedLevel = Number.isFinite(spellLevel) ? Math.max(0, Math.trunc(spellLevel)) : 0;
+      const allowedDamageTypes = Array.from(new Set(
+        (Array.isArray(metadata?.damage) ? metadata.damage : [])
+          .flatMap((entry) => (
+            Array.isArray(entry?.allowed_types)
+              ? entry.allowed_types
+              : []
+          ))
+          .map((type) => String(type || '').trim().toLowerCase())
+          .filter(Boolean)
+      ));
+      const allowedEffectStats = Array.from(new Set(
+        (Array.isArray(metadata?.mutations) ? metadata.mutations : [])
+          .flatMap((entry) => (
+            Array.isArray(entry?.value_payload?.allowed_stats)
+              ? entry.value_payload.allowed_stats
+              : []
+          ))
+          .map((stat) => String(stat || '').trim().toLowerCase())
+          .filter(Boolean)
+      ));
+      const allowedItemVariants = Array.from(new Map(
+        (Array.isArray(metadata?.mutations) ? metadata.mutations : [])
+          .flatMap((entry) => (
+            Array.isArray(entry?.value_payload?.allowed_item_variants)
+              ? entry.value_payload.allowed_item_variants
+              : []
+          ))
+          .filter((variant) => variant && typeof variant === 'object')
+          .map((variant) => ({
+            id: String(variant.id || '').trim().toLowerCase(),
+            name: String(variant.name || variant.id || '').trim(),
+          }))
+          .filter((variant) => variant.id && variant.name)
+          .map((variant) => [variant.id, variant])
+      ).values());
+      const effectiveRank = Number(
+        metadata?.effective_rank ?? spellLevel ?? 0
+      );
+      const gmRuntimeInputs = [
+        ...(Array.isArray(metadata?.runtime_inputs)
+          ? metadata.runtime_inputs
+          : []),
+        ...(Array.isArray(metadata?.mutations) ? metadata.mutations : [])
+        .filter((mutation) => mutation?.kind === 'gm_adjudication')
+        .flatMap((mutation) => (
+          Array.isArray(mutation?.value_payload?.runtime_inputs)
+            ? mutation.value_payload.runtime_inputs
+            : []
+        )),
+      ]
+        .filter((input) => (
+          input
+          && typeof input === 'object'
+          && Number(input.minimum_rank || 0) <= effectiveRank
+        ))
+        .map((input) => ({
+          key: String(input.key || '').trim().toLowerCase(),
+          label: String(input.label || input.key || 'Detail').trim(),
+          required: input.required !== false,
+          inputType: String(input.input_type || 'text').trim().toLowerCase(),
+          defaultValue: input.default,
+          options: (Array.isArray(input.options) ? input.options : [])
+            .map((option) => (
+              option && typeof option === 'object'
+                ? {
+                  value: String(option.value || option.id || '').trim(),
+                  label: String(option.label || option.name || option.value || '').trim(),
+                }
+                : {
+                  value: String(option || '').trim(),
+                  label: String(option || '').replaceAll('_', ' '),
+                }
+            ))
+            .filter((option) => option.value && option.label),
+        }))
+        .filter((input) => input.key && input.label);
+      const damageTypeControl = allowedDamageTypes.length > 0
+        ? `<label class="action-rail__spell-choice">Damage type
+            <select class="action-rail__spell-damage-type" data-spell-damage-type aria-label="Damage type for ${escapeTooltipAttr(spellName || 'spell')}">
+              <option value="">Choose type</option>
+              ${allowedDamageTypes.map((type) => `<option value="${escapeTooltipAttr(type)}">${escapeQuestHtml(type)}</option>`).join('')}
+            </select>
+          </label>`
+        : '';
+      const effectStatControl = allowedEffectStats.length > 0
+        ? `<label class="action-rail__spell-choice">Use bonus on
+            <select class="action-rail__spell-effect-stat" data-spell-effect-stat aria-label="Check type for ${escapeTooltipAttr(spellName || 'spell')}">
+              <option value="">Choose check</option>
+              ${allowedEffectStats.map((stat) => `<option value="${escapeTooltipAttr(stat)}">${escapeQuestHtml(stat.replaceAll('_', ' '))}</option>`).join('')}
+            </select>
+          </label>`
+        : '';
+      const itemVariantControl = allowedItemVariants.length > 0
+        ? `<label class="action-rail__spell-choice">Instrument
+            <select class="action-rail__spell-item-variant" data-spell-item-variant aria-label="Instrument for ${escapeTooltipAttr(spellName || 'spell')}">
+              <option value="">Choose instrument</option>
+              ${allowedItemVariants.map((variant) => `<option value="${escapeTooltipAttr(variant.id)}">${escapeQuestHtml(variant.name)}</option>`).join('')}
+            </select>
+          </label>`
+        : '';
+      const gmRuntimeInputControl = gmRuntimeInputs.map((input) => {
+        if (input.inputType === 'select' && input.options.length > 0) {
+          return `<label class="action-rail__spell-choice">${escapeQuestHtml(input.label)}
+            <select class="action-rail__spell-gm-input"
+              data-spell-gm-input="${escapeTooltipAttr(input.key)}"
+              ${input.required ? 'required' : ''}
+              aria-label="${escapeTooltipAttr(input.label)} for ${escapeTooltipAttr(spellName || 'spell')}">
+              <option value="">Choose</option>
+              ${input.options.map((option) => `<option value="${escapeTooltipAttr(option.value)}" ${String(input.defaultValue || '') === option.value ? 'selected' : ''}>${escapeQuestHtml(option.label)}</option>`).join('')}
+            </select>
+          </label>`;
+        }
+        return `<label class="action-rail__spell-choice">${escapeQuestHtml(input.label)}
+          <input type="${input.inputType === 'checkbox' ? 'checkbox' : 'text'}"
+            class="action-rail__spell-gm-input"
+            data-spell-gm-input="${escapeTooltipAttr(input.key)}"
+            ${input.inputType === 'checkbox'
+              ? (input.defaultValue ? 'checked' : '')
+              : (input.required ? 'required' : '')}
+            aria-label="${escapeTooltipAttr(input.label)} for ${escapeTooltipAttr(spellName || 'spell')}">
+        </label>`;
+      }).join('');
+      const areaOptions = (Array.isArray(metadata?.area_options) ? metadata.area_options : [])
+        .filter((option) => option && typeof option === 'object')
+        .map((option) => ({
+          shape: String(option.shape || option.type || '').trim().toLowerCase(),
+          label: String(option.label || option.shape || option.type || '').trim(),
+        }))
+        .filter((option) => option.shape && option.label);
+      const areaControl = areaOptions.length > 1
+        ? `<label class="action-rail__spell-choice">Area shape
+            <select class="action-rail__spell-area-shape" data-spell-area-shape aria-label="Area shape for ${escapeTooltipAttr(spellName || 'spell')}">
+              <option value="">Choose area</option>
+              ${areaOptions.map((option) => `<option value="${escapeTooltipAttr(option.shape)}">${escapeQuestHtml(option.label)}</option>`).join('')}
+            </select>
+          </label>`
+        : '';
+      const requiresDirection = areaOptions.length > 0
+        && (Array.isArray(metadata?.area_options) ? metadata.area_options : [])
+          .some((option) => Boolean(option?.requires_direction));
+      const directionControl = requiresDirection
+        ? `<label class="action-rail__spell-choice">Direction
+            <select class="action-rail__spell-area-direction" data-spell-area-direction aria-label="Area direction for ${escapeTooltipAttr(spellName || 'spell')}">
+              <option value="">Choose direction</option>
+              ${['E', 'SE', 'SW', 'W', 'NW', 'NE'].map((direction) => `<option value="${direction}">${direction}</option>`).join('')}
+            </select>
+          </label>`
+        : '';
+      const requiresItemDestination = (Array.isArray(metadata?.mutations) ? metadata.mutations : [])
+        .some((mutation) => (
+          mutation?.kind === 'movement'
+          && (Array.isArray(mutation?.target_scopes) ? mutation.target_scopes : [])
+            .includes('item')
+        ));
+      const destinationControl = requiresItemDestination
+        ? `<label class="action-rail__spell-choice">Destination
+            Q <input type="number" class="action-rail__spell-destination-q" data-spell-destination-q aria-label="Destination q coordinate">
+            R <input type="number" class="action-rail__spell-destination-r" data-spell-destination-r aria-label="Destination r coordinate">
+          </label>`
+        : '';
       const entryHtml = this.renderActionRailEntry({
         execute: 'cast_spell',
         title: spellName || 'Spell',
@@ -2176,6 +2399,7 @@ export class ActionRailPanel {
           String(metadata?.description || metadata?.desc || '').trim(),
           targetRequired ? `${targetingGuidance} Select on map after Use action.` : '',
         ]),
+        controls: [damageTypeControl, effectStatControl, itemVariantControl, gmRuntimeInputControl, areaControl, directionControl, destinationControl].filter(Boolean).join(''),
         disabled: this.isActionRailExecutionDisabled(actionCost, context, !spellActionAvailable),
         dataset: {
           spellId,
@@ -2191,12 +2415,104 @@ export class ActionRailPanel {
           completionPolicy,
           allowDuplicateTargets: normalizedSpellSlug === 'magic_missile' ? '1' : '0',
           rangeFt: rangeFt > 0 ? String(rangeFt) : '',
+          targetRolesJson: targetRoles.length > 0
+            ? JSON.stringify(targetRoles)
+            : '',
         },
       });
       if (!entriesByLevel.has(normalizedLevel)) {
         entriesByLevel.set(normalizedLevel, []);
       }
       entriesByLevel.get(normalizedLevel).push(entryHtml);
+    });
+    const sustainedForActor = context.runtimeGameState
+      ?.spells
+      ?.sustained
+      ?.[context.actorRef] || {};
+    Object.entries(sustainedForActor).forEach(([spellId, sustained]) => {
+      if (!sustained || typeof sustained !== 'object') {
+        return;
+      }
+      const expiresAt = Number(sustained.expires_at || 0);
+      if (Number.isFinite(expiresAt) && expiresAt > 0 && expiresAt <= Date.now() / 1000) {
+        return;
+      }
+      const spellLabel = String(spellId || 'Spell')
+        .replace(/[_-]+/g, ' ');
+      const repeatedItemMove = Boolean(sustained.sustain_repeat);
+      const sustainRequired = sustained.sustain_required !== false;
+      const sustainedGmInputs = Array.isArray(sustained.gm_runtime_inputs)
+        ? sustained.gm_runtime_inputs
+        : [];
+      const sustainedGmControls = sustainedGmInputs.map((input) => {
+        const key = String(input?.key || '').trim();
+        const label = String(input?.label || key).trim();
+        if (!key || !label) return '';
+        if (String(input?.input_type || '').toLowerCase() === 'select') {
+          const options = (Array.isArray(input?.options) ? input.options : [])
+            .map((option) => String(option || '').trim())
+            .filter(Boolean);
+          return `<label class="action-rail__spell-choice">${escapeQuestHtml(label)}
+            <select class="action-rail__spell-gm-input" data-spell-gm-input="${escapeTooltipAttr(key)}" ${input.required !== false ? 'required' : ''}>
+              <option value="">Choose</option>
+              ${options.map((option) => `<option value="${escapeTooltipAttr(option)}">${escapeQuestHtml(option.replaceAll('_', ' '))}</option>`).join('')}
+            </select>
+          </label>`;
+        }
+        return `<label class="action-rail__spell-choice">${escapeQuestHtml(label)}
+          <input type="text" class="action-rail__spell-gm-input" data-spell-gm-input="${escapeTooltipAttr(key)}" ${input.required !== false ? 'required' : ''}>
+        </label>`;
+      }).join('');
+      const sustainControls = repeatedItemMove
+        ? `<label class="action-rail__spell-choice">Destination
+            Q <input type="number" class="action-rail__spell-destination-q" data-spell-destination-q aria-label="Sustained spell destination q coordinate">
+            R <input type="number" class="action-rail__spell-destination-r" data-spell-destination-r aria-label="Sustained spell destination r coordinate">
+          </label>`
+        : '';
+      const sustainEntry = sustainRequired ? this.renderActionRailEntry({
+        execute: 'sustain_spell',
+        title: `Sustain ${spellLabel}`,
+        summary: buildActionRailEntrySummary([
+          '1 action',
+          'Active spell',
+        ]),
+        controls: [sustainControls, sustainedGmControls].filter(Boolean).join(''),
+        disabled: this.isActionRailExecutionDisabled(
+          1,
+          context,
+          !this.isServerActionAvailable(context, 'sustain_spell')
+        ),
+        dataset: {
+          spellId,
+          actionCost: '1',
+          targeting: 'none',
+          targetRequired: '0',
+        },
+        actionLabel: 'Sustain',
+      }) : '';
+      const level = Number(sustained.cast_rank || 0);
+      if (!entriesByLevel.has(level)) {
+        entriesByLevel.set(level, []);
+      }
+      if (sustainEntry) {
+        entriesByLevel.get(level).push(sustainEntry);
+      }
+      const dismissEntry = this.renderActionRailEntry({
+        execute: 'dismiss_spell',
+        title: `Dismiss ${spellLabel}`,
+        summary: buildActionRailEntrySummary([
+          'Free',
+          'Ends active spell',
+        ]),
+        dataset: {
+          spellId,
+          actionCost: '0',
+          targeting: 'none',
+          targetRequired: '0',
+        },
+        actionLabel: 'Dismiss',
+      });
+      entriesByLevel.get(level).push(dismissEntry);
     });
 
     const totalEntries = Array.from(entriesByLevel.values()).reduce((sum, group) => sum + group.length, 0);
@@ -2374,7 +2690,7 @@ export class ActionRailPanel {
     };
   }
 
-  renderActionRailEntry({ execute, title, summary = '', meta = '', disabled = false, dataset = {}, actionLabel = 'Use action' }) {
+  renderActionRailEntry({ execute, title, summary = '', meta = '', controls = '', disabled = false, dataset = {}, actionLabel = 'Use action' }) {
     const searchText = this.normalizeActionRailSearchText([title, summary, meta, actionLabel].filter(Boolean).join(' '));
     const encodedDataset = Object.entries(dataset)
       .map(([key, value]) => ` data-${key.replace(/[A-Z]/g, (match) => `-${match.toLowerCase()}`)}="${escapeTooltipAttr(value)}"`)
@@ -2387,6 +2703,7 @@ export class ActionRailPanel {
         </div>
       </div>
       ${meta ? `<p class="action-rail__entry-meta">${escapeQuestHtml(meta)}</p>` : ''}
+      ${controls}
       <button type="button" class="btn btn-action action-rail__entry-action" data-action-rail-execute="${escapeTooltipAttr(execute)}"${encodedDataset}${disabled ? ' disabled aria-disabled="true"' : ''}>${escapeQuestHtml(actionLabel)}</button>
     </article>`;
   }

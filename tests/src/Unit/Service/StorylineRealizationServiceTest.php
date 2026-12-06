@@ -8,6 +8,7 @@ use Drupal\Core\Logger\LoggerChannelInterface;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\ActiveEffectStoreService;
 use Drupal\dungeoncrawler_content\Service\CharacterStateService;
+use Drupal\dungeoncrawler_content\Service\CanonicalItemVersionStorage;
 use Drupal\dungeoncrawler_content\Service\FeatEffectManager;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
 use Drupal\dungeoncrawler_content\Service\ImpactContractService;
@@ -26,6 +27,94 @@ use Drupal\Tests\UnitTestCase;
  * @group storyline
  */
 class StorylineRealizationServiceTest extends UnitTestCase {
+
+  public function testGeneratedItemsCaptureSourcesWithoutOverwritingExistingItems(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, source_file TEXT, version TEXT, UNIQUE(content_type, content_id))');
+    $db->query('CREATE TABLE {dc_canonical_item_publications} (item_id TEXT, version TEXT, source_data TEXT, PRIMARY KEY(item_id, version))');
+    $db->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item', 'content_id' => 'existing', 'name' => 'Original',
+      'version' => '2.0', 'schema_data' => '{"name":"Original"}',
+    ])->execute();
+    $service = new class($db) extends StorylineRealizationService {
+      public function createItem(string $id, array $item): void {
+        $this->ensureGeneratedCanonicalItem($id, $item, ['name' => $item['name']], '[]');
+      }
+    };
+    $service->createItem('existing', ['name' => 'Generated']);
+    $service->createItem('new', ['name' => 'New item']);
+    $service->createItem('new', ['name' => 'Different suggestion']);
+    $versions = new CanonicalItemVersionStorage($db);
+    $this->assertSame('Original', $versions->load('existing', '2.0')['name']);
+    $this->assertSame('New item', $versions->load('new', '1.0')['name']);
+    $this->assertSame('Original', $db->select('dungeoncrawler_content_registry', 'r')
+      ->fields('r', ['name'])->condition('content_id', 'existing')->execute()->fetchField());
+    $this->assertSame('New item', $db->select('dungeoncrawler_content_registry', 'r')
+      ->fields('r', ['name'])->condition('content_id', 'new')->execute()->fetchField());
+  }
+
+  public function testGeneratedCampaignItemsReuseExistingDefinitionsAndInstances(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, source_file TEXT, version TEXT, UNIQUE(content_type, content_id))');
+    $db->query('CREATE TABLE {dc_canonical_item_publications} (item_id TEXT, version TEXT, source_data TEXT, PRIMARY KEY(item_id, version))');
+    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, source_content_id TEXT, source_version TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, content_type, content_id))');
+    $db->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT, item_id TEXT, location_type TEXT, location_ref TEXT, quantity INTEGER, state_data TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, item_instance_id))');
+    $db->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item', 'content_id' => 'key', 'name' => 'Library key',
+      'level' => 3, 'rarity' => 'rare', 'tags' => '[]',
+      'schema_data' => '{"item_id":"key","name":"Library key","item_type":"artifact"}',
+      'version' => '2.0',
+    ])->execute();
+    $service = new class($db) extends StorylineRealizationService {
+      public function realizeItem(int $campaign_id, string $storyline_id, string $room_id, array $item, int $now, string $item_id = 'key'): void {
+        $this->realizeGeneratedCampaignItem($campaign_id, $storyline_id, $room_id, $item_id, $item, $now);
+      }
+    };
+
+    $service->realizeItem(1, 'story-one', 'hall', ['name' => 'Generated key'], 10);
+    $copy = $db->select('dc_campaign_content_registry', 'r')->fields('r')->condition('campaign_id', 1)->execute()->fetchAssoc();
+    $this->assertSame('Library key', $copy['name']);
+    $this->assertSame('2.0', $copy['source_version']);
+    $this->assertSame('{"item_id":"key","name":"Library key","item_type":"artifact"}', $copy['schema_data']);
+
+    $db->update('dc_campaign_content_registry')->fields([
+      'name' => 'Campaign key', 'schema_data' => '{"item_id":"key","name":"Campaign key"}', 'updated' => 11,
+    ])->condition('campaign_id', 1)->execute();
+    $db->update('dc_campaign_item_instances')->fields([
+      'location_type' => 'carried', 'location_ref' => 'actor-1', 'quantity' => 0,
+      'state_data' => '{"condition":"broken"}', 'updated' => 12,
+    ])->condition('campaign_id', 1)->execute();
+    $before_copy = $db->select('dc_campaign_content_registry', 'r')->fields('r')->condition('campaign_id', 1)->execute()->fetchAssoc();
+    $before_instance = $db->select('dc_campaign_item_instances', 'i')->fields('i')->condition('campaign_id', 1)->execute()->fetchAssoc();
+
+    $service->realizeItem(1, 'story-two', 'hall', ['name' => 'Another key'], 20);
+    $this->assertSame($before_copy, $db->select('dc_campaign_content_registry', 'r')->fields('r')->condition('campaign_id', 1)->execute()->fetchAssoc());
+    $this->assertSame($before_instance, $db->select('dc_campaign_item_instances', 'i')->fields('i')->condition('campaign_id', 1)->execute()->fetchAssoc());
+
+    $service->realizeItem(2, 'story-two', 'hall', ['name' => 'Another key'], 20);
+    $this->assertSame('Library key', $db->select('dc_campaign_content_registry', 'r')->fields('r', ['name'])->condition('campaign_id', 2)->execute()->fetchField());
+    $this->assertSame(1, (int) $db->select('dc_campaign_item_instances', 'i')->fields('i', ['quantity'])->condition('campaign_id', 2)->execute()->fetchField());
+
+    $db->insert('dc_campaign_content_registry')->fields([
+      'campaign_id' => 3, 'content_type' => 'item', 'content_id' => 'local',
+      'name' => 'Local item', 'schema_data' => '{}',
+    ])->execute();
+    $service->realizeItem(3, 'story-three', 'hall', ['name' => 'Generated'], 30, 'local');
+    $this->assertSame('Local item', $db->select('dc_campaign_content_registry', 'r')->fields('r', ['name'])->condition('campaign_id', 3)->execute()->fetchField());
+    $this->assertSame(0, (int) $db->select('dungeoncrawler_content_registry', 'r')->condition('content_id', 'local')->countQuery()->execute()->fetchField());
+
+    $db->getClientConnection()->exec("CREATE TRIGGER fail_item BEFORE INSERT ON dc_campaign_item_instances WHEN NEW.campaign_id = 4 BEGIN SELECT RAISE(ABORT, 'item insert failed'); END");
+    try {
+      $service->realizeItem(4, 'story-four', 'hall', ['name' => 'Generated'], 40);
+      $this->fail('A failed item insert must roll back the campaign definition.');
+    }
+    catch (\Exception $exception) {
+      $this->assertStringContainsString('item insert failed', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->select('dc_campaign_content_registry', 'r')->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
+  }
 
   public function testActorSourceCaptureTracksRuntimeInputsInsteadOfMutableVersionLabels(): void {
     $options = ['database' => ':memory:'];
@@ -46,6 +135,115 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     $this->assertNotSame($first['snapshot_hash'], $second['snapshot_hash']);
     $this->assertSame('{"sheet":"first"}', $first['snapshot']['source']['character_data']);
     $this->assertSame('{"sheet":"second"}', $second['snapshot']['source']['character_data']);
+  }
+
+  /**
+   * Actor source history survives source edits and deletion.
+   */
+  public function testRecordedActorSourceSurvivesLibraryChanges(): void {
+    [$service, $db] = $this->pinnedActorFixture();
+    $this->createActorSourceHistory($db);
+    $first = $service->describeStorylineActorSource('actor');
+    $this->assertSame($first, $service->recordCurrentStorylineActorSource('actor', $first['snapshot_hash']));
+    $this->assertSame($first, $service->recordCurrentStorylineActorSource('actor', $first['snapshot_hash']));
+    $db->update('dc_campaign_characters')->fields(['character_data' => '{"sheet":"changed"}'])->condition('id', 42)->execute();
+    try {
+      $service->recordCurrentStorylineActorSource('actor', $first['snapshot_hash']);
+      $this->fail('A stale source hash must not capture a changed actor.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('storyline_actor_source_revision_conflict:actor', $exception->getMessage());
+    }
+    $second = $service->describeStorylineActorSource('actor');
+    $this->assertNotSame($first['snapshot_hash'], $second['snapshot_hash']);
+    $service->recordCurrentStorylineActorSource('actor', $second['snapshot_hash']);
+    $db->delete('dc_campaign_characters')->condition('id', 42)->execute();
+    $this->assertSame($first, $service->describeRecordedStorylineActorSource('actor', $first['snapshot_hash']));
+    $this->assertSame($second, $service->describeRecordedStorylineActorSource('actor', $second['snapshot_hash']));
+  }
+
+  /**
+   * History rejects corrupt data and mismatched identities.
+   */
+  public function testRecordedActorSourceRejectsCorruptHistory(): void {
+    [$service, $db] = $this->pinnedActorFixture();
+    $this->createActorSourceHistory($db);
+    $pin = $service->describeStorylineActorSource('actor');
+    $service->recordCurrentStorylineActorSource('actor', $pin['snapshot_hash']);
+    try {
+      $service->describeRecordedStorylineActorSource('other', $pin['snapshot_hash']);
+      $this->fail('Actor identities must match the history row exactly.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertStringStartsWith('storyline_actor_source_history_invalid:other:', $exception->getMessage());
+    }
+    $db->update('dc_canonical_actor_source_versions')->fields(['source_data' => '{}'])->execute();
+    try {
+      $service->describeRecordedStorylineActorSource('actor', $pin['snapshot_hash']);
+      $this->fail('Tampered actor history must fail.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertStringStartsWith('storyline_actor_source_history_invalid:actor:', $exception->getMessage());
+    }
+  }
+
+  /**
+   * Capture requires storage, a current source and a valid reference.
+   */
+  public function testActorSourceHistoryFailsClosedForUnavailableInputs(): void {
+    [$service, $db] = $this->pinnedActorFixture();
+    $pin = $service->describeStorylineActorSource('actor');
+    try {
+      $service->recordCurrentStorylineActorSource('actor', $pin['snapshot_hash']);
+      $this->fail('Missing history storage must fail.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_actor_source_history_unavailable', $exception->getMessage());
+    }
+    $this->createActorSourceHistory($db);
+    try {
+      $service->recordCurrentStorylineActorSource('actor', 'invalid');
+      $this->fail('Invalid hashes must fail.');
+    }
+    catch (\InvalidArgumentException $exception) {
+      $this->assertSame('storyline_actor_source_history_reference_invalid', $exception->getMessage());
+    }
+    $db->delete('dc_campaign_characters')->condition('id', 42)->execute();
+    try {
+      $service->recordCurrentStorylineActorSource('actor', $pin['snapshot_hash']);
+      $this->fail('A missing actor must not be captured.');
+    }
+    catch (\OutOfBoundsException $exception) {
+      $this->assertSame('storyline_actor_source_missing:actor', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_actor_source_versions}')->fetchField());
+  }
+
+  /**
+   * A source changed during recording cannot leave a history row behind.
+   */
+  public function testActorSourceRecordingRollsBackOnSourceMutation(): void {
+    [$service, $db] = $this->pinnedActorFixture();
+    $this->createActorSourceHistory($db);
+    $pin = $service->describeStorylineActorSource('actor');
+    $db->getClientConnection()->exec("CREATE TRIGGER alter_actor_source AFTER INSERT ON dc_canonical_actor_source_versions BEGIN UPDATE dc_campaign_characters SET character_data = '{\"sheet\":\"changed\"}' WHERE id = 42; END");
+    try {
+      $service->recordCurrentStorylineActorSource('actor', $pin['snapshot_hash']);
+      $this->fail('A source changed during capture must fail.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertStringStartsWith('storyline_actor_source_history_integrity_invalid:actor:', $exception->getMessage());
+    }
+    $this->assertSame('{"sheet":"first"}', $db->query('SELECT character_data FROM {dc_campaign_characters} WHERE id = 42')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_actor_source_versions}')->fetchField());
+  }
+
+  /**
+   * Creates actor source history storage.
+   */
+  private function createActorSourceHistory(SqliteConnection $db): void {
+    require_once dirname(__DIR__, 4) . '/dungeoncrawler_content.install';
+    $db->schema()->createTable('dc_canonical_actor_source_versions', dungeoncrawler_content_schema()['dc_canonical_actor_source_versions']);
   }
 
   public function testActorSourceCaptureRejectsUnavailableLibraryActors(): void {
@@ -85,6 +283,111 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     ])->condition('id', 42)->execute();
     $this->expectExceptionMessage('storyline_actor_library_source_binding_invalid:actor');
     $service->describeStorylineActorSource('actor');
+  }
+
+  /**
+   * Capture and replay reject invalid and non-object state payloads.
+   */
+  public function testActorSourceRejectsInvalidStateOnCaptureAndReplay(): void {
+    [$service, $db] = $this->pinnedActorFixture();
+    $valid = $service->describeStorylineActorSource('actor');
+    foreach (['[]', '0', 'null', '{'] as $raw) {
+      $db->update('dc_campaign_characters')->fields(['state_data' => $raw])->condition('id', 42)->execute();
+      try {
+        $service->describeStorylineActorSource('actor');
+        $this->fail('Invalid actor source state must not be captured.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_actor_source_state_invalid:actor', $exception->getMessage());
+      }
+      $pin = $valid;
+      $pin['snapshot']['source']['state_data'] = $raw;
+      $pin['snapshot_hash'] = hash('sha256', json_encode($pin['snapshot'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+      try {
+        $service->assertStorylineActorSourcePin('actor', $pin);
+        $this->fail('Invalid actor source state must not be replayed.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_actor_source_state_invalid:actor', $exception->getMessage());
+      }
+    }
+    foreach ([NULL, ''] as $raw) {
+      $db->update('dc_campaign_characters')->fields(['state_data' => $raw])->condition('id', 42)->execute();
+      $pin = $service->describeStorylineActorSource('actor');
+      $service->assertStorylineActorSourcePin('actor', $pin);
+      $this->assertSame($raw, $pin['snapshot']['source']['state_data']);
+    }
+  }
+
+  /**
+   * Legacy realization must not import malformed state or a binding marker.
+   */
+  public function testUnpinnedActorRealizationRejectsInvalidLibraryState(): void {
+    foreach ([
+      '[]' => 'storyline_actor_source_state_invalid:actor',
+      '{"storyline_actor_source_hash":"unverified"}' => 'storyline_actor_library_source_binding_invalid:actor',
+    ] as $state => $expected) {
+      [$service, $db, $storyline] = $this->pinnedActorFixture();
+      $db->update('dc_campaign_characters')->fields(['state_data' => $state])->condition('id', 42)->execute();
+      try {
+        $service->realizeStorylineNpcs(1, $storyline);
+        $this->fail('Invalid library state must not be copied to a runtime actor.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame($expected, $exception->getMessage());
+      }
+      $this->assertSame(0, (int) $db->query("SELECT COUNT(*) FROM {dc_campaign_characters} WHERE campaign_id = 1")->fetchField());
+    }
+  }
+
+  /**
+   * Actor character data must remain an object at capture and replay.
+   */
+  public function testActorSourceRejectsInvalidCharacterData(): void {
+    foreach (['character_data', 'default_character_data'] as $field) {
+      foreach (['[]', '0', 'null', '{'] as $raw) {
+        [$service, $db, $storyline] = $this->pinnedActorFixture();
+        $pin = $service->describeStorylineActorSource('actor');
+        $db->update('dc_campaign_characters')->fields([$field => $raw])->condition('id', 42)->execute();
+        foreach (['capture', 'replay', 'realization'] as $operation) {
+          try {
+            if ($operation === 'capture') {
+              $service->describeStorylineActorSource('actor');
+            }
+            elseif ($operation === 'replay') {
+              $pin['snapshot']['source'][$field] = $raw;
+              $pin['snapshot_hash'] = hash('sha256', json_encode($pin['snapshot'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+              $service->assertStorylineActorSourcePin('actor', $pin);
+            }
+            else {
+              $service->realizeStorylineNpcs(1, $storyline);
+            }
+            $this->fail('Invalid actor character data must fail.');
+          }
+          catch (\UnexpectedValueException $exception) {
+            $this->assertSame('storyline_actor_source_field_invalid:actor:' . $field, $exception->getMessage());
+          }
+        }
+        $this->assertSame(0, (int) $db->query("SELECT COUNT(*) FROM {dc_campaign_characters} WHERE campaign_id = 1")->fetchField());
+      }
+    }
+  }
+
+  public function testActorSourceAcceptsLegacyAbsentCharacterData(): void {
+    foreach (['character_data', 'default_character_data'] as $field) {
+      foreach ([NULL, ''] as $raw) {
+        [$service, $db, $storyline] = $this->pinnedActorFixture();
+        $db->update('dc_campaign_characters')->fields([$field => $raw])->condition('id', 42)->execute();
+        $pin = $service->describeStorylineActorSource('actor');
+        $this->assertSame($raw, $pin['snapshot']['source'][$field]);
+        $service->assertStorylineActorSourcePin('actor', $pin);
+        unset($pin['snapshot']['source'][$field]);
+        $pin['snapshot_hash'] = hash('sha256', json_encode($pin['snapshot'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+        $service->assertStorylineActorSourcePin('actor', $pin);
+        $service->realizeStorylineNpcs(1, $storyline);
+        $this->assertSame(1, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_characters} WHERE campaign_id = 1')->fetchField());
+      }
+    }
   }
 
   public function testActorRealizationRejectsCapturedLibraryStateWithRealizationMarker(): void {
@@ -138,6 +441,81 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     $new_pin = $service->describeStorylineActorSource('actor');
     $this->expectExceptionMessage('storyline_actor_source_reuse_unverified:actor');
     $service->realizeStorylineNpcs(1, $storyline, [], [], ['actor' => $new_pin]);
+  }
+
+  /**
+   * Legacy realization cannot reuse a bound or marked actor without a pin.
+   *
+   * @dataProvider unpinnedActorReuseCases
+   */
+  public function testUnpinnedActorReuseRejectsBoundOrMarkedActor(string $condition): void {
+    [$service, $db, $storyline] = $this->pinnedActorFixture();
+    $transaction = $db->startTransaction();
+    $pin = $service->describeStorylineActorSource('actor');
+    $service->realizeStorylineNpcs(1, $storyline, [], [], ['actor' => $pin]);
+    $actor = $db->select('dc_campaign_characters', 'c')->fields('c')
+      ->condition('campaign_id', 1)->execute()->fetchAssoc();
+    if ($condition === 'binding_only') {
+      $state = json_decode($actor['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+      unset($state['storyline_actor_source_hash']);
+      $db->update('dc_campaign_characters')->fields([
+        'state_data' => json_encode($state, JSON_THROW_ON_ERROR),
+      ])->condition('id', $actor['id'])->execute();
+    }
+    elseif ($condition === 'marker_only') {
+      $db->delete('dc_storyline_actor_source_bindings')
+        ->condition('campaign_character_id', $actor['id'])->execute();
+    }
+    $before = $db->select('dc_campaign_characters', 'c')->fields('c')
+      ->condition('id', $actor['id'])->execute()->fetchAssoc();
+    try {
+      $service->realizeStorylineNpcs(1, $storyline);
+      $this->fail('Unpinned realization must not reuse a bound or marked actor.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('storyline_actor_source_reuse_unverified:actor', $exception->getMessage());
+    }
+    $after = $db->select('dc_campaign_characters', 'c')->fields('c')
+      ->condition('id', $actor['id'])->execute()->fetchAssoc();
+    $this->assertSame($before, $after);
+  }
+
+  /**
+   * Binding and marker combinations that must reject unpinned reuse.
+   */
+  public static function unpinnedActorReuseCases(): array {
+    return [['bound'], ['binding_only'], ['marker_only']];
+  }
+
+  /**
+   * Unbound legacy actors can still be reused by unpinned storylines.
+   */
+  public function testUnpinnedActorReuseAllowsUnboundLegacyActor(): void {
+    [$service, $db, $storyline] = $this->pinnedActorFixture();
+    $db->insert('dc_campaign_characters')->fields([
+      'campaign_id' => 1,
+      'instance_id' => 'npc_actor',
+      'type' => 'npc',
+      'state_data' => '{"content_id":"actor"}',
+    ])->execute();
+    $this->assertSame(['actor'], $service->realizeStorylineNpcs(1, $storyline));
+  }
+
+  /**
+   * Asset realization must preflight before writing room or item state.
+   */
+  public function testAssetRealizationRejectsBoundCampaignBeforeWrites(): void {
+    [$service, $db, $storyline] = $this->pinnedActorFixture();
+    $transaction = $db->startTransaction();
+    $pin = $service->describeStorylineActorSource('actor');
+    $service->realizeStorylineNpcs(1, $storyline, [], [], ['actor' => $pin]);
+    $this->assertSame(
+      ['dungeons' => 0, 'rooms' => 0, 'items' => 0],
+      $service->realizeStorylineAssets(2, []),
+    );
+    $this->expectException(\LogicException::class);
+    $this->expectExceptionMessage('storyline_actor_inventory_composition_unavailable:');
+    $service->realizeStorylineAssets(1, []);
   }
 
   public function testFollowerCloneRejectsBoundAndStaleActorsWithoutChangingThem(): void {
@@ -238,6 +616,107 @@ class StorylineRealizationServiceTest extends UnitTestCase {
       }
     };
     return $resolver->cloneRow(...);
+  }
+
+  public function testRuntimeUpsertRejectsBoundTargetsAndSourceActors(): void {
+    [$service, $db, $storyline] = $this->pinnedActorFixture();
+    $transaction = $db->startTransaction();
+    $pin = $service->describeStorylineActorSource('actor');
+    $service->realizeStorylineNpcs(1, $storyline, [], [], ['actor' => $pin]);
+    unset($transaction);
+    $bound = $db->select('dc_campaign_characters', 'c')->fields('c')->condition('campaign_id', 1)->execute()->fetchObject();
+    $library = $db->select('dc_campaign_characters', 'c')->fields('c')->condition('id', 42)->execute()->fetchObject();
+    $manager = $this->createMock(\Drupal\dungeoncrawler_content\Service\CharacterManager::class);
+    $manager->method('resolveHotColumnsForRecord')->willThrowException(new \RuntimeException('hot_columns_called'));
+    $followers = $this->createMock(\Drupal\dungeoncrawler_content\Service\FollowerSubsystemService::class);
+    $followers->method('backfillPersistedActorRecordsOnCharacterData')
+      ->willReturnCallback(static fn(array $data): array => ['character_data' => $data]);
+    $resolver = new \Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService(
+      $db,
+      $manager,
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\InstitutionMembershipService::class),
+      $followers,
+      $this->createMock(\Drupal\Component\Datetime\TimeInterface::class),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\CampaignMembershipService::class),
+    );
+    try {
+      $resolver->upsertRuntimeRecord(1, $library, $library);
+      $this->fail('A target campaign with a bound actor must not be changed.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_actor_inventory_composition_unavailable:' . $bound->id, $exception->getMessage());
+    }
+    try {
+      $resolver->upsertRuntimeRecord(2, $bound, $library);
+      $this->fail('A bound source actor must not be copied.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_runtime_actor_source_composition_unavailable:' . $bound->id, $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_characters} WHERE campaign_id = 2')->fetchField());
+    $forged = clone $library;
+    $forged->character_data = '{"storyline_actor_source_hash":"forged"}';
+    try {
+      $resolver->upsertRuntimeRecord(2, $forged, $forged);
+      $this->fail('Character data must not inject a source marker into runtime state.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('storyline_actor_binding_marker_write_forbidden', $exception->getMessage());
+    }
+    $this->expectExceptionMessage('hot_columns_called');
+    $resolver->upsertRuntimeRecord(2, $library, $library);
+  }
+
+  public function testActorCommandsRejectBoundActorEvenWithoutMarker(): void {
+    [$service, $db, $storyline] = $this->pinnedActorFixture();
+    $transaction = $db->startTransaction();
+    $pin = $service->describeStorylineActorSource('actor');
+    $service->realizeStorylineNpcs(1, $storyline, [], [], ['actor' => $pin]);
+    unset($transaction);
+    $row = $db->select('dc_campaign_characters', 'c')->fields('c')->condition('campaign_id', 1)->execute()->fetchAssoc();
+    $db->update('dc_campaign_characters')->fields(['state_data' => '{}'])->condition('id', $row['id'])->execute();
+    $row['state_data'] = '{}';
+    $db->query('CREATE TABLE {dc_actor_command_receipts} (principal_uid INTEGER, command_id TEXT, request_hash TEXT, receipt TEXT)');
+    $converter = $this->createMock(\Drupal\dungeoncrawler_content\Service\ActorDocumentConverter::class);
+    $converter->method('convertRow')->willThrowException(new \RuntimeException('converter_called'));
+    $processor = new \Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor(
+      $db,
+      new \Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator(),
+      $converter,
+      $this->createMock(StateValidationService::class),
+      $this->createMock(\Drupal\Component\Datetime\TimeInterface::class),
+      $this->createMock(\Drupal\Component\Uuid\UuidInterface::class),
+    );
+    $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
+    $principal->method('id')->willReturn(1);
+    $principal->method('hasPermission')->willReturn(TRUE);
+    $command = [
+      'contract_version' => 'actor-command-v1',
+      'command_id' => '11111111-1111-4111-8111-111111111111',
+      'target' => ['scope' => 'campaign_instance', 'actor_uuid' => $row['uuid'], 'campaign_id' => 1],
+      'type' => 'actor.narrative.patch',
+      'base_revision' => 0,
+      'payload' => ['operations' => [['op' => 'set', 'path' => '/narrative/description', 'value' => 'Changed']]],
+    ];
+    foreach (['actor.narrative.patch', 'actor.build.apply_choices'] as $type) {
+      $command['type'] = $type;
+      if ($type === 'actor.build.apply_choices') {
+        $command['payload'] = ['choices' => ['class' => 'fighter']];
+      }
+      foreach (['preview', 'execute'] as $operation) {
+        $receipt = $processor->$operation($command, $principal);
+        $this->assertFalse($receipt['committed']);
+        $this->assertSame('storyline_actor_composition_unavailable', $receipt['code']);
+      }
+    }
+    $this->assertSame($row, $db->select('dc_campaign_characters', 'c')->fields('c')->condition('id', $row['id'])->execute()->fetchAssoc());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_actor_command_receipts}')->fetchField());
+
+    $command['type'] = 'actor.narrative.patch';
+    $command['payload'] = ['operations' => [['op' => 'set', 'path' => '/narrative/description', 'value' => 'Changed']]];
+    $command['target'] = ['scope' => 'template', 'actor_uuid' => $db->select('dc_campaign_characters', 'c')->fields('c', ['uuid'])->condition('id', 42)->execute()->fetchField()];
+    $this->expectExceptionMessage('converter_called');
+    $processor->preview($command, $principal);
   }
 
   public function testPreparedActorReplacementRejectsBoundActorEvenWithoutMarker(): void {
@@ -517,6 +996,11 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     $db->insert('dc_campaign_characters')->fields([
       'id' => 60, 'campaign_id' => 1, 'instance_id' => 'follower', 'name' => 'Before',
     ])->execute();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 72, 'campaign_id' => 2, 'uid' => 1, 'type' => 'pc',
+      'instance_id' => 'pc-2-42', 'name' => 'Selected',
+      'state_data' => '{}', 'character_data' => '{"sheet":"selected"}',
+    ])->execute();
     $characters = $this->createMock(\Drupal\dungeoncrawler_content\Service\CharacterManager::class);
     $characters->method('resolveHotColumnsForRecord')->willReturn([
       'hp_current' => 1, 'hp_max' => 1, 'armor_class' => 10, 'experience_points' => 0,
@@ -645,6 +1129,134 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     $this->assertSame(1, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_characters} WHERE campaign_id = 0')->fetchField());
   }
 
+  /**
+   * A marker introduced after the seed read blocks bootstrap before insertion.
+   */
+  public function testInventoryBootstrapRechecksActorUnderTransaction(): void {
+    [, $db] = $this->pinnedActorFixture();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 999,
+      'campaign_id' => 1,
+      'instance_id' => 'unbound',
+      'type' => 'npc',
+      'name' => 'Unbound',
+      'state_data' => '{}',
+    ])->execute();
+    $db->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT)');
+    $user = $this->createMock(AccountProxyInterface::class);
+    $character = new class(
+      $db,
+      $user,
+      $this->createMock(FeatEffectManager::class),
+      $this->createMock(GeneratedImageRepository::class),
+      $this->createMock(NumberGenerationService::class),
+      $this->createMock(ImpactContractService::class),
+      $this->createMock(ActiveEffectStoreService::class),
+    ) extends CharacterStateService {
+
+      /**
+       * Simulates an actor marker appearing after the seed is read.
+       */
+      public function getState(string $character_id, ?int $campaign_id = NULL, ?string $instance_id = NULL): array {
+        $this->database->update('dc_campaign_characters')->fields([
+          'state_data' => json_encode(['storyline_actor_source_hash' => str_repeat('a', 64)], JSON_THROW_ON_ERROR),
+        ])->condition('id', $character_id)->execute();
+        return ['inventory' => ['carried' => [['id' => 'torch', 'name' => 'Torch', 'type' => 'gear']]]];
+      }
+
+    };
+    $inventory = new class($db, $user, $character) extends InventoryManagementService {
+
+      /**
+       * Exposes materialization for the test.
+       */
+      public function materializeTestInventory(): int {
+        return $this->materializeCharacterInventoryInstancesFromState('999', 1);
+      }
+
+    };
+    try {
+      $character->assertStorylineInventoryCompositionReady('999', 1, TRUE);
+      $this->fail('A locking guard requires a transaction.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_actor_runtime_guard_transaction_required', $exception->getMessage());
+    }
+    try {
+      $inventory->materializeTestInventory();
+      $this->fail('The changed actor must not materialize inventory.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_actor_source_hash_unverified:999', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_item_instances}')->fetchField());
+    $this->assertFalse($db->inTransaction());
+  }
+
+  /**
+   * Currency writes must not erase a marker before checking the actor.
+   *
+   * @dataProvider markedCurrencyWrites
+   */
+  public function testMarkedActorBlocksCurrencyWrites(string $operation, int $marked_id): void {
+    [, $db] = $this->pinnedActorFixture();
+    foreach ([900, 901] as $id) {
+      $db->insert('dc_campaign_characters')->fields([
+        'id' => $id,
+        'campaign_id' => 1,
+        'instance_id' => 'actor-' . $id,
+        'type' => 'npc',
+        'name' => 'Actor',
+        'character_data' => '{"currency":{"gp":5}}',
+        'state_data' => $id === $marked_id
+          ? json_encode(['storyline_actor_source_hash' => str_repeat('a', 64)], JSON_THROW_ON_ERROR)
+          : '{}',
+      ])->execute();
+    }
+    $before = $db->select('dc_campaign_characters', 'c')
+      ->fields('c', ['id', 'character_data', 'state_data'])
+      ->condition('id', [900, 901], 'IN')->orderBy('id')->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    $user = $this->createMock(AccountProxyInterface::class);
+    $character = new CharacterStateService(
+      $db,
+      $user,
+      $this->createMock(FeatEffectManager::class),
+      $this->createMock(GeneratedImageRepository::class),
+      $this->createMock(NumberGenerationService::class),
+      $this->createMock(ImpactContractService::class),
+      $this->createMock(ActiveEffectStoreService::class),
+    );
+    $inventory = new InventoryManagementService($db, $user, $character);
+    try {
+      if ($operation === 'purchase') {
+        $inventory->purchaseItem('900', ['id' => 'torch', 'name' => 'Torch', 'type' => 'gear', 'price_gp' => 1], 'downtime', 1, 1);
+      }
+      else {
+        $inventory->transferCurrencyTransaction(
+          ['owner_id' => '900', 'owner_type' => 'character'],
+          ['owner_id' => '901', 'owner_type' => 'character'],
+          'gp', 1, 1,
+        );
+      }
+      $this->fail('A marked actor must not be changed by a currency write.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_actor_source_hash_unverified:' . $marked_id, $exception->getMessage());
+    }
+    $after = $db->select('dc_campaign_characters', 'c')
+      ->fields('c', ['id', 'character_data', 'state_data'])
+      ->condition('id', [900, 901], 'IN')->orderBy('id')->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    $this->assertSame($before, $after);
+    $this->assertFalse($db->inTransaction());
+  }
+
+  /**
+   * Marked source and destination actors, plus a marked purchaser.
+   */
+  public static function markedCurrencyWrites(): array {
+    return [['purchase', 900], ['transfer', 900], ['transfer', 901]];
+  }
+
   public function testPinnedActorEmptyDefaultsDoNotReadNewLibraryInventory(): void {
     [$service, $db, $storyline] = $this->pinnedActorFixture();
     $transaction = $db->startTransaction();
@@ -676,6 +1288,165 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     $inventory = new InventoryManagementService($db, $user, $character);
     $state = $character->getState((string) $runtime['id'], 1);
     $this->assertSame([], $inventory->describeCharacterInventorySeed($state));
+    foreach ([(string) $runtime['id'], '42'] as $reference) {
+      try {
+        $character->assertStorylineInventoryCompositionReady($reference, 1);
+        $this->fail('A source-bound actor must not materialize uncomposed inventory.');
+      }
+      catch (\LogicException $exception) {
+        $this->assertSame('storyline_actor_inventory_composition_unavailable:' . $runtime['id'], $exception->getMessage());
+      }
+    }
+    try {
+      $character->assertStorylineInventoryCompositionReady((string) $runtime['id'], 1, TRUE);
+      $this->fail('A locked inventory guard must reject a bound actor.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_actor_inventory_composition_unavailable:' . $runtime['id'], $exception->getMessage());
+    }
+    try {
+      $inventory->getInventory((string) $runtime['id'], 'character', 1);
+      $this->fail('A source-bound actor must not read inventory from current definitions.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_actor_inventory_composition_unavailable:' . $runtime['id'], $exception->getMessage());
+    }
+    try {
+      $inventory->addItemToInventory((string) $runtime['id'], 'character', [
+        'id' => 'torch', 'name' => 'Torch', 'type' => 'gear',
+      ], 'carried', 1, 1);
+      $this->fail('A source-bound actor must not receive uncomposed items.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_actor_inventory_composition_unavailable:' . $runtime['id'], $exception->getMessage());
+    }
+    $runtime_state = json_decode($runtime['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    unset($runtime_state['storyline_actor_source_hash']);
+    $db->update('dc_campaign_characters')->fields([
+      'state_data' => json_encode($runtime_state, JSON_THROW_ON_ERROR),
+    ])->condition('id', $runtime['id'])->execute();
+    try {
+      $character->assertStorylineInventoryCompositionReady((string) $runtime['id'], 1);
+      $this->fail('A missing state marker must not hide a durable actor binding.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_actor_inventory_composition_unavailable:' . $runtime['id'], $exception->getMessage());
+    }
+    $db->update('dc_campaign_characters')->fields(['state_data' => $runtime['state_data']])
+      ->condition('id', $runtime['id'])->execute();
+    $runtime_state = json_decode($runtime['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $runtime_state['inventory'] = [
+      'carried' => [['id' => 'torch', 'name' => 'Torch', 'type' => 'gear']],
+    ];
+    $db->update('dc_campaign_characters')->fields([
+      'state_data' => json_encode($runtime_state, JSON_THROW_ON_ERROR),
+    ])->condition('id', $runtime['id'])->execute();
+    $materializer = new class($db, $user, $character) extends InventoryManagementService {
+
+      /**
+       * Exposes materialization for the test.
+       */
+      public function materializeTestInventory(string $id): int {
+        return $this->materializeCharacterInventoryInstancesFromState($id, 1);
+      }
+
+    };
+    try {
+      $materializer->materializeTestInventory((string) $runtime['id']);
+      $this->fail('A source-bound actor seed must not use current item definitions.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_actor_inventory_composition_unavailable:' . $runtime['id'], $exception->getMessage());
+    }
+    $db->update('dc_campaign_characters')->fields(['state_data' => $runtime['state_data']])
+      ->condition('id', $runtime['id'])->execute();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 999, 'campaign_id' => 1, 'instance_id' => 'unbound',
+      'type' => 'npc', 'name' => 'Unbound', 'state_data' => '{}',
+    ])->execute();
+    $character->assertStorylineInventoryCompositionReady('999', 1);
+    $character->assertStorylineInventoryCompositionReady('999', 1, TRUE);
+    $this->addToAssertionCount(1);
+    try {
+      $inventory->removeItemFromInventory((string) $runtime['id'], 'character', 'item', 1, 1);
+      $this->fail('A source-bound actor must not remove uncomposed items.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_actor_inventory_composition_unavailable:' . $runtime['id'], $exception->getMessage());
+    }
+    try {
+      $inventory->changeItemLocation((string) $runtime['id'], 'character', 'item', 'worn', 1);
+      $this->fail('A source-bound actor must not change uncomposed items.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_actor_inventory_composition_unavailable:' . $runtime['id'], $exception->getMessage());
+    }
+    foreach ([
+      [(string) $runtime['id'], '999'],
+      ['999', (string) $runtime['id']],
+    ] as [$source, $destination]) {
+      try {
+        $inventory->transferItemTransaction(
+          ['owner_id' => $source, 'owner_type' => 'character'],
+          ['owner_id' => $destination, 'owner_type' => 'character'],
+          'item', 1, 1,
+        );
+        $this->fail('Transfers involving a source-bound actor must fail before mutation.');
+      }
+      catch (\LogicException $exception) {
+        $this->assertSame('storyline_actor_inventory_composition_unavailable:' . $runtime['id'], $exception->getMessage());
+      }
+    }
+    try {
+      $inventory->consumeItemTransaction(
+        ['owner_id' => (string) $runtime['id'], 'owner_type' => 'character'],
+        'item', 1, 1,
+      );
+      $this->fail('A source-bound actor must not consume uncomposed items.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_actor_inventory_composition_unavailable:' . $runtime['id'], $exception->getMessage());
+    }
+    try {
+      $inventory->validateTransferTransaction(
+        ['owner_id' => '999', 'owner_type' => 'character'],
+        ['owner_id' => (string) $runtime['id'], 'owner_type' => 'character'],
+        'item', 1, 1,
+      );
+      $this->fail('Transfer validation must not hide an uncomposed source.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_actor_inventory_composition_unavailable:' . $runtime['id'], $exception->getMessage());
+    }
+    try {
+      $inventory->validateConsumeItemTransaction(
+        ['owner_id' => (string) $runtime['id'], 'owner_type' => 'character'],
+        'item', 1, 1,
+      );
+      $this->fail('Consume validation must not hide an uncomposed source.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_actor_inventory_composition_unavailable:' . $runtime['id'], $exception->getMessage());
+    }
+    $db->update('dc_campaign_characters')->fields([
+      'state_data' => json_encode(['storyline_actor_source_hash' => str_repeat('a', 64)], JSON_THROW_ON_ERROR),
+    ])->condition('id', 999)->execute();
+    try {
+      $character->assertStorylineInventoryCompositionReady('999', 1);
+      $this->fail('An orphaned source marker must not permit materialization.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_actor_source_hash_unverified:999', $exception->getMessage());
+    }
+    $db->update('dc_campaign_characters')->fields(['state_data' => '[]'])
+      ->condition('id', 999)->execute();
+    try {
+      $character->assertStorylineInventoryCompositionReady('999', 1);
+      $this->fail('Invalid actor state must not permit materialization.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_actor_inventory_state_invalid:999', $exception->getMessage());
+    }
     try {
       $character->getState((string) $runtime['id'], 2);
       $this->fail('A bound actor must not be read in another campaign.');
@@ -755,7 +1526,14 @@ class StorylineRealizationServiceTest extends UnitTestCase {
       'state_data' => json_encode($runtime_state, JSON_THROW_ON_ERROR),
     ])->condition('id', $runtime['id'])->execute();
     $legacy = $character->getState((string) $runtime['id'], 1);
-    $this->assertSame('new-item', $inventory->describeCharacterInventorySeed($legacy)[0]['item']['id']);
+    $this->assertSame([], $inventory->describeCharacterInventorySeed($legacy));
+    $fresh_legacy_id = $db->insert('dc_campaign_characters')->fields([
+      'campaign_id' => 1, 'source_character_id' => 42, 'instance_id' => 'fresh-legacy',
+      'type' => 'npc', 'state_data' => '{}', 'character_data' => '{}',
+    ])->execute();
+    $fresh_legacy = $character->getState((string) $fresh_legacy_id, 1);
+    $this->assertSame('new-item', $inventory->describeCharacterInventorySeed($fresh_legacy)[0]['item']['id']);
+    $db->delete('dc_campaign_characters')->condition('id', $fresh_legacy_id)->execute();
 
     $legacy['storyline_actor_source_hash'] = $pin['snapshot_hash'];
     try {
@@ -1018,6 +1796,62 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_storyline_actor_source_bindings}')->fetchField());
   }
 
+  /**
+   * @dataProvider invalidActorBindingInsertProvider
+   */
+  public function testPinnedActorRealizationRejectsUnpersistedOrAlteredBinding(string $trigger): void {
+    [$service, $db, $storyline] = $this->pinnedActorFixture();
+    $pin = $service->describeStorylineActorSource('actor');
+    $db->getClientConnection()->exec($trigger);
+    $transaction = $db->startTransaction();
+    try {
+      $service->realizeStorylineNpcs(1, $storyline, [], [], ['actor' => $pin]);
+      $this->fail('An ignored or changed binding must not produce an actor.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertStringStartsWith('storyline_actor_binding_write_invalid:', $exception->getMessage());
+      $transaction->rollBack();
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_characters} WHERE campaign_id = 1')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_storyline_actor_source_bindings}')->fetchField());
+  }
+
+  public static function invalidActorBindingInsertProvider(): array {
+    return [
+      'ignored' => ["CREATE TRIGGER ignore_actor_binding BEFORE INSERT ON dc_storyline_actor_source_bindings BEGIN SELECT RAISE(IGNORE); END"],
+      'altered source' => ["CREATE TRIGGER alter_actor_binding AFTER INSERT ON dc_storyline_actor_source_bindings BEGIN UPDATE dc_storyline_actor_source_bindings SET source_hash = '" . str_repeat('a', 64) . "' WHERE campaign_character_id = NEW.campaign_character_id; END"],
+      'altered owner' => ["CREATE TRIGGER alter_actor_binding AFTER INSERT ON dc_storyline_actor_source_bindings BEGIN UPDATE dc_storyline_actor_source_bindings SET actor_id = 'other' WHERE campaign_character_id = NEW.campaign_character_id; END"],
+    ];
+  }
+
+  /**
+   * @dataProvider invalidActorRealizationInsertProvider
+   */
+  public function testPinnedActorRealizationRejectsAlteredActorWrite(string $trigger): void {
+    [$service, $db, $storyline] = $this->pinnedActorFixture();
+    $pin = $service->describeStorylineActorSource('actor');
+    $db->getClientConnection()->exec($trigger);
+    $transaction = $db->startTransaction();
+    try {
+      $service->realizeStorylineNpcs(1, $storyline, [], [], ['actor' => $pin]);
+      $this->fail('An ignored or changed actor must not be bound.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertStringStartsWith('storyline_actor_realization_write_invalid:', $exception->getMessage());
+      $transaction->rollBack();
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_characters} WHERE campaign_id = 1')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_storyline_actor_source_bindings}')->fetchField());
+  }
+
+  public static function invalidActorRealizationInsertProvider(): array {
+    return [
+      'ignored' => ["CREATE TRIGGER ignore_runtime_actor BEFORE INSERT ON dc_campaign_characters WHEN NEW.campaign_id = 1 BEGIN SELECT RAISE(IGNORE); END"],
+      'altered state' => ["CREATE TRIGGER alter_runtime_actor AFTER INSERT ON dc_campaign_characters WHEN NEW.campaign_id = 1 BEGIN UPDATE dc_campaign_characters SET state_data = '{}' WHERE id = NEW.id; END"],
+      'altered sheet' => ["CREATE TRIGGER alter_runtime_actor AFTER INSERT ON dc_campaign_characters WHEN NEW.campaign_id = 1 BEGIN UPDATE dc_campaign_characters SET character_data = '{}' WHERE id = NEW.id; END"],
+    ];
+  }
+
   private function pinnedActorFixture(bool $case_insensitive = FALSE): array {
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
@@ -1044,7 +1878,20 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     $storyline = ['storyline_data' => ['contacts' => [[
       'entity_type' => 'campaign_npc', 'entity_id' => 'actor', 'display_name' => 'Guide',
     ]]]];
-    return [new StorylineRealizationService($db), $db, $storyline];
+    $commands = $this->createMock(\Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor::class);
+    $commands->method('createPrepared')->willReturnCallback(static function (string $type, array $fields) use ($db): array {
+      if ($type !== 'actor.campaign.instantiate') {
+        throw new \LogicException('unexpected_actor_command:' . $type);
+      }
+      $id = (int) $db->insert('dc_campaign_characters')->fields($fields + [
+        'character_id' => (int) ($fields['source_character_id'] ?? 0),
+        'uid' => 0, 'version' => 0, 'created' => time(), 'changed' => time(),
+      ])->execute();
+      return ['actor_row_id' => $id];
+    });
+    $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
+    $principal->method('id')->willReturn(1);
+    return [new StorylineRealizationService($db, NULL, NULL, $commands, $principal), $db, $storyline];
   }
 
   public function testAuthoredAssetManifestResolvesReferencesRegardlessOfOrder(): void {
@@ -1064,6 +1911,26 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     $this->assertSame('second', $manifest['rooms'][0]['dungeon_id']);
     $this->assertSame(['room'], $manifest['dungeons'][1]['room_ids']);
     $this->assertSame([['location_id' => 'narrative-location']], $manifest['locations']);
+  }
+
+  public function testDistrictReferencesAndPrimaryEntryUsePublishedStorylineScopes(): void {
+    $definition = [
+      'metadata' => ['generated_outline' => ['entry_point' => ['primary_dungeon_id' => 'primary']]],
+      'asset_references' => [['asset_type' => 'dungeon', 'asset_id' => 'primary']],
+      'chapters' => [[
+        'chapter_id' => 'chapter',
+        'asset_references' => [['asset_type' => 'dungeon', 'asset_id' => 'chapter-district']],
+        'scenes' => [['scene_id' => 'scene', 'asset_references' => [['asset_type' => 'dungeon', 'asset_id' => 'scene-district']]]],
+      ]],
+    ];
+    $this->assertSame('primary', StorylineRealizationService::primaryEntryDungeonId($definition));
+    $this->assertSame(
+      ['primary', 'chapter-district', 'scene-district'],
+      array_column(StorylineRealizationService::collectStorylineAssetReferences($definition, ['dungeon']), 'asset_id')
+    );
+    $manager = $this->getMockBuilder(\Drupal\dungeoncrawler_content\Service\StorylineManagerService::class)
+      ->disableOriginalConstructor()->onlyMethods([])->getMock();
+    $this->assertSame(['chapter-district', 'primary', 'scene-district'], $manager->extractReferencedDungeonIds($definition));
   }
 
   public function testAuthoredAssetManifestRejectsConflictingRoomBindings(): void {
@@ -1145,6 +2012,199 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     $this->assertSame([], $service->describeStorylineReferenceIdentities($definition));
   }
 
+  public function testDirectNpcReferenceCreatesAndReusesCampaignActor(): void {
+    [$service, $db] = $this->pinnedActorFixture();
+    $storyline = ['storyline_data' => [
+      'asset_references' => [['asset_type' => 'actor', 'asset_id' => 'actor']],
+    ]];
+    $this->assertSame(['actor'], $service->realizeStorylineNpcs(1, $storyline));
+    $actor = $db->select('dc_campaign_characters', 'c')->fields('c')
+      ->condition('campaign_id', 1)->execute()->fetchAssoc();
+    $this->assertSame('npc_actor', $actor['instance_id']);
+    $this->assertSame('Guide', $actor['name']);
+    $this->assertSame(42, (int) $actor['source_character_id']);
+    $state = json_decode($actor['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertSame(4, $state['stats']['currentHp']);
+    $state['stats']['currentHp'] = 1;
+    $db->update('dc_campaign_characters')
+      ->fields(['state_data' => json_encode($state, JSON_THROW_ON_ERROR)])
+      ->condition('id', $actor['id'])->execute();
+    $this->assertSame(['actor'], $service->realizeStorylineNpcs(1, $storyline));
+    $this->assertSame(1, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_characters} WHERE campaign_id = 1')->fetchField());
+    $stored = $db->query('SELECT state_data FROM {dc_campaign_characters} WHERE id = :id', [':id' => $actor['id']])->fetchField();
+    $this->assertSame(1, json_decode($stored, TRUE, 512, JSON_THROW_ON_ERROR)['stats']['currentHp']);
+  }
+
+  public function testDirectReferenceDoesNotInventMissingActor(): void {
+    [$service] = $this->pinnedActorFixture();
+    $this->expectExceptionMessage('storyline_actor_source_missing:missing');
+    $service->realizeStorylineNpcs(1, ['storyline_data' => [
+      'asset_references' => [['asset_type' => 'actor', 'asset_id' => 'missing']],
+    ]]);
+  }
+
+  public function testDirectReferenceReusesCampaignActorRegardlessOfType(): void {
+    [$service, $db] = $this->pinnedActorFixture();
+    $db->update('dc_campaign_characters')->fields(['type' => 'pc'])->condition('id', 42)->execute();
+    $db->insert('dc_campaign_characters')->fields([
+      'campaign_id' => 1, 'instance_id' => 'npc_actor', 'type' => 'pc',
+      'state_data' => '{"content_id":"actor","stats":{"currentHp":1}}',
+    ])->execute();
+    $this->assertSame(['actor'], $service->realizeStorylineNpcs(1, ['storyline_data' => [
+      'asset_references' => [['asset_type' => 'character', 'asset_id' => 'actor']],
+    ]]));
+    $row = $db->select('dc_campaign_characters', 'c')->fields('c')
+      ->condition('campaign_id', 1)->execute()->fetchAssoc();
+    $this->assertSame('pc', $row['type']);
+    $this->assertSame('{"content_id":"actor","stats":{"currentHp":1}}', $row['state_data']);
+  }
+
+  public function testNewPlayerActorRetainsItsSourceType(): void {
+    [$service, $db] = $this->pinnedActorFixture();
+    $db->update('dc_campaign_characters')->fields(['type' => 'pc'])->condition('id', 42)->execute();
+    $this->assertSame(['actor'], $service->realizeStorylineNpcs(1, ['storyline_data' => [
+      'asset_references' => [['asset_type' => 'actor', 'asset_id' => 'actor']],
+    ]]));
+    $row = $db->select('dc_campaign_characters', 'c')->fields('c')
+      ->condition('campaign_id', 1)->execute()->fetchAssoc();
+    $this->assertSame('pc', $row['type']);
+    $this->assertSame('campaign_runtime', $row['lifecycle_state']);
+    $this->assertSame(42, (int) $row['source_character_id']);
+  }
+
+  public function testPublishedDirectReferenceReusesActorRegardlessOfType(): void {
+    [$service, $db] = $this->pinnedActorFixture();
+    $db->query('CREATE TABLE {dc_canonical_actor_publications} (actor_id TEXT, version TEXT, source_data TEXT)');
+    $db->insert('dc_canonical_actor_publications')->fields([
+      'actor_id' => 'actor', 'version' => '1', 'source_data' => '{"type":"pc"}',
+    ])->execute();
+    $db->insert('dc_campaign_characters')->fields([
+      'campaign_id' => 1, 'instance_id' => 'npc_actor', 'type' => 'npc',
+      'state_data' => '{"content_id":"actor"}',
+    ])->execute();
+    $this->assertSame(['actor'], $service->realizeStorylineNpcs(1, ['storyline_data' => [
+      'metadata' => [
+        'actor_capture_contract' => 'published-v1',
+        'actor_source_captures' => [['actor_id' => 'actor', 'version' => '1']],
+      ],
+      'asset_references' => [['asset_type' => 'actor', 'asset_id' => 'actor']],
+    ]]));
+    $this->assertSame('npc', $db->query('SELECT type FROM {dc_campaign_characters} WHERE campaign_id = 1')->fetchField());
+  }
+
+  public function testPublishedDirectNpcReferenceUsesCapturedVersion(): void {
+    [$service, $db] = $this->pinnedActorFixture();
+    $db->query('CREATE TABLE {dc_canonical_actor_publications} (actor_id TEXT, version TEXT, source_data TEXT)');
+    $db->insert('dc_canonical_actor_publications')->fields([
+      'actor_id' => 'actor',
+      'version' => '1',
+      'source_data' => json_encode([
+        'type' => 'npc', 'name' => 'Captured guide', 'state_data' => '{"stats":{"currentHp":7}}',
+        'character_data' => '{"canonical_actor_version":"1"}',
+      ], JSON_THROW_ON_ERROR),
+    ])->execute();
+    $storyline = ['storyline_data' => [
+      'metadata' => [
+        'actor_capture_contract' => 'published-v1',
+        'actor_source_captures' => [['actor_id' => 'actor', 'version' => '1']],
+      ],
+      'asset_references' => [['asset_type' => 'npc', 'asset_id' => 'actor']],
+    ]];
+    $this->assertSame(['actor'], $service->realizeStorylineNpcs(1, $storyline));
+    $row = $db->select('dc_campaign_characters', 'c')->fields('c')
+      ->condition('campaign_id', 1)->execute()->fetchAssoc();
+    $this->assertSame('Captured guide', $row['name']);
+    $state = json_decode($row['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertSame(7, $state['stats']['currentHp']);
+    $this->assertSame('1', $state['source_canonical_actor_version']);
+  }
+
+  public function testDirectNpcLocationRequiresAndUsesRoomMapping(): void {
+    [$service, $db] = $this->pinnedActorFixture();
+    $storyline = ['storyline_data' => [
+      'asset_references' => [[
+        'asset_type' => 'npc', 'asset_id' => 'actor', 'link_data' => ['room_id' => 'source-room'],
+      ]],
+    ]];
+    try {
+      $service->realizeStorylineNpcs(1, $storyline);
+      $this->fail('A new actor location must have a campaign room mapping.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('storyline_actor_location_mapping_missing:actor:source-room', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_characters} WHERE campaign_id = 1')->fetchField());
+    $service->realizeStorylineNpcs(1, $storyline, [], ['source-room' => 'campaign-room']);
+    $row = $db->select('dc_campaign_characters', 'c')->fields('c')
+      ->condition('campaign_id', 1)->execute()->fetchAssoc();
+    $this->assertSame('room', $row['location_type']);
+    $this->assertSame('campaign-room', $row['location_ref']);
+  }
+
+  public function testContactUsesItsUniqueReferencedRoomWhenNoContactLocationIsSet(): void {
+    [$service, $db, $storyline] = $this->pinnedActorFixture();
+    $storyline['storyline_data']['asset_references'] = [
+      ['asset_type' => 'actor', 'asset_id' => 'actor'],
+      ['asset_type' => 'npc', 'asset_id' => 'actor', 'link_data' => ['room_id' => 'source-room']],
+    ];
+    $manifest = $service->describeStorylineAssets($storyline);
+    $this->assertSame('source-room', $manifest['actors'][0]['canonical_location_id']);
+    $this->assertSame('source-room', $manifest['actors'][0]['spec']['canonical_location_id']);
+    $service->realizeStorylineNpcs(1, $storyline, [], ['source-room' => 'campaign-room']);
+    $row = $db->select('dc_campaign_characters', 'c')->fields('c')
+      ->condition('campaign_id', 1)->execute()->fetchAssoc();
+    $this->assertSame('room', $row['location_type']);
+    $this->assertSame('campaign-room', $row['location_ref']);
+  }
+
+  public function testAttachmentContactRequiresRoomMappingBeforeCreatingActor(): void {
+    [$service, $db, $storyline] = $this->pinnedActorFixture();
+    $storyline['storyline_data']['asset_references'] = [
+      ['asset_type' => 'actor', 'asset_id' => 'actor', 'link_data' => ['room_id' => 'source-room']],
+    ];
+    $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
+    $transaction = $db->startTransaction();
+    try {
+      $service->realizeStorylineNpcs(1, $storyline, [], [], NULL, $principal);
+      $this->fail('A new attachment actor cannot use an unmapped canonical room.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('storyline_actor_location_mapping_missing:actor:source-room', $exception->getMessage());
+    }
+    $transaction->rollBack();
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_characters} WHERE campaign_id = 1')->fetchField());
+  }
+
+  public function testDirectActorWithMultipleReferencedRoomsDoesNotSelectFirst(): void {
+    [$service] = $this->pinnedActorFixture();
+    $storyline = ['storyline_data' => ['asset_references' => [
+      ['asset_type' => 'actor', 'asset_id' => 'actor', 'link_data' => ['room_id' => 'first']],
+      ['asset_type' => 'actor', 'asset_id' => 'actor', 'scene_id' => 'later', 'link_data' => ['room_id' => 'second']],
+    ]]];
+    $manifest = $service->describeStorylineAssets($storyline);
+    $this->assertSame('', $manifest['actors'][0]['canonical_location_id']);
+  }
+
+  public function testMultipleReferencedRoomsDoNotInventActorPlacement(): void {
+    [$service, , $storyline] = $this->pinnedActorFixture();
+    $storyline['storyline_data']['asset_references'] = [
+      ['asset_type' => 'actor', 'asset_id' => 'actor', 'link_data' => ['room_id' => 'first']],
+      ['asset_type' => 'actor', 'asset_id' => 'actor', 'scene_id' => 'later', 'link_data' => ['room_id' => 'second']],
+    ];
+    $manifest = $service->describeStorylineAssets($storyline);
+    $this->assertSame('', $manifest['actors'][0]['canonical_location_id']);
+  }
+
+  public function testContactLocationTakesPrecedenceOverReferencedRoom(): void {
+    [$service, , $storyline] = $this->pinnedActorFixture();
+    $storyline['storyline_data']['contacts'][0]['relationship_state']['runtime_materialization']['canonical_location_id'] = 'contact-room';
+    $storyline['storyline_data']['asset_references'] = [
+      ['asset_type' => 'actor', 'asset_id' => 'actor', 'link_data' => ['room_id' => 'other-room']],
+    ];
+    $manifest = $service->describeStorylineAssets($storyline);
+    $this->assertSame('contact-room', $manifest['actors'][0]['canonical_location_id']);
+  }
+
   public function testRealizationReusesExistingActorWithoutWritingIt(): void {
     $database = $this->buildActorDatabase([
       'id' => 42,
@@ -1188,23 +2248,18 @@ class StorylineRealizationServiceTest extends UnitTestCase {
   }
 
   public function testRealizationPersistsRuntimeContactIdentity(): void {
-    $database = $this->buildActorDatabase([
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, type TEXT, instance_id TEXT, state_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_storylines} (campaign_id INTEGER, storyline_id TEXT, storyline_data TEXT, template_version TEXT, revision INTEGER, updated_at INTEGER)');
+    $database->insert('dc_campaign_characters')->fields([
       'id' => 42,
+      'campaign_id' => 1,
       'type' => 'npc',
       'instance_id' => 'npc_guide',
       'state_data' => json_encode(['content_id' => 'npc_guide']),
-    ]);
-    $written = NULL;
-    $database->expects($this->once())->method('update')->with('dc_campaign_storylines')
-      ->willReturn(new class($written) {
-        private mixed $written;
-        public function __construct(mixed &$written) { $this->written = &$written; }
-        public function fields(array $fields): static { $this->written = $fields; return $this; }
-        public function condition(string $field, mixed $value): static { return $this; }
-        public function execute(): int { return 1; }
-      });
-    $service = new StorylineRealizationService($database);
-    $service->realizeStorylineNpcs(1, [
+    ])->execute();
+    $storyline = [
       'storyline_id' => 'story-one',
       'storyline_data' => ['contacts' => [[
         'entity_type' => 'campaign_npc',
@@ -1212,14 +2267,32 @@ class StorylineRealizationServiceTest extends UnitTestCase {
         'display_name' => 'Guide',
         'introduces_to' => [],
       ]]],
-    ]);
-
+    ];
+    $database->insert('dc_campaign_storylines')->fields([
+      'campaign_id' => 1,
+      'storyline_id' => 'story-one',
+      'storyline_data' => json_encode($storyline['storyline_data'], JSON_THROW_ON_ERROR),
+      'template_version' => '2.1.0',
+      'revision' => 1,
+      'updated_at' => 1,
+    ])->execute();
+    $service = new StorylineRealizationService($database);
+    $service->realizeStorylineNpcs(1, $storyline);
+    $written = $database->select('dc_campaign_storylines', 's')->fields('s')->execute()->fetchAssoc();
     $data = json_decode($written['storyline_data'], TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertSame('npc_guide', $data['contacts'][0]['runtime_entity_id']);
+    $this->assertSame(2, (int) $written['revision']);
+    $this->assertSame('2.1.0', $written['template_version']);
+    $service->realizeStorylineNpcs(1, $storyline);
+    $this->assertSame(2, (int) $database->query('SELECT revision FROM {dc_campaign_storylines}')->fetchField());
   }
 
   private function buildActorDatabase(array $row): Connection {
     $database = $this->createMock(Connection::class);
+    $database->method('inTransaction')->willReturn(TRUE);
+    $schema = $this->createMock(\Drupal\Core\Database\Schema::class);
+    $schema->method('tableExists')->willReturn(FALSE);
+    $database->method('schema')->willReturn($schema);
     $database->method('select')->willReturn(new class($row) {
       public function __construct(private array $row) {}
       public function fields(string $alias, array $fields = []): static { return $this; }
@@ -1363,9 +2436,9 @@ class StorylineRealizationServiceTest extends UnitTestCase {
   }
 
   /**
-   * Verifies storyline NPC realization only accepts canonical campaign_npc contacts.
+   * Verifies storyline NPC realization accepts canonical contact references.
    */
-  public function testBuildStorylineNpcSpecsUsesCanonicalCampaignNpcContacts(): void {
+  public function testBuildStorylineNpcSpecsUsesCanonicalNpcContacts(): void {
     $service = new class($this->createMock(Connection::class)) extends StorylineRealizationService {
       public function exposeBuildStorylineNpcSpecs(array $storyline_data): array {
         return $this->buildStorylineNpcSpecs($storyline_data);
@@ -1387,8 +2460,8 @@ class StorylineRealizationServiceTest extends UnitTestCase {
         ],
         [
           'entity_type' => 'npc_template',
-          'entity_id' => 'tal-mission-handler',
-          'display_name' => 'Venture-Captain Celia Arvanxi',
+          'entity_id' => 'mission-handler',
+          'display_name' => 'Captain Bell',
           'attitude' => 'friendly',
         ],
         [
@@ -1414,7 +2487,7 @@ class StorylineRealizationServiceTest extends UnitTestCase {
 
     $this->assertArrayHasKey('npc_tavern_keeper', $by_ref);
     $this->assertArrayHasKey('npc_quest_scholar', $by_ref);
-    $this->assertArrayNotHasKey('tal-mission-handler', $by_ref);
+    $this->assertArrayHasKey('mission-handler', $by_ref);
     $this->assertSame('tavern_entrance', $by_ref['npc_tavern_keeper']['canonical_location_id']);
   }
 
@@ -1467,6 +2540,9 @@ class StorylineRealizationServiceTest extends UnitTestCase {
         'entity_type' => 'campaign_npc',
         'entity_id' => 'quest-contact',
         'display_name' => 'Quest Contact',
+        'relationship_state' => [
+          'storyline_attributes' => ['knows_secret' => TRUE],
+        ],
         'introduces_to' => [
           [
             'entity_type' => 'campaign_npc',
@@ -1479,6 +2555,7 @@ class StorylineRealizationServiceTest extends UnitTestCase {
 
     $this->assertSame('npc_quest-contact', $contacts[0]['runtime_entity_id']);
     $this->assertSame('npc_storyline-broker', $contacts[0]['introduces_to'][0]['runtime_entity_id']);
+    $this->assertSame(['knows_secret' => TRUE], $contacts[0]['relationship_state']['storyline_attributes']);
   }
 
 }

@@ -71,6 +71,8 @@ final class InspectStorylineQuestReferencesTool implements EditorGmToolInterface
       $results[] = [
         'quest_id' => $id,
         'version' => $version,
+        'observed_source_hash' => $pin['snapshot_hash'],
+        'ownership_evidence' => $this->quests->describeStorylineQuestOwnership($id, $pin),
         'references' => CanonicalQuestTemplateService::describeStorylineQuestReferences($id, $pin),
         'unresolved_prerequisite_references' => $this->questValidator->describePrerequisiteReferences(
           CanonicalQuestTemplateService::storylineQuestPrerequisites($id, $pin)
@@ -83,7 +85,7 @@ final class InspectStorylineQuestReferencesTool implements EditorGmToolInterface
     return [
       'quests' => $results,
       'complete' => FALSE,
-      'note' => 'These are unresolved references from current canonical quest rows, not pins or ownership. Completed quest IDs refer to campaign quests, and item prerequisites refer to campaign inventory items, not necessarily canonical definitions. Targets and locations may not name canonical objects, and text in braces is a placeholder. Publishing draft tasks may change the quest sources.',
+      'note' => 'These are unresolved references from current canonical quest rows, not pins or ownership. The observed source hash identifies only what was read; it is not proof of publication. Ownership evidence is a current comparison, not a transfer or permission to depend. Completed quest IDs refer to campaign quests, and item prerequisites refer to campaign inventory items, not necessarily canonical definitions. Targets and locations may not name canonical objects, and text in braces is a placeholder. Publishing draft tasks may change the quest sources.',
     ];
   }
 

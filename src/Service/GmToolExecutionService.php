@@ -250,6 +250,14 @@ class GmToolExecutionService {
         );
 
       case 'modify_campaign_character_instance':
+        $this->assertCampaignActorsRuntimeReady($campaign_id);
+        foreach (['fields', 'keys'] as $name) {
+          foreach ((array) ($payload[$name] ?? []) as $field => $value) {
+            if (strtolower((string) $field) === 'state_data') {
+              StorylineActorSourceBindingStorage::assertMarkerNotSupplied($value);
+            }
+          }
+        }
         $mutation = $this->applyCampaignTablePatch('dc_campaign_characters', $campaign_id, $payload);
         return $this->finalizeToolExecution(
           $this->buildCampaignMutationResult(
@@ -267,6 +275,7 @@ class GmToolExecutionService {
         );
 
       case 'modify_campaign_room_state':
+        $this->assertCampaignActorsRuntimeReady($campaign_id);
         $mutation = $this->applyCampaignTablePatch(
           $this->resolveAllowedTargetTable((string) ($payload['target_table'] ?? ''), [
             'dc_campaign_room_states',
@@ -291,8 +300,7 @@ class GmToolExecutionService {
         );
 
       case 'modify_campaign_quest_progress':
-        $this->assertPatchDoesNotCompleteGoalQuest($campaign_id, $payload);
-        $mutation = $this->applyCampaignTablePatch(
+        $mutation = $this->applyGuardedCampaignQuestPatch(
           $this->resolveAllowedTargetTable((string) ($payload['target_table'] ?? ''), [
             'dc_campaign_quest_progress',
             'dc_campaign_quests',
@@ -350,6 +358,7 @@ class GmToolExecutionService {
         );
 
       case 'modify_campaign_item_instances':
+        $this->assertCampaignActorsRuntimeReady($campaign_id);
         $mutation = $this->applyCampaignTablePatch('dc_campaign_item_instances', $campaign_id, $payload);
         return $this->finalizeToolExecution(
           $this->buildCampaignMutationResult(
@@ -451,6 +460,7 @@ class GmToolExecutionService {
         );
 
       case 'modify_campaign_quest_artifacts':
+        $this->assertCampaignQuestsRuntimeReady($campaign_id);
         $mutation = $this->applyCampaignTablePatch(
           $this->resolveAllowedTargetTable((string) ($payload['target_table'] ?? ''), [
             'dc_campaign_quest_log',
@@ -500,6 +510,15 @@ class GmToolExecutionService {
         );
 
       case 'query_campaign_database':
+        if (in_array(trim((string) ($payload['target_table'] ?? '')), [
+          'dc_campaign_characters',
+          'dc_campaign_item_instances',
+          'dc_campaign_dungeons',
+          'dc_campaign_rooms',
+          'dc_campaign_room_states',
+        ], TRUE)) {
+          $this->assertCampaignActorsRuntimeReady($campaign_id);
+        }
         $query_result = $this->queryCampaignTable($campaign_id, $payload);
         return [
           'success' => TRUE,
@@ -513,6 +532,12 @@ class GmToolExecutionService {
 
       case 'modify_dungeon_state':
         $patch = $this->requireNonEmptyPatchPayload($tool, $payload);
+        if (array_key_exists('quest_state', $patch)) {
+          $this->assertCampaignQuestsRuntimeReady($campaign_id);
+        }
+        if (array_intersect(['entities', 'rooms', 'hex_map'], array_keys($patch)) !== []) {
+          $this->assertCampaignActorsRuntimeReady($campaign_id);
+        }
         $record = $this->loadLatestDungeonRecord($campaign_id);
         $before = $record['dungeon_data'];
         $after = $this->applyDungeonStatePatch($before, $patch);
@@ -536,6 +561,7 @@ class GmToolExecutionService {
       case 'modify_room_state':
         $room_id = $this->requireNonEmptyStringPayload($tool, $payload, 'room_id');
         $patch = $this->requireNonEmptyPatchPayload($tool, $payload);
+        $this->assertCampaignActorsRuntimeReady($campaign_id);
         $record = $this->loadLatestDungeonRecord($campaign_id);
         $before = $record['dungeon_data'];
         $after = $this->applyRoomPatch($before, $room_id, $patch);
@@ -559,6 +585,7 @@ class GmToolExecutionService {
       case 'modify_actor_state':
         $actor_id = $this->requireNonEmptyStringPayload($tool, $payload, 'actor_id');
         $patch = $this->requireNonEmptyPatchPayload($tool, $payload);
+        $this->assertCampaignActorsRuntimeReady($campaign_id);
         $record = $this->loadLatestDungeonRecord($campaign_id);
         $before = $record['dungeon_data'];
         $after = $this->applyActorPatch($before, $actor_id, $patch);
@@ -585,6 +612,7 @@ class GmToolExecutionService {
         if (!is_array($inventory)) {
           throw new \InvalidArgumentException('modify_inventory requires non-empty actor_id and inventory object.', 400);
         }
+        $this->assertCampaignActorsRuntimeReady($campaign_id);
         $record = $this->loadLatestDungeonRecord($campaign_id);
         $before = $record['dungeon_data'];
         $after = $this->applyInventoryPatch($before, $actor_id, $inventory);
@@ -608,6 +636,7 @@ class GmToolExecutionService {
       case 'modify_quest_state':
         $quest_id = $this->requireNonEmptyStringPayload($tool, $payload, 'quest_id');
         $patch = $this->requireNonEmptyPatchPayload($tool, $payload);
+        $this->assertCampaignQuestsRuntimeReady($campaign_id);
         $this->assertPatchDoesNotCompleteGoalQuest($campaign_id, ['where' => ['quest_id' => $quest_id], 'fields' => $patch]);
         $record = $this->loadLatestDungeonRecord($campaign_id);
         $before = $record['dungeon_data'];
@@ -677,6 +706,13 @@ class GmToolExecutionService {
         $flag_path = $this->requireNonEmptyStringPayload($tool, $payload, 'flag_path');
         if (!array_key_exists('value', $payload)) {
           throw new \InvalidArgumentException('modify_world_flag requires value.', 400);
+        }
+        $segments = $this->worldFlagPathSegments($flag_path);
+        if (($segments[0] ?? NULL) === 'quest_state') {
+          $this->assertCampaignQuestsRuntimeReady($campaign_id);
+        }
+        if (in_array($segments[0] ?? NULL, ['entities', 'rooms', 'hex_map'], TRUE)) {
+          $this->assertCampaignActorsRuntimeReady($campaign_id);
         }
         $record = $this->loadLatestDungeonRecord($campaign_id);
         $before = $record['dungeon_data'];
@@ -761,6 +797,52 @@ class GmToolExecutionService {
   }
 
   /**
+   * Blocks generic quest mutations until bound runtime inputs are composed.
+   */
+  protected function assertCampaignQuestsRuntimeReady(int $campaign_id): void {
+    if (!$this->database->inTransaction()) {
+      throw new \LogicException('storyline_quest_runtime_guard_transaction_required');
+    }
+    // Generic patches may select rows without specifying quest_id.
+    $rows = $this->database->select('dc_campaign_quests', 'q')
+      ->fields('q')
+      ->condition('campaign_id', $campaign_id)
+      ->forUpdate()
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    $bindings = new StorylineQuestSourceBindingStorage($this->database);
+    foreach ($rows as $row) {
+      $bindings->assertRuntimeCompositionReady($row);
+    }
+  }
+
+  /**
+   * Blocks generic actor and inventory writes until composition is available.
+   */
+  protected function assertCampaignActorsRuntimeReady(int $campaign_id): void {
+    (new StorylineActorSourceBindingStorage($this->database))
+      ->assertCampaignInventoryCompositionReady($campaign_id, TRUE);
+  }
+
+  /**
+   * Applies a generic quest patch without creating or bypassing bindings.
+   */
+  protected function applyGuardedCampaignQuestPatch(string $table, int $campaign_id, array $payload): array {
+    $this->assertCampaignQuestsRuntimeReady($campaign_id);
+    if ($table === 'dc_campaign_quests') {
+      foreach (['fields', 'keys'] as $name) {
+        foreach ((array) ($payload[$name] ?? []) as $field => $value) {
+          if (strtolower((string) $field) === 'quest_data') {
+            StorylineQuestSourceBindingStorage::assertMarkerNotSupplied($value);
+          }
+        }
+      }
+    }
+    $this->assertPatchDoesNotCompleteGoalQuest($campaign_id, $payload);
+    return $this->applyCampaignTablePatch($table, $campaign_id, $payload);
+  }
+
+  /**
    * Refuses a raw table patch that would complete a quest whose goal has not
    * been achieved through an approach.
    *
@@ -777,7 +859,7 @@ class GmToolExecutionService {
       return;
     }
     $quest = $this->database->select('dc_campaign_quests', 'q')
-      ->fields('q', ['quest_data'])
+      ->fields('q')
       ->condition('campaign_id', $campaign_id)
       ->condition('quest_id', $quest_id)
       ->execute()
@@ -1277,7 +1359,7 @@ class GmToolExecutionService {
   }
 
   protected function persistDungeonRecord(int $campaign_id, int $record_id, string $dungeon_id, array $dungeon_data): void {
-    $json = json_encode($dungeon_data);
+    $json = json_encode($dungeon_data, JSON_PRESERVE_ZERO_FRACTION);
     if (!is_string($json) || $json === '') {
       throw new \RuntimeException('Failed to encode updated dungeon payload.');
     }
@@ -1449,7 +1531,7 @@ class GmToolExecutionService {
   }
 
   protected function applyWorldFlagPatch(array $dungeon_data, string $flag_path, mixed $value): array {
-    $segments = array_values(array_filter(array_map(static fn(string $segment): string => trim($segment), explode('.', $flag_path))));
+    $segments = $this->worldFlagPathSegments($flag_path);
     if ($segments === []) {
       throw new \InvalidArgumentException('flag_path must contain one or more segments.', 400);
     }
@@ -1468,6 +1550,13 @@ class GmToolExecutionService {
     unset($cursor);
 
     return $dungeon_data;
+  }
+
+  /**
+   * Normalizes the path used by world-flag validation and mutation.
+   */
+  private function worldFlagPathSegments(string $path): array {
+    return array_values(array_filter(array_map(static fn(string $segment): string => trim($segment), explode('.', $path))));
   }
 
 }

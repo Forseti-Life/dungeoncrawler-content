@@ -49,7 +49,7 @@ class EditorGmIntentParallelCallsTest extends UnitTestCase {
 
     };
     return (new EditorGmIntentParser($ai, $factory, $management))
-      ->parse('Find Eldric and Celia.', ['draft' => ['draft_id' => 'draft-1']], new EditorGmToolRegistry([$tool], [], NULL), 'Dungeon Editor');
+      ->parse('Find Eldric and Celia.', ['draft' => ['draft_id' => 'draft-1']], new EditorGmToolRegistry([$tool], [], NULL), 'District Editor');
   }
 
   public function testSeveralToolCallsRunAsOneQueueInOrder(): void {

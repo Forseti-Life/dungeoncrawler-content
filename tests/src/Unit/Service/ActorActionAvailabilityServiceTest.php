@@ -3,6 +3,12 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\ActorActionAvailabilityService;
+use Drupal\dungeoncrawler_content\Service\CombatCalculator;
+use Drupal\dungeoncrawler_content\Service\CombatEffectModifierService;
+use Drupal\dungeoncrawler_content\Service\EffectLifecycleService;
+use Drupal\dungeoncrawler_content\Service\EffectRollModifierService;
+use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
+use Drupal\dungeoncrawler_content\Service\SpellCatalogService;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -12,6 +18,393 @@ use Drupal\Tests\UnitTestCase;
  * @group service
  */
 class ActorActionAvailabilityServiceTest extends UnitTestCase {
+
+  public function testSustainedSpellAddsSustainActionForActiveCaster(): void {
+    $service = new ActorActionAvailabilityService();
+    $availability = $service->resolveEncounterAvailability([
+      'turn' => [
+        'entity' => 'pc-1',
+        'actions_remaining' => 2,
+      ],
+      'spells' => [
+        'sustained' => [
+          'pc-1' => [
+            'mage_hand' => [
+              'cast_rank' => 3,
+              'target_set' => [[
+                'scope' => 'item',
+                'id' => 'item-1',
+              ]],
+            ],
+          ],
+        ],
+      ],
+    ], [], 'pc-1');
+
+    $this->assertContains(
+      'sustain_spell',
+      $availability['available_actions']
+    );
+    $this->assertContains(
+      'dismiss_spell',
+      $availability['available_actions']
+    );
+  }
+
+  public function testDismissibleSpellDoesNotAddSustainAction(): void {
+    $service = new ActorActionAvailabilityService();
+    $availability = $service->resolveEncounterAvailability([
+      'turn' => [
+        'entity' => 'pc-1',
+        'actions_remaining' => 2,
+      ],
+      'spells' => [
+        'sustained' => [
+          'pc-1' => [
+            'bullhorn' => [
+              'cast_rank' => 1,
+              'sustain_required' => FALSE,
+              'expires_at' => time() + 600,
+            ],
+          ],
+        ],
+      ],
+    ], [], 'pc-1');
+
+    $this->assertNotContains(
+      'sustain_spell',
+      $availability['available_actions']
+    );
+    $this->assertContains(
+      'dismiss_spell',
+      $availability['available_actions']
+    );
+  }
+
+  public function testAllegroRestrictedPoolKeepsStepAndStrideAvailable(): void {
+    $service = new ActorActionAvailabilityService();
+    $availability = $service->resolveEncounterAvailability([
+      'turn' => [
+        'entity' => 'pc-1',
+        'actions_remaining' => 0,
+        'restricted_action_pools' => [[
+          'source_id' => 'spell-allegro',
+          'allowed_scopes' => ['strike', 'stride', 'step'],
+          'remaining' => 1,
+        ]],
+      ],
+    ], [], 'pc-1');
+
+    $this->assertContains('strike', $availability['available_actions']);
+    $this->assertContains('stride', $availability['available_actions']);
+    $this->assertContains('step', $availability['available_actions']);
+  }
+
+  public function testAgileFeetActivePoolAppearsImmediatelyAtZeroActions(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturnCallback(
+      static function (string $scope, string $actor): array {
+        if ($scope !== 'participant' || $actor !== 'pc-1') {
+          return [];
+        }
+        return [[
+          'id' => 91,
+          'instance_id' => 91,
+          'definition_id' => 'spell-agile-feet-movement',
+          'value_payload' => [
+            'kind' => 'restricted_action_pool',
+            'allowed_scopes' => ['stride', 'step'],
+            'remaining' => 1,
+            'expires' => 'end_of_turn',
+          ],
+        ]];
+      }
+    );
+    $effects = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+    $service = new ActorActionAvailabilityService(NULL, $effects);
+    $availability = $service->resolveEncounterAvailability([
+      'turn' => [
+        'entity' => 'pc-1',
+        'actions_remaining' => 0,
+        'restricted_action_pools' => [],
+      ],
+    ], [], 'pc-1');
+
+    $this->assertContains('stride', $availability['available_actions']);
+    $this->assertContains('step', $availability['available_actions']);
+    $this->assertSame(
+      'active-effect:spell-agile-feet-movement:91',
+      $availability['availability_envelope']
+        ['restricted_action_pools'][0]['source_id']
+    );
+  }
+
+  public function testHealCastVariantsBecomeDistinctActionOptions(): void {
+    $catalog = $this->createMock(SpellCatalogService::class);
+    $catalog->method('getSpell')->willReturn([
+      'id' => 'heal',
+      'name' => 'Heal',
+      'rank' => 1,
+      'cast_variants' => [[
+        'id' => 'touch',
+        'label' => 'Heal (1 action — touch)',
+        'action_cost' => 1,
+        'targeting' => 'ally',
+        'range_ft' => 0,
+      ], [
+        'id' => 'ranged',
+        'label' => 'Heal (2 actions — 30 feet)',
+        'action_cost' => 2,
+        'targeting' => 'ally',
+        'range_ft' => 30,
+      ], [
+        'id' => 'emanation',
+        'label' => 'Heal (3 actions — 30-foot emanation)',
+        'action_cost' => 3,
+        'targeting' => 'self_area',
+      ]],
+    ]);
+    $service = new ActorActionAvailabilityService($catalog);
+    $availability = $service->resolveEncounterAvailability([
+      'turn' => [
+        'entity' => 'pc-1',
+        'actions_remaining' => 3,
+      ],
+    ], [
+      'entities' => [[
+        'entity_instance_id' => 'pc-1',
+        'state' => [
+          'spells' => [
+            'first_level' => [[
+              'id' => 'heal',
+              'spell_level' => 1,
+            ]],
+          ],
+        ],
+      ]],
+    ], 'pc-1');
+
+    $options = $availability['action_contract']
+      ['action_option_families']['cast_spell']['options'];
+    $this->assertCount(3, $options);
+    $costs = array_column($options, 'action_cost');
+    sort($costs);
+    $this->assertSame([1, 2, 3], $costs);
+    foreach ($options as $option) {
+      $this->assertSame('heal', $option['metadata']['spell_id']);
+    }
+  }
+
+  public function testSpellOptionsIncludeCanonicalRuntimeDamageTypes(): void {
+    $catalog = $this->createMock(SpellCatalogService::class);
+    $catalog->method('getSpell')->willReturn([
+      'id' => 'telekinetic-projectile',
+      'name' => 'Telekinetic Projectile',
+      'damage' => [[
+        'formula' => '1d6',
+        'type' => 'selected',
+        'allowed_types' => [
+          'bludgeoning',
+          'piercing',
+          'slashing',
+        ],
+      ]],
+      'targets' => '1 creature',
+    ]);
+    $service = new ActorActionAvailabilityService($catalog);
+    $availability = $service->resolveEncounterAvailability([
+      'turn' => [
+        'entity' => 'pc-1',
+        'actions_remaining' => 3,
+      ],
+    ], [
+      'entities' => [[
+        'entity_instance_id' => 'pc-1',
+        'state' => [
+          'spells' => [
+            'cantrips' => [[
+              'id' => 'telekinetic-projectile',
+              'name' => 'Telekinetic Projectile',
+            ]],
+          ],
+        ],
+      ]],
+    ], 'pc-1');
+
+    $option = $availability['action_contract']['action_option_families']
+      ['cast_spell']['options'][0];
+    $this->assertSame(
+      ['bludgeoning', 'piercing', 'slashing'],
+      $option['metadata']['damage'][0]['allowed_types']
+    );
+  }
+
+  public function testCantripTargetPolicyMaterializesEffectiveRankOverride(): void {
+    $catalog = $this->createMock(SpellCatalogService::class);
+    $catalog->method('getSpell')->willReturn([
+      'id' => 'discern-secrets',
+      'name' => 'Discern Secrets',
+      'rank' => 0,
+      'is_cantrip' => TRUE,
+      'target_selection_policy' => [
+        'mode' => 'all',
+        'minimum' => 1,
+        'maximum' => 1,
+        'rank_overrides' => [[
+          'minimum_rank' => 5,
+          'maximum' => 2,
+        ]],
+      ],
+    ]);
+    $service = new ActorActionAvailabilityService($catalog);
+    $availability = $service->resolveEncounterAvailability([
+      'turn' => [
+        'entity' => 'pc-1',
+        'actions_remaining' => 3,
+      ],
+    ], [
+      'entities' => [[
+        'entity_instance_id' => 'pc-1',
+        'state' => [
+          'basicInfo' => ['level' => 9],
+          'spells' => [
+            'cantrips' => [[
+              'id' => 'discern-secrets',
+              'name' => 'Discern Secrets',
+            ]],
+          ],
+        ],
+      ]],
+    ], 'pc-1');
+
+    $metadata = $availability['action_contract']['action_option_families']
+      ['cast_spell']['options'][0]['metadata'];
+    $this->assertSame(5, $metadata['effective_rank']);
+    $this->assertSame(2, $metadata['max_targets']);
+  }
+
+  public function testReadAuraRankSixAllowsUnlimitedManualTargets(): void {
+    $catalog = $this->createMock(SpellCatalogService::class);
+    $catalog->method('getSpell')->willReturn([
+      'id' => 'read-aura',
+      'name' => 'Read Aura',
+      'rank' => 0,
+      'is_cantrip' => TRUE,
+      'target_selection_policy' => [
+        'minimum' => 1,
+        'maximum' => 1,
+        'completion_policy' => 'manual',
+        'rank_overrides' => [[
+          'minimum_rank' => 6,
+          'unlimited' => TRUE,
+          'completion_policy' => 'manual',
+        ]],
+      ],
+    ]);
+    $service = new ActorActionAvailabilityService($catalog);
+    $availability = $service->resolveEncounterAvailability([
+      'turn' => [
+        'entity' => 'pc-1',
+        'actions_remaining' => 3,
+      ],
+    ], [
+      'entities' => [[
+        'entity_instance_id' => 'pc-1',
+        'state' => [
+          'basicInfo' => ['level' => 11],
+          'spells' => [
+            'cantrips' => [['id' => 'read-aura']],
+          ],
+        ],
+      ]],
+    ], 'pc-1');
+
+    $metadata = $availability['action_contract']['action_option_families']
+      ['cast_spell']['options'][0]['metadata'];
+    $this->assertSame(6, $metadata['effective_rank']);
+    $this->assertTrue($metadata['target_unlimited']);
+    $this->assertSame('manual', $metadata['completion_policy']);
+    $this->assertArrayNotHasKey('max_targets', $metadata);
+  }
+
+  public function testGhostSoundCantripUsesRankAwareRange(): void {
+    $catalog = $this->createMock(SpellCatalogService::class);
+    $catalog->method('getSpell')->willReturn([
+      'id' => 'ghost_sound',
+      'name' => 'Ghost Sound',
+      'rank' => 0,
+      'is_cantrip' => TRUE,
+      'range_ft' => 30,
+      'range_ft_rank_overrides' => [[
+        'minimum_rank' => 3,
+        'range_ft' => 60,
+      ], [
+        'minimum_rank' => 5,
+        'range_ft' => 120,
+      ]],
+    ]);
+    $service = new ActorActionAvailabilityService($catalog);
+    $availability = $service->resolveEncounterAvailability([
+      'turn' => [
+        'entity' => 'pc-1',
+        'actions_remaining' => 3,
+      ],
+    ], [
+      'entities' => [[
+        'entity_instance_id' => 'pc-1',
+        'state' => [
+          'basicInfo' => ['level' => 9],
+          'spells' => [
+            'cantrips' => [['id' => 'ghost_sound']],
+          ],
+        ],
+      ]],
+    ], 'pc-1');
+
+    $metadata = $availability['action_contract']['action_option_families']
+      ['cast_spell']['options'][0]['metadata'];
+    $this->assertSame(5, $metadata['effective_rank']);
+    $this->assertSame(120, $metadata['range_ft']);
+  }
+
+  public function testObservedEnthusiasmOfferMakesCatchActionAvailable(): void {
+    $lifecycle = $this->createMock(
+      \Drupal\dungeoncrawler_content\Service\EffectLifecycleService::class
+    );
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'id' => 55,
+      'definition_id' => 'spell-infectious-enthusiasm-offer',
+      'value_payload' => [
+        'kind' => 'observed_effect_offer',
+      ],
+    ]]);
+    $modifier = new \Drupal\dungeoncrawler_content\Service\CombatEffectModifierService(
+      $lifecycle,
+      new \Drupal\dungeoncrawler_content\Service\EffectRollModifierService(
+        new \Drupal\dungeoncrawler_content\Service\NumberGenerationService(),
+        new \Drupal\dungeoncrawler_content\Service\CombatCalculator()
+      )
+    );
+    $service = new ActorActionAvailabilityService(NULL, $modifier);
+
+    $availability = $service->resolveEncounterAvailability([
+      'turn' => [
+        'entity' => 'ally',
+        'actions_remaining' => 1,
+      ],
+    ], [], 'ally');
+
+    $this->assertContains(
+      'share_infectious_enthusiasm',
+      $availability['available_actions']
+    );
+  }
 
   public function testOffTurnActorReceivesReactionFromOpenWindow(): void {
     $service = new ActorActionAvailabilityService();

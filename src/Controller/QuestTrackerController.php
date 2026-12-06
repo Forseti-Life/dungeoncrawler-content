@@ -369,7 +369,7 @@ class QuestTrackerController extends ControllerBase {
 
       // The caller gets only the objectives its view of the goal includes.
       $quest_row = $this->database->select('dc_campaign_quests', 'q')
-        ->fields('q', ['quest_data'])
+        ->fields('q')
         ->condition('campaign_id', $campaign_id)
         ->condition('quest_id', $quest_id)
         ->execute()

@@ -84,8 +84,10 @@ disclosure; they do not mean "all visible."
 
 ## PL03 - Resolution representation policy
 
-The supported r9-r15 resolutions are display/index granularities inside one
-explicit local level context, not world-map tiers. They do not change game
+Designated grouping views are display/index granularities inside one
+explicit local level context, not world-map tiers. r14 tactical and r9
+district are confirmed; P7.1 decides any other layers. The table below describes candidate resolution bands,
+not a claim that every resolution in a band is selectable. They do not change game
 distance, perception, targeting, object truth, or access. Representation
 below is applied only after PL01/PL02 filtering. Aggregation produces
 presentation only and never a new persistent spatial object.
@@ -94,9 +96,9 @@ presentation only and never a new persistent spatial object.
 |---|---|---|---|
 | O01 room cells/terrain | Eligible cell terrain, elevation and known features | Merge eligible terrain into area classes; omit hidden cell detail | Known terrain/region classes and boundaries only |
 | O02 rooms/regions | Known room/region extents and labels | Region/room outlines and labels | Known named regions and coarse extent |
-| O03 actors/participants/followers | Individual currently visible/detected actors; own party members subject to policy | Collapse own party to one non-counting party marker; omit hostiles | Same party marker; omit hostile identities and counts |
-| O04 props/buildings/obstacles | Individual eligible objects with authorized fields | Eligible significant landmarks or grouped visual mass, no count | Named known landmarks/extents; omit small props |
-| O05 items/containers/collectibles | Individual known ground items; carried/contained items are not map tokens | One known cache/quest marker without item count or contents | Omit unless a known public quest/landmark reference permits a label |
+| O03 actors/participants/followers | Individual authorized player-controlled actors and currently visible/detected others | Authorized player-controlled actors remain individual and topmost; other actors follow disclosure policy | Same player-actor priority; omit unauthorized hostile identities and counts |
+| O04 props/buildings/obstacles | Individual eligible objects with authorized fields | Required eligible object/category summaries and landmarks | Required coarse summaries of eligible objects or known extents |
+| O05 items/containers/collectibles | Individual known ground items; carried/contained items are not map tokens | Required eligible ground-item/cache summaries, without contents | Required eligible coarse item/cache summaries, without contents |
 | O06 connectors/doors/ports | Known eligible endpoints and traversable/path detail | Simplified known connection | Known named connection only; never reveal secret/unknown links |
 | O07 interactables | Individual only with stable identity and authorized location | Eligible thematic marker without hidden identity | Named known marker only |
 | O08 traps/hazards | Individual only when detected/otherwise authorized | Known warning area, not hidden-hazard aggregate | Omit unless a known persistent public hazard area is authorized |
@@ -112,6 +114,110 @@ make an object eligible for loading but does not make its identity or detail
 disclosable. H3 scope membership, geometry roles, and lineage remain distinct
 from this representation policy.
 
+Below resolution 14, summarize eligible finer-grid contents within each
+coarse cell. Use geometry intersection, not just H3 parent membership:
+the five-foot tactical grid is not identical to H3 r14, and a footprint can
+cross an H3 boundary. Deduplicate each object within a cell; do not sum
+duplicated geometry roles. An extent crossing cells can contribute to each
+intersected cell, without implying multiple persistent objects.
+
+Summaries of eligible placed objects and ground items are required at
+coarser views, not optional or limited to landmarks. A summary can use an
+appropriate eligible placed object or item's visual as its representative,
+but it does not re-place it or make an aggregate an actionable instance.
+Group using permitted family/category facts, choose representatives
+deterministically from eligible members, and use only disclosable fields.
+The existing placeable definition provides `family`, `category` and
+`visual.sprite_id`; placement instances reference definitions and carry
+an `instance_id`. Do not favor a quest landmark unless that fact is itself
+authorized. Hidden, carried, contained, unknown or otherwise ineligible
+objects cannot affect the summary.
+
+If a group cannot be represented using authorized visual data, report the
+missing presentation capability explicitly; do not silently discard eligible
+objects or expose a hidden identity. A group with no eligible objects has
+no marker. Do not display counts by default. Any future count must count
+deduplicated eligible members only and be explicitly authorized.
+
+Paint order inside that coarse cell is fixed:
+
+1. Terrain is the bottom layer. Merge only authorized, known terrain; a
+   dominant class is a presentation choice, not a claim that all terrain
+   in the coarse cell is that class.
+2. Eligible summarized objects and items sit above terrain. Hidden and
+   undetected members cannot change the marker or its selection.
+3. Authorized player-controlled actors are the top map-content layer. Draw
+   each individually, including when several occupy the same coarse cell.
+   Do not fold them into a party marker or other summary.
+
+A campaign hex that the party has not explored, and for which no map has
+been granted, is unknown. Unknown is fog grey, not a terrain class or a
+summary. Do not infer contents from a neighbor, coarse parent or unloaded
+object. Map grants disclose only their explicitly authorized area and fields;
+they do not automatically reveal inhabitants, traps or current mutable
+state. Exploration discloses what the knowledge owner actually recorded.
+Known but not currently visible uses only permitted remembered information,
+not a fresh live view. A map grant need not provide an object observation.
+At a coarse level, retain the unknown part as grey and summarize only the
+known, authorized part. Fog cannot disclose hidden room outlines, terrain,
+object bounds or counts. Authorized player actors remain above the map
+content; their visibility is subject to the actor and audience policy.
+
+### Coarse groups spanning r11 chunks
+
+A displayed r9 cell can overlap several r11 chunks, and those H3
+resolutions are not exact geometric subdivisions. Treat the displayed
+coarse cell as the intersection of its actual boundary with the accepted
+ready chunk coverage, then apply audience and knowledge policy. Summarize
+only eligible facts in that intersection, deduplicating identities across
+chunks before selecting a representative. Do not fetch or infer the rest of
+the r9 cell merely to complete the summary, and do not claim a partial
+summary represents the entire r9 cell.
+
+Within accepted coverage, known portions may show authorized terrain and
+summaries; unknown portions remain fog grey. Outside accepted coverage is
+unloaded, not known empty or fog. Clip terrain classes and extent
+presentation to the authorized known portion of the accepted scope; a
+summary marker must not suggest knowledge outside that portion. Player
+actors remain individual and above those map-content layers where their
+existing policy authorizes them.
+
+When an adjacent chunk becomes ready, is evicted, or changes knowledge,
+recompute affected summaries from a consistent accepted composition and
+replace them atomically. No aggregate is actionable as an individual
+object. An overlap cannot double-count or duplicate its representative, and
+hidden members cannot influence its appearance. If consistent recomputation
+is unavailable, keep only still-authorized accepted presentation marked
+stale and surface the waiting or error state rather than mixing revisions.
+
+### Worked examples for implementation
+
+These are planned examples, not claims about existing behavior:
+
+- **A furnished room at r14:** two authorized player-controlled actors,
+  a table, and a chest use their existing tactical placements. A hidden trap
+  is not serialized. Terrain is below the visible objects and both actors.
+- **The same area at a designated coarser layer:** known terrain is summarized; an appropriate
+  eligible placed object may represent the table/chest group. Both authorized
+  player-controlled actors stay separate and above the summary. The
+  representative is not a new game object or a target for the entire group.
+- **Partially mapped coarse cell:** an authorized map reveals only part of
+  the cell. The known part can show the map's permitted terrain; the remaining
+  area is grey. The map alone does not disclose live actors, hidden traps or
+  chest contents. A later exploration update reveals only newly known facts.
+- **Boundary-crossing footprint:** a building intersects two coarse cells.
+  It can contribute to each cell's presentation, but is one domain object
+  and is deduplicated within each cell. Its anchor outside the scope does not
+  exclude the part that intersects it.
+- **Partially loaded r9 view:** one r9 cell intersects two r11 chunks, only
+  one of which is ready. Summarize eligible contents within the ready chunk's
+  known area; show its unexplored portion as grey and the other chunk as
+  unloaded. When that chunk is accepted, recompute from both without
+  duplicating a building that crosses their shared boundary.
+- **Moving away or switching levels:** a successful replacement removes
+  presentation no longer in scope. It does not delete the chest or stop a
+  persistent effect. A failed request does not masquerade as an empty map.
+
 ## PL04 - Effects, perception, and action envelopes
 
 - Keep all eight current effect adapter scopes: participant, actor, item,
@@ -126,12 +232,16 @@ from this representation policy.
   candidate path while callers migrate to shared complete geometry
   candidates. Do not copy its legacy payload coordinate aliases into the
   matrix or define a second area/effect engine.
-- Display scope and loaded client entities do not limit effect targeting,
-  movement, visibility checks, or simulation. Existing tactical-area,
-  LOS/LOE, target-filter, adapter-capability and expiry rules run against
-  their complete authoritative candidates at every selected display
-  resolution. Changing r9-r15 cannot change legal targets or check outcomes.
-- Light sources have an anchor and a separate influence extent. An emitter
+- Gameplay and precise placement use the existing standard five-foot
+  tactical grid and its owners, with r14 as the default H3 index reference.
+  Do not implement separate skill, movement, target or effect rules for
+  r9-r15. Display scope and loaded client entities do not limit the existing
+  gameplay authority; an action resolves against its authoritative tactical
+  data, not an aggregated overview marker.
+- Explicitly positioned light sources have an owner-defined anchor and a
+  separate supported influence extent. Room-wide lighting is associated
+  with its actual room extent; unclassified generic entries do not acquire
+  an invented anchor or range. An emitter
   can affect the requested scope when its anchor is outside it. Display the
   resulting eligible illumination, not an undisclosed emitter identity.
   Light, LOS, portals and effects do not cross runtime level contexts merely
@@ -171,8 +281,19 @@ Focused acceptance cases for V08/V09:
 - Each family follows PL03 at all enabled resolutions; unsupported aggregate
   input is explicitly omitted/rejected rather than replaced by a fabricated
   point or success-shaped empty result.
-- Equivalent action/effect/LOS inputs produce the same result at r9 and r15,
-  including a valid target outside the rendered/requested map disk.
+- At each designated coarse layer, several authorized player-controlled
+  actors sharing one cell remain individually visible above terrain and
+  summaries.
+- A mixed known/unknown coarse cell keeps its unknown portion grey; a map
+  grant reveals only its permitted area and fields, never an undetected trap.
+- An object whose footprint crosses a cell boundary participates in each
+  intersected scope without duplicate counts within either cell. Removing
+  a hidden object cannot alter any authorized summary.
+- A skill, effect or LOS check uses standard tactical data while a coarse
+  overview is displayed, including a valid target outside the rendered disk.
+  No alternate-resolution gameplay rules are required.
+- Eligible ground items and placed objects receive summaries at coarse
+  resolutions, including when no landmark or quest marker is present.
 - Effect expiry and audience changes invalidate authorized presentation
   without requiring a spatial geometry revision; unloaded client data never
   stops simulation or destroys knowledge.

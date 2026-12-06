@@ -489,7 +489,6 @@ class StorylineManagerService {
    */
   public function saveGeneratedTemplate(array $template): array {
     $this->assertCanonicalStorylineStorageReady();
-    $encoded = json_encode($template, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     $definition = array_merge($template, ['schema_version' => 'storyline-definition-v1']);
     return $this->persistCanonicalTemplate($definition, [
       'version' => (string) $template['version'],
@@ -499,8 +498,7 @@ class StorylineManagerService {
       'entry_point_actor_id' => (string) ($template['metadata']['generated_outline']['entry_point']['primary_quest_giver_id'] ?? ''),
       'entry_point_location_id' => (string) ($template['metadata']['generated_outline']['entry_point']['primary_location_id'] ?? ''),
       'primary_quest_id' => (string) ($template['questline']['primary_quest_id'] ?? ''),
-      'contract_hash' => hash('sha256', $encoded),
-    ], (string) $template['version']);
+    ], NULL, TRUE);
   }
 
   /**
@@ -523,12 +521,12 @@ class StorylineManagerService {
     ], $version);
   }
 
-  private function persistCanonicalTemplate(array $definition, array $fields, ?string $expected_version = NULL): array {
+  private function persistCanonicalTemplate(array $definition, array $fields, ?string $expected_version = NULL, bool $generated = FALSE): array {
     $template_id = (string) ($definition['template_id'] ?? '');
     if ($template_id === '') {
       throw new \InvalidArgumentException('storyline_publication_identity_missing');
     }
-    StorylineDependencyResolver::assertCompositionAvailable($template_id, $definition);
+    $this->resolveTemplateDependencies($template_id, $definition);
     $transaction = $this->database->startTransaction();
     try {
       $result = $this->database->select(self::CANONICAL_STORYLINE_TABLE, 's')
@@ -543,8 +541,55 @@ class StorylineManagerService {
       if ($row !== FALSE) {
         $this->assertExactTemplateRowIdentity($template_id, $row);
       }
-      if ($row !== FALSE && $expected_version !== NULL && (string) ($row['version'] ?? '') !== $expected_version) {
-        throw new \UnexpectedValueException('storyline_publication_version_conflict:' . $template_id);
+      if ($expected_version !== NULL) {
+        $definition['metadata']['version'] = $expected_version;
+        if (array_key_exists('version', $definition)) {
+          $definition['version'] = $expected_version;
+        }
+        if ($row !== FALSE) {
+          $current_version = (string) ($row['version'] ?? '');
+          if ($current_version === $expected_version) {
+            $existing = $this->hydrateTemplateRow($row)['template_data'];
+            $existing['metadata']['version'] = $current_version;
+            if (array_key_exists('version', $existing)) {
+              $existing['version'] = $current_version;
+            }
+            if ($existing !== $definition) {
+              throw new \UnexpectedValueException('storyline_publication_version_conflict:' . $template_id);
+            }
+            $saved = $this->getTemplate($template_id);
+            $saved['publication_id'] = (new StorylinePublicationStorage($this->database))->recordPublished($template_id, $saved['template_data']);
+            return $saved;
+          }
+          if (version_compare($expected_version, $current_version, '<=')) {
+            throw new \UnexpectedValueException('storyline_publication_version_conflict:' . $template_id);
+          }
+        }
+      }
+      if ($expected_version === NULL) {
+        $version = $row === FALSE ? ($generated ? (string) $fields['version'] : '1.0.0') : (string) $row['version'];
+        if ($row !== FALSE) {
+          if (!preg_match('/^(\d+)\.(\d+)\.(\d+)$/', $version, $parts)) {
+            throw new \UnexpectedValueException('storyline_publication_version_invalid:' . $template_id . ':' . $version);
+          }
+          $version = $parts[1] . '.' . $parts[2] . '.' . ((int) $parts[3] + 1);
+          if ($generated && version_compare((string) $fields['version'], $version, '>')) {
+            $version = (string) $fields['version'];
+          }
+        }
+        $fields['version'] = $version;
+        if ($generated) {
+          $definition['version'] = $version;
+          if (isset($definition['metadata']['version'])) {
+            $definition['metadata']['version'] = $version;
+          }
+          $template = $definition;
+          $template['schema_version'] = 'storyline-template-v1';
+          $fields['contract_hash'] = hash('sha256', json_encode($template, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+        }
+        else {
+          $definition['metadata']['version'] = $version;
+        }
       }
       $publications = new StorylinePublicationStorage($this->database);
       if ($row !== FALSE) {
@@ -596,33 +641,31 @@ class StorylineManagerService {
     $status = !empty($options['activate']) ? 'active' : ((string) ($options['status'] ?? 'available'));
     $is_primary = !empty($options['is_primary']);
     $now = time();
-    $template_version = trim((string) ($normalized['version'] ?? ($normalized['metadata']['version'] ?? '1.0.0')));
+    $template_version = trim((string) ($options['source_template']['version'] ?? $normalized['version'] ?? ($normalized['metadata']['version'] ?? '1.0.0')));
     if ($template_version === '') {
       $template_version = '1.0.0';
     }
     $contract_hash = hash('sha256', json_encode($instance['storyline_data'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 
-    $this->database->insert('dc_campaign_storylines')
-      ->fields([
-        'campaign_id' => $campaign_id,
-        'storyline_id' => $storyline_id,
-        'template_id' => isset($normalized['template_id']) ? (string) $normalized['template_id'] : NULL,
-        'name' => (string) $normalized['name'],
-        'status' => $status,
-        'priority' => isset($options['priority']) ? (int) $options['priority'] : 0,
-        'is_primary' => $is_primary ? 1 : 0,
-        'current_chapter_id' => $instance['current_chapter_id'] ?: NULL,
-        'current_scene_id' => $instance['current_scene_id'] ?: NULL,
-        'storyline_data' => json_encode($instance['storyline_data'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        'variables' => json_encode($instance['variables'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        'template_version' => $template_version,
-        'contract_hash' => $contract_hash,
-        'created_at' => $now,
-        'updated_at' => $now,
-        'activated_at' => $status === 'active' ? $now : NULL,
-        'completed_at' => NULL,
-      ])
-      ->execute();
+    (new CampaignStorylineStorage($this->database))->insert([
+      'campaign_id' => $campaign_id,
+      'storyline_id' => $storyline_id,
+      'template_id' => isset($normalized['template_id']) ? (string) $normalized['template_id'] : NULL,
+      'name' => (string) $normalized['name'],
+      'status' => $status,
+      'priority' => isset($options['priority']) ? (int) $options['priority'] : 0,
+      'is_primary' => $is_primary ? 1 : 0,
+      'current_chapter_id' => $instance['current_chapter_id'] ?: NULL,
+      'current_scene_id' => $instance['current_scene_id'] ?: NULL,
+      'storyline_data' => json_encode($instance['storyline_data'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+      'variables' => json_encode($instance['variables'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+      'template_version' => $template_version,
+      'contract_hash' => $contract_hash,
+      'created_at' => $now,
+      'updated_at' => $now,
+      'activated_at' => $status === 'active' ? $now : NULL,
+      'completed_at' => NULL,
+    ]);
 
     $this->attachQuestReferences(
       $campaign_id,
@@ -691,25 +734,21 @@ class StorylineManagerService {
     }
     $contract_hash = hash('sha256', json_encode($instance['storyline_data'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 
-    $this->database->update('dc_campaign_storylines')
-      ->fields([
-        'template_id' => isset($normalized['template_id']) ? (string) $normalized['template_id'] : NULL,
-        'name' => (string) $normalized['name'],
-        'status' => $status,
-        'current_chapter_id' => $instance['current_chapter_id'] ?: NULL,
-        'current_scene_id' => $instance['current_scene_id'] ?: NULL,
-        'storyline_data' => json_encode($instance['storyline_data'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        'variables' => json_encode($instance['variables'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        'template_version' => $template_version,
-        'contract_hash' => $contract_hash,
-        'updated_at' => $now,
-        'activated_at' => $status === 'active'
-          ? (!empty($row['activated_at']) ? (int) $row['activated_at'] : $now)
-          : NULL,
-      ])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('storyline_id', $storyline_id)
-      ->execute();
+    (new CampaignStorylineStorage($this->database))->update($campaign_id, $storyline_id, [
+      'template_id' => isset($normalized['template_id']) ? (string) $normalized['template_id'] : NULL,
+      'name' => (string) $normalized['name'],
+      'status' => $status,
+      'current_chapter_id' => $instance['current_chapter_id'] ?: NULL,
+      'current_scene_id' => $instance['current_scene_id'] ?: NULL,
+      'storyline_data' => json_encode($instance['storyline_data'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+      'variables' => json_encode($instance['variables'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+      'template_version' => $template_version,
+      'contract_hash' => $contract_hash,
+      'updated_at' => $now,
+      'activated_at' => $status === 'active'
+        ? (!empty($row['activated_at']) ? (int) $row['activated_at'] : $now)
+        : NULL,
+    ]);
 
     $this->attachQuestReferences(
       $campaign_id,
@@ -1052,13 +1091,16 @@ class StorylineManagerService {
     }
 
     $errors = [];
-    foreach ([
+    $required_fields = [
       'template_id' => 'Storyline ID',
       'name' => 'Storyline title',
-      'synopsis' => 'Storyline synopsis',
-      'level_range' => 'Storyline level range',
       'source' => 'Storyline source',
-    ] as $field => $label) {
+    ];
+    if ($this->hasStorylineQuestProgression($storyline_data)) {
+      $required_fields['synopsis'] = 'Storyline synopsis';
+      $required_fields['level_range'] = 'Storyline level range';
+    }
+    foreach ($required_fields as $field => $label) {
       if (trim((string) ($storyline_data[$field] ?? '')) === '') {
         $errors[] = "{$label} is required.";
       }
@@ -2369,7 +2411,7 @@ class StorylineManagerService {
         continue;
       }
       if (!isset($dungeon_room_ids[$dungeon_id][$room_id])) {
-        $errors[] = "{$path}: room '{$room_id}' is not placed in its declared dungeon '{$dungeon_id}'. Separate sites must use separate dungeons connected through the shared travel hub.";
+        $errors[] = "{$path}: room '{$room_id}' is not placed in its declared dungeon '{$dungeon_id}'. Publish that dungeon with the room placed, or correct its site binding.";
       }
     }
 
@@ -2417,7 +2459,7 @@ class StorylineManagerService {
         continue;
       }
       if (!isset($dungeon_contracts[$dungeon_id][$room_id])) {
-        $errors[] = "{$path}: room '{$room_id}' is not placed in declared dungeon '{$dungeon_id}'. Use separate dungeons for non-contiguous sites and connect them through the shared travel hub.";
+        $errors[] = "{$path}: room '{$room_id}' is not placed in declared dungeon '{$dungeon_id}'. Publish that dungeon with the room placed, or correct its site binding.";
       }
     }
     return array_values(array_unique($errors));
@@ -2500,15 +2542,9 @@ class StorylineManagerService {
    * @return array<int, string>
    *   Sorted unique dungeon ids.
    */
-  protected function extractReferencedDungeonIds(array $storyline_data): array {
+  public function extractReferencedDungeonIds(array $storyline_data): array {
     $dungeon_ids = [];
-    foreach ((array) ($storyline_data['asset_references'] ?? []) as $reference) {
-      if (!is_array($reference)) {
-        continue;
-      }
-      if (strtolower(trim((string) ($reference['asset_type'] ?? ''))) !== 'dungeon') {
-        continue;
-      }
+    foreach (StorylineRealizationService::collectStorylineAssetReferences($storyline_data, ['dungeon']) as $reference) {
       $asset_id = trim((string) ($reference['asset_id'] ?? ''));
       if ($asset_id !== '') {
         $dungeon_ids[$asset_id] = $asset_id;
@@ -3114,6 +3150,16 @@ class StorylineManagerService {
       throw new \InvalidArgumentException('Storyline template is invalid', 400);
     }
 
+    $publications = new StorylinePublicationStorage($this->database);
+    $snapshot_id = $publications->record($template_id, $definition);
+    $snapshot = $publications->load($template_id, $snapshot_id);
+    $options['source_template'] = [
+      'template_id' => $template_id,
+      'snapshot_id' => $snapshot_id,
+      'version' => (string) ($template['version'] ?? '1.0.0'),
+      'is_publication' => $snapshot['is_publication'],
+    ];
+
     return $this->createCampaignStoryline($campaign_id, $definition, $options + ['template_id' => $template_id]);
   }
 
@@ -3151,6 +3197,7 @@ class StorylineManagerService {
       }
       $contacts = is_array($storyline_data['contacts'] ?? NULL) ? $storyline_data['contacts'] : [];
       $needs_materialization = FALSE;
+      $room_mappings = (array) ($storyline_data['metadata']['campaign_attachment']['room_mappings'] ?? []);
       foreach ($contacts as $contact) {
         if (!is_array($contact)) {
           continue;
@@ -3162,7 +3209,6 @@ class StorylineManagerService {
           continue;
         }
         $source_location_id = trim((string) ($runtime_materialization['canonical_location_id'] ?? ''));
-        $room_mappings = (array) ($storyline_data['metadata']['campaign_attachment']['room_mappings'] ?? []);
         if (($room_mappings[$source_location_id] ?? $source_location_id) !== $location_id) {
           continue;
         }
@@ -3177,15 +3223,44 @@ class StorylineManagerService {
         'storyline_id' => (string) ($row['storyline_id'] ?? ''),
         'storyline_data' => $storyline_data,
       ];
-      $realized = array_merge(
-        $realized,
-        $this->storylineRealizationService->realizeStorylineNpcs(
-          $campaign_id,
-          $storyline,
-          (array) ($storyline_data['metadata']['campaign_attachment']['actor_mappings'] ?? []),
-          (array) ($storyline_data['metadata']['campaign_attachment']['room_mappings'] ?? [])
-        )
-      );
+      $transaction = $this->database->startTransaction();
+      try {
+        if (!array_key_exists($source_location_id, $room_mappings)) {
+          $campaign = $this->database->select('dc_campaigns', 'c')
+            ->fields('c', ['id'])->condition('id', $campaign_id)
+            ->forUpdate()->execute()->fetchField();
+          if ($campaign === FALSE) {
+            throw new \DomainException('storyline_actor_location_mapping_missing:' . $source_location_id);
+          }
+          $room = $this->database->select('dc_campaign_rooms', 'r')
+            ->fields('r', ['room_id', 'source_room_id'])
+            ->condition('campaign_id', $campaign_id)
+            ->condition('room_id', $location_id)
+            ->range(0, 2)->forUpdate()->execute()->fetchAll(\PDO::FETCH_ASSOC);
+          if (count($room) !== 1 || $room[0]['room_id'] !== $location_id
+            || (trim((string) ($room[0]['source_room_id'] ?? '')) !== ''
+              && $room[0]['source_room_id'] !== $source_location_id)) {
+            throw new \DomainException('storyline_actor_location_mapping_missing:' . $source_location_id);
+          }
+          $room_mappings[$source_location_id] = $location_id;
+        }
+        $realized = array_merge(
+          $realized,
+          $this->storylineRealizationService->realizeStorylineNpcs(
+            $campaign_id,
+            $storyline,
+            (array) ($storyline_data['metadata']['campaign_attachment']['actor_mappings'] ?? []),
+            $room_mappings,
+            NULL,
+            \Drupal::currentUser()
+          )
+        );
+        unset($transaction);
+      }
+      catch (\Throwable $exception) {
+        $transaction->rollBack();
+        throw $exception;
+      }
     }
 
     return array_values(array_unique(array_filter(array_map('strval', $realized))));
@@ -3538,23 +3613,26 @@ class StorylineManagerService {
     }
 
     if ($primary) {
-      $this->database->update('dc_campaign_storylines')
-        ->fields(['is_primary' => 0, 'updated_at' => time()])
+      $other_primary_ids = $this->database->select('dc_campaign_storylines', 's')
+        ->fields('s', ['storyline_id'])
         ->condition('campaign_id', $campaign_id)
         ->condition('storyline_id', $storyline_id, '<>')
-        ->execute();
+        ->condition('is_primary', 1)
+        ->execute()->fetchCol();
+      foreach ($other_primary_ids as $other_storyline_id) {
+        (new CampaignStorylineStorage($this->database))->update($campaign_id, (string) $other_storyline_id, [
+          'is_primary' => 0,
+          'updated_at' => time(),
+        ]);
+      }
     }
 
-    $this->database->update('dc_campaign_storylines')
-      ->fields([
-        'status' => 'active',
-        'is_primary' => $primary ? 1 : (int) ($row['is_primary'] ?? 0),
-        'activated_at' => (int) ($row['activated_at'] ?? time()) ?: time(),
-        'updated_at' => time(),
-      ])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('storyline_id', $storyline_id)
-      ->execute();
+    (new CampaignStorylineStorage($this->database))->update($campaign_id, $storyline_id, [
+      'status' => 'active',
+      'is_primary' => $primary ? 1 : (int) ($row['is_primary'] ?? 0),
+      'activated_at' => (int) ($row['activated_at'] ?? time()) ?: time(),
+      'updated_at' => time(),
+    ]);
 
     $this->persistCampaignStorylinePointers($campaign_id, $storyline_id, $primary || !empty($row['is_primary']));
     $this->logStorylineEvent(
@@ -3592,15 +3670,11 @@ class StorylineManagerService {
       throw new \RuntimeException('Campaign storyline attachment metadata could not be encoded.');
     }
     $now = time();
-    $this->database->update('dc_campaign_storylines')
-      ->fields([
-        'storyline_data' => $encoded,
-        'contract_hash' => hash('sha256', $encoded),
-        'updated_at' => $now,
-      ])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('storyline_id', $storyline_id)
-      ->execute();
+    (new CampaignStorylineStorage($this->database))->update($campaign_id, $storyline_id, [
+      'storyline_data' => $encoded,
+      'contract_hash' => hash('sha256', $encoded),
+      'updated_at' => $now,
+    ]);
     $this->synchronizeCampaignValidationIndexes($campaign_id, $storyline_id);
     $this->logStorylineEvent(
       $campaign_id,
@@ -3642,6 +3716,9 @@ class StorylineManagerService {
     $runtime_context = $this->loadRuntimeCampaignContext($campaign_id);
     $runtime_dungeon_id = $runtime_context['runtime_dungeon_id'];
     $active_room_id = $runtime_context['runtime_active_room_id'];
+    if (count($room_ids) === 1 && $room_ids[0] === $active_room_id) {
+      return;
+    }
     $storyline_dungeon_ids = $this->collectActiveStorylineDungeonIds($storyline);
     $requires_active_room_bridge = $storyline_dungeon_ids === []
       || in_array($runtime_dungeon_id, $storyline_dungeon_ids, TRUE);
@@ -4148,11 +4225,7 @@ class StorylineManagerService {
       $fields['completed_at'] = time();
     }
 
-    $this->database->update('dc_campaign_storylines')
-      ->fields($fields)
-      ->condition('campaign_id', $campaign_id)
-      ->condition('storyline_id', $storyline_id)
-      ->execute();
+    (new CampaignStorylineStorage($this->database))->update($campaign_id, $storyline_id, $fields);
 
     $this->logStorylineEvent(
       $campaign_id,
@@ -4194,38 +4267,45 @@ class StorylineManagerService {
    */
   protected function applyBranchChoiceToQuests(int $campaign_id, string $storyline_id, array $branch_result): void {
     $lifecycle = $this->resolveStorylineQuestLifecycleService();
-    $superseded = [];
-    $target_template_id = (string) $branch_result['target_quest_id'];
-    foreach (array_values(array_filter((array) ($branch_result['effects']['storyline'] ?? []), 'is_array')) as $effect) {
-      $target_type = (string) ($effect['target_type'] ?? '');
-      $operation = (string) ($effect['operation'] ?? '');
-      if ($target_type === 'task' && in_array($operation, ['lock', 'resolve'], TRUE)) {
-        $quest = $lifecycle->loadQuestByTemplate($campaign_id, (string) $effect['target_id']);
-        if ($quest !== NULL && $lifecycle->supersedeOpenQuest($campaign_id, (string) $quest['quest_id'])) {
-          $superseded[] = (string) $quest['quest_id'];
-        }
-      }
-      elseif ($target_type === 'storyline' && $operation === 'redirect') {
-        $open = $this->database->select('dc_campaign_quests', 'q')
-          ->fields('q', ['quest_id', 'source_template_id'])
-          ->condition('campaign_id', $campaign_id)
-          ->condition('storyline_id', $storyline_id)
-          ->condition('status', StorylineQuestLifecycleService::OPEN_STATUSES, 'IN')
-          ->execute()
-          ->fetchAll(\PDO::FETCH_ASSOC);
-        foreach ($open as $quest) {
-          if ((string) $quest['source_template_id'] !== $target_template_id && $lifecycle->supersedeOpenQuest($campaign_id, (string) $quest['quest_id'])) {
-            $superseded[] = (string) $quest['quest_id'];
-          }
-        }
-      }
-    }
     $row = $this->database->select('dc_campaign_storylines', 's')
       ->fields('s')
       ->condition('campaign_id', $campaign_id)
       ->condition('storyline_id', $storyline_id)
       ->execute()
       ->fetchAssoc();
+    $storyline_data = is_array($row) ? $this->decodeJsonColumn($row['storyline_data'] ?? NULL) : [];
+    $superseded = [];
+    $target_template_id = (string) $branch_result['target_quest_id'];
+    foreach (array_values(array_filter((array) ($branch_result['effects']['storyline'] ?? []), 'is_array')) as $effect) {
+      $target_type = (string) ($effect['target_type'] ?? '');
+      $operation = (string) ($effect['operation'] ?? '');
+      if ($target_type === 'task' && in_array($operation, ['lock', 'resolve'], TRUE)) {
+        $quest_id = (string) $effect['target_id'];
+        $version = self::capturedQuestVersion($storyline_data, $quest_id);
+        $quest = $lifecycle->loadQuestByTemplate($campaign_id, $quest_id, $version, $version !== NULL ? $storyline_id : NULL);
+        if ($quest !== NULL && $lifecycle->supersedeOpenQuest($campaign_id, (string) $quest['quest_id'])) {
+          $superseded[] = (string) $quest['quest_id'];
+        }
+      }
+      elseif ($target_type === 'storyline' && $operation === 'redirect') {
+        $open = $this->database->select('dc_campaign_quests', 'q')
+          ->fields('q', ['quest_id', 'source_template_id', 'template_version'])
+          ->condition('campaign_id', $campaign_id)
+          ->condition('storyline_id', $storyline_id)
+          ->condition('status', StorylineQuestLifecycleService::OPEN_STATUSES, 'IN')
+          ->execute()
+          ->fetchAll(\PDO::FETCH_ASSOC);
+        foreach ($open as $quest) {
+          $version = self::capturedQuestVersion($storyline_data, (string) $quest['source_template_id']);
+          if ($version !== NULL && ($quest['template_version'] ?? NULL) !== $version) {
+            continue;
+          }
+          if ((string) $quest['source_template_id'] !== $target_template_id && $lifecycle->supersedeOpenQuest($campaign_id, (string) $quest['quest_id'])) {
+            $superseded[] = (string) $quest['quest_id'];
+          }
+        }
+      }
+    }
     $offered = is_array($row) && $this->materializeCurrentStorylineQuestTemplates($campaign_id, $storyline_id, 'branch_resolved', NULL, [], $row);
     if ($superseded !== [] || $offered) {
       $this->logStorylineEvent(
@@ -4270,7 +4350,9 @@ class StorylineManagerService {
           // choice only while that task's quest is open.
           $choices = array_values(array_filter((array) ($data['questline']['storyline_choices'] ?? []), 'is_array'));
           foreach (array_values(array_filter((array) ($data['questline']['quest_nodes'] ?? []), 'is_array')) as $node) {
-            $quest = $this->resolveStorylineQuestLifecycleService()->loadQuestByTemplate($campaign_id, (string) ($node['quest_id'] ?? ''));
+            $quest_id = (string) ($node['quest_id'] ?? '');
+            $version = self::capturedQuestVersion($data, $quest_id);
+            $quest = $this->resolveStorylineQuestLifecycleService()->loadQuestByTemplate($campaign_id, $quest_id, $version, $version !== NULL ? (string) $row['storyline_id'] : NULL);
             if ($quest !== NULL && in_array((string) $quest['status'], StorylineQuestLifecycleService::OPEN_STATUSES, TRUE)) {
               array_push($choices, ...array_values(array_filter((array) ($node['choices'] ?? []), 'is_array')));
             }
@@ -4281,7 +4363,7 @@ class StorylineManagerService {
             if (!is_array($when) || $decision_id === '' || isset($resolved[$decision_id])) {
               continue;
             }
-            if ($this->storyStateHolds($campaign_id, $data, $when)) {
+            if ($this->storyStateHolds($campaign_id, $data, $when, (string) $row['storyline_id'])) {
               $next = ['storyline_id' => (string) $row['storyline_id'], 'decision_id' => $decision_id, 'choice_id' => (string) $choice['choice_id']];
               break 2;
             }
@@ -4311,7 +4393,7 @@ class StorylineManagerService {
    * An actor is lost when it died or fled the room in an encounter; that
    * fate is recorded on the campaign actor when the encounter ends.
    */
-  protected function storyStateHolds(int $campaign_id, array $storyline_data, array $when): bool {
+  protected function storyStateHolds(int $campaign_id, array $storyline_data, array $when, ?string $storyline_id = NULL): bool {
     $subject_id = trim((string) ($when['subject_id'] ?? ''));
     $measure = (string) ($when['measure'] ?? '');
     $fates = function (array $instance_ids) use ($campaign_id): array {
@@ -4357,7 +4439,8 @@ class StorylineManagerService {
         return $measure === 'lost' ? in_array($fate, ['dead', 'fled'], TRUE) : $fate === $measure;
 
       case 'task':
-        $quest = $this->resolveStorylineQuestLifecycleService()->loadQuestByTemplate($campaign_id, $subject_id);
+        $version = self::capturedQuestVersion($storyline_data, $subject_id);
+        $quest = $this->resolveStorylineQuestLifecycleService()->loadQuestByTemplate($campaign_id, $subject_id, $version, $version !== NULL ? $storyline_id : NULL);
         if ($quest === NULL) {
           return FALSE;
         }
@@ -4545,6 +4628,7 @@ class StorylineManagerService {
         'quest_id',
         'status',
         'source_template_id',
+        'template_version',
         'location_id',
         'giver_npc_id',
         'storyline_id',
@@ -4573,6 +4657,19 @@ class StorylineManagerService {
     }
 
     $storyline_data = $this->decodeJsonColumn($row['storyline_data'] ?? NULL);
+    $source_template_id = trim((string) ($quest['source_template_id'] ?? ''));
+    $captured_version = self::capturedQuestVersion($storyline_data, $source_template_id);
+    if ($captured_version !== NULL && ($quest['template_version'] ?? NULL) !== $captured_version) {
+      throw new \UnexpectedValueException(sprintf(
+        'storyline_quest_version_mismatch: campaign=%d storyline=%s quest=%s template=%s expected=%s actual=%s',
+        $campaign_id,
+        $storyline_id,
+        $quest_id,
+        $source_template_id,
+        $captured_version,
+        (string) ($quest['template_version'] ?? '')
+      ));
+    }
     $linked_quests = $storyline_data['linked_quests'] ?? [];
     $linked_quest_key = (string) $quest_id;
     $linked_quest_row = [
@@ -4581,7 +4678,6 @@ class StorylineManagerService {
       'scene_id' => (string) ($quest['storyline_scene_id'] ?? ''),
       'status' => (string) ($quest['status'] ?? 'available'),
     ];
-    $source_template_id = trim((string) ($quest['source_template_id'] ?? ''));
     if ($source_template_id !== '') {
       $linked_quest_row['source_template_id'] = $source_template_id;
     }
@@ -4647,7 +4743,13 @@ class StorylineManagerService {
     );
     $this->backfillQuestGiverLocationAnchors($contacts, $asset_references, $chapters);
     $tags = array_values(array_filter(array_map('strval', is_array($definition['tags'] ?? NULL) ? $definition['tags'] : [])));
-    $metadata = $this->normalizeStorylineMetadata($definition, $chapters, $contacts, $asset_references, $tags);
+    $has_quests = $this->hasStorylineQuestProgression([
+      'chapters' => $chapters,
+      'linked_quests' => $linked_quests,
+      'questline' => $questline,
+      'asset_references' => array_values($asset_references),
+    ]);
+    $metadata = $this->normalizeStorylineMetadata($definition, $chapters, $contacts, $asset_references, $tags, $has_quests);
 
     return [
       'schema_version' => self::STORYLINE_DEFINITION_SCHEMA_VERSION,
@@ -4675,7 +4777,8 @@ class StorylineManagerService {
     array $chapters,
     array $contacts,
     array $asset_references,
-    array $tags
+    array $tags,
+    bool $has_quests,
   ): array {
     $metadata = is_array($definition['metadata'] ?? NULL) ? $definition['metadata'] : [];
     $goal = trim((string) (
@@ -4697,9 +4800,9 @@ class StorylineManagerService {
     $generation_phase = $this->inferStorylineGenerationPhase($definition, $outline, $tags, $chapters);
     $outline['generation_phase'] = $generation_phase;
     $outline['goal'] = trim((string) ($outline['goal'] ?? $goal));
-    $outline['entry_point'] = $this->normalizeStorylineEntryPoint($outline['entry_point'] ?? [], $contacts, $chapters, $asset_references, $definition);
+    $outline['entry_point'] = $this->normalizeStorylineEntryPoint($outline['entry_point'] ?? [], $contacts, $chapters, $asset_references, $definition, $has_quests);
 
-    if ($generation_phase === 'bootstrap') {
+    if ($generation_phase === 'bootstrap' && $has_quests) {
       $first_chapter = is_array($chapters[0] ?? NULL) ? $chapters[0] : [];
       $lead_location_id = $this->resolveStorylineLeadLocationId($definition, $asset_references);
       $speaker_contact = $this->resolvePrimaryQuestGiverContact($contacts);
@@ -4828,7 +4931,7 @@ class StorylineManagerService {
   /**
    * Build an explicit storyline entry-point node for graph validation and UX.
    */
-  protected function normalizeStorylineEntryPoint(mixed $entry_point, array $contacts, array $chapters, array $asset_references, array $definition): array {
+  protected function normalizeStorylineEntryPoint(mixed $entry_point, array $contacts, array $chapters, array $asset_references, array $definition, bool $has_quests): array {
     $entry_point = is_array($entry_point) ? $entry_point : [];
 
     $first_chapter = is_array($chapters[0] ?? NULL) ? $chapters[0] : [];
@@ -4895,7 +4998,7 @@ class StorylineManagerService {
       ?? $definition['entry_detail_summary']
       ?? ($primary_quest_giver_name !== ''
         ? "{$primary_quest_giver_name} briefs the party on the storyline details."
-        : 'The primary quest giver briefs the party on the storyline details.')
+        : ($has_quests ? 'The primary quest giver briefs the party on the storyline details.' : ''))
     ));
 
     return [
@@ -5119,16 +5222,22 @@ class StorylineManagerService {
    * Quest status by quest ID and by questline (template) ID for a storyline.
    *
    * @return array<string, string>
+   *   Statuses keyed by quest instance and template ID.
    */
-  protected function loadStorylineQuestStatusMap(int $campaign_id, string $storyline_id): array {
+  protected function loadStorylineQuestStatusMap(int $campaign_id, string $storyline_id, array $storyline_data): array {
     $map = [];
     $rows = $this->database->select('dc_campaign_quests', 'q')
-      ->fields('q', ['quest_id', 'source_template_id', 'status'])
+      ->fields('q', ['quest_id', 'source_template_id', 'template_version', 'status'])
       ->condition('campaign_id', $campaign_id)
       ->condition('storyline_id', $storyline_id)
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
     foreach ($rows as $row) {
+      $template_id = (string) ($row['source_template_id'] ?? '');
+      $version = self::capturedQuestVersion($storyline_data, $template_id);
+      if ($version !== NULL && ($row['template_version'] ?? NULL) !== $version) {
+        continue;
+      }
       foreach (['quest_id', 'source_template_id'] as $key) {
         $id = trim((string) ($row[$key] ?? ''));
         if ($id !== '') {
@@ -5804,6 +5913,9 @@ class StorylineManagerService {
       ? $variables['branch_choices']
       : [];
     $runtime_metadata = is_array($normalized['metadata'] ?? NULL) ? $normalized['metadata'] : [];
+    if (isset($options['source_template'])) {
+      $runtime_metadata['source_template'] = $options['source_template'];
+    }
     $runtime_metadata['template_id'] = (string) ($normalized['template_id'] ?? '');
     $runtime_metadata['name'] = (string) ($normalized['name'] ?? '');
     $runtime_metadata['synopsis'] = (string) ($normalized['synopsis'] ?? '');
@@ -5900,7 +6012,7 @@ class StorylineManagerService {
     $questline = is_array($storyline_data['questline'] ?? NULL) ? $storyline_data['questline'] : [];
     $nodes = array_values(array_filter(is_array($questline['quest_nodes'] ?? NULL) ? $questline['quest_nodes'] : [], 'is_array'));
     if ($nodes === []) {
-      if ($payload_type === 'definition') {
+      if ($this->hasStorylineQuestProgression($storyline_data)) {
         $errors[] = 'Questline progression requires at least one quest/task node from hook to storyline completion.';
       }
       return $errors;
@@ -7791,6 +7903,24 @@ class StorylineManagerService {
   }
 
   /**
+   * Whether the storyline declares quest progression rather than just a site.
+   */
+  protected function hasStorylineQuestProgression(array $storyline_data): bool {
+    $questline = is_array($storyline_data['questline'] ?? NULL) ? $storyline_data['questline'] : [];
+    if (trim((string) ($questline['primary_quest_id'] ?? '')) !== ''
+      || !empty($questline['quest_nodes']) || !empty($questline['storyline_choices'])
+      || $this->collectStorylineQuestIdsForObjectiveValidation($storyline_data) !== []) {
+      return TRUE;
+    }
+    foreach ((array) ($storyline_data['asset_references'] ?? []) as $reference) {
+      if (is_array($reference) && ($reference['asset_type'] ?? NULL) === 'quest') {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
    * Collect objective target anchors from storyline payload references.
    *
    * @param array<string, mixed> $storyline_data
@@ -7994,6 +8124,7 @@ class StorylineManagerService {
       $findings[] = ['severity' => 'warning', 'code' => $code, 'message' => $message] + $subject;
     };
     $storyline_template_id = trim((string) ($definition['template_id'] ?? ''));
+    $has_quests = $this->hasStorylineQuestProgression($definition);
     $chapters = array_values(array_filter(is_array($definition['chapters'] ?? NULL) ? $definition['chapters'] : [], 'is_array'));
     $chapter_ids = [];
     $scene_ids = [];
@@ -8012,7 +8143,7 @@ class StorylineManagerService {
           }
 
           $scene_quest_ids = array_values(array_filter(array_map('strval', is_array($scene['quest_ids'] ?? NULL) ? $scene['quest_ids'] : []), static fn(string $id): bool => trim($id) !== ''));
-          if ($scene_quest_ids === []) {
+          if ($has_quests && $scene_quest_ids === []) {
             $errors[] = "Scene '{$scene_id}' is missing quest_ids progression gate.";
           }
         }
@@ -8247,10 +8378,10 @@ class StorylineManagerService {
       $broker_id = trim((string) ($entry_point['broker_id'] ?? ''));
       $detail_summary = trim((string) ($entry_point['detail_summary'] ?? ''));
 
-      if ($primary_quest_giver_id === '') {
+      if ($has_quests && $primary_quest_giver_id === '') {
         $errors[] = 'Storyline entry_point.primary_quest_giver_id is required.';
       }
-      if ($primary_quest_giver_name === '') {
+      if ($has_quests && $primary_quest_giver_name === '') {
         $errors[] = 'Storyline entry_point.primary_quest_giver_name is required.';
       }
       if ($primary_dungeon_id === '') {
@@ -8265,7 +8396,7 @@ class StorylineManagerService {
       if ($primary_location_id === '') {
         $errors[] = 'Storyline entry_point.primary_location_id is required and must reference a storyline or canonical room/location anchor.';
       }
-      if ($detail_summary === '') {
+      if ($has_quests && $detail_summary === '') {
         $errors[] = 'Storyline entry_point.detail_summary is required.';
       }
       if (!in_array($introduction_path, ['direct', 'brokered'], TRUE)) {
@@ -9200,7 +9331,7 @@ class StorylineManagerService {
     $storyline_id = (string) ($row['storyline_id'] ?? '');
     $storyline_data = $this->normalizeRuntimeStorylineData($this->decodeJsonColumn($row['storyline_data'] ?? NULL));
 
-    $quest_state_map = $this->loadStorylineQuestStatusMap($campaign_id, $storyline_id);
+    $quest_state_map = $this->loadStorylineQuestStatusMap($campaign_id, $storyline_id, $storyline_data);
 
     $sync = $this->synchronizeStorylineDataWithQuestStates(
       $storyline_data,
@@ -9232,11 +9363,7 @@ class StorylineManagerService {
       $fields['activated_at'] = time();
     }
 
-    $this->database->update('dc_campaign_storylines')
-      ->fields($fields)
-      ->condition('campaign_id', $campaign_id)
-      ->condition('storyline_id', $storyline_id)
-      ->execute();
+    $updated = (new CampaignStorylineStorage($this->database))->update($campaign_id, $storyline_id, $fields);
 
     foreach ($sync['events'] as $event) {
       $this->logStorylineEvent(
@@ -9252,7 +9379,7 @@ class StorylineManagerService {
       );
     }
 
-    return array_replace($row, $fields);
+    return $updated;
   }
 
   /**
@@ -9282,6 +9409,35 @@ class StorylineManagerService {
     }
 
     return ($rank[$incoming] ?? 0) >= ($rank[$existing] ?? 0) ? $incoming : $existing;
+  }
+
+  /**
+   * Select the quest version recorded in a storyline.
+   */
+  public static function capturedQuestVersion(array $storyline_data, string $quest_id): ?string {
+    $contract = $storyline_data['metadata']['quest_capture_contract'] ?? NULL;
+    if ($contract === NULL) {
+      return NULL;
+    }
+    if (!in_array($contract, ['published-v1', 'draft-v1'], TRUE)) {
+      throw new \UnexpectedValueException('storyline_quest_capture_contract_invalid');
+    }
+    $captures = $storyline_data['metadata']['quest_source_captures'] ?? [];
+    if (!is_array($captures) || !array_is_list($captures)) {
+      throw new \UnexpectedValueException('storyline_quest_captures_invalid');
+    }
+    $version = NULL;
+    foreach ($captures as $capture) {
+      if (!is_array($capture) || ($capture['quest_id'] ?? NULL) !== $quest_id) {
+        continue;
+      }
+      if ($version !== NULL || !is_string($capture['version'] ?? NULL)
+        || $capture['version'] === '' || trim($capture['version']) !== $capture['version']) {
+        throw new \UnexpectedValueException('storyline_quest_capture_invalid:' . $quest_id);
+      }
+      $version = $capture['version'];
+    }
+    return $version;
   }
 
   /**
@@ -9325,7 +9481,7 @@ class StorylineManagerService {
     $activation_character_id = $this->resolveStorylineQuestActivationCharacterId($campaign_id, $character_id);
     $materialized = FALSE;
     $quest_nodes = array_values(array_filter((array) ($storyline_data['questline']['quest_nodes'] ?? []), 'is_array'));
-    $node_status = $this->loadStorylineQuestStatusMap($campaign_id, $storyline_id);
+    $node_status = $this->loadStorylineQuestStatusMap($campaign_id, $storyline_id, $storyline_data);
     foreach ($template_ids as $template_id) {
       $template_id = trim($template_id);
       if ($template_id === '') {
@@ -9347,7 +9503,9 @@ class StorylineManagerService {
       $quest_link = is_array($storyline_data['linked_quests'][$template_id] ?? NULL)
         ? $storyline_data['linked_quests'][$template_id]
         : [];
-      $preexisting_quest_row = $quest_lifecycle->loadQuestByTemplate($campaign_id, $template_id);
+      $version = self::capturedQuestVersion($storyline_data, $template_id);
+      $quest_storyline_id = $version !== NULL ? $storyline_id : NULL;
+      $preexisting_quest_row = $quest_lifecycle->loadQuestByTemplate($campaign_id, $template_id, $version, $quest_storyline_id);
       $inserted = $quest_lifecycle->ensureOfferedQuestFromTemplate(
         $campaign_id,
         $template_id,
@@ -9358,7 +9516,8 @@ class StorylineManagerService {
           $storyline_row,
           $quest_link,
           $triggering_quest,
-          $template_id
+          $template_id,
+          $version
         ): array {
           $quest_generator = $this->resolveQuestGeneratorService();
           $generation_context = $this->buildStorylineQuestGenerationContext(
@@ -9367,6 +9526,9 @@ class StorylineManagerService {
             $quest_link,
             $triggering_quest
           );
+          if ($version !== NULL) {
+            $generation_context['quest_template_version'] = $version;
+          }
           return $quest_generator->generateQuestFromTemplate(
             $template_id,
             $campaign_id,
@@ -9375,10 +9537,13 @@ class StorylineManagerService {
             ]
           );
         },
-        $activation_character_id
+        $activation_character_id,
+        NULL,
+        $version,
+        $quest_storyline_id
       );
 
-      $quest_row = $quest_lifecycle->loadQuestByTemplate($campaign_id, $template_id);
+      $quest_row = $quest_lifecycle->loadQuestByTemplate($campaign_id, $template_id, $version, $quest_storyline_id);
       if ((!is_array($quest_row) || $quest_row === []) && !$inserted && is_array($preexisting_quest_row) && $preexisting_quest_row !== []) {
         $quest_row = $preexisting_quest_row;
       }
@@ -9617,6 +9782,10 @@ class StorylineManagerService {
     $outline = is_array($storyline_data['metadata']['generated_outline'] ?? NULL) ? $storyline_data['metadata']['generated_outline'] : [];
     $entry_dungeon = is_array($outline['entry_dungeon'] ?? NULL) ? $outline['entry_dungeon'] : [];
     $generation_phase = strtolower(trim((string) ($outline['generation_phase'] ?? '')));
+    if ($entry_dungeon === [] && empty($outline['bootstrap_handoff'])
+      && empty($outline['progression_connectors']) && !$this->hasStorylineQuestProgression($storyline_data)) {
+      return $storyline_data;
+    }
     if ($generation_phase !== 'bootstrap' && $entry_dungeon === []) {
       return $storyline_data;
     }

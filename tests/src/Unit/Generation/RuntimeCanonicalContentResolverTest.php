@@ -79,6 +79,36 @@ final class RuntimeCanonicalContentResolverTest extends TestCase {
     $this->assertSame('current', $resolver->resolvePublishedDungeonSource(['dungeon_id' => 'site', 'version_id' => 'current'])['version_row']['version_id']);
   }
 
+  public function testMissingCanonicalDistrictIsNotGenerated(): void {
+    [$resolver] = $this->dungeonFixture();
+    $this->expectException(RuntimeGenerationException::class);
+    $this->expectExceptionMessage('campaign_source_dungeon_version_not_found');
+    $resolver->resolvePublishedDungeonSource(['dungeon_id' => 'missing-district', 'version_id' => 'missing']);
+  }
+
+  /**
+   * Identity-only selection follows the canonical publication pointer.
+   */
+  public function testDungeonIdentitySelectsCurrentPublication(): void {
+    [$resolver, $database] = $this->dungeonFixture();
+    $resolved = $resolver->resolvePublishedDungeonSource(['dungeon_id' => 'site']);
+    $this->assertSame('current', $resolved['version_row']['version_id']);
+    $database->update('dungeoncrawler_content_dungeons')->fields(['published_version_id' => 'old'])
+      ->condition('dungeon_id', 'site')->execute();
+    $resolved = $resolver->resolvePublishedDungeonSource(['dungeon_id' => 'site']);
+    $this->assertSame('old', $resolved['version_row']['version_id']);
+  }
+
+  /**
+   * Identity-only selection rejects an unpublished district.
+   */
+  public function testDungeonIdentityWithoutPublicationFails(): void {
+    [$resolver] = $this->dungeonFixture();
+    $this->expectException(RuntimeGenerationException::class);
+    $this->expectExceptionMessage('campaign_source_dungeon_version_not_published');
+    $resolver->resolvePublishedDungeonSource(['dungeon_id' => 'missing-district']);
+  }
+
   public function testPinnedDungeonRejectsTamperedPayload(): void {
     [$resolver, $database] = $this->dungeonFixture();
     $database->update('dungeoncrawler_content_dungeon_versions')->fields(['dungeon_payload' => '{}'])

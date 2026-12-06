@@ -3,6 +3,8 @@
 namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\dungeoncrawler_content\Geometry\PlacementRules;
+use Drupal\dungeoncrawler_content\Geometry\RoomPlacementContainment;
+use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
 use Drupal\dungeoncrawler_content\Service\HexUtilityService;
 
 /**
@@ -82,9 +84,17 @@ class MovementResolverService {
   ];
 
   protected HexUtilityService $hexUtility;
+  protected ?TargetEffectProjectionService $effectProjection;
+  protected ?CombatEffectModifierService $combatEffectModifier;
 
-  public function __construct(HexUtilityService $hex_utility) {
+  public function __construct(
+    HexUtilityService $hex_utility,
+    ?TargetEffectProjectionService $effect_projection = NULL,
+    ?CombatEffectModifierService $combat_effect_modifier = NULL
+  ) {
     $this->hexUtility = $hex_utility;
+    $this->effectProjection = $effect_projection;
+    $this->combatEffectModifier = $combat_effect_modifier;
   }
 
   /**
@@ -101,6 +111,173 @@ class MovementResolverService {
    */
   public function buildMovementScope(array $dungeon_data): array {
     return $this->normalizeMovementScope($dungeon_data);
+  }
+
+  /**
+   * Prepare room-local movement data for one already-authorized level scope.
+   *
+   * The caller supplies authorized owner data for the level. This prepares
+   * movement only; it neither grants access nor persists an actor transition.
+   *
+   * @param array $context
+   *   Campaign, dungeon instance, level instance and shared frame identity.
+   * @param array $rooms
+   *   Room instance IDs, owner layouts and room-to-level placements.
+   *
+   * @return array
+   *   Prepared level movement scope.
+   */
+  public function buildLevelMovementScope(array $context, array $rooms): array {
+    $footprints = [];
+    $prepared_rooms = [];
+    foreach ($rooms as $entry) {
+      $key = 'room:' . $entry['room_id'];
+      $footprints[$key] = RoomPlacementContainment::hexes($entry['room'], $entry['placement']);
+      $prepared_rooms[$key] = [
+        'room_id' => $entry['room_id'],
+        'placement' => $entry['placement'],
+        'movement' => $this->buildMovementScope([
+          'active_room_id' => $entry['room_id'],
+          'rooms' => [$entry['room_id'] => $entry['room']],
+        ]),
+      ];
+    }
+    return [
+      '__scope_type' => 'level_movement',
+      'context' => $context,
+      'footprints' => $footprints,
+      'rooms' => $prepared_rooms,
+    ];
+  }
+
+  /**
+   * Prepare movement from an authorized native H3 scope and its full rooms.
+   *
+   * Indexed cells carry level coordinates; room hexes carry local coordinates.
+   * Room sizes use the full layouts so clipping does not change ownership.
+   *
+   * @param bool $tactical_frame
+   *   Use actor-relative r14 coordinates instead of indexed level coordinates.
+   */
+  public function buildNativeH3MovementScope(array $native_scope, array $rooms, bool $tactical_frame = FALSE): array {
+    if ($tactical_frame && ($native_scope['display_resolution'] ?? NULL) !== 14) {
+      throw new \RuntimeException('Native tactical movement requires resolution 14 coordinates.');
+    }
+    $rooms_by_id = [];
+    foreach ($rooms as $room) {
+      $rooms_by_id[$room['room_id']] = $room;
+    }
+
+    $prepared_rooms = [];
+    $owners = [];
+    $cell_positions = [];
+    foreach ($native_scope['cells_by_room'] as $room_id => $cells) {
+      $dungeon_id = $native_scope['room_dungeons'][$room_id] ?? NULL;
+      if (!is_string($dungeon_id) || $dungeon_id === '') {
+        throw new \RuntimeException(sprintf('Native movement room %s has no district authority.', $room_id));
+      }
+      $room = $rooms_by_id[$room_id];
+      $key = 'room:' . $room_id;
+      $prepared_rooms[$key] = [
+        'room_id' => $room_id,
+        'movement' => $this->buildMovementScope([
+          'active_room_id' => $room_id,
+          'rooms' => [$room_id => $room],
+        ]),
+      ];
+      $local_by_cell = [];
+      foreach ($room['hexes'] as $hex) {
+        $local_by_cell[strtolower($hex['h3_index_res14'])] = $hex;
+        $local_key = (int) $hex['q'] . ':' . (int) $hex['r'];
+        $prepared_rooms[$key]['movement']['hex_lookup'][$local_key] ??= $hex;
+      }
+      $room_size = count($room['hexes']);
+      foreach ($cells as $cell => $position) {
+        [$level_q, $level_r, $display_q, $display_r] = NativeH3ScopeService::cellCoordinates($position);
+        $level_key = $tactical_frame ? $display_q . ':' . $display_r : $level_q . ':' . $level_r;
+        $cell = strtolower($cell);
+        if (!isset($local_by_cell[$cell])) {
+          throw new \RuntimeException(sprintf('Movement scope room %s is missing indexed hex %s.', $room_id, $cell));
+        }
+        if (isset($owners[$level_key]) && $owners[$level_key]['h3_index_res14'] !== $cell) {
+          throw new \RuntimeException(sprintf('Movement scope has conflicting H3 cells at %s.', $level_key));
+        }
+        if (isset($cell_positions[$cell]) && $cell_positions[$cell] !== $level_key) {
+          throw new \RuntimeException(sprintf('Movement scope has conflicting coordinates for H3 cell %s.', $cell));
+        }
+        $cell_positions[$cell] = $level_key;
+        $object_blocked = ($owners[$level_key]['object_blocked'] ?? FALSE)
+          || $this->hexObjectsBlockMovement($local_by_cell[$cell]);
+        if (!isset($owners[$level_key]) || $room_size < $owners[$level_key]['room_size']) {
+          $owners[$level_key] = [
+            'room_key' => $key,
+            'room_size' => $room_size,
+            'local_hex' => ['q' => $local_by_cell[$cell]['q'], 'r' => $local_by_cell[$cell]['r']],
+            'h3_index_res14' => $cell,
+            'dungeon_id' => $dungeon_id,
+          ];
+        }
+        $owners[$level_key]['object_blocked'] = $object_blocked;
+      }
+    }
+    return [
+      '__scope_type' => 'level_movement',
+      'rooms' => $prepared_rooms,
+      'indexed_owners' => $owners,
+    ];
+  }
+
+  /**
+   * Resolve a destination's innermost room and its existing terrain rules.
+   *
+   * @param array $level_hex
+   *   Integer q/r in the prepared scope's level frame.
+   * @param array $scope
+   *   Authorized scope built by buildLevelMovementScope() or
+   *   buildNativeH3MovementScope().
+   *
+   * @return array|null
+   *   Room identity, local hex and passability, or NULL when no room owns it.
+   *   Native H3 scopes also return the indexed cell and campaign dungeon ID.
+   */
+  public function resolveLevelMovementDestination(array $level_hex, array $scope): ?array {
+    $resolved = $this->resolveLevelMovementRoom($level_hex, $scope);
+    if ($resolved === NULL) {
+      return NULL;
+    }
+    $destination = [
+      'room_id' => $resolved['room']['room_id'],
+      'local_hex' => $resolved['local_hex'],
+      'passable' => empty($resolved['object_blocked'])
+        && $this->isPassable($resolved['local_hex'], $resolved['room']['movement']),
+    ];
+    if (isset($resolved['h3_index_res14'])) {
+      $destination['h3_index_res14'] = $resolved['h3_index_res14'];
+      $destination['dungeon_id'] = $resolved['dungeon_id'];
+    }
+    return $destination;
+  }
+
+  private function resolveLevelMovementRoom(array $level_hex, array $scope): ?array {
+    if (isset($scope['indexed_owners'])) {
+      $owner = $scope['indexed_owners'][$level_hex['q'] . ':' . $level_hex['r']] ?? NULL;
+      return $owner === NULL ? NULL : [
+        'room' => $scope['rooms'][$owner['room_key']],
+        'local_hex' => $owner['local_hex'],
+        'h3_index_res14' => $owner['h3_index_res14'],
+        'dungeon_id' => $owner['dungeon_id'],
+        'object_blocked' => $owner['object_blocked'],
+      ];
+    }
+    $key = RoomPlacementContainment::innermostAtHex($scope['footprints'], $level_hex);
+    if ($key === NULL) {
+      return NULL;
+    }
+    $room = $scope['rooms'][$key];
+    return [
+      'room' => $room,
+      'local_hex' => RoomPlacementTransformer::toRoomLocal($level_hex, $room['placement']),
+    ];
   }
 
   /**
@@ -150,6 +327,14 @@ class MovementResolverService {
     // Apply stacking bonuses (largest of each type) and penalties.
     // REQ 2236: circumstance, item, status bonuses stack individually.
     $status_bonus = (int) ($entity['speed_status_bonus'] ?? 0);
+    $movement_policy = $this->resolveParticipantMovementPolicy(
+      $participant,
+      $entity
+    );
+    $status_bonus = max(
+      $status_bonus,
+      (int) ($movement_policy['speed'] ?? 0)
+    );
     $circ_bonus = (int) ($entity['speed_circumstance_bonus'] ?? 0);
     $item_bonus = (int) ($entity['speed_item_bonus'] ?? 0);
     $penalty = (int) ($entity['speed_penalty'] ?? 0);
@@ -245,7 +430,12 @@ class MovementResolverService {
         'strtolower',
         (array) ($entity['ranger_state']['favored_terrains'] ?? [])
       );
-      if (!empty($overrides['wild-stride']['ignore_nonmagical_difficult_terrain'])
+      $movement_policy = $this->resolveParticipantMovementPolicy(
+        $participant,
+        $entity
+      );
+      if (!empty($movement_policy['ignore_difficult_terrain'])
+        || !empty($overrides['wild-stride']['ignore_nonmagical_difficult_terrain'])
         || !empty($overrides['light-step']['ignore_difficult_terrain_on_stride_or_step'])
         || (!empty($overrides['favored-terrain']) && in_array(
           strtolower($terrain_type),
@@ -265,6 +455,185 @@ class MovementResolverService {
   }
 
   /**
+   * Resolve canonical active movement effects for one participant.
+   *
+   * @return array{speed:int,ignore_difficult_terrain:bool}
+   */
+  public function resolveParticipantMovementPolicy(
+    array $participant,
+    array $entity
+  ): array {
+    if ($this->combatEffectModifier === NULL) {
+      return [
+        'speed' => 0,
+        'ignore_difficult_terrain' => FALSE,
+      ];
+    }
+    $actor_ref = trim((string) (
+      $participant['entity_id']
+      ?? $entity['instance_id']
+      ?? $entity['entity_id']
+      ?? $entity['character_id']
+      ?? $participant['id']
+      ?? ''
+    ));
+    if ($actor_ref === '') {
+      return [
+        'speed' => 0,
+        'ignore_difficult_terrain' => FALSE,
+      ];
+    }
+    return $this->combatEffectModifier->resolveMovementPolicy(
+      $actor_ref
+    );
+  }
+
+  /**
+   * Cost a proposed route using the existing movement rules for each step.
+   *
+   * The caller supplies authoritative endpoints and a movement budget.
+   * This neither finds a route nor authorizes or persists movement.
+   *
+   * @return array
+   *   A cost and diagonal count, or an error describing the rejected route.
+   */
+  public function calculateMovementPathCost(
+    array $path,
+    array $from_hex,
+    array $to_hex,
+    array $scope,
+    int $max_distance,
+    int $diagonal_count = 0,
+    string $movement_type = 'land',
+  ): array {
+    if ($max_distance < 0 || !in_array($movement_type, self::MOVEMENT_TYPES, TRUE)) {
+      throw new \InvalidArgumentException('Movement path requires a non-negative budget and a valid movement type.');
+    }
+    if (count($path) < 2 || count($path) - 1 > intdiv($max_distance, 5)) {
+      return ['error' => 'Movement path is empty or exceeds the movement range.'];
+    }
+    foreach ([$from_hex, $to_hex, ...$path] as $hex) {
+      if (!is_array($hex) || !is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL)) {
+        return ['error' => 'Movement path requires integer q and r coordinates.'];
+      }
+    }
+    $path = array_values($path);
+    if ($path[0]['q'] !== $from_hex['q'] || $path[0]['r'] !== $from_hex['r']
+      || end($path)['q'] !== $to_hex['q'] || end($path)['r'] !== $to_hex['r']) {
+      return ['error' => 'Movement path does not match the actor position and destination.'];
+    }
+    $cost = 0;
+    for ($index = 1, $count = count($path); $index < $count; $index++) {
+      $from = $path[$index - 1];
+      $to = $path[$index];
+      if ($this->hexUtility->distance($from, $to) !== 1) {
+        return ['error' => 'Movement path contains a non-adjacent step.'];
+      }
+      if (!$this->isPassable($to, $scope)) {
+        return ['error' => 'Movement path is blocked.'];
+      }
+      $step = $this->calculateMovementCost($from, $to, $scope, $diagonal_count, $movement_type);
+      $cost += $step['cost'];
+      $diagonal_count = $step['new_diagonal_count'];
+      if ($cost > $max_distance) {
+        return ['error' => 'Movement path exceeds the movement range.'];
+      }
+    }
+    return ['cost' => $cost, 'new_diagonal_count' => $diagonal_count];
+  }
+
+  /**
+   * Find the least-cost route through loaded, passable, unoccupied hexes.
+   *
+   * @param array $occupied
+   *   Other actors' positions in the same frame as the movement scope.
+   *
+   * @return array
+   *   The path and cost, or an error when the destination is unreachable.
+   */
+  public function findMovementPath(
+    array $from_hex,
+    array $to_hex,
+    array $scope,
+    int $max_distance,
+    array $occupied = [],
+    int $diagonal_count = 0,
+    string $movement_type = 'land',
+  ): array {
+    if ($max_distance < 0 || !in_array($movement_type, self::MOVEMENT_TYPES, TRUE)) {
+      throw new \InvalidArgumentException('Movement path requires a non-negative budget and a valid movement type.');
+    }
+    foreach ([$from_hex, $to_hex, ...$occupied] as $hex) {
+      if (!is_array($hex) || !is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL)) {
+        throw new \InvalidArgumentException('Movement positions require integer q and r coordinates.');
+      }
+    }
+    $start = $from_hex['q'] . ':' . $from_hex['r'];
+    $end = $to_hex['q'] . ':' . $to_hex['r'];
+    if ($start === $end) {
+      return ['path' => [$from_hex], 'cost' => 0, 'new_diagonal_count' => $diagonal_count];
+    }
+    $blocked = [];
+    foreach ($occupied as $hex) {
+      $blocked[$hex['q'] . ':' . $hex['r']] = TRUE;
+    }
+    if (isset($blocked[$end]) || !$this->isPassable($to_hex, $scope)) {
+      return ['error' => 'The destination hex is blocked or occupied.'];
+    }
+    $queue = new \SplPriorityQueue();
+    $queue->setExtractFlags(\SplPriorityQueue::EXTR_BOTH);
+    $sequence = 0;
+    $queue->insert(['position' => $from_hex, 'cost' => 0], [
+      -5 * $this->hexUtility->distance($from_hex, $to_hex),
+      0,
+      0,
+    ]);
+    $costs = [$start => 0];
+    $diagonals = [$start => $diagonal_count];
+    $positions = [$start => $from_hex];
+    $previous = [];
+    while (!$queue->isEmpty()) {
+      $entry = $queue->extract();
+      $current = $entry['data']['position'];
+      $key = $current['q'] . ':' . $current['r'];
+      $current_cost = $entry['data']['cost'];
+      if ($current_cost !== $costs[$key]) {
+        continue;
+      }
+      if ($key === $end) {
+        $path = [];
+        do {
+          $path[] = $positions[$key];
+          $key = $previous[$key] ?? NULL;
+        } while ($key !== NULL);
+        return [
+          'path' => array_reverse($path),
+          'cost' => $current_cost,
+          'new_diagonal_count' => $diagonals[$end],
+        ];
+      }
+      foreach ($this->hexUtility->getNeighbors($current) as $next) {
+        $next_key = $next['q'] . ':' . $next['r'];
+        if (isset($blocked[$next_key]) || !$this->isPassable($next, $scope)) {
+          continue;
+        }
+        $step = $this->calculateMovementCost($current, $next, $scope, $diagonals[$key], $movement_type);
+        $next_cost = $current_cost + $step['cost'];
+        if ($next_cost > $max_distance || (isset($costs[$next_key]) && $costs[$next_key] <= $next_cost)) {
+          continue;
+        }
+        $costs[$next_key] = $next_cost;
+        $diagonals[$next_key] = $step['new_diagonal_count'];
+        $positions[$next_key] = $next;
+        $previous[$next_key] = $key;
+        $estimate = $next_cost + 5 * $this->hexUtility->distance($next, $to_hex);
+        $queue->insert(['position' => $next, 'cost' => $next_cost], [-$estimate, -$next_cost, -++$sequence]);
+      }
+    }
+    return ['error' => 'No passable route is available within the movement range.'];
+  }
+
+  /**
    * Determine if a hex has difficult terrain (standard, not greater).
    *
    * REQ 2251: Cannot Step into difficult terrain.
@@ -281,12 +650,18 @@ class MovementResolverService {
    * Determine if a hex is passable (not void/wall).
    */
   public function isPassable(array $hex, array $dungeon_data): bool {
+    if (($dungeon_data['__scope_type'] ?? '') === 'level_movement') {
+      return $this->resolveLevelMovementDestination($hex, $dungeon_data)['passable'] ?? FALSE;
+    }
     $scope = $this->normalizeMovementScope($dungeon_data);
     if (isset($scope['blocked_hexes'][$hex['q'] . ':' . $hex['r']])) {
       return FALSE;
     }
     $hex_data = $this->findHex($hex, $scope);
     if (!$hex_data) {
+      return FALSE;
+    }
+    if ($this->hexObjectsBlockMovement($hex_data)) {
       return FALSE;
     }
     // A hex present in the room set is walkable unless its terrain explicitly
@@ -296,6 +671,104 @@ class MovementResolverService {
     }
 
     return !in_array($this->resolveHexTerrainType($hex_data), self::IMPASSABLE_TERRAIN_TYPES, TRUE);
+  }
+
+  /**
+   * Check whether any object in a hex blocks entry.
+   */
+  private function hexObjectsBlockMovement(array $hex): bool {
+    foreach (($hex['objects'] ?? []) as $object) {
+      if (is_array($object) && (($object['passable'] ?? TRUE) === FALSE
+        || ($object['blocks_movement'] ?? FALSE) === TRUE)) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * Finds the closest passable, unoccupied hex in a complete movement scope.
+   *
+   * The caller supplies authoritative occupancy, including object footprints,
+   * in the same coordinate frame as the scope and target. This does not
+   * authorize or persist placement.
+   *
+   * @param array $target
+   *   Integer q/r coordinates.
+   * @param array $dungeon_data
+   *   Room payload or prepared room movement scope.
+   * @param array $occupied
+   *   Occupied hexes as a list of integer q/r coordinates.
+   * @param array $footprint
+   *   Local q/r offsets occupied by the object.
+   * @param int $facing
+   *   Clockwise rotation in sixth-turns.
+   *
+   * @return array|null
+   *   Integer q/r coordinates, or NULL when no hex is available.
+   */
+  public function findClosestAvailableHex(array $target, array $dungeon_data, array $occupied, array $footprint = [['q' => 0, 'r' => 0]], int $facing = 0): ?array {
+    if (!is_int($target['q'] ?? NULL) || !is_int($target['r'] ?? NULL)) {
+      throw new \InvalidArgumentException('Hex placement target requires integer q and r.');
+    }
+    $occupied_keys = [];
+    foreach ($occupied as $hex) {
+      if (!is_array($hex) || !is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL)) {
+        throw new \InvalidArgumentException('Hex placement occupancy requires integer q and r.');
+      }
+      $occupied_keys[$hex['q'] . ':' . $hex['r']] = TRUE;
+    }
+    if ($footprint === [] || !array_is_list($footprint) || $facing < 0 || $facing > 5) {
+      throw new \InvalidArgumentException('Hex placement footprint or facing is invalid.');
+    }
+    $footprint_keys = [];
+    foreach ($footprint as $hex) {
+      if (!is_array($hex) || !is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL)) {
+        throw new \InvalidArgumentException('Hex placement footprint requires integer q and r.');
+      }
+      $key = $hex['q'] . ':' . $hex['r'];
+      if (isset($footprint_keys[$key])) {
+        throw new \InvalidArgumentException('Hex placement footprint contains duplicate coordinates: ' . $key);
+      }
+      $footprint_keys[$key] = TRUE;
+    }
+    $scope = $this->normalizeMovementScope($dungeon_data);
+    $hexes = $scope['room_hexes'] !== [] ? $scope['room_hexes'] : $scope['hexes'];
+    $best = NULL;
+    $best_distance = NULL;
+    $seen = [];
+    foreach ($hexes as $hex) {
+      if (!is_array($hex) || !is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL)) {
+        throw new \UnexpectedValueException('Hex placement scope contains invalid coordinates.');
+      }
+      $candidate = ['q' => $hex['q'], 'r' => $hex['r']];
+      $key = $candidate['q'] . ':' . $candidate['r'];
+      if (isset($seen[$key])) {
+        throw new \UnexpectedValueException('Hex placement scope contains duplicate coordinates: ' . $key);
+      }
+      $seen[$key] = TRUE;
+      $placement_hexes = PlacementRules::placementHexes([
+        'anchor_hex' => $candidate,
+        'footprint' => $footprint,
+        'facing' => $facing,
+      ]);
+      $available = TRUE;
+      foreach ($placement_hexes as $placement_hex) {
+        if (isset($occupied_keys[$placement_hex['q'] . ':' . $placement_hex['r']]) || !$this->isPassable($placement_hex, $scope)) {
+          $available = FALSE;
+          break;
+        }
+      }
+      if (!$available) {
+        continue;
+      }
+      $distance = $this->hexUtility->distance($target, $candidate);
+      if ($best === NULL || [$distance, $candidate['q'], $candidate['r']] < [$best_distance, $best['q'], $best['r']]) {
+        $best = $candidate;
+        $best_distance = $distance;
+      }
+    }
+    return $best;
   }
 
   /**
@@ -626,6 +1099,15 @@ class MovementResolverService {
    *   When the hex payload carries no terrain identity.
    */
   protected function resolveHexTerrainType(array $hex_data): string {
+    foreach ((array) ($hex_data['active_effects'] ?? []) as $effect) {
+      $payload = is_array($effect['payload'] ?? NULL)
+        ? $effect['payload']
+        : [];
+      if (($effect['kind'] ?? '') === 'terrain_overlay'
+        && !empty($payload['difficult_terrain'])) {
+        return 'rubble';
+      }
+    }
     foreach (['terrain_type', 'terrain', 'tile_type'] as $key) {
       $value = $hex_data[$key] ?? NULL;
       if (is_string($value) && trim($value) !== '') {
@@ -646,14 +1128,33 @@ class MovementResolverService {
   /**
    * Look up a hex by q,r coordinates in dungeon_data.
    */
-  protected function findHex(array $hex, array $dungeon_data): ?array {    $scope = $this->normalizeMovementScope($dungeon_data);
-    $hexes = $scope['room_hexes'] !== [] ? $scope['room_hexes'] : $scope['hexes'];
-    foreach ($hexes as $h) {
-      if ((int) $h['q'] === (int) $hex['q'] && (int) $h['r'] === (int) $hex['r']) {
-        return $h;
+  protected function findHex(array $hex, array $dungeon_data): ?array {
+    if (($dungeon_data['__scope_type'] ?? '') === 'level_movement') {
+      $resolved = $this->resolveLevelMovementRoom($hex, $dungeon_data);
+      if ($resolved === NULL) {
+        return NULL;
+      }
+      return $this->findHex($resolved['local_hex'], $resolved['room']['movement']);
+    }
+    $scope = $this->normalizeMovementScope($dungeon_data);
+    $matched = NULL;
+    if (isset($scope['hex_lookup'])) {
+      $matched = $scope['hex_lookup'][(int) $hex['q'] . ':' . (int) $hex['r']] ?? NULL;
+    }
+    else {
+      $hexes = $scope['room_hexes'] !== [] ? $scope['room_hexes'] : $scope['hexes'];
+      foreach ($hexes as $h) {
+        if ((int) $h['q'] === (int) $hex['q'] && (int) $h['r'] === (int) $hex['r']) {
+          $matched = $h;
+          break;
+        }
       }
     }
-    return NULL;
+    if ($matched === NULL || $this->effectProjection === NULL) {
+      return $matched;
+    }
+    $target_id = (string) ($matched['id'] ?? $matched['hex_id'] ?? ($hex['q'] . ':' . $hex['r']));
+    return $this->effectProjection->project('hex', $target_id, $matched);
   }
 
   /**
@@ -711,7 +1212,7 @@ class MovementResolverService {
       && is_array($payload['room_hexes'] ?? NULL)
       && is_array($payload['hexes'] ?? NULL)
     ) {
-      return [
+      $scope = [
         '__scope_type' => 'movement',
         'active_room_id' => (string) ($payload['active_room_id'] ?? ''),
         'room_hexes' => $payload['room_hexes'],
@@ -719,6 +1220,10 @@ class MovementResolverService {
         'blocked_hexes' => $payload['blocked_hexes'] ?? [],
         'is_underwater' => !empty($payload['is_underwater']),
       ];
+      if (isset($payload['hex_lookup'])) {
+        $scope['hex_lookup'] = $payload['hex_lookup'];
+      }
+      return $scope;
     }
 
     $active_room_id = trim((string) (

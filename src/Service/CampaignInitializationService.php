@@ -366,7 +366,7 @@ class CampaignInitializationService {
   /**
    * Initialize a campaign from a current published canonical dungeon version.
    *
-   * @param array{kind:string,dungeon_id:string,version_id:string,module_release_id?:string,module_id?:string,module_version?:string,module_archive_sha256?:string} $source
+   * @param array{kind:string,dungeon_id:string,version_id?:string,storyline_template_id?:string,module_release_id?:string,module_id?:string,module_version?:string,module_archive_sha256?:string} $source
    *   Validated source selector.
    */
   private function initializeCampaignFromPublishedDungeon(
@@ -384,6 +384,7 @@ class CampaignInitializationService {
     try {
       $phase = 'resolve_published_dungeon_source';
       $published = $this->resolvePublishedDungeonSource($source);
+      $source = $published['source'];
       $aggregate = $published['aggregate'];
       $entrance_placement = $published['entrance_placement'];
       $runtime_dungeon_id = $this->uuid->generate();
@@ -413,11 +414,22 @@ class CampaignInitializationService {
       $phase = 'persist_published_sparse_h3_mappings';
       $this->canonicalRoomProjection()->persistPublishedCampaignSparseH3Mappings($runtime_dungeon_id, $room_context['sparse_h3_rooms'], $now);
 
-      $entrance_room_id = (string) $entrance_placement['placement_id'];
-      $entrance_room = $room_context['rooms_by_placement_id'][$entrance_room_id] ?? NULL;
+      $entrance_room = $room_context['rooms_by_placement_id'][(string) $entrance_placement['placement_id']] ?? NULL;
       if (!is_array($entrance_room)) {
         throw new \RuntimeException('campaign_source_room_instantiation_invalid: entrance placement was not materialized.');
       }
+      $entrance_room_id = (string) $entrance_room['room_id'];
+      $launch_slice_room_ids = array_values(array_unique(array_map(
+        static fn(array $room): string => (string) $room['room_id'],
+        $room_context['rooms']
+      )));
+      $starting_room_mappings = [(string) $entrance_placement['room_id'] => $entrance_room_id];
+      if (($aggregate['kind'] ?? 'dungeon') === 'district') {
+        foreach ((array) $aggregate['room_placements'] as $placement) {
+          $starting_room_mappings[(string) $placement['room_id']] = $entrance_room_id;
+        }
+      }
+      unset($room_context, $published, $aggregate, $connections);
 
       if ($module_quest !== NULL) {
         $phase = 'seed_published_module_quest';
@@ -444,40 +456,27 @@ class CampaignInitializationService {
       $phase = 'persist_campaign_active_state';
       $this->persistCampaignActiveState($campaign_id, $runtime_dungeon_id, $entrance_room_id, $now);
 
-      if (!$this->h3ProjectionQueue) {
-        throw new \RuntimeException('Published-dungeon campaign initialization contract violation: H3 projection provisioning service is required for launch readiness.');
-      }
-      $launch_slice_room_ids = array_keys($room_context['rooms_by_placement_id']);
       if ($launch_slice_room_ids === []) {
-        throw new \RuntimeException('Published-dungeon campaign initialization contract violation: no runtime rooms to certify for launch.');
+        throw new \RuntimeException('Published-dungeon campaign initialization contract violation: no runtime rooms for launch.');
       }
       sort($launch_slice_room_ids);
-      $phase = 'provision_h3_launch_slice';
-      $launch_provisioning_result = $this->h3ProjectionQueue->provisionLaunchSliceNow(
-        $campaign_id,
-        $runtime_dungeon_id,
-        $launch_slice_room_ids
-      );
-      $canonical_graph_version = trim((string) ($launch_provisioning_result['canonical_graph_version'] ?? ''));
-      $campaign_graph_version = trim((string) ($launch_provisioning_result['campaign_graph_version'] ?? ''));
-      if ($canonical_graph_version === '' || $campaign_graph_version === '') {
-        throw new \RuntimeException('Published-dungeon campaign initialization contract violation: launch provisioning did not return graph versions.');
-      }
 
       $phase = 'complete_initialization_step';
       $source_kind = isset($source['module_release_id']) ? 'module_release' : 'published_dungeon';
+      $release_source = isset($source['module_release_id'])
+        ? ['source_version_id' => (string) $source['version_id']]
+        : [];
       $this->completeInitializationStep($campaign_id, self::INIT_STEP_BOOTSTRAP, $now, [
         'operation_uuid' => $operation_uuid,
         'source_kind' => $source_kind,
         'source_dungeon_id' => (string) $source['dungeon_id'],
-        'source_version_id' => (string) $source['version_id'],
         'module_release_id' => isset($source['module_release_id']) ? (string) $source['module_release_id'] : NULL,
         'module_id' => isset($source['module_id']) ? (string) $source['module_id'] : NULL,
         'module_version' => isset($source['module_version']) ? (string) $source['module_version'] : NULL,
         'module_archive_sha256' => isset($source['module_archive_sha256']) ? (string) $source['module_archive_sha256'] : NULL,
         'runtime_dungeon_id' => $runtime_dungeon_id,
         'starter_room_id' => $entrance_room_id,
-      ]);
+      ] + $release_source);
 
       $phase = 'persist_campaign_ready_phase';
       $this->persistCampaignInitPhase($campaign_id, self::INIT_PHASE_STRUCTURAL_READY, [
@@ -485,7 +484,6 @@ class CampaignInitializationService {
         'ready_at' => gmdate('c', $now),
         'source_kind' => $source_kind,
         'source_dungeon_id' => (string) $source['dungeon_id'],
-        'source_version_id' => (string) $source['version_id'],
         'module_release_id' => isset($source['module_release_id']) ? (string) $source['module_release_id'] : NULL,
         'module_id' => isset($source['module_id']) ? (string) $source['module_id'] : NULL,
         'module_version' => isset($source['module_version']) ? (string) $source['module_version'] : NULL,
@@ -497,10 +495,21 @@ class CampaignInitializationService {
         'operation_uuid' => $operation_uuid,
         'launch_slice_room_ids' => $launch_slice_room_ids,
         'launch_slice_scope_hash' => hash('sha256', implode(',', $launch_slice_room_ids)),
-        'launch_canonical_graph_version' => $canonical_graph_version,
-        'launch_campaign_graph_version' => $campaign_graph_version,
-        'launch_slice_certified_at' => gmdate('c', $now),
-      ], $now);
+      ] + $release_source, $now);
+
+      $storyline_template_id = trim((string) ($source['storyline_template_id'] ?? ''));
+      if ($storyline_template_id !== '') {
+        $phase = 'activate_starting_storyline';
+        $this->activateStartingStoryline(
+          $campaign_id,
+          $storyline_template_id,
+          (string) $source['dungeon_id'],
+          $runtime_dungeon_id,
+          (string) $entrance_placement['room_id'],
+          $entrance_room_id,
+          $starting_room_mappings
+        );
+      }
 
       $this->logger->info('Campaign {campaign_id} initialized from source {source_kind} dungeon {source_dungeon_id} version {source_version_id}', [
         'campaign_id' => $campaign_id,
@@ -525,6 +534,100 @@ class CampaignInitializationService {
         'error' => $e->getMessage(),
       ]);
       throw $e;
+    }
+  }
+
+  private function activateStartingStoryline(
+    int $campaign_id,
+    string $template_id,
+    string $source_dungeon_id,
+    string $runtime_dungeon_id,
+    string $source_room_id,
+    string $runtime_room_id,
+    array $room_mappings,
+  ): void {
+    if ($this->storylineManager === NULL) {
+      throw new \RuntimeException('Starting a storyline requires the storyline manager.');
+    }
+    $template = $this->storylineManager->getTemplate($template_id);
+    if (!is_array($template) || $this->storylineManager->isTemplateArchived($template)) {
+      throw new \RuntimeException('The starting storyline is unavailable.');
+    }
+    $data = $template['template_data'] ?? NULL;
+    if (!is_array($data)
+      || StorylineRealizationService::primaryEntryDungeonId($data) !== $source_dungeon_id
+      || ($data['metadata']['generated_outline']['entry_point']['primary_location_id'] ?? NULL) !== $source_room_id) {
+      throw new \RuntimeException('The starting storyline entry does not match the district entrance.');
+    }
+    $storyline = $this->storylineManager->instantiateStorylineTemplate($campaign_id, $template_id, [
+      'status' => 'available',
+      'realize_storyline_assets' => FALSE,
+    ]);
+    $storyline_id = trim((string) ($storyline['storyline_id'] ?? ''));
+    if ($storyline_id === '') {
+      throw new \RuntimeException('The starting storyline was not created.');
+    }
+    $this->storylineManager->recordCampaignAttachment($campaign_id, $storyline_id, [
+      'schema_version' => 'storyline-campaign-attachment-v2',
+      'storyline_hook_source_room_id' => $source_room_id,
+      'storyline_hook_room_id' => $runtime_room_id,
+      'storyline_hook_dungeon_id' => $runtime_dungeon_id,
+      'dungeons' => [[
+        'source_dungeon_id' => $source_dungeon_id,
+        'runtime_dungeon_id' => $runtime_dungeon_id,
+      ]],
+      'room_mappings' => $room_mappings,
+      'actor_mappings' => [],
+      'attached_at' => time(),
+    ]);
+    if ($this->storylineManager->activateCampaignStoryline($campaign_id, $storyline_id, TRUE) === NULL) {
+      throw new \RuntimeException('The starting storyline could not be activated.');
+    }
+  }
+
+  /**
+   * Reuse a district instance or instantiate a published dungeon.
+   *
+   * @return string
+   *   The campaign dungeon ID.
+   */
+  public function instantiateOrReusePublishedDungeonIntoCampaign(int $campaign_id, array $source): string {
+    $published = $this->resolvePublishedDungeonSource($source);
+    if (($published['aggregate']['kind'] ?? 'dungeon') !== 'district') {
+      return (string) $this->instantiatePublishedDungeonIntoCampaign($campaign_id, $source)['runtime_dungeon_id'];
+    }
+    return $this->instantiateOrReusePublishedDistrictIntoCampaign($campaign_id, $source);
+  }
+
+  /**
+   * Reuse or instantiate a source already identified as a published district.
+   */
+  public function instantiateOrReusePublishedDistrictIntoCampaign(int $campaign_id, array $source): string {
+    $transaction = $this->database->startTransaction();
+    try {
+      $this->database->select('dc_campaigns', 'c')
+        ->fields('c', ['id'])
+        ->condition('id', $campaign_id)
+        ->forUpdate()
+        ->execute()->fetchField();
+      // A current read is required after waiting for the campaign lock.
+      $instances = $this->database->select('dc_campaign_dungeons', 'd')
+        ->fields('d', ['dungeon_id'])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('source_dungeon_id', $source['dungeon_id'])
+        ->forUpdate()
+        ->range(0, 2)->execute()->fetchCol();
+      if (count($instances) > 1) {
+        throw new \RuntimeException(sprintf('Campaign %d has multiple instances of district %s.', $campaign_id, $source['dungeon_id']));
+      }
+      if ($instances !== []) {
+        return (string) $instances[0];
+      }
+      return (string) $this->instantiatePublishedDungeonIntoCampaign($campaign_id, $source)['runtime_dungeon_id'];
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
     }
   }
 
@@ -580,6 +683,14 @@ class CampaignInitializationService {
 
     $transaction = $this->database->startTransaction('published_dungeon_campaign_projection');
     try {
+      if (($published['aggregate']['kind'] ?? 'dungeon') === 'district'
+        && ($options['persist_dungeon'] ?? TRUE) !== FALSE) {
+        $this->database->select('dc_campaigns', 'c')
+          ->fields('c', ['id'])
+          ->condition('id', $campaign_id)
+          ->forUpdate()
+          ->execute()->fetchField();
+      }
       $room_context = $this->canonicalRoomProjection()->instantiatePublishedDungeonCampaignRooms($campaign_id, $published, $now);
       $connections = $this->seedPublishedDungeonCampaignConnectors($campaign_id, $runtime_dungeon_id, $published, $room_context, $connector_rows);
       $dungeon_data = $this->buildPublishedCampaignDungeonData($campaign_id, $runtime_dungeon_id, $published, $room_context['rooms'], $connections, $now);
@@ -707,12 +818,12 @@ class CampaignInitializationService {
   /**
    * Normalize the caller-selected campaign source.
    *
-   * @return array{kind:string,theme?:string,dungeon_id?:string,version_id?:string,module_release_id?:string,module_id?:string,module_version?:string,module_archive_sha256?:string}
+   * @return array{kind:string,theme?:string,dungeon_id?:string,version_id?:string,storyline_template_id?:string,module_release_id?:string,module_id?:string,module_version?:string,module_archive_sha256?:string}
    *   Validated source selector.
    */
   private function normalizeCampaignSource(?array $source, string $theme): array {
     if ($source === NULL || $source === []) {
-      return ['kind' => 'theme', 'theme' => $theme];
+      $source = ['kind' => 'theme', 'theme' => $theme];
     }
 
     $kind = strtolower(trim((string) ($source['kind'] ?? '')));
@@ -721,19 +832,48 @@ class CampaignInitializationService {
       if ($selected_theme === '') {
         throw new \RuntimeException('campaign_source_invalid: theme source requires a theme.');
       }
+      if ($selected_theme === 'classic_dungeon') {
+        $dungeon_id = self::STARTER_CANONICAL_CONNECTOR_DUNGEON_ID;
+        $version_id = $this->database->select('dungeoncrawler_content_dungeons', 'd')
+          ->fields('d', ['published_version_id'])
+          ->condition('dungeon_id', $dungeon_id)
+          ->execute()
+          ->fetchField();
+        if (!is_string($version_id) || trim($version_id) === '') {
+          throw new \RuntimeException(sprintf('campaign_source_invalid: starter district %s has no published version.', $dungeon_id));
+        }
+        return [
+          'kind' => 'published_dungeon',
+          'dungeon_id' => $dungeon_id,
+          'version_id' => trim($version_id),
+        ];
+      }
       return ['kind' => 'theme', 'theme' => $selected_theme];
     }
     if ($kind === 'published_dungeon') {
       $dungeon_id = trim((string) ($source['dungeon_id'] ?? ''));
-      $version_id = trim((string) ($source['version_id'] ?? ''));
-      if ($dungeon_id === '' || $version_id === '') {
-        throw new \RuntimeException('campaign_source_invalid: published_dungeon source requires dungeon_id and version_id.');
+      if ($dungeon_id === '') {
+        throw new \RuntimeException('campaign_source_invalid: published_dungeon source requires dungeon_id.');
       }
-      return [
+      $normalized = [
         'kind' => 'published_dungeon',
         'dungeon_id' => $dungeon_id,
-        'version_id' => $version_id,
       ];
+      if (array_key_exists('version_id', $source)) {
+        $version_id = trim((string) $source['version_id']);
+        if ($version_id === '') {
+          throw new \RuntimeException('campaign_source_invalid: published_dungeon version_id must not be empty.');
+        }
+        $normalized['version_id'] = $version_id;
+      }
+      if (array_key_exists('storyline_template_id', $source)) {
+        $template_id = trim((string) $source['storyline_template_id']);
+        if ($template_id === '') {
+          throw new \RuntimeException('campaign_source_invalid: storyline_template_id must not be empty.');
+        }
+        $normalized['storyline_template_id'] = $template_id;
+      }
+      return $normalized;
     }
     if ($kind === 'module_release') {
       $release_id = trim((string) ($source['release_id'] ?? ''));
@@ -952,13 +1092,14 @@ class CampaignInitializationService {
       'starter_location_tags' => array_values(array_map('strval', (array) ($entrance['tags'] ?? []))),
       'published_dungeon_source' => [
         'dungeon_id' => (string) $published['source']['dungeon_id'],
-        'version_id' => (string) $published['source']['version_id'],
-        'version' => (string) ($published['version_row']['version'] ?? ''),
         'module_release_id' => (string) ($published['source']['module_release_id'] ?? ''),
         'module_id' => (string) ($published['source']['module_id'] ?? ''),
         'module_version' => (string) ($published['source']['module_version'] ?? ''),
         'module_archive_sha256' => (string) ($published['source']['module_archive_sha256'] ?? ''),
-      ],
+      ] + (isset($published['source']['module_release_id']) ? [
+        'version_id' => (string) $published['source']['version_id'],
+        'version' => (string) ($published['version_row']['version'] ?? ''),
+      ] : []),
       'narrative_hub_policy' => [
         'primary_room_id' => $entrance_room_id,
         'primary_contact_actor_id' => NULL,
@@ -1019,8 +1160,25 @@ class CampaignInitializationService {
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
     $connections = [];
+    $district_rooms = [];
+    if (($published['aggregate']['kind'] ?? 'dungeon') === 'district') {
+      foreach ((array) $published['aggregate']['room_placements'] as $placement) {
+        $district_rooms[(string) $placement['room_id']] = TRUE;
+      }
+    }
     foreach ($rows as $row) {
-      $payload = $this->buildPublishedDungeonCampaignConnectorPayload($runtime_dungeon_id, $row, $room_context['footprints']);
+      if (isset($district_rooms[(string) ($row['from_room_id'] ?? '')], $district_rooms[(string) ($row['to_room_id'] ?? '')])) {
+        // Rooms inside a district are one compiled surface; no internal links.
+        continue;
+      }
+      $payload = $this->buildPublishedDungeonCampaignConnectorPayload(
+        $runtime_dungeon_id,
+        $row,
+        $room_context['footprints'],
+        $source_dungeon_id,
+        (string) ($published['aggregate']['kind'] ?? 'dungeon'),
+        H3SpatialHelper::districtOrigin($published['aggregate'])
+      );
       $this->connectorDefinitionService->saveCampaignConnector($campaign_id, $payload);
       $connections[] = $this->buildPublishedDungeonPayloadConnection($payload, $row);
     }
@@ -1030,13 +1188,7 @@ class CampaignInitializationService {
   /**
    * Build a saveCampaignConnector payload with remapped placement room IDs.
    */
-  private function buildPublishedDungeonCampaignConnectorPayload(string $runtime_dungeon_id, array $row, array $footprints): array {
-    $from_h3 = strtolower(trim((string) ($row['from_h3_index_res14'] ?? '')));
-    $to_h3 = strtolower(trim((string) ($row['to_h3_index_res14'] ?? '')));
-    if ($from_h3 === '' || $to_h3 === '') {
-      throw new \RuntimeException(sprintf('campaign_source_connector_h3_missing: connection_id=%s.', (string) ($row['connection_id'] ?? 'unknown')));
-    }
-
+  private function buildPublishedDungeonCampaignConnectorPayload(string $runtime_dungeon_id, array $row, array $footprints, string $source_dungeon_id, string $kind, ?array $district_origin = NULL): array {
     foreach (['from_hex_q', 'from_hex_r', 'to_hex_q', 'to_hex_r'] as $field) {
       if (!is_numeric($row[$field] ?? NULL)) {
         throw new \RuntimeException(sprintf('campaign_source_connector_unresolvable: connection_id=%s missing %s.', (string) ($row['connection_id'] ?? 'unknown'), $field));
@@ -1047,6 +1199,8 @@ class CampaignInitializationService {
     $to_source_room_id = trim((string) ($row['to_room_id'] ?? ''));
     $from_hex = ['q' => (int) $row['from_hex_q'], 'r' => (int) $row['from_hex_r']];
     $to_hex = ['q' => (int) $row['to_hex_q'], 'r' => (int) $row['to_hex_r']];
+    $from_h3 = H3SpatialHelper::projectDungeonLevelCell($source_dungeon_id, $from_hex['q'], $from_hex['r'], $kind, $district_origin)['h3_index'];
+    $to_h3 = H3SpatialHelper::projectDungeonLevelCell($source_dungeon_id, $to_hex['q'], $to_hex['r'], $kind, $district_origin)['h3_index'];
     $from_placement_id = $this->resolveConnectorEndpointPlacement($from_source_room_id, $from_hex, $footprints, (string) ($row['connection_id'] ?? 'unknown'), 'from');
     $to_placement_id = $this->resolveConnectorEndpointPlacement($to_source_room_id, $to_hex, $footprints, (string) ($row['connection_id'] ?? 'unknown'), 'to');
 
@@ -1166,7 +1320,10 @@ class CampaignInitializationService {
    */
   private function buildPublishedCampaignDungeonData(int $campaign_id, string $runtime_dungeon_id, array $published, array $rooms, array $connections, int $now): array {
     $aggregate = $published['aggregate'];
-    $entrance_room_id = (string) $published['entrance_placement']['placement_id'];
+    $district_surface_id = ($aggregate['kind'] ?? 'dungeon') === 'district'
+      ? (string) $aggregate['metadata']['compiled_surface']['surface_id']
+      : NULL;
+    $entrance_room_id = $district_surface_id ?? (string) $published['entrance_placement']['placement_id'];
     $theme = $this->resolvePublishedDungeonTheme($aggregate);
     return [
       'schema_version' => '1.0.0',
@@ -1196,7 +1353,7 @@ class CampaignInitializationService {
           'region_id' => (string) ($region['region_id'] ?? ''),
           'name' => (string) ($region['name'] ?? ''),
           'description' => (string) ($region['description'] ?? ''),
-          'room_ids' => array_values(array_map('strval', (array) ($region['placement_ids'] ?? []))),
+          'room_ids' => $district_surface_id !== NULL ? [$district_surface_id] : array_values(array_map('strval', (array) ($region['placement_ids'] ?? []))),
           'ambient_hazard_level' => (int) ($region['ambient_hazard_level'] ?? 0),
           'environmental_effects' => (array) ($region['environmental_effects'] ?? []),
         ], (array) ($aggregate['regions'] ?? []))),

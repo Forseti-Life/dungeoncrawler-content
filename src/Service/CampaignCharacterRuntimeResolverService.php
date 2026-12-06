@@ -214,6 +214,20 @@ class CampaignCharacterRuntimeResolverService {
       return NULL;
     }
 
+    $bindings = new StorylineActorSourceBindingStorage($this->database);
+    $bindings->assertCampaignInventoryCompositionReady($campaign_id, TRUE);
+    foreach (array_unique([$canonical_character_id, $selected_character_id]) as $source_id) {
+      $source = $this->database->select('dc_campaign_characters', 'c')
+        ->fields('c', ['id', 'state_data'])->condition('id', $source_id)
+        ->forUpdate()->execute()->fetchAssoc();
+      if (!is_array($source)) {
+        throw new \UnexpectedValueException('storyline_runtime_actor_source_missing:' . $source_id);
+      }
+      if ($bindings->isBoundOrMarked($source_id, $source['state_data'])) {
+        throw new \LogicException('storyline_runtime_actor_source_composition_unavailable:' . $source_id);
+      }
+    }
+
     $existing_row = $this->loadRuntimeRecord($campaign_id, $selected_character_id, $canonical_character_id);
 
     $canonical_character_data = json_decode((string) ($canonical_character->character_data ?? '{}'), TRUE);
@@ -249,6 +263,7 @@ class CampaignCharacterRuntimeResolverService {
       $default_character_data,
       (string) $canonical_character_id
     );
+    StorylineActorSourceBindingStorage::assertMarkerNotSupplied($character_data);
 
     $hot_source = $selected_is_campaign_runtime ? $selected_character : $canonical_character;
     $hot = $this->characterManager->resolveHotColumnsForRecord($hot_source, $character_data);
@@ -256,6 +271,7 @@ class CampaignCharacterRuntimeResolverService {
     $location_fields = $this->resolveRuntimeLocationFields($campaign_id, $existing_row, $selected_character, $launch_context);
     $instance_id = sprintf('pc-%d-%d', $campaign_id, $canonical_character_id);
     $runtime_state_data = $this->normalizePcRuntimeStateData($character_data, $campaign_id, $instance_id);
+    StorylineActorSourceBindingStorage::assertMarkerNotSupplied($runtime_state_data);
     $now = $this->time->getRequestTime();
     $portrait = NULL;
     $canonical_portrait = trim((string) ($canonical_character->portrait ?? ''));
@@ -962,19 +978,48 @@ class CampaignCharacterRuntimeResolverService {
       ? $room_id
       : trim((string) ($existing_row['location_ref'] ?? $selected_character->location_ref ?? ''));
 
-    // New runtime rows without explicit launch coordinates should anchor to the
-    // canonical room entry point instead of inheriting arbitrary source-row hexes.
-    if (
-      $room_id !== ''
-      && $is_new_runtime_row
-      && !$start_q_explicit
-      && !$start_r_explicit
-    ) {
-      $entry_placement = $this->resolveRoomEntryPlacementFromSparseStorage($room_id);
-      if (is_array($entry_placement)) {
-        $position_q = (int) $entry_placement['q'];
-        $position_r = (int) $entry_placement['r'];
-        $position_h3 = (string) $entry_placement['h3_index_res14'];
+    if ($room_id !== '' && ($is_new_runtime_row || $position_h3 === '' || $launch_room_changed)) {
+      $native_positions = new NativeRoomPositionResolver($this->database);
+      if ($native_positions->nativeRoomHexes($campaign_id, $room_id) !== NULL) {
+        $source_id = (int) ($existing_row['source_character_id'] ?? 0);
+        if (!$is_new_runtime_row && !$launch_room_changed && $position_h3 === ''
+          && (($source_id > 0 && $source_id !== (int) ($existing_row['id'] ?? 0))
+            || $position_q !== 0 || $position_r !== 0)) {
+          throw new \RuntimeException(sprintf(
+            'Campaign %d character %d has no authoritative H3 position in native room %s.',
+            $campaign_id,
+            (int) ($existing_row['id'] ?? 0),
+            $room_id
+          ));
+        }
+        if ($allow_launch_start_override && ($start_q_explicit || $start_r_explicit)) {
+          if (!$start_q_explicit || !$start_r_explicit) {
+            throw new \InvalidArgumentException('Native launch placement requires both q and r coordinates.');
+          }
+          $native_position = $native_positions->resolveWithDungeon($campaign_id, $room_id, $position_q, $position_r);
+          $position_h3 = $native_position['h3_index'];
+        }
+        elseif (($is_new_runtime_row || (!$launch_room_changed && $position_h3 === ''))
+          && ($waypoint = $this->primaryCampaignArrival($campaign_id, $room_id)) !== NULL) {
+          $native_position = $native_positions->resolveWithDungeon($campaign_id, $room_id, $waypoint['q'], $waypoint['r']);
+          $position_q = $waypoint['q'];
+          $position_r = $waypoint['r'];
+          $position_h3 = $native_position['h3_index'];
+        }
+        else {
+          $entry_placement = $native_positions->resolveAnchorPosition($campaign_id, $room_id);
+          $position_q = $entry_placement['q'];
+          $position_r = $entry_placement['r'];
+          $position_h3 = $entry_placement['h3_index_res14'];
+        }
+      }
+      elseif ($is_new_runtime_row && !$start_q_explicit && !$start_r_explicit) {
+        $entry_placement = $this->resolveRoomEntryPlacementFromSparseStorage($room_id);
+        if (is_array($entry_placement)) {
+          $position_q = (int) $entry_placement['q'];
+          $position_r = (int) $entry_placement['r'];
+          $position_h3 = (string) $entry_placement['h3_index_res14'];
+        }
       }
     }
 
@@ -1008,6 +1053,26 @@ class CampaignCharacterRuntimeResolverService {
       'location_type' => $location_type,
       'location_ref' => $location_ref,
     ];
+  }
+
+  /**
+   * Read the authored primary waypoint in the selected campaign entry room.
+   */
+  private function primaryCampaignArrival(int $campaign_id, string $room_id): ?array {
+    $contents = $this->database->select('dc_campaign_rooms', 'r')
+      ->fields('r', ['contents_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('room_id', $room_id)
+      ->range(0, 2)
+      ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($contents) !== 1) {
+      throw new \RuntimeException(sprintf('Campaign %d room %s contents are missing or ambiguous.', $campaign_id, $room_id));
+    }
+    $decoded = json_decode((string) $contents[0]['contents_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($decoded) || !is_array($decoded['entities'] ?? NULL) || !array_is_list($decoded['entities'])) {
+      throw new \RuntimeException(sprintf('Campaign %d room %s contents are invalid.', $campaign_id, $room_id));
+    }
+    return NavigationService::primaryCampaignArrival($decoded['entities'], $room_id);
   }
 
   /**

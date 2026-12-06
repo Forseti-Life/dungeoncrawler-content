@@ -5,7 +5,10 @@
  * Methods ported verbatim from hexmap.js UIManager.
  */
 
-import { isLevelUpAvailable } from '../utils/level-up-ui-utils.js';
+import {
+  isLevelUpAvailable,
+  levelUpSheetHref,
+} from '../utils/level-up-ui-utils.js';
 
 export class RoomViewPanel {
   constructor(container, bus) {
@@ -287,9 +290,13 @@ export class RoomViewPanel {
         entry.sheetCharacterId || entry.characterId
       );
       card.addEventListener('click', () => {
-        const url = `/characters/${
-          entry.sheetCharacterId || entry.characterId
-        }`;
+        const campaignId = Number(
+          this.stateManager?.hexmap?.resolveCampaignId?.() || 0
+        ) || 0;
+        const url = levelUpSheetHref(
+          entry.sheetCharacterId || entry.characterId,
+          campaignId
+        );
         window.open(url, '_blank', 'noopener');
       });
       card.setAttribute('role', 'button');

@@ -21,6 +21,38 @@ class NavigationServiceTest extends UnitTestCase {
     $this->service = new NavigationService();
   }
 
+  public function testPrimaryCampaignArrivalIsSelectedFromPlacedWaypoints(): void {
+    $waypoint = [
+      'definition_ref' => ['family' => 'obstacle', 'definition_id' => 'arrival_waypoint'],
+      'anchor_hex' => ['q' => 3, 'r' => -2],
+      'overrides' => ['primary_campaign_start' => TRUE],
+    ];
+    $secondary = $waypoint;
+    $secondary['anchor_hex'] = ['q' => 2, 'r' => 1];
+    $secondary['overrides']['primary_campaign_start'] = FALSE;
+    $this->assertSame(['q' => 3, 'r' => -2], NavigationService::primaryCampaignArrival([$secondary, $waypoint], 'room'));
+    $this->assertNull(NavigationService::primaryCampaignArrival([$secondary], 'room'));
+    $this->expectExceptionMessage('campaign_start_waypoint_ambiguous:room');
+    NavigationService::primaryCampaignArrival([$waypoint, $waypoint], 'room');
+  }
+
+  public function testPrimaryCampaignArrivalRejectsNonWaypointMarkers(): void {
+    $this->expectExceptionMessage('campaign_start_waypoint_invalid:room');
+    NavigationService::primaryCampaignArrival([[
+      'definition_ref' => ['family' => 'item', 'definition_id' => 'arrival_waypoint'],
+      'overrides' => ['primary_campaign_start' => TRUE],
+    ]], 'room');
+  }
+
+  public function testPrimaryCampaignArrivalRejectsInvalidCoordinates(): void {
+    $this->expectExceptionMessage('campaign_start_waypoint_anchor_invalid:room');
+    NavigationService::primaryCampaignArrival([[
+      'definition_ref' => ['family' => 'obstacle', 'definition_id' => 'arrival_waypoint'],
+      'overrides' => ['primary_campaign_start' => TRUE],
+      'anchor_hex' => ['q' => '1', 'r' => 0],
+    ]], 'room');
+  }
+
   /**
    * Verifies the service formalizes adjacent room capabilities deterministically.
    */

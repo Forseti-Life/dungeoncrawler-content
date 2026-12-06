@@ -52,4 +52,51 @@ class EffectRollModifierServiceTest extends UnitTestCase {
     $this->assertSame(11, $damage['total']);
   }
 
+  public function testFortuneAndMisfortuneCancelToOneRoll(): void {
+    $numbers = $this->createMock(NumberGenerationService::class);
+    $numbers->expects($this->once())
+      ->method('rollPathfinderDie')
+      ->with(20)
+      ->willReturn(8);
+    $service = new EffectRollModifierService(
+      $numbers,
+      new CombatCalculator()
+    );
+
+    $check = $service->resolveCheck(
+      5,
+      13,
+      [],
+      NULL,
+      ['fortune' => TRUE, 'misfortune' => TRUE]
+    );
+
+    $this->assertSame([8], $check['natural_rolls']);
+    $this->assertSame(8, $check['natural_roll']);
+    $this->assertSame(13, $check['total']);
+  }
+
+  public function testMisfortuneAloneUsesLowerOfTwoRolls(): void {
+    $numbers = $this->createMock(NumberGenerationService::class);
+    $numbers->expects($this->exactly(2))
+      ->method('rollPathfinderDie')
+      ->willReturnOnConsecutiveCalls(17, 6);
+    $service = new EffectRollModifierService(
+      $numbers,
+      new CombatCalculator()
+    );
+
+    $check = $service->resolveCheck(
+      5,
+      13,
+      [],
+      NULL,
+      ['misfortune' => TRUE]
+    );
+
+    $this->assertSame([17, 6], $check['natural_rolls']);
+    $this->assertSame(6, $check['natural_roll']);
+    $this->assertSame(11, $check['total']);
+  }
+
 }

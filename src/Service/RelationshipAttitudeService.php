@@ -17,11 +17,13 @@ class RelationshipAttitudeService {
   public function __construct(
     RelationshipManagerService $relationship_manager,
     RelationshipAttitudeEventStoreService $event_store_service,
-    RelationshipAttitudeStateStoreService $state_store_service
+    RelationshipAttitudeStateStoreService $state_store_service,
+    ?EffectLifecycleService $effect_lifecycle = NULL
   ) {
     $this->relationshipManager = $relationship_manager;
     $this->eventStoreService = $event_store_service;
     $this->stateStoreService = $state_store_service;
+    $this->effectLifecycle = $effect_lifecycle;
   }
 
   /**
@@ -231,13 +233,17 @@ class RelationshipAttitudeService {
 
     $stored = $this->stateStoreService->findStrongestDisposition($campaign_id, $source_candidates, $target_candidates);
     if (is_array($stored)) {
-      return [
+      return $this->applyTemporaryAttitudeEffects(
+        [
         'attitude' => DispositionAuthorityContract::normalizeAttitudeLabel((string) ($stored['attitude'] ?? '')),
         'score' => isset($stored['score']) && is_numeric($stored['score']) ? DispositionAuthorityContract::clampScore((int) $stored['score']) : NULL,
         'score_source' => (string) ($stored['score_source'] ?? 'none'),
         'relationship_type' => (string) ($stored['relationship_type'] ?? ''),
         'status' => (string) ($stored['status'] ?? ''),
-      ];
+        ],
+        $source_candidates,
+        $target_candidates
+      );
     }
 
     $best = NULL;
@@ -301,22 +307,106 @@ class RelationshipAttitudeService {
     }
 
     if (!is_array($best)) {
-      return [
-        'attitude' => '',
-        'score' => NULL,
-        'score_source' => 'none',
-        'relationship_type' => '',
-        'status' => '',
-      ];
+      return $this->applyTemporaryAttitudeEffects(
+        [
+          'attitude' => '',
+          'score' => NULL,
+          'score_source' => 'none',
+          'relationship_type' => '',
+          'status' => '',
+        ],
+        $source_candidates,
+        $target_candidates
+      );
     }
 
-    return [
+    return $this->applyTemporaryAttitudeEffects(
+      [
       'attitude' => (string) ($best['attitude'] ?? ''),
       'score' => isset($best['score']) ? (int) $best['score'] : NULL,
       'score_source' => (string) ($best['score_source'] ?? 'none'),
       'relationship_type' => (string) ($best['relationship_type'] ?? ''),
       'status' => (string) ($best['status'] ?? ''),
-    ];
+      ],
+      $source_candidates,
+      $target_candidates
+    );
+  }
+
+  private ?EffectLifecycleService $effectLifecycle = NULL;
+
+  /**
+   * Project expiring relationship effects without persisting a permanent
+   * attitude mutation.
+   *
+   * @param array<string, mixed> $details
+   * @param array<int, string> $source_candidates
+   * @param array<int, string> $target_candidates
+   *
+   * @return array<string, mixed>
+   */
+  private function applyTemporaryAttitudeEffects(
+    array $details,
+    array $source_candidates,
+    array $target_candidates
+  ): array {
+    if ($this->effectLifecycle === NULL) {
+      return $details;
+    }
+    $matches = [];
+    foreach ($source_candidates as $source_candidate) {
+      foreach ($this->effectLifecycle->activeTargetEffects(
+        'participant',
+        $source_candidate
+      ) as $instance) {
+        $payload = is_array($instance['value_payload'] ?? NULL)
+          ? $instance['value_payload']
+          : [];
+        if (strtolower((string) ($payload['kind'] ?? ''))
+            !== 'relationship_attitude_override'
+          || !in_array(
+            trim((string) ($payload['against_entity_ref'] ?? '')),
+            $target_candidates,
+            TRUE
+          )) {
+          continue;
+        }
+        $matches[] = [$instance, $payload];
+      }
+    }
+    if ($matches === []) {
+      return $details;
+    }
+    if (count($matches) > 1) {
+      throw new \RuntimeException(
+        'Multiple temporary relationship attitude effects apply to one edge.'
+      );
+    }
+    [$instance, $payload] = $matches[0];
+    $base_attitude = DispositionAuthorityContract::normalizeAttitudeLabel(
+      (string) ($details['attitude'] ?? '')
+    );
+    if ($base_attitude === '') {
+      $base_attitude = DispositionAuthorityContract::LABEL_INDIFFERENT;
+    }
+    $index = array_search($base_attitude, self::ATTITUDES, TRUE);
+    $current_index = is_int($index) ? $index : 2;
+    $step = (int) ($payload['attitude_step'] ?? 0);
+    $next_index = max(
+      0,
+      min(count(self::ATTITUDES) - 1, $current_index + $step)
+    );
+    $attitude = self::ATTITUDES[$next_index];
+    $details['attitude_before_temporary_effect'] = $base_attitude;
+    $details['attitude'] = $attitude;
+    $details['score'] = DispositionAuthorityContract::attitudeToScore(
+      $attitude
+    );
+    $details['score_source'] = 'temporary_relationship_effect';
+    $details['temporary_effect_definition_id'] = (string) (
+      $instance['definition_id'] ?? ''
+    );
+    return $details;
   }
 
   /**

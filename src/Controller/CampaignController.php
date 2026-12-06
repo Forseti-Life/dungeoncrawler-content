@@ -19,6 +19,8 @@ use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
 use Drupal\dungeoncrawler_content\Service\InstitutionMembershipService;
 use Drupal\dungeoncrawler_content\Service\NavigationService;
 use Drupal\dungeoncrawler_content\Service\RuntimeBootstrapService;
+use Drupal\dungeoncrawler_content\Service\StorylineActorSourceBindingStorage;
+use Drupal\dungeoncrawler_content\Service\StorylineQuestSourceBindingStorage;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -567,6 +569,19 @@ class CampaignController extends ControllerBase {
       throw new AccessDeniedHttpException();
     }
 
+    (new StorylineActorSourceBindingStorage($this->database))
+      ->assertCampaignInventoryCompositionReady($campaign_id);
+    $quest_rows = $this->database->select('dc_campaign_quests', 'q')
+      ->fields('q')
+      ->condition('campaign_id', $campaign_id)
+      ->condition('status', ['offered', 'available', 'lead', 'active', 'ready_for_turn_in'], 'IN')
+      ->execute()
+      ->fetchAll();
+    $quest_bindings = new StorylineQuestSourceBindingStorage($this->database);
+    foreach ($quest_rows as $quest_row) {
+      $quest_bindings->assertRuntimeCompositionReady((array) $quest_row);
+    }
+
     $this->ensureDefaultTavernDungeonExists($campaign_id, (string) ($campaign->theme ?? 'classic_dungeon'));
 
     $dungeon_rows = $this->database->select('dc_campaign_dungeons', 'd')
@@ -594,13 +609,6 @@ class CampaignController extends ControllerBase {
       ->condition('campaign_id', $campaign_id)
       ->execute()
       ->fetchAllAssoc('room_id');
-
-    $quest_rows = $this->database->select('dc_campaign_quests', 'q')
-      ->fields('q', ['status', 'location_id', 'generated_objectives'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('status', ['offered', 'available', 'lead', 'active', 'ready_for_turn_in'], 'IN')
-      ->execute()
-      ->fetchAll();
 
     $item_rows = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i', ['location_type', 'location_ref', 'state_data'])
@@ -1781,6 +1789,10 @@ class CampaignController extends ControllerBase {
       $campaign_ids[] = (int) $campaign->id;
     }
 
+    $bindings = new StorylineQuestSourceBindingStorage($this->database);
+    foreach ($campaign_ids as $campaign_id) {
+      $bindings->assertCampaignDeletionReady($campaign_id);
+    }
     $preserved_total = $this->preservePlayerCharactersForDeletionByCampaignIds($campaign_ids);
 
     $chat_session_manager = $this->resolveChatSessionManager();
@@ -1851,6 +1863,8 @@ class CampaignController extends ControllerBase {
     int $acting_uid,
     ?ChatSessionManager $chat_session_manager = NULL
   ): int {
+    (new StorylineQuestSourceBindingStorage($this->database))
+      ->assertCampaignDeletionReady($campaign_id);
     $preserved_player_characters = $this->preservePlayerCharactersForDeletion($campaign_id);
 
     $chat_session_manager = $chat_session_manager ?? $this->resolveChatSessionManager();

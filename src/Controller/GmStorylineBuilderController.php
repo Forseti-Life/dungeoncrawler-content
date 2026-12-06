@@ -647,7 +647,7 @@ TWIG,
             <ul class="character-setup-page__quick-links gm-storyline-step__links" data-storyline-stage-links="4" aria-labelledby="storyline-step-4" hidden></ul>
           </div>
           <div class="gm-storyline-step">
-            <button type="button" class="character-setup-page__tab" id="storyline-step-5" data-step-tab="5" title="Associate independent dungeon and room objects with chapters and scenes without conflating their identities."><span class="character-setup-page__tab-number">5</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Dungeons & Rooms Framework</span><span class="character-setup-page__tab-description">Generate/validate traversal spaces.</span></span></button>
+            <button type="button" class="character-setup-page__tab" id="storyline-step-5" data-step-tab="5" title="Open the World Editor and linked districts."><span class="character-setup-page__tab-number">5</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Districts</span><span class="character-setup-page__tab-description">Open the world and linked sites.</span></span></button>
             <ul class="character-setup-page__quick-links gm-storyline-step__links" data-storyline-stage-links="5" aria-labelledby="storyline-step-5" hidden></ul>
           </div>
           <div class="gm-storyline-step">
@@ -661,10 +661,11 @@ TWIG,
   /** Compact current state for the combined process menu. */
   private const STATUS_CARD_MARKUP = '
         <div class="gm-storyline-status gm-storyline-status--menu" data-storyline-status aria-label="Current storyline state">
-          <div class="gm-storyline-status__score"><strong data-storyline-status-percent>0%</strong><span>complete</span></div>
+          <div class="gm-storyline-status__score"><strong data-storyline-status-percent>0%</strong><span>authoring complete</span></div>
           <progress data-storyline-status-progress max="100" value="0">0%</progress>
           <dl>
             <div><dt>Validity</dt><dd data-storyline-status-validity>No draft</dd></div>
+            <div><dt>Linked-object publication</dt><dd data-storyline-status-attestation>Not evaluated</dd></div>
             <div><dt>Current focus</dt><dd data-storyline-status-focus>Stage 1</dd></div>
             <div><dt>Objects</dt><dd data-storyline-status-counts>0 scenes · 0 actors · 0 rooms</dd></div>
           </dl>
@@ -1059,8 +1060,7 @@ HTML;
     $storyline_explorer = $this->buildToolLinkIfAccessible('Storyline Explorer', 'dungeoncrawler_content.storyline_explorer');
     $actor_library = $this->buildToolLinkIfAccessible('Actor Library', 'dungeoncrawler_content.definition_family', ['family' => 'actor']);
     $item_library = $this->buildToolLinkIfAccessible('Item Library', 'dungeoncrawler_content.definition_family', ['family' => 'item']);
-    $room_editor = $this->buildToolLinkIfAccessible('Room Editor', 'dungeoncrawler_content.room_editor');
-    $dungeon_editor = $this->buildToolLinkIfAccessible('Dungeon Editor', 'dungeoncrawler_content.dungeon_editor');
+    $world_management = $this->buildToolLinkIfAccessible('World Editor', 'dungeoncrawler_content.world_management');
     $trigger_type_options = $this->renderSelectOptions([
       'player_choice' => 'Player choice',
       'action' => 'Action',
@@ -1462,10 +1462,11 @@ HTML;
         </section>
 
         <section class="gm-storyline-wizard__step" data-step-panel="5" hidden>
-          <h3>Step 5 · Dungeon and Room Object Generation + Validation</h3>
-          <p>Define dungeon and room assets, connectors, and required validation contracts.</p>
-          <div class="gm-storyline-wizard__tools"><strong>Canonical output:</strong> independent dungeon and room references bound explicitly to chapters and scenes.</div>
-          <div class="gm-storyline-wizard__link-chips">{$dungeon_editor} {$room_editor} {$editor_suite}</div>
+          <h3>Step 5 · Districts</h3>
+          <div class="gm-storyline-wizard__link-chips" data-storyline-world-link>{$world_management}</div>
+          <h4>Linked districts and sites</h4>
+          <ul data-storyline-district-links><li>No districts or sites linked to this storyline.</li></ul>
+          <div hidden>
           <div class="gm-storyline-wizard__collection" data-collection="dungeon_entries">
             <div class="gm-storyline-wizard__collection-header"><h4>Dungeons</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="dungeon_entries">Add dungeon</button></div>
             <div class="gm-storyline-wizard__rows" data-rows="dungeon_entries"></div>
@@ -1488,6 +1489,7 @@ HTML;
               <input type="text" class="form-text" placeholder="Narrative beat" data-col-field="narrative">
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>
+          </div>
           </div>
           <div class="gm-storyline-wizard__actions"><button type="button" class="btn btn-secondary" data-step-back="4">Back</button></div>
         </section>

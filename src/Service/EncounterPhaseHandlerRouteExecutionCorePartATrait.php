@@ -660,6 +660,24 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         ?? $params['reaction_type']
         ?? 'generic'
       );
+      $reaction_focus_spell = match (
+        strtolower($params['reaction_type'])
+      ) {
+        'dim_the_light' => 'dim_the_light',
+        'genies_veil' => 'genies_veil',
+        'phase_familiar' => 'phase_familiar',
+        'hunters_luck' => 'hunters_luck',
+        default => NULL,
+      };
+      if ($reaction_focus_spell !== NULL) {
+        $this->consumeReactionFocusPoint(
+          (string) $actor_id,
+          (array) $game_state['reaction_window']['trigger'],
+          $game_state,
+          $campaign_id,
+          $reaction_focus_spell
+        );
+      }
       $window_reaction_result = $this->reactionWindow->resolveDecision(
         $game_state,
         $window_id,
@@ -669,6 +687,8 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         $window_reaction_result,
         $params + [
           '_reaction_trigger' => $game_state['reaction_window']['trigger'] ?? [],
+          '_dungeon_data' => (array) $dungeon_data,
+          'reaction_actor_id' => (string) $actor_id,
         ],
         $game_state
       );
@@ -877,6 +897,125 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
   ): array {
     $results = [];
     foreach ((array) ($reaction_result['post_reaction_effects'] ?? []) as $effect) {
+      if (strtolower((string) ($effect['effect'] ?? ''))
+        === 'pending_roll_fortune') {
+        $actor_ref = trim((string) (
+          $effect['actor_entity_ref'] ?? ''
+        ));
+        $check_kind = strtolower(trim((string) (
+          $effect['check_kind'] ?? 'check'
+        )));
+        if ($actor_ref !== '') {
+          $game_state['pending_roll_fortune']
+            [$actor_ref][$check_kind] = TRUE;
+        }
+        $results[] = [
+          'effect' => 'pending_roll_fortune',
+          'actor_entity_ref' => $actor_ref,
+          'check_kind' => $check_kind,
+        ];
+        continue;
+      }
+      if (strtolower((string) ($effect['effect'] ?? ''))
+        === 'cast_reaction_spell') {
+        $trigger = is_array($params['_reaction_trigger'] ?? NULL)
+          ? $params['_reaction_trigger']
+          : [];
+        $dungeon_data = is_array($params['_dungeon_data'] ?? NULL)
+          ? $params['_dungeon_data']
+          : (is_array($trigger['action']['dungeon_data'] ?? NULL)
+            ? $trigger['action']['dungeon_data']
+            : []);
+        $results[] = $this->processCastSpell(
+          (int) (
+            $trigger['encounter_id']
+            ?? $game_state['encounter_id']
+            ?? 0
+          ),
+          (string) (
+            $params['reaction_actor_id'] ?? $game_state['turn']['entity'] ?? ''
+          ),
+          (string) ($effect['target_entity_ref'] ?? ''),
+          [
+            'spell_id' => (string) ($effect['spell_id'] ?? ''),
+            'spell_name' => (string) ($effect['spell_id'] ?? ''),
+            'action_cost' => 0,
+            'selected_targets' => [(string) (
+              $effect['target_entity_ref'] ?? ''
+            )],
+          ],
+          $game_state,
+          $dungeon_data,
+          (int) (
+            $trigger['campaign_id'] ?? $game_state['campaign_id'] ?? 0
+          )
+        );
+        continue;
+      }
+      if (strtolower((string) ($effect['effect'] ?? ''))
+        === 'damage_reduction') {
+        $trigger = is_array($params['_reaction_trigger'] ?? NULL)
+          ? $params['_reaction_trigger']
+          : [];
+        $encounter_id = (int) (
+          $trigger['encounter_id']
+          ?? $game_state['encounter_id']
+          ?? 0
+        );
+        $target_id = trim((string) (
+          $effect['target_entity_ref'] ?? ''
+        ));
+        $refund = max(
+          0,
+          min(
+            (int) ($effect['amount'] ?? 0),
+            (int) ($effect['damage'] ?? 0)
+          )
+        );
+        $encounter = $encounter_id > 0
+          ? $this->encounterStore->loadEncounter($encounter_id)
+          : NULL;
+        $participant = is_array($encounter)
+          ? $this->findEncounterParticipantByEntityId(
+            $encounter,
+            $target_id
+          )
+          : NULL;
+        if (!is_array($participant)) {
+          throw new \RuntimeException(
+            'Damage-reduction reaction target is unavailable.'
+          );
+        }
+        if ($refund > 0) {
+          $results[] = $this->hpManager->applyHealing(
+            (int) ($participant['id'] ?? 0),
+            $refund,
+            ['action_id' => 'reaction:phase_familiar'],
+            $encounter_id
+          );
+        }
+        continue;
+      }
+      if (strtolower((string) ($effect['effect'] ?? ''))
+        === 'condition_apply') {
+        $results[] = $this->applyReactionConditionEffect(
+          $effect,
+          $params,
+          $game_state
+        );
+        continue;
+      }
+      if (strtolower((string) ($effect['effect'] ?? '')) === 'hide') {
+        $trigger = is_array($params['_reaction_trigger'] ?? NULL)
+          ? $params['_reaction_trigger']
+          : [];
+        $results[] = $this->applyDimTheLightHideEffect(
+          $effect,
+          $trigger,
+          $game_state
+        );
+        continue;
+      }
       if (!is_array($effect)
         || strtolower((string) ($effect['effect'] ?? '')) !== 'forced_movement') {
         continue;
@@ -955,6 +1094,216 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       );
     }
     return $results;
+  }
+
+  /**
+   * Runs Dim The Light's free Hide through the standard Hide resolver.
+   */
+  private function applyDimTheLightHideEffect(
+    array $effect,
+    array $trigger,
+    array &$game_state
+  ): array {
+    $encounter_id = (int) ($trigger['encounter_id'] ?? 0);
+    $actor_id = trim((string) (
+      $effect['source_entity_ref'] ?? ''
+    ));
+    $encounter = $encounter_id > 0
+      ? $this->encounterStore->loadEncounter($encounter_id)
+      : NULL;
+    $actor = is_array($encounter)
+      ? $this->findEncounterParticipantByEntityId(
+        $encounter,
+        $actor_id
+      )
+      : NULL;
+    if (!is_array($actor)) {
+      throw new \RuntimeException(
+        'Dim The Light requires an encounter participant actor.'
+      );
+    }
+    $entity = json_decode(
+      (string) ($actor['entity_ref'] ?? '{}'),
+      TRUE
+    );
+    $entity = is_array($entity) ? $entity : [];
+    $skills = array_merge(
+      (array) ($entity['skills'] ?? []),
+      (array) ($entity['state']['skills'] ?? []),
+      (array) ($entity['state']['character_data']['skills'] ?? [])
+    );
+    $stealth_bonus = 0;
+    foreach ($skills as $key => $value) {
+      $name = is_array($value)
+        ? (string) ($value['name'] ?? $key)
+        : (string) $key;
+      if (strtolower($name) !== 'stealth') {
+        continue;
+      }
+      $candidate = is_array($value)
+        ? ($value['modifier'] ?? $value['bonus'] ?? 0)
+        : $value;
+      if (is_numeric($candidate)) {
+        $stealth_bonus = (int) $candidate;
+      }
+    }
+    $observer_ids = [];
+    $perception_dcs = [];
+    foreach ((array) ($encounter['participants'] ?? []) as $observer) {
+      $observer_id = trim((string) (
+        $observer['entity_id'] ?? ''
+      ));
+      if (!is_array($observer)
+        || $observer_id === ''
+        || $observer_id === $actor_id
+        || !empty($observer['is_defeated'])) {
+        continue;
+      }
+      $observer_ids[] = $observer_id;
+      $observer_entity = json_decode(
+        (string) ($observer['entity_ref'] ?? '{}'),
+        TRUE
+      );
+      $observer_entity = is_array($observer_entity)
+        ? $observer_entity
+        : [];
+      $perception_dcs[$observer_id] = 10 + (int) (
+        $observer_entity['perception_modifier']
+        ?? $observer_entity['perception']
+        ?? 5
+      );
+    }
+    $actions_before = (int) (
+      $game_state['turn']['actions_remaining'] ?? 0
+    );
+    $result = $this->routeHideIntentExecution(
+      $actor_id,
+      [
+        'has_concealment' => TRUE,
+        'stealth_bonus' => $stealth_bonus,
+        'observer_ids' => $observer_ids,
+        'perception_dcs' => $perception_dcs,
+      ],
+      $game_state
+    );
+    $game_state['turn']['actions_remaining'] = $actions_before;
+    $hidden_observers = [];
+    foreach ((array) (
+      $result['result']['hide_results'] ?? []
+    ) as $observer_id => $hide_result) {
+      if (($hide_result['visibility'] ?? '') === 'hidden') {
+        $hidden_observers[] = (string) $observer_id;
+      }
+    }
+    $game_state['dim_the_light_hidden'][$actor_id] =
+      array_values(array_unique($hidden_observers));
+    return $result;
+  }
+
+  private function consumeReactionFocusPoint(
+    string $actor_id,
+    array $trigger,
+    array $game_state,
+    int $campaign_id,
+    string $spell_id
+  ): void {
+    $encounter_id = (int) ($trigger['encounter_id'] ?? 0);
+    $encounter = $encounter_id > 0
+      ? $this->encounterStore->loadEncounter($encounter_id)
+      : NULL;
+    $participant = is_array($encounter)
+      ? $this->findEncounterParticipantByEntityId(
+        $encounter,
+        $actor_id
+      )
+      : NULL;
+    if (!is_array($participant)) {
+      throw new \RuntimeException(
+        'Reaction focus spell consumption requires a participant.'
+      );
+    }
+    $entity = json_decode(
+      (string) ($participant['entity_ref'] ?? '{}'),
+      TRUE
+    );
+    $identity = $this->resolveCanonicalCharacterIdentityFromParticipantEntityRef(
+      is_array($entity) ? $entity : [],
+      $actor_id
+    );
+    $character_id = (int) ($identity['character_id'] ?? 0);
+    if ($character_id <= 0) {
+      throw new \RuntimeException(
+        'Reaction focus spell requires canonical actor identity.'
+      );
+    }
+    $this->characterStateService->castSpell(
+      $character_id,
+      $spell_id,
+      0,
+      TRUE,
+      $campaign_id > 0 ? $campaign_id : NULL,
+      is_string($identity['instance_id'] ?? NULL)
+        ? $identity['instance_id']
+        : NULL
+    );
+  }
+
+  private function applyReactionConditionEffect(
+    array $effect,
+    array $params,
+    array &$game_state
+  ): array {
+    $trigger = is_array($params['_reaction_trigger'] ?? NULL)
+      ? $params['_reaction_trigger']
+      : [];
+    $encounter_id = (int) (
+      $trigger['encounter_id'] ?? $game_state['encounter_id'] ?? 0
+    );
+    $target_id = trim((string) ($effect['target_entity_ref'] ?? ''));
+    $encounter = $encounter_id > 0
+      ? $this->encounterStore->loadEncounter($encounter_id)
+      : NULL;
+    $target = is_array($encounter)
+      ? $this->findEncounterParticipantByEntityId(
+        $encounter,
+        $target_id
+      )
+      : NULL;
+    if (!is_array($target)) {
+      throw new \RuntimeException(
+        'Reaction condition requires a valid encounter target.'
+      );
+    }
+    $condition_id = $this->conditionManager->applyCondition(
+      (int) ($target['id'] ?? 0),
+      strtolower(trim((string) ($effect['condition'] ?? ''))),
+      (int) ($effect['value'] ?? 0),
+      'until_trigger',
+      'reaction:' . strtolower(trim((string) (
+        $params['reaction_type'] ?? 'reaction'
+      ))),
+      $encounter_id
+    );
+    if (!is_int($condition_id) || $condition_id <= 0) {
+      $condition_id = (int) $condition_id;
+    }
+    $current_turn_actor = trim((string) (
+      $game_state['turn']['entity'] ?? ''
+    ));
+    if ($current_turn_actor !== '' && $condition_id > 0) {
+      $game_state['reaction_condition_expirations']
+        [$current_turn_actor][] = [
+          'participant_id' => (int) ($target['id'] ?? 0),
+          'condition_id' => $condition_id,
+          'encounter_id' => $encounter_id,
+        ];
+    }
+    return [
+      'effect' => 'condition_apply',
+      'target_entity_ref' => $target_id,
+      'condition' => (string) ($effect['condition'] ?? ''),
+      'condition_id' => $condition_id,
+    ];
   }
 
   /**
@@ -1100,7 +1449,15 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     }
     $aid_skill = $params['skill'] ?? 'generic';
     $game_state['turn']['aid_prepared'][$actor_id][$target_id] = $aid_skill;
-    $game_state['turn']['actions_remaining'] = max(0, ($game_state['turn']['actions_remaining'] ?? 0) - 1);
+    if (!TurnActionPoolService::spend(
+      $game_state['turn'],
+      'step',
+      1
+    )) {
+      throw new \RuntimeException(
+        'Step has no ordinary or restricted action available.'
+      );
+    }
     $actor_disposition = $this->resolveActorDispositionService();
     if ($actor_disposition instanceof ActorDispositionService && $campaign_id > 0 && !empty($actor_id) && !empty($target_id)) {
       $actor_disposition->applyDispositionEvent(
@@ -1535,7 +1892,26 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         ],
       ];
     }
-    if ($this->movementResolver && $this->movementResolver->isDifficultTerrain($params['to_hex'], $dungeon_data)) {
+    $encounter = $this->encounterStore->loadEncounter((int) $encounter_id);
+    $participant = is_array($encounter)
+      ? $this->findEncounterParticipantByEntityId(
+        $encounter,
+        (string) $actor_id
+      )
+      : NULL;
+    $movement_policy = is_array($participant)
+      && $this->movementResolver
+        ? $this->movementResolver->resolveParticipantMovementPolicy(
+          $participant,
+          []
+        )
+        : ['ignore_difficult_terrain' => FALSE];
+    if ($this->movementResolver
+      && $this->movementResolver->isDifficultTerrain(
+        $params['to_hex'],
+        $dungeon_data
+      )
+      && empty($movement_policy['ignore_difficult_terrain'])) {
       return [
         'abort_response' => [
           'success' => FALSE,
@@ -1548,8 +1924,18 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       ];
     }
 
+    $prepared_active_pool = $this->prepareActiveRestrictedActionPool(
+      $actor_id,
+      'step',
+      $game_state['turn'],
+      1
+    );
     $move_result = $this->processStride($encounter_id, $actor_id, $params, $game_state, $dungeon_data, $campaign_id);
     if (!empty($move_result['error'])) {
+      $this->removePreparedActiveRestrictedActionPool(
+        $game_state['turn'],
+        $prepared_active_pool
+      );
       return [
         'abort_response' => [
           'success' => FALSE,
@@ -1594,7 +1980,19 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       ]
     );
     $mutations = $move_result['mutations'] ?? [];
-    $game_state['turn']['actions_remaining'] = max(0, ($game_state['turn']['actions_remaining'] ?? 0) - 1);
+    if (!TurnActionPoolService::spend(
+      $game_state['turn'],
+      'step',
+      1
+    )) {
+      throw new \RuntimeException(
+        'Step has no ordinary or restricted action available.'
+      );
+    }
+    $this->consumePreparedActiveRestrictedActionPool(
+      $actor_id,
+      $prepared_active_pool
+    );
     $game_state['turn']['last_move_type'] = 'step';
 
     return [
@@ -3157,6 +3555,110 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
   /**
    * Router seam: execute perform intent block with legacy side effects.
    */
+  protected function routeShareInfectiousEnthusiasm(
+    ?string $actor_id,
+    ?string $source_actor_id,
+    array $params,
+    array &$game_state,
+    array $dungeon_data,
+    int $campaign_id
+  ): array {
+    if ($actor_id === NULL || $source_actor_id === NULL) {
+      return [
+        'abort_response' => [
+          'success' => FALSE,
+          'result' => [
+            'error' =>
+              'Catch Enthusiasm requires selecting the caster who offered it.',
+          ],
+          'mutations' => [],
+          'events' => [],
+          'phase_transition' => NULL,
+          'narration' => NULL,
+        ],
+      ];
+    }
+    $encounter_id = (int) ($game_state['encounter_id'] ?? 0);
+    $encounter = $encounter_id > 0
+      ? $this->encounterStore->loadEncounter($encounter_id)
+      : NULL;
+    $actor = is_array($encounter)
+      ? $this->findEncounterParticipantByEntityId(
+        $encounter,
+        $actor_id
+      )
+      : NULL;
+    $source = is_array($encounter)
+      ? $this->findEncounterParticipantByEntityId(
+        $encounter,
+        $source_actor_id
+      )
+      : NULL;
+    if (!is_array($actor) || !is_array($source)) {
+      throw new \RuntimeException(
+        'Catch Enthusiasm requires canonical ally and caster participants.'
+      );
+    }
+    // The existing offer is itself the canonical proof that this ally
+    // observed the cast within 30 ft. Do not re-test current distance.
+    if ($this->combatEffectModifier === NULL) {
+      throw new \RuntimeException(
+        'Catch Enthusiasm requires the canonical effect modifier service.'
+      );
+    }
+    $claimed = $this->combatEffectModifier->claimObservedEffect(
+      $actor_id,
+      'spell-infectious-enthusiasm-offer',
+      [
+        'campaign_id' => $campaign_id,
+        'encounter_id' => $encounter_id,
+        'action_id' => 'share_infectious_enthusiasm',
+        'source_actor_id' => $source_actor_id,
+        'participant_id' => (int) ($actor['id'] ?? 0),
+      ]
+    );
+    $game_state['turn']['actions_remaining'] = max(
+      0,
+      (int) ($game_state['turn']['actions_remaining'] ?? 0) - 1
+    );
+    $execution_request = $this->combatResolutionContractService
+      ->buildCombatExecutionRequest(
+        'share_infectious_enthusiasm',
+        $actor_id,
+        $source_actor_id,
+        $params
+      );
+    $resolution_envelope = $this->combatResolutionContractService
+      ->buildResolutionEnvelope(
+        $execution_request,
+        [],
+        $claimed
+      );
+    return [
+      'result' => [
+        'shared' => TRUE,
+        'source_actor_id' => $source_actor_id,
+        'definition_id' => (string) $claimed['definition_id'],
+        'execution_request' => $execution_request,
+        'resolution_envelope' => $resolution_envelope,
+      ],
+      'mutations' => [],
+      'events' => [
+        GameEventLogger::buildEvent(
+          'share_infectious_enthusiasm',
+          'encounter',
+          $actor_id,
+          [
+            'execution_request' => $execution_request,
+            'resolution_envelope' => $resolution_envelope,
+          ],
+          NULL,
+          $source_actor_id
+        ),
+      ],
+    ];
+  }
+
   protected function routePerformIntentExecution(
     ?string $actor_id,
     ?string $target_id,
@@ -3167,6 +3669,16 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     $target_ref = $params['target_id'] ?? $target_id ?? '';
     $dc = (int) ($params['dc'] ?? 15);
     $performance = (int) ($params['performance_bonus'] ?? $params['skill_bonus'] ?? 0);
+    $performance += $this->resolveSharedSkillCheckBonus(
+      $actor_id,
+      'performance',
+      [
+        'against_entity_ref' => (string) $target_ref,
+        'subject_observed_cast' => !empty(
+          $params['subject_observed_cast']
+        ),
+      ]
+    );
     $d20 = $this->numberGenerationService->rollPathfinderDie(20);
     $total = $d20 + $performance;
     $degree = $this->combatCalculator->calculateDegreeOfSuccess($total, $dc, $d20);
@@ -3403,6 +3915,66 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     int $campaign_id
   ): array {
     $bonus = (int) ($params['perception_bonus'] ?? 0);
+    if ($this->combatEffectModifier !== NULL && $actor_id !== NULL) {
+      $bonus += (int) (
+        $this->combatEffectModifier->resolve(
+          $actor_id,
+          'perception'
+        )['value'] ?? 0
+      );
+    }
+    $encounter_id = (int) ($game_state['encounter_id'] ?? 0);
+    $encounter = $encounter_id > 0
+      ? $this->encounterStore->loadEncounter($encounter_id)
+      : NULL;
+    $observer = is_array($encounter)
+      ? $this->findEncounterParticipantByEntityId(
+        $encounter,
+        (string) $actor_id
+      )
+      : NULL;
+    $target = is_array($encounter)
+      ? $this->findEncounterParticipantByEntityId(
+        $encounter,
+        (string) $target_id
+      )
+      : NULL;
+    if (!is_array($observer) || !is_array($target)) {
+      throw new \RuntimeException(
+        'Sense Motive requires canonical observer and target participants.'
+      );
+    }
+    $sensory_perception = $this->sensoryPerception
+      ?? new SensoryPerceptionService($this->combatEffectModifier);
+    $sensory_context = $sensory_perception->resolveCheckContext(
+      $observer,
+      $target,
+      array_replace(
+        $params,
+        [
+          'sense' => (string) ($params['sense'] ?? 'vision'),
+          'light_level' => (string) (
+            $game_state['environment']['light_level'] ?? 'bright'
+          ),
+          'speaker_ref' => (string) $target_id,
+        ]
+      )
+    );
+    if (empty($sensory_context['available'])) {
+      return [
+        'abort_response' => [
+          'success' => FALSE,
+          'result' => [
+            'error' => 'Sense Motive cannot use that sense from the current distance or conditions.',
+            'sensory_context' => $sensory_context,
+          ],
+          'mutations' => [],
+          'events' => [],
+          'phase_transition' => NULL,
+          'narration' => NULL,
+        ],
+      ];
+    }
     $dc = (int) ($params['deception_dc'] ?? 15);
     $d20 = $this->numberGenerationService->rollPathfinderDie(20);
     $total = $d20 + $bonus;
@@ -3468,6 +4040,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         'resolution_envelope' => $resolution_envelope,
         'sense_motive' => TRUE,
         'degree' => $degree,
+        'sensory_context' => $sensory_context,
       ],
       'mutations' => [],
       'events' => [
@@ -3513,6 +4086,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
 
     return [
       'result' => array_merge($result, [
+        'sensory_context' => $sensory_context,
         'execution_request' => $execution_request,
         'resolution_envelope' => $resolution_envelope,
       ]),
@@ -3788,6 +4362,136 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
   /**
    * Router seam: execute grapple intent block with legacy side effects.
    */
+  protected function routeGiftItemIntentExecution(
+    int $encounter_id,
+    string $actor_id,
+    ?string $target_id,
+    array $params,
+    array &$game_state,
+    int $campaign_id
+  ): array {
+    $encounter = $this->encounterStore->loadEncounter($encounter_id);
+    $actor = is_array($encounter)
+      ? $this->findEncounterParticipantByEntityId(
+        $encounter,
+        $actor_id
+      )
+      : NULL;
+    $recipient = $target_id !== NULL && is_array($encounter)
+      ? $this->findEncounterParticipantByEntityId(
+        $encounter,
+        $target_id
+      )
+      : NULL;
+    if (!is_array($actor) || !is_array($recipient)) {
+      return [
+        'abort_response' => [
+          'success' => FALSE,
+          'result' => [
+            'error' => 'Charitable Urge requires a present recipient.',
+          ],
+          'mutations' => [],
+          'events' => [],
+          'phase_transition' => NULL,
+          'narration' => NULL,
+        ],
+      ];
+    }
+    $actor_hex = [
+      'q' => (int) ($actor['position_q'] ?? 0),
+      'r' => (int) ($actor['position_r'] ?? 0),
+    ];
+    $distance = [];
+    foreach ((array) ($encounter['participants'] ?? []) as $candidate) {
+      if (!is_array($candidate)
+        || (string) ($candidate['entity_id'] ?? '') === $actor_id
+        || !empty($candidate['is_defeated'])) {
+        continue;
+      }
+      $dq = $actor_hex['q'] - (int) ($candidate['position_q'] ?? 0);
+      $dr = $actor_hex['r'] - (int) ($candidate['position_r'] ?? 0);
+      $distance[(string) ($candidate['entity_id'] ?? '')] =
+        max(abs($dq), abs($dr), abs($dq + $dr));
+    }
+    $minimum = $distance !== [] ? min($distance) : PHP_INT_MAX;
+    if (($distance[$target_id] ?? PHP_INT_MAX) > $minimum) {
+      return [
+        'abort_response' => [
+          'success' => FALSE,
+          'result' => [
+            'error' => 'Charitable Urge requires the nearest creature.',
+          ],
+          'mutations' => [],
+          'events' => [],
+          'phase_transition' => NULL,
+          'narration' => NULL,
+        ],
+      ];
+    }
+    $result = [];
+    if (!empty($params['accept_stun_instead'])) {
+      $result = [
+        'stunned' => $this->conditionManager->applyCondition(
+          (int) ($actor['id'] ?? 0),
+          'stunned',
+          1,
+          ['type' => 'rounds', 'remaining' => 1],
+          'spell:charitable_urge',
+          $encounter_id
+        ),
+      ];
+    }
+    else {
+      $item_instance_id = trim((string) (
+        $params['item_instance_id'] ?? ''
+      ));
+      if ($item_instance_id === '') {
+        return [
+          'abort_response' => [
+            'success' => FALSE,
+            'result' => [
+              'error' => 'Charitable Urge requires an item instance.',
+            ],
+            'mutations' => [],
+            'events' => [],
+            'phase_transition' => NULL,
+            'narration' => NULL,
+          ],
+        ];
+      }
+      $result = $this->encounterActionExecutor->processItemTransfer(
+        $encounter_id,
+        $actor_id,
+        (string) $target_id,
+        $item_instance_id,
+        $campaign_id
+      );
+    }
+    if ($this->combatEffectModifier !== NULL) {
+      $result['consumed_compulsions'] =
+        $this->combatEffectModifier
+          ->consumeOneUseInventoryGiftCompulsion($actor_id);
+    }
+    $game_state['turn']['actions_remaining'] = max(
+      0,
+      (int) ($game_state['turn']['actions_remaining'] ?? 0) - 1
+    );
+    return [
+      'result' => $result,
+      'mutations' => (array) ($result['target_results'] ?? []),
+      'events' => [
+        GameEventLogger::buildEvent(
+          'gift_item',
+          'encounter',
+          $actor_id,
+          ['target_id' => $target_id],
+          NULL,
+          $target_id
+        ),
+      ],
+    ];
+  }
+
   protected function routeGrappleIntentExecution(
     ?int $encounter_id,
     ?string $actor_id,
@@ -4248,8 +4952,17 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         $encounter_id,
         $actor_id,
         'shove'
+      )
+      + $this->resolveSharedSkillCheckBonus(
+        $actor_id,
+        'athletics'
       );
-    $dc = (int) ($params['fortitude_dc'] ?? 15);
+    $dc = (int) ($params['fortitude_dc'] ?? 15)
+      + $this->resolveSharedSkillDcBonus(
+        $target_id,
+        'athletics',
+        $actor_id
+      );
     $encounter = $encounter ?: ($encounter_id
       ? $this->encounterStore->loadEncounter((int) $encounter_id)
       : NULL);

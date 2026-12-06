@@ -88,9 +88,13 @@ class CharacterPortraitGenerationService {
       ];
     }
 
+    $this->withWritablePortraitActor($character_id, static fn() => NULL);
     $force_regenerate = !empty($options['force_regenerate']);
     if (!$force_regenerate && $this->hasExistingPortrait($character_id, $campaign_id)) {
-      $existing_url = $this->syncExistingPortraitUrl($character_id, $campaign_id);
+      $existing_url = $this->withWritablePortraitActor(
+        $character_id,
+        fn(): string => $this->syncExistingPortraitUrl($character_id, $campaign_id),
+      );
       return [
         'attempted' => FALSE,
         'reason' => 'already_exists',
@@ -137,53 +141,57 @@ class CharacterPortraitGenerationService {
 
     try {
       $result = $this->integrationService->generateImage($payload, $provider);
-      if (empty($result['success'])) {
-        return [
-          'attempted' => TRUE,
+    }
+    catch (\Throwable $e) {
+      $this->logger->error('Character portrait generation failed: @message', [
+        '@message' => $e->getMessage(),
+      ]);
+      return [
+        'attempted' => TRUE,
+        'reason' => 'exception',
+      ];
+    }
+    if (empty($result['success'])) {
+      return [
+        'attempted' => TRUE,
+        'reason' => 'generation_failed',
+        'provider' => $provider,
+        'result' => $result,
+        'storage' => [
+          'stored' => FALSE,
           'reason' => 'generation_failed',
-          'provider' => $provider,
-          'result' => $result,
-          'storage' => [
-            'stored' => FALSE,
-            'reason' => 'generation_failed',
-            'message' => trim((string) ($result['message'] ?? '')),
-            'status' => trim((string) ($result['status'] ?? 'failed')),
-          ],
-        ];
-      }
-      $output = is_array($result['output'] ?? NULL) ? $result['output'] : [];
-      if (
-        trim((string) ($output['image_url'] ?? '')) === ''
-        && trim((string) ($output['image_data_uri'] ?? '')) === ''
-      ) {
-        return [
-          'attempted' => TRUE,
+          'message' => trim((string) ($result['message'] ?? '')),
+          'status' => trim((string) ($result['status'] ?? 'failed')),
+        ],
+      ];
+    }
+    $output = is_array($result['output'] ?? NULL) ? $result['output'] : [];
+    if (
+      trim((string) ($output['image_url'] ?? '')) === ''
+      && trim((string) ($output['image_data_uri'] ?? '')) === ''
+    ) {
+      return [
+        'attempted' => TRUE,
+        'reason' => 'provider_response_without_image',
+        'provider' => $provider,
+        'result' => $result,
+        'storage' => [
+          'stored' => FALSE,
           'reason' => 'provider_response_without_image',
-          'provider' => $provider,
-          'result' => $result,
-          'storage' => [
-            'stored' => FALSE,
-            'reason' => 'provider_response_without_image',
-            'message' => sprintf(
-              '%s returned a completed response without an image. No portrait was saved.',
-              strtoupper($provider),
-            ),
-            'status' => 'failed',
-          ],
-        ];
-      }
-
+          'message' => sprintf(
+            '%s returned a completed response without an image. No portrait was saved.',
+            strtoupper($provider),
+          ),
+          'status' => 'failed',
+        ],
+      ];
+    }
+    $storage = $this->withWritablePortraitActor($character_id, function () use ($result, $payload, $character_id, $owner_uid, $campaign_id): array {
       $reused_storage = $this->reuseCachedPromptImage($result, $payload, $character_id, $owner_uid, $campaign_id);
       if (is_array($reused_storage)) {
         $this->syncLegacyPortraitColumn($character_id, (string) ($reused_storage['url'] ?? ''));
-        return [
-          'attempted' => TRUE,
-          'provider' => $provider,
-          'result' => $result,
-          'storage' => $reused_storage,
-        ];
+        return $reused_storage;
       }
-
       $storage = $this->generatedImageRepository->persistGeneratedImage($result, [
         'owner_uid' => $owner_uid,
         'scope_type' => 'campaign',
@@ -196,23 +204,37 @@ class CharacterPortraitGenerationService {
         'is_primary' => 1,
       ]);
       $this->syncLegacyPortraitColumn($character_id, (string) ($storage['url'] ?? ''));
+      return $storage;
+    });
+    return [
+      'attempted' => TRUE,
+      'provider' => $provider,
+      'result' => $result,
+      'storage' => $storage,
+    ];
+  }
 
-      return [
-        'attempted' => TRUE,
-        'provider' => $provider,
-        'result' => $result,
-        'storage' => $storage,
-      ];
+  /**
+   * Locks an actor across portrait link and legacy mirror writes.
+   */
+  private function withWritablePortraitActor(int $character_id, callable $operation): mixed {
+    $transaction = $this->database->startTransaction();
+    try {
+      $actor = $this->database->select('dc_campaign_characters', 'c')
+        ->fields('c', ['id', 'state_data'])
+        ->condition('id', $character_id)
+        ->forUpdate()->execute()->fetchAssoc();
+      if (!is_array($actor)) {
+        throw new \OutOfBoundsException('storyline_actor_portrait_actor_missing:' . $character_id);
+      }
+      if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked($character_id, $actor['state_data'], TRUE)) {
+        throw new \DomainException('storyline_actor_portrait_replacement_forbidden:' . $character_id);
+      }
+      return $operation();
     }
-    catch (\Throwable $e) {
-      $this->logger->error('Character portrait generation failed: @message', [
-        '@message' => $e->getMessage(),
-      ]);
-
-      return [
-        'attempted' => TRUE,
-        'reason' => 'exception',
-      ];
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
     }
   }
 

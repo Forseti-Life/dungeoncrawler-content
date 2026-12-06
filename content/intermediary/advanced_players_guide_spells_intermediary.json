@@ -34,8 +34,30 @@
                     "somatic"
                 ],
                 "range": "30 feet",
+                "range_ft": 30,
                 "area": "none",
                 "targets": "1 creature",
+                "runtime_context_schema": {
+                    "effect_stat": {
+                        "required": true,
+                        "allowed_values": [
+                            "skill",
+                            "perception"
+                        ]
+                    }
+                },
+                "temporary_immunity_definition_id": "spell-discern-secrets-immunity",
+                "target_selection_policy": {
+                    "mode": "all",
+                    "minimum": 1,
+                    "maximum": 1,
+                    "rank_overrides": [
+                        {
+                            "minimum_rank": 5,
+                            "maximum": 2
+                        }
+                    ]
+                },
                 "duration": "sustained up to 1 minute",
                 "save": "none",
                 "save_type": "none",
@@ -78,6 +100,49 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-discern-secrets",
+                        "effect_name": "discern secrets check bonus",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "value": 1,
+                            "modifier_type": "status",
+                            "allowed_stats": [
+                                "skill",
+                                "perception"
+                            ]
+                        },
+                        "trigger_policy": {
+                            "on_expire": [
+                                {
+                                    "kind": "effect_instance_upsert",
+                                    "definition_id": "spell-discern-secrets-immunity",
+                                    "effect_name": "discern secrets temporary immunity",
+                                    "duration": {
+                                        "type": "fixed_seconds",
+                                        "seconds": 60
+                                    },
+                                    "value_payload": {
+                                        "kind": "immunity",
+                                        "immunity_to": "discern_secrets"
+                                    }
+                                }
+                            ]
+                        }
+                    }
                 ],
                 "focus_class": "witch",
                 "focus_domain": "none",
@@ -129,6 +194,21 @@
                 "area": "none",
                 "targets": "1 creature",
                 "duration": "sustained up to 1 minute",
+                "allows_willing_ally_save_degree": true,
+                "runtime_inputs": [
+                    {
+                        "key": "willing_ally_save_degree",
+                        "label": "Willing ally outcome",
+                        "required": false,
+                        "input_type": "select",
+                        "options": [
+                            "critical_success",
+                            "success",
+                            "failure",
+                            "critical_failure"
+                        ]
+                    }
+                ],
                 "save": "Will",
                 "save_type": "will",
                 "trigger": "none",
@@ -161,6 +241,61 @@
                 ],
                 "damage_type": [
                     "none"
+                ],
+                "temporary_immunity_definition_id": "spell-shroud-of-night-immunity",
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-shroud-of-night-vision",
+                        "effect_name": "Shroud of Night vision impairment",
+                        "degree": "failure",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "value_payload": {
+                            "kind": "vision_impairment",
+                            "concealed_observers": "others",
+                            "darkvision_bypasses": true
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-shroud-of-night-vision",
+                        "effect_name": "Shroud of Night vision impairment",
+                        "degree": "critical_failure",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "value_payload": {
+                            "kind": "vision_impairment",
+                            "concealed_observers": "others",
+                            "darkvision_bypasses": true
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-shroud-of-night-immunity",
+                        "effect_name": "Shroud of Night temporary immunity",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "value_payload": {
+                            "kind": "temporary_immunity",
+                            "spell_id": "shroud_of_night"
+                        }
+                    }
                 ],
                 "effects": {
                     "description": "Drawing your hand in a sweeping gesture, you shroud the target in a veil of night. The target's eyes are blanketed in darkness. If you cast this hex on a willing ally (for instance, one with light blindness), the ally can choose which result it gets without rolling. Regardless of the outcome, the target is then temporarily immune for 1 minute.",
@@ -222,6 +357,12 @@
                 ],
                 "range": "none",
                 "area": "60-foot emanation",
+                "include_origin": true,
+                "targeting": "self_area",
+                "target_selection_policy": {
+                    "mode": "all",
+                    "target_filter": "allies"
+                },
                 "targets": "none",
                 "duration": "1 round",
                 "save": "none",
@@ -263,6 +404,48 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-song-of-strength-athletics",
+                        "effect_name": "song of strength athletics",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "athletics"
+                            ],
+                            "value": 1,
+                            "modifier_type": "status"
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-song-of-strength-athletics-dc",
+                        "effect_name": "song of strength athletics defense",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "skill:athletics_dc"
+                            ],
+                            "value": 1,
+                            "modifier_type": "status"
+                        }
+                    }
                 ],
                 "focus_class": "bard",
                 "focus_domain": "none",
@@ -313,6 +496,7 @@
                 "range": "30 feet",
                 "area": "none",
                 "targets": "1 creature",
+                "temporary_immunity_definition_id": "spell-stoke-the-heart-immunity",
                 "duration": "sustained up to 1 minute",
                 "save": "none",
                 "save_type": "none",
@@ -355,6 +539,49 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-stoke-the-heart",
+                        "effect_name": "stoke the heart damage bonus",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "damage"
+                            ],
+                            "value_formula": "base_plus_one_per_two_ranks",
+                            "base_value": 2,
+                            "modifier_type": "status"
+                        },
+                        "trigger_policy": {
+                            "on_expire": [
+                                {
+                                    "kind": "effect_instance_upsert",
+                                    "definition_id": "spell-stoke-the-heart-immunity",
+                                    "effect_name": "stoke the heart temporary immunity",
+                                    "duration": {
+                                        "type": "fixed_seconds",
+                                        "seconds": 60
+                                    },
+                                    "value_payload": {
+                                        "kind": "immunity",
+                                        "immunity_to": "stoke_the_heart"
+                                    }
+                                }
+                            ]
+                        }
+                    }
                 ],
                 "focus_class": "witch",
                 "focus_domain": "none",
@@ -451,6 +678,82 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "mutations": [
+                    {
+                        "kind": "transient_item_spawn",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 3600
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "source_definition": "spell:summon_instrument",
+                            "max_uses": 0,
+                            "consume_on_use": false,
+                            "usable_by": "source",
+                            "allowed_item_variants": [
+                                {
+                                    "id": "flute",
+                                    "name": "Flute"
+                                },
+                                {
+                                    "id": "drum",
+                                    "name": "Drum"
+                                },
+                                {
+                                    "id": "horn",
+                                    "name": "Horn"
+                                },
+                                {
+                                    "id": "lute",
+                                    "name": "Lute"
+                                },
+                                {
+                                    "id": "lyre",
+                                    "name": "Lyre"
+                                }
+                            ],
+                            "item": {
+                                "id": "summoned_instrument",
+                                "name": "Summoned Instrument",
+                                "type": "held_item",
+                                "bulk": 1,
+                                "traits": [
+                                    "magical",
+                                    "conjuration"
+                                ],
+                                "inventory_metadata": {
+                                    "equippable": true,
+                                    "equip_slot": "held",
+                                    "hand_slots_required": 1,
+                                    "consumable": false,
+                                    "consumes_on_use": false,
+                                    "stackable": false
+                                }
+                            }
+                        },
+                        "rank_overrides": [
+                            {
+                                "minimum_rank": 5,
+                                "value_payload": {
+                                    "item": {
+                                        "quality": "virtuoso",
+                                        "traits": [
+                                            "magical",
+                                            "conjuration",
+                                            "virtuoso"
+                                        ]
+                                    }
+                                }
+                            }
+                        ]
+                    }
+                ],
                 "focus_class": "none",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -498,6 +801,13 @@
                 "range": "30 feet",
                 "area": "none",
                 "targets": "1 animal, fungus, or plant",
+                "target_preconditions": {
+                    "required_any_traits": [
+                        "animal",
+                        "fungus",
+                        "plant"
+                    ]
+                },
                 "duration": "sustained up to 1 minute",
                 "save": "Will",
                 "save_type": "will",
@@ -531,6 +841,132 @@
                 ],
                 "damage_type": [
                     "none"
+                ],
+                "temporary_immunity_definition_id": "spell-wilding-word-immunity",
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-wilding-word-penalty",
+                        "effect_name": "Wilding Word reluctance",
+                        "degree": "success",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "attack",
+                                "skill"
+                            ],
+                            "value": -2,
+                            "modifier_type": "status",
+                            "against_source_actor": true
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-wilding-word-penalty",
+                        "effect_name": "Wilding Word reluctance",
+                        "degree": "failure",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "attack",
+                                "skill"
+                            ],
+                            "value": -2,
+                            "modifier_type": "status",
+                            "against_source_actor": true
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-wilding-word-penalty",
+                        "effect_name": "Wilding Word reluctance",
+                        "degree": "critical_failure",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "attack",
+                                "skill"
+                            ],
+                            "value": -2,
+                            "modifier_type": "status",
+                            "against_source_actor": true
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-wilding-word-sickened",
+                        "effect_name": "Wilding Word harm consequence",
+                        "degree": "failure",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "value_payload": {
+                            "kind": "damage_consequence_effect",
+                            "against_source_actor": true,
+                            "condition": "sickened",
+                            "value": 1
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-wilding-word-sickened",
+                        "effect_name": "Wilding Word harm consequence",
+                        "degree": "critical_failure",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "value_payload": {
+                            "kind": "damage_consequence_effect",
+                            "against_source_actor": true,
+                            "condition": "sickened",
+                            "value": 2
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-wilding-word-immunity",
+                        "effect_name": "Wilding Word temporary immunity",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "value_payload": {
+                            "kind": "temporary_immunity",
+                            "spell_id": "wilding_word"
+                        }
+                    }
                 ],
                 "effects": {
                     "description": "With a few words, you convince a wild creature you are a kindred spirit, making it reluctant to harm you. The target must attempt a Will save. Regardless of the outcome, the target is then temporarily immune for 1 minute.",
@@ -782,6 +1218,7 @@
                     "verbal"
                 ],
                 "range": "100 feet",
+                "range_ft": 100,
                 "area": "none",
                 "targets": "up to 50 feet of rope or a nonliving rope-like object",
                 "duration": "sustained up to 1 minute",
@@ -810,6 +1247,24 @@
                         "text": "The range increases by 50 feet, and you can animate 50 more feet of rope."
                     }
                 ],
+                "range_ft_rank_overrides": [
+                    {
+                        "minimum_rank": 3,
+                        "range_ft": 150
+                    },
+                    {
+                        "minimum_rank": 5,
+                        "range_ft": 200
+                    },
+                    {
+                        "minimum_rank": 7,
+                        "range_ft": 250
+                    },
+                    {
+                        "minimum_rank": 9,
+                        "range_ft": 300
+                    }
+                ],
                 "damage": [
                     {
                         "formula": "none",
@@ -826,6 +1281,43 @@
                 },
                 "conditions_caused": [
                     "broken"
+                ],
+                "mutations": [
+                    {
+                        "kind": "summon_creature_spawn",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell_animated_rope",
+                        "effect_name": "Animate Rope summoned creature",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "source_definition": "spell:animate_rope",
+                            "cast_command_count": 2,
+                            "sustain_command_count": 1,
+                            "relationship": {
+                                "relationship_type": "follower",
+                                "attitude": "friendly",
+                                "status": "active"
+                            },
+                            "commands": [
+                                "bind",
+                                "coil",
+                                "crawl",
+                                "knot",
+                                "loop",
+                                "tie",
+                                "undo"
+                            ]
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -874,9 +1366,34 @@
                     "somatic"
                 ],
                 "range": "30 feet",
+                "range_ft": 30,
                 "area": "none",
                 "targets": "1 creature",
                 "duration": "sustained up to 1 minute",
+                "runtime_inputs": [
+                    {
+                        "key": "warded_creature_ancestry",
+                        "label": "Creature ancestry to ward against",
+                        "required": true,
+                        "input_type": "select",
+                        "options": [
+                            "aberration",
+                            "animal",
+                            "beast",
+                            "celestial",
+                            "construct",
+                            "dragon",
+                            "elemental",
+                            "fey",
+                            "fiend",
+                            "fungus",
+                            "monitor",
+                            "ooze",
+                            "plant",
+                            "undead"
+                        ]
+                    }
+                ],
                 "save": "none",
                 "save_type": "none",
                 "trigger": "none",
@@ -918,6 +1435,79 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "temporary_immunity_definition_id": "spell-blood-ward-immunity",
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-blood-ward",
+                        "effect_name": "Blood Ward defense",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "value": 1,
+                            "modifier_type": "status",
+                            "stats": [
+                                "armor_class",
+                                "saving_throw"
+                            ],
+                            "runtime_bindings": {
+                                "required_context_ancestries": "warded_creature_ancestry"
+                            },
+                            "runtime_input_options": {
+                                "warded_creature_ancestry": [
+                                    "aberration",
+                                    "animal",
+                                    "beast",
+                                    "celestial",
+                                    "construct",
+                                    "dragon",
+                                    "elemental",
+                                    "fey",
+                                    "fiend",
+                                    "fungus",
+                                    "monitor",
+                                    "ooze",
+                                    "plant",
+                                    "undead"
+                                ]
+                            }
+                        },
+                        "rank_overrides": [
+                            {
+                                "minimum_rank": 5,
+                                "value_payload": {
+                                    "value": 2
+                                }
+                            }
+                        ],
+                        "trigger_policy": {
+                            "on_expire": [
+                                {
+                                    "kind": "effect_instance_upsert",
+                                    "definition_id": "spell-blood-ward-immunity",
+                                    "effect_name": "Blood Ward temporary immunity",
+                                    "duration": {
+                                        "type": "fixed_seconds",
+                                        "seconds": 600
+                                    },
+                                    "value_payload": {
+                                        "kind": "immunity",
+                                        "immunity_to": "blood_ward"
+                                    }
+                                }
+                            ]
+                        }
+                    }
                 ],
                 "focus_class": "witch",
                 "focus_domain": "none",
@@ -968,11 +1558,12 @@
                     "somatic"
                 ],
                 "range": "30 feet",
+                "range_ft": 30,
                 "area": "none",
                 "targets": "1 creature",
                 "duration": "none",
-                "save": "Will",
-                "save_type": "will",
+                "save": "basic Will",
+                "save_type": "basic_will",
                 "trigger": "none",
                 "requirements": "none",
                 "cost": "none",
@@ -1012,6 +1603,68 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "gm_adjudication",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-brain-drain-recall",
+                        "effect_name": "Brain Drain Recall Knowledge",
+                        "value_payload": {
+                            "adjudication_type": "brain_drain_recall_knowledge",
+                            "gm_prompt": "The target failed the Brain Drain save. Resolve exactly one Recall Knowledge check with the selected skill. Use the target actor's skill modifier supplied in target_actor.skill_modifiers, then narrate only the knowledge revealed by the result.",
+                            "chat_message_template": "{actor} sorts through the target's stolen memories from {spell}.",
+                            "runtime_inputs": [
+                                {
+                                    "key": "recall_knowledge_skill",
+                                    "label": "Recall Knowledge skill",
+                                    "required": true,
+                                    "input_type": "select",
+                                    "options": [
+                                        "arcana",
+                                        "crafting",
+                                        "nature",
+                                        "occultism",
+                                        "religion",
+                                        "society"
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "kind": "gm_adjudication",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-brain-drain-recall",
+                        "effect_name": "Brain Drain Recall Knowledge",
+                        "value_payload": {
+                            "adjudication_type": "brain_drain_recall_knowledge",
+                            "gm_prompt": "The target critically failed the Brain Drain save. Resolve exactly one Recall Knowledge check with the selected skill. Use the target actor's skill modifier supplied in target_actor.skill_modifiers, then narrate only the knowledge revealed by the result.",
+                            "chat_message_template": "{actor} sorts through the target's stolen memories from {spell}.",
+                            "runtime_inputs": [
+                                {
+                                    "key": "recall_knowledge_skill",
+                                    "label": "Recall Knowledge skill",
+                                    "required": true,
+                                    "input_type": "select",
+                                    "options": [
+                                        "arcana",
+                                        "crafting",
+                                        "nature",
+                                        "occultism",
+                                        "religion",
+                                        "society"
+                                    ]
+                                }
+                            ]
+                        }
+                    }
                 ],
                 "focus_class": "oracle",
                 "focus_domain": "none",
@@ -1064,6 +1717,15 @@
                 "area": "none",
                 "targets": "none",
                 "duration": "none",
+                "sustain_existing_spell": true,
+                "runtime_inputs": [
+                    {
+                        "key": "sustained_spell_id",
+                        "label": "Spell to Sustain",
+                        "required": true,
+                        "input_type": "text"
+                    }
+                ],
                 "save": "none",
                 "save_type": "none",
                 "trigger": "none",
@@ -1154,10 +1816,22 @@
                 ],
                 "range": "none",
                 "area": "15-foot cone",
+                "targeting": "self_area",
+                "area_options": [
+                    {
+                        "shape": "cone",
+                        "size_ft": 15,
+                        "requires_direction": true
+                    }
+                ],
+                "target_selection_policy": {
+                    "mode": "all",
+                    "target_filter": "all"
+                },
                 "targets": "none",
                 "duration": "none",
-                "save": "Reflex",
-                "save_type": "reflex",
+                "save": "basic Reflex",
+                "save_type": "basic_reflex",
                 "trigger": "none",
                 "requirements": "none",
                 "cost": "none",
@@ -1202,6 +1876,56 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-chilling-spray-speed",
+                        "effect_name": "Chilling Spray frost slow",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 2
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "value": -5,
+                            "modifier_type": "status",
+                            "stats": [
+                                "speed"
+                            ]
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-chilling-spray-speed",
+                        "effect_name": "Chilling Spray frost slow",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 2
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "value": -10,
+                            "modifier_type": "status",
+                            "stats": [
+                                "speed"
+                            ]
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -1254,6 +1978,7 @@
                     "verbal"
                 ],
                 "range": "100 feet",
+                "range_ft": 100,
                 "area": "none",
                 "targets": "1 creature",
                 "duration": "2 rounds",
@@ -1296,6 +2021,50 @@
                 },
                 "conditions_caused": [
                     "stupefied"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-deja-vu",
+                        "effect_name": "Déjà Vu action loop",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 2
+                        },
+                        "value_payload": {
+                            "kind": "turn_action_replay",
+                            "capture_turns": 1,
+                            "replay_turns": 1,
+                            "impossible_action_condition": "stupefied",
+                            "impossible_action_condition_value": 1,
+                            "impossible_action_condition_duration": "end_of_turn"
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-deja-vu",
+                        "effect_name": "Déjà Vu action loop",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 2
+                        },
+                        "value_payload": {
+                            "kind": "turn_action_replay",
+                            "capture_turns": 1,
+                            "replay_turns": 1,
+                            "impossible_action_condition": "stupefied",
+                            "impossible_action_condition_value": 1,
+                            "impossible_action_condition_duration": "end_of_turn"
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -1435,9 +2204,24 @@
                     "verbal"
                 ],
                 "range": "30 feet",
+                "range_ft": 30,
                 "area": "none",
                 "targets": "1 creature",
                 "duration": "sustained up to 1 minute",
+                "runtime_inputs": [
+                    {
+                        "key": "betrayal_element",
+                        "label": "Element",
+                        "required": true,
+                        "input_type": "select",
+                        "options": [
+                            "air",
+                            "earth",
+                            "fire",
+                            "water"
+                        ]
+                    }
+                ],
                 "save": "none",
                 "save_type": "none",
                 "trigger": "none",
@@ -1479,6 +2263,44 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-elemental-betrayal",
+                        "effect_name": "Elemental Betrayal",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "elemental_weakness",
+                            "value": 2,
+                            "value_formula": "base_plus_one_per_two_ranks",
+                            "base_value": 2,
+                            "runtime_bindings": {
+                                "element": "betrayal_element"
+                            },
+                            "runtime_input_options": {
+                                "betrayal_element": [
+                                    "air",
+                                    "earth",
+                                    "fire",
+                                    "water"
+                                ]
+                            },
+                            "damage_type_fallbacks": {
+                                "fire": "fire",
+                                "water": "cold"
+                            }
+                        }
+                    }
                 ],
                 "focus_class": "witch",
                 "focus_domain": "none",
@@ -1619,6 +2441,7 @@
                     "verbal"
                 ],
                 "range": "30 feet",
+                "range_ft": 30,
                 "area": "none",
                 "targets": "you or 1 ally",
                 "duration": "sustained up to 4 rounds",
@@ -1663,6 +2486,48 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-hymn-of-healing-fast-healing",
+                        "effect_name": "Hymn of Healing fast healing",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "fast_healing",
+                            "value": 2,
+                            "value_formula": "base_plus_two_per_rank",
+                            "base_value": 2
+                        }
+                    },
+                    {
+                        "kind": "temporary_hp",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-hymn-of-healing-temporary-hp",
+                        "effect_name": "Hymn of Healing temporary Hit Points",
+                        "amount": 2,
+                        "amount_formula": "base_plus_two_per_rank",
+                        "base_amount": 2,
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "sustain_repeat": true,
+                        "source": {
+                            "action_id": "spell:hymn_of_healing"
+                        }
+                    }
                 ],
                 "focus_class": "bard",
                 "focus_domain": "none",
@@ -1713,11 +2578,12 @@
                     "verbal"
                 ],
                 "range": "30 feet",
+                "range_ft": 30,
                 "area": "none",
                 "targets": "1 creature",
                 "duration": "1 round",
-                "save": "none",
-                "save_type": "none",
+                "save": "Will",
+                "save_type": "will",
                 "trigger": "none",
                 "requirements": "none",
                 "cost": "none",
@@ -1759,6 +2625,58 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-ill-omen-failure",
+                        "effect_name": "Ill Omen misfortune",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "consume_on_use": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "roll_fortune_effect",
+                            "grants_misfortune": true,
+                            "check_kinds": [
+                                "attack",
+                                "skill"
+                            ],
+                            "uses": 1
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-ill-omen-critical",
+                        "effect_name": "Ill Omen critical misfortune",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "roll_fortune_effect",
+                            "grants_misfortune": true,
+                            "check_kinds": [
+                                "attack",
+                                "skill"
+                            ]
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -1807,9 +2725,27 @@
                     "verbal"
                 ],
                 "range": "touch",
+                "range_ft": 5,
                 "area": "none",
                 "targets": "1 object",
                 "duration": "none",
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1,
+                    "allowed_scopes": [
+                        "item",
+                        "object"
+                    ]
+                },
+                "runtime_inputs": [
+                    {
+                        "key": "imprinted_message",
+                        "label": "Message or emotional theme",
+                        "required": true,
+                        "input_type": "text"
+                    }
+                ],
                 "save": "none",
                 "save_type": "none",
                 "trigger": "none",
@@ -1849,6 +2785,34 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "item",
+                            "object"
+                        ],
+                        "definition_id": "spell-imprint-message",
+                        "effect_name": "Imprint Message",
+                        "duration": {
+                            "type": "permanent"
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "psychic_object_imprint",
+                            "runtime_bindings": {
+                                "imprinted_message": "imprinted_message"
+                            },
+                            "revealed_by": [
+                                "object_reading",
+                                "retrocognition",
+                                "read_aura"
+                            ]
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -1894,12 +2858,20 @@
                     "oracle"
                 ],
                 "cast": "[two-actions] somatic, verbal",
+                "cast_actions": "2_actions",
                 "components": [
                     "somatic",
                     "verbal"
                 ],
                 "range": "none",
                 "area": "10-foot emanation",
+                "targeting": "self_area",
+                "area_options": [
+                    {
+                        "shape": "emanation",
+                        "size_ft": 10
+                    }
+                ],
                 "targets": "none",
                 "duration": "1 minute",
                 "save": "none",
@@ -1943,6 +2915,60 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-incendiary-aura",
+                        "effect_name": "Incendiary Aura",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "fire_damage_aura",
+                            "radius_ft": 10,
+                            "persistent_damage_formula": "2d4",
+                            "trigger_damage_type": "fire"
+                        },
+                        "rank_overrides": [
+                            {
+                                "minimum_rank": 3,
+                                "value_payload": {
+                                    "radius_ft": 15,
+                                    "persistent_damage_formula": "3d4"
+                                }
+                            },
+                            {
+                                "minimum_rank": 5,
+                                "value_payload": {
+                                    "radius_ft": 20,
+                                    "persistent_damage_formula": "4d4"
+                                }
+                            },
+                            {
+                                "minimum_rank": 7,
+                                "value_payload": {
+                                    "radius_ft": 25,
+                                    "persistent_damage_formula": "5d4"
+                                }
+                            },
+                            {
+                                "minimum_rank": 9,
+                                "value_payload": {
+                                    "radius_ft": 30,
+                                    "persistent_damage_formula": "6d4"
+                                }
+                            }
+                        ]
+                    }
                 ],
                 "focus_class": "oracle",
                 "focus_domain": "none",
@@ -1994,6 +3020,7 @@
                     "somatic"
                 ],
                 "range": "touch",
+                "range_ft": 5,
                 "area": "none",
                 "targets": "1 object",
                 "duration": "1 hour",
@@ -2049,6 +3076,54 @@
                 "conditions_caused": [
                     "hidden"
                 ],
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1,
+                    "allowed_scopes": [
+                        "item",
+                        "object"
+                    ]
+                },
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "item",
+                            "object"
+                        ],
+                        "definition_id": "spell-invisible-item",
+                        "effect_name": "Invisible Item",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 3600
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "object_invisibility",
+                            "initial_visibility": "undetected",
+                            "perception_transition": "hidden_target",
+                            "expire_on_trigger": "hostile_action"
+                        },
+                        "rank_overrides": [
+                            {
+                                "minimum_rank": 3,
+                                "duration": {
+                                    "type": "until_trigger",
+                                    "trigger": "daily_preparations"
+                                }
+                            },
+                            {
+                                "minimum_rank": 7,
+                                "duration": {
+                                    "type": "permanent"
+                                }
+                            }
+                        ]
+                    }
+                ],
                 "focus_class": "none",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -2098,6 +3173,7 @@
                     "somatic"
                 ],
                 "range": "30 feet",
+                "range_ft": 30,
                 "area": "none",
                 "targets": "1 creature",
                 "duration": "4 rounds",
@@ -2140,6 +3216,28 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-life-boost",
+                        "effect_name": "Life Boost fast healing",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 4
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "fast_healing",
+                            "value_formula": "double_cast_rank",
+                            "value": 2
+                        }
+                    }
                 ],
                 "focus_class": "witch",
                 "focus_domain": "none",
@@ -2186,8 +3284,28 @@
                     "somatic"
                 ],
                 "range": "30 feet",
+                "range_ft": 30,
                 "area": "none",
                 "targets": "your animal companion",
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1,
+                    "roles": [
+                        {
+                            "id": "companion",
+                            "targeting": "ally",
+                            "minimum": 1,
+                            "maximum": 1,
+                            "label": "Owned animal companion",
+                            "relationship": "owned_by_actor",
+                            "required_traits_any": [
+                                "animal",
+                                "companion"
+                            ]
+                        }
+                    ]
+                },
                 "duration": "1 minute",
                 "save": "none",
                 "save_type": "none",
@@ -2228,6 +3346,34 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "target_roles": [
+                            "companion"
+                        ],
+                        "definition_id": "spell-magic-hide",
+                        "effect_name": "Magic Hide",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "armor_class"
+                            ],
+                            "value": 1,
+                            "modifier_type": "status"
+                        }
+                    }
                 ],
                 "focus_class": "ranger",
                 "focus_domain": "none",
@@ -2277,6 +3423,7 @@
                     "verbal"
                 ],
                 "range": "touch",
+                "range_ft": 5,
                 "area": "none",
                 "targets": "1 to 3 non-magical stones or sling bullets",
                 "duration": "1 minute",
@@ -2320,6 +3467,79 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1,
+                    "allowed_scopes": [
+                        "item"
+                    ]
+                },
+                "cast_variants": [
+                    {
+                        "id": "one_stone",
+                        "action_cost": 1,
+                        "target_selection_policy": {
+                            "mode": "choose_exactly",
+                            "minimum": 1,
+                            "maximum": 1,
+                            "allowed_scopes": [
+                                "item"
+                            ]
+                        }
+                    },
+                    {
+                        "id": "two_stones",
+                        "action_cost": 2,
+                        "target_selection_policy": {
+                            "mode": "choose_exactly",
+                            "minimum": 2,
+                            "maximum": 2,
+                            "allowed_scopes": [
+                                "item"
+                            ]
+                        }
+                    },
+                    {
+                        "id": "three_stones",
+                        "action_cost": 3,
+                        "target_selection_policy": {
+                            "mode": "choose_exactly",
+                            "minimum": 3,
+                            "maximum": 3,
+                            "allowed_scopes": [
+                                "item"
+                            ]
+                        }
+                    }
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "item"
+                        ],
+                        "definition_id": "spell-magic-stone",
+                        "effect_name": "Magic Stone ammunition",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "enchanted_ammunition",
+                            "ammunition_type": "sling_bullet",
+                            "potency_rune": 1,
+                            "striking": true,
+                            "property_rune": "disrupting",
+                            "uses": 1,
+                            "expire_on_trigger": "hostile_action",
+                            "consume_item_on_expire": true
+                        }
+                    }
+                ],
                 "focus_class": "none",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -2331,7 +3551,7 @@
                 "quarantine_reasons": [
                     "none"
                 ],
-                "cast_actions": null
+                "cast_actions": "1_to_3_actions"
             },
             "source_file": "intermediary/PF2E Advanced Players Guide.txt",
             "version": "apg-raw-text-v1"
@@ -2370,8 +3590,30 @@
                     "somatic"
                 ],
                 "range": "30 feet",
+                "range_ft": 30,
                 "area": "none",
                 "targets": "1 enemy",
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 2,
+                    "maximum": 2,
+                    "roles": [
+                        {
+                            "id": "enemy",
+                            "targeting": "enemy",
+                            "minimum": 1,
+                            "maximum": 1,
+                            "label": "Cursed enemy"
+                        },
+                        {
+                            "id": "protected",
+                            "targeting": "ally_or_self",
+                            "minimum": 1,
+                            "maximum": 1,
+                            "label": "Protected creature"
+                        }
+                    ]
+                },
                 "duration": "sustained up to 1 minute",
                 "save": "basic Will",
                 "save_type": "basic_will",
@@ -2414,6 +3656,38 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "target_roles": [
+                            "enemy"
+                        ],
+                        "definition_id": "spell-needle-of-vengeance",
+                        "effect_name": "Needle of Vengeance",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "hostile_action_damage_consequence",
+                            "protected_target_role": "protected",
+                            "damage_type": "mental",
+                            "damage_amount": 2,
+                            "save_type": "will",
+                            "runtime_bindings": {
+                                "spell_dc": "spell_dc"
+                            },
+                            "damage_formula": "base_plus_two_per_rank",
+                            "base_damage": 2
+                        }
+                    }
                 ],
                 "focus_class": "witch",
                 "focus_domain": "none",
@@ -2465,6 +3739,17 @@
                 ],
                 "range": "none",
                 "area": "10-foot emanation",
+                "targeting": "self_area",
+                "area_options": [
+                    {
+                        "shape": "emanation",
+                        "size_ft": 10
+                    }
+                ],
+                "target_selection_policy": {
+                    "mode": "all",
+                    "target_filter": "all_except_source"
+                },
                 "targets": "none",
                 "duration": "1 round",
                 "save": "basic Fortitude",
@@ -2509,6 +3794,74 @@
                 "conditions_caused": [
                     "concealed",
                     "sickened"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-noxious-vapors-concealment",
+                        "effect_name": "Noxious Vapors concealment",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "value_payload": {
+                            "kind": "vision_impairment",
+                            "concealed_observers": "others",
+                            "darkvision_bypasses": false
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_source_definition": true
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-noxious-vapors-concealment",
+                        "effect_name": "Noxious Vapors concealment",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "value_payload": {
+                            "kind": "vision_impairment",
+                            "concealed_observers": "others",
+                            "darkvision_bypasses": false
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "concealed",
+                        "value": 1,
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "sickened",
+                        "value": 1,
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -2558,7 +3911,22 @@
                 "range": "none",
                 "area": "none",
                 "targets": "none",
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1,
+                    "roles": [
+                        {
+                            "id": "ally",
+                            "targeting": "ally",
+                            "minimum": 1,
+                            "maximum": 1,
+                            "label": "Token recipient"
+                        }
+                    ]
+                },
                 "duration": "1 minute",
+                "dismissible": true,
                 "save": "none",
                 "save_type": "none",
                 "trigger": "none",
@@ -2600,6 +3968,65 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "transient_item_spawn",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "target_roles": [
+                            "ally"
+                        ],
+                        "definition_id": "spell-nymphs-token-item",
+                        "effect_name": "Nymph's Token",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "value_payload": {
+                            "grant_to_target": true,
+                            "source_definition": "spell:nymphs_token",
+                            "usable_by": "owner",
+                            "max_uses": 0,
+                            "consume_on_use": false,
+                            "item": {
+                                "id": "nymphs_token",
+                                "name": "Nymph's Token",
+                                "item_type": "held_item",
+                                "rarity": "common",
+                                "description": "A temporary token of favor carried by an ally."
+                            }
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "target_roles": [
+                            "ally"
+                        ],
+                        "definition_id": "spell-nymphs-token-bonus",
+                        "effect_name": "Nymph's Token favor",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "skill:performance",
+                                "will_save"
+                            ],
+                            "value": 1,
+                            "modifier_type": "status",
+                            "requires_item_definition": "spell:nymphs_token"
+                        }
+                    }
                 ],
                 "focus_class": "sorcerer",
                 "focus_domain": "none",
@@ -2648,8 +4075,18 @@
                     "verbal"
                 ],
                 "range": "touch",
+                "range_ft": 5,
                 "area": "none",
                 "targets": "1 object",
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1,
+                    "allowed_scopes": [
+                        "item",
+                        "object"
+                    ]
+                },
                 "duration": "none",
                 "save": "none",
                 "save_type": "none",
@@ -2739,6 +4176,21 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "mutations": [
+                    {
+                        "kind": "gm_adjudication",
+                        "target_scopes": [
+                            "item",
+                            "object"
+                        ],
+                        "definition_id": "spell-object-reading",
+                        "effect_name": "Object Reading",
+                        "value_payload": {
+                            "adjudication_type": "object_reading",
+                            "gm_prompt": "Read the selected object's canonical emotional history for the spell's rank. At ranks 1-3 use the last week, rank 4-5 the last year, rank 6-7 the last decade, and rank 8+ the last century. If an Imprint Message effect is present, use its stored message in place of emotional events it would overwrite. Return one plain-language piece of information; repeated casts on the same object can add detail to the selected event or reveal another event."
+                        }
+                    }
+                ],
                 "focus_class": "none",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -2791,9 +4243,31 @@
                     "somatic"
                 ],
                 "range": "touch",
+                "range_ft": 5,
                 "area": "none",
                 "targets": "1 willing creature that is your animal companion or familiar",
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1,
+                    "roles": [
+                        {
+                            "id": "companion",
+                            "targeting": "ally",
+                            "minimum": 1,
+                            "maximum": 1,
+                            "label": "Owned animal companion or familiar",
+                            "relationship": "owned_by_actor",
+                            "required_traits_any": [
+                                "animal",
+                                "companion",
+                                "familiar"
+                            ]
+                        }
+                    ]
+                },
                 "duration": "8 hours",
+                "dismissible": true,
                 "save": "none",
                 "save_type": "none",
                 "trigger": "none",
@@ -2833,6 +4307,25 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "actor_cache",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "target_roles": [
+                            "companion"
+                        ],
+                        "definition_id": "spell-pet-cache",
+                        "effect_name": "Pet Cache",
+                        "source_definition": "spell:pet_cache",
+                        "value_payload": {
+                            "placement_kind": "extradimensional_cache",
+                            "allows_worn_items": true,
+                            "provides_basic_comfort": true
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -2976,6 +4469,18 @@
                 ],
                 "range": "none",
                 "area": "15-foot cone",
+                "targeting": "self_area",
+                "area_options": [
+                    {
+                        "shape": "cone",
+                        "size_ft": 15,
+                        "requires_direction": true
+                    }
+                ],
+                "target_selection_policy": {
+                    "mode": "all",
+                    "target_filter": "all"
+                },
                 "targets": "none",
                 "duration": "none",
                 "save": "Reflex",
@@ -3024,6 +4529,26 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "forced_movement",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "degree": "failure",
+                        "distance_ft": 5,
+                        "direction": "away_from_source"
+                    },
+                    {
+                        "kind": "forced_movement",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "degree": "critical_failure",
+                        "distance_ft": 10,
+                        "direction": "away_from_source"
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -3078,6 +4603,17 @@
                 ],
                 "range": "none",
                 "area": "5-foot emanation",
+                "targeting": "self_area",
+                "area_options": [
+                    {
+                        "shape": "emanation",
+                        "size_ft": 5
+                    }
+                ],
+                "target_selection_policy": {
+                    "mode": "all",
+                    "target_filter": "enemy"
+                },
                 "targets": "enemies in the area",
                 "duration": "1 minute",
                 "save": "Will",
@@ -3127,6 +4663,170 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-sepulchral-mask",
+                        "effect_name": "Sepulchral Mask aura",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "start_turn_damage_aura",
+                            "radius_ft": 5,
+                            "recipient_team": "enemy",
+                            "damage_formula": "1d4",
+                            "damage_type": "mental",
+                            "save_type": "will",
+                            "runtime_bindings": {
+                                "spell_dc": "spell_dc"
+                            },
+                            "failure_penalty": {
+                                "condition": "modifier_effect",
+                                "stats": [
+                                    "will_save"
+                                ],
+                                "value": -1,
+                                "modifier_type": "status",
+                                "required_context_traits": [
+                                    "emotion"
+                                ],
+                                "duration": {
+                                    "type": "rounds",
+                                    "remaining": 1
+                                }
+                            },
+                            "critical_failure_penalty": {
+                                "condition": "modifier_effect",
+                                "stats": [
+                                    "will_save"
+                                ],
+                                "value": -1,
+                                "modifier_type": "status",
+                                "required_context_traits": [
+                                    "emotion"
+                                ],
+                                "duration": {
+                                    "type": "fixed_seconds",
+                                    "seconds": 60
+                                }
+                            }
+                        },
+                        "rank_overrides": [
+                            {
+                                "minimum_rank": 3,
+                                "value_payload": {
+                                    "radius_ft": 10,
+                                    "damage_formula": "3d4"
+                                }
+                            },
+                            {
+                                "minimum_rank": 5,
+                                "value_payload": {
+                                    "radius_ft": 15,
+                                    "damage_formula": "5d4"
+                                }
+                            },
+                            {
+                                "minimum_rank": 7,
+                                "value_payload": {
+                                    "radius_ft": 20,
+                                    "damage_formula": "7d4"
+                                }
+                            },
+                            {
+                                "minimum_rank": 9,
+                                "value_payload": {
+                                    "radius_ft": 25,
+                                    "damage_formula": "9d4"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-sepulchral-mask-self-will",
+                        "effect_name": "Sepulchral Mask emotional defense",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "will_save"
+                            ],
+                            "value": 1,
+                            "modifier_type": "status",
+                            "required_context_traits": [
+                                "emotion"
+                            ]
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-sepulchral-mask-will-penalty",
+                        "effect_name": "Sepulchral Mask regret penalty",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "will_save"
+                            ],
+                            "value": -1,
+                            "modifier_type": "status",
+                            "required_context_traits": [
+                                "emotion"
+                            ]
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-sepulchral-mask-will-penalty",
+                        "effect_name": "Sepulchral Mask lingering regret penalty",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "will_save"
+                            ],
+                            "value": -1,
+                            "modifier_type": "status",
+                            "required_context_traits": [
+                                "emotion"
+                            ]
+                        }
+                    }
+                ],
                 "focus_class": "sorcerer",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -3175,6 +4875,45 @@
                     "verbal"
                 ],
                 "range": "10 feet",
+                "range_ft": 10,
+                "range_ft_rank_overrides": [
+                    {
+                        "minimum_rank": 2,
+                        "range_ft": 20
+                    },
+                    {
+                        "minimum_rank": 3,
+                        "range_ft": 30
+                    },
+                    {
+                        "minimum_rank": 4,
+                        "range_ft": 40
+                    },
+                    {
+                        "minimum_rank": 5,
+                        "range_ft": 50
+                    },
+                    {
+                        "minimum_rank": 6,
+                        "range_ft": 60
+                    },
+                    {
+                        "minimum_rank": 7,
+                        "range_ft": 70
+                    },
+                    {
+                        "minimum_rank": 8,
+                        "range_ft": 80
+                    },
+                    {
+                        "minimum_rank": 9,
+                        "range_ft": 90
+                    },
+                    {
+                        "minimum_rank": 10,
+                        "range_ft": 100
+                    }
+                ],
                 "area": "none",
                 "targets": "one snare you built",
                 "duration": "none",
@@ -3219,6 +4958,25 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1,
+                    "allowed_scopes": [
+                        "item"
+                    ]
+                },
+                "mutations": [
+                    {
+                        "kind": "movement",
+                        "target_scopes": [
+                            "item"
+                        ],
+                        "max_distance_ft": 100,
+                        "max_bulk": 100,
+                        "requires_unattended": true
+                    }
                 ],
                 "focus_class": "ranger",
                 "focus_domain": "none",
@@ -3268,6 +5026,7 @@
                     "somatic"
                 ],
                 "range": "30 feet",
+                "range_ft": 30,
                 "area": "none",
                 "targets": "1 living creature",
                 "duration": "none",
@@ -3317,6 +5076,38 @@
                 },
                 "conditions_caused": [
                     "drained"
+                ],
+                "target_preconditions": {
+                    "excluded_traits": [
+                        "undead"
+                    ]
+                },
+                "transfer_damage_as_temporary_hp_to_source": true,
+                "mutations": [
+                    {
+                        "kind": "condition_apply",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "drained",
+                        "value": 1,
+                        "duration": {
+                            "type": "persistent"
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "drained",
+                        "value": 2,
+                        "duration": {
+                            "type": "persistent"
+                        }
+                    }
                 ],
                 "focus_class": "oracle",
                 "focus_domain": "none",
@@ -3369,9 +5160,52 @@
                     "somatic"
                 ],
                 "range": "120 feet",
+                "range_ft": 120,
+                "range_ft_rank_overrides": [
+                    {
+                        "minimum_rank": 3,
+                        "range_ft": 500
+                    },
+                    {
+                        "minimum_rank": 5,
+                        "range_ft": 5280
+                    }
+                ],
                 "area": "none",
                 "targets": "1 willing creature",
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1,
+                    "roles": [
+                        {
+                            "id": "ally",
+                            "targeting": "ally",
+                            "minimum": 1,
+                            "maximum": 1,
+                            "label": "Willing recipient"
+                        }
+                    ]
+                },
                 "duration": "none",
+                "runtime_inputs": [
+                    {
+                        "key": "gift_item_instance_id",
+                        "label": "Held item instance",
+                        "required": true,
+                        "input_type": "text"
+                    },
+                    {
+                        "key": "recipient_has_free_hand",
+                        "label": "Recipient has a free hand",
+                        "required": true,
+                        "input_type": "select",
+                        "options": [
+                            "yes",
+                            "no"
+                        ]
+                    }
+                ],
                 "save": "none",
                 "save_type": "none",
                 "trigger": "none",
@@ -3424,6 +5258,25 @@
                 "conditions_caused": [
                     "unconscious"
                 ],
+                "mutations": [
+                    {
+                        "kind": "item_transfer",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "target_roles": [
+                            "ally"
+                        ],
+                        "definition_id": "spell-thoughtful-gift",
+                        "effect_name": "Thoughtful Gift",
+                        "value_payload": {
+                            "runtime_bindings": {
+                                "item_instance_id": "gift_item_instance_id",
+                                "recipient_has_free_hand": "recipient_has_free_hand"
+                            }
+                        }
+                    }
+                ],
                 "focus_class": "none",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -3471,6 +5324,7 @@
                     "somatic"
                 ],
                 "range": "touch",
+                "range_ft": 5,
                 "area": "none",
                 "targets": "1 willing undead creature or 1 living creature",
                 "duration": "none",
@@ -3503,7 +5357,10 @@
                     {
                         "formula": "1d6",
                         "type": "negative",
-                        "persistent": false
+                        "persistent": false,
+                        "excluded_target_traits": [
+                            "undead"
+                        ]
                     }
                 ],
                 "damage_type": [
@@ -3515,6 +5372,95 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "heal",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "amount": 6,
+                        "amount_formula": "base_plus_six_per_rank",
+                        "base_amount": 6,
+                        "branch_target_traits": [
+                            "undead"
+                        ],
+                        "source": {
+                            "action_id": "spell:touch_of_corruption"
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "excluded_target_traits": [
+                            "undead"
+                        ],
+                        "definition_id": "spell-touch-of-corruption-ac",
+                        "effect_name": "Touch of Corruption AC penalty",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "armor_class"
+                            ],
+                            "value": -2,
+                            "modifier_type": "status"
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "excluded_target_traits": [
+                            "undead"
+                        ],
+                        "definition_id": "spell-touch-of-corruption-ac",
+                        "effect_name": "Touch of Corruption AC penalty",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "armor_class"
+                            ],
+                            "value": -2,
+                            "modifier_type": "status"
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "branch_target_traits": [
+                            "undead"
+                        ],
+                        "requires_target_is_source": true,
+                        "definition_id": "spell-touch-of-corruption-self-damage",
+                        "effect_name": "Touch of Corruption damage bonus",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "damage"
+                            ],
+                            "value": 2,
+                            "modifier_type": "status"
+                        }
+                    }
                 ],
                 "focus_class": "champion",
                 "focus_domain": "none",
@@ -3565,6 +5511,7 @@
                     "somatic"
                 ],
                 "range": "30 feet",
+                "range_ft": 30,
                 "area": "none",
                 "targets": "1 creature",
                 "duration": "sustained up to 1 minute",
@@ -3611,6 +5558,119 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "success",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-veil-of-dreams",
+                        "effect_name": "Veil of Dreams sluggishness",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "perception",
+                                "attack",
+                                "will_save"
+                            ],
+                            "value": -1,
+                            "modifier_type": "status"
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "success",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-veil-of-dreams-sleep",
+                        "effect_name": "Veil of Dreams sleep penalty",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "will_save"
+                            ],
+                            "value": -1,
+                            "modifier_type": "status",
+                            "required_context_traits": [
+                                "sleep"
+                            ]
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-veil-of-dreams",
+                        "effect_name": "Veil of Dreams sluggishness",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "perception",
+                                "attack",
+                                "will_save"
+                            ],
+                            "value": -1,
+                            "modifier_type": "status"
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-veil-of-dreams-sleep",
+                        "effect_name": "Veil of Dreams sleep penalty",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "will_save"
+                            ],
+                            "value": -1,
+                            "modifier_type": "status",
+                            "required_context_traits": [
+                                "sleep"
+                            ]
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-veil-of-dreams-concentrate",
+                        "effect_name": "Veil of Dreams concentration disruption",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "value_payload": {
+                            "kind": "concentrate_disruption",
+                            "flat_check_dc": 5
+                        }
+                    }
                 ],
                 "focus_class": "witch",
                 "focus_domain": "none",
@@ -3661,7 +5721,19 @@
                     "verbal"
                 ],
                 "range": "120 feet",
+                "range_ft": 120,
                 "area": "10-foot burst",
+                "targeting": "area_origin",
+                "area_options": [
+                    {
+                        "shape": "burst",
+                        "size_ft": 10
+                    }
+                ],
+                "target_selection_policy": {
+                    "mode": "all",
+                    "target_filter": "all"
+                },
                 "targets": "none",
                 "duration": "sustained up to 1 minute",
                 "save": "basic Reflex",
@@ -3693,12 +5765,28 @@
                     {
                         "formula": "2d10",
                         "type": "bludgeoning",
-                        "persistent": false
+                        "persistent": false,
+                        "application_phase": "cast",
+                        "rank_formulas": [
+                            {"minimum_rank": 2, "formula": "2d10"},
+                            {"minimum_rank": 4, "formula": "4d10"},
+                            {"minimum_rank": 6, "formula": "6d10"},
+                            {"minimum_rank": 8, "formula": "8d10"},
+                            {"minimum_rank": 10, "formula": "10d10"}
+                        ]
                     },
                     {
                         "formula": "1d10",
                         "type": "bludgeoning",
-                        "persistent": false
+                        "persistent": false,
+                        "application_phase": "sustain",
+                        "rank_formulas": [
+                            {"minimum_rank": 2, "formula": "1d10"},
+                            {"minimum_rank": 4, "formula": "2d10"},
+                            {"minimum_rank": 6, "formula": "3d10"},
+                            {"minimum_rank": 8, "formula": "4d10"},
+                            {"minimum_rank": 10, "formula": "5d10"}
+                        ]
                     }
                 ],
                 "damage_type": [
@@ -3710,6 +5798,30 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-animated-assault",
+                        "effect_name": "Animated Assault",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "sustained_area_damage",
+                            "area_shape": "burst",
+                            "area_size_ft": 10
+                        },
+                        "sustain_repeat": true
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -3764,9 +5876,38 @@
                     "verbal"
                 ],
                 "range": "30 feet",
+                "range_ft": 30,
                 "area": "none",
                 "targets": "1 creature",
+                "target_selection_policy": {
+                    "mode": "choose_any",
+                    "minimum": 1,
+                    "maximum": 1,
+                    "rank_overrides": [
+                        {"minimum_rank": 4, "maximum": 3},
+                        {"minimum_rank": 6, "maximum": 5},
+                        {"minimum_rank": 8, "maximum": 7},
+                        {"minimum_rank": 10, "maximum": 9}
+                    ]
+                },
                 "duration": "none",
+                "runtime_inputs": [
+                    {
+                        "key": "target_understands_language",
+                        "label": "Target understands the spoken language",
+                        "required": true,
+                        "input_type": "select",
+                        "options": [
+                            "yes",
+                            "no"
+                        ]
+                    }
+                ],
+                "language_dependent_save_bonus": {
+                    "runtime_input": "target_understands_language",
+                    "when_value": "no",
+                    "bonus": 4
+                },
                 "save": "Will",
                 "save_type": "will",
                 "trigger": "none",
@@ -3864,6 +6005,7 @@
                     "verbal"
                 ],
                 "range": "30 feet",
+                "range_ft": 30,
                 "area": "none",
                 "targets": "the triggering creature",
                 "duration": "varies",
@@ -3913,6 +6055,63 @@
                 },
                 "conditions_caused": [
                     "persistent bleed"
+                ],
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1
+                },
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-blood-vendetta-weakness",
+                        "effect_name": "Blood Vendetta weakness",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "persistent_bleeding_ended"
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "damage_weakness",
+                            "damage_types": [
+                                "piercing",
+                                "slashing"
+                            ],
+                            "value": 1,
+                            "linked_condition": "persistent_damage_bleed"
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-blood-vendetta-weakness",
+                        "effect_name": "Blood Vendetta weakness",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "persistent_bleeding_ended"
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "damage_weakness",
+                            "damage_types": [
+                                "piercing",
+                                "slashing"
+                            ],
+                            "value": 1,
+                            "linked_condition": "persistent_damage_bleed"
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -4015,6 +6214,71 @@
                 "conditions_caused": [
                     "stunned"
                 ],
+                "mutations": [
+                    {
+                        "kind": "condition_apply",
+                        "degree": "success",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "stunned",
+                        "value": 1,
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-charitable-urge",
+                        "effect_name": "Charitable Urge compulsion",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "consume_on_use": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "inventory_gift_compulsion",
+                            "repeat_each_turn": false,
+                            "action_id": "gift_item",
+                            "allows_stunned_instead": true,
+                            "spell_dc": 0
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-charitable-urge",
+                        "effect_name": "Charitable Urge compulsion",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 4
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "inventory_gift_compulsion",
+                            "repeat_each_turn": true,
+                            "action_id": "gift_item",
+                            "allows_stunned_instead": true,
+                            "save_type": "will",
+                            "runtime_bindings": {
+                                "spell_dc": "spell_dc"
+                            }
+                        }
+                    }
+                ],
                 "focus_class": "none",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -4064,9 +6328,19 @@
                     "verbal"
                 ],
                 "range": "touch",
+                "range_ft": 5,
                 "area": "none",
                 "targets": "1 non-magical object in your possession of 1 Bulk or less",
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1,
+                    "allowed_scopes": [
+                        "item"
+                    ]
+                },
                 "duration": "1 minute",
+                "dismissible": true,
                 "save": "none",
                 "save_type": "none",
                 "trigger": "none",
@@ -4122,6 +6396,37 @@
                     "broken",
                     "hidden"
                 ],
+                "mutations": [
+                    {
+                        "kind": "item_disassemble",
+                        "target_scopes": [
+                            "item"
+                        ],
+                        "definition_id": "spell-dismantle",
+                        "effect_name": "Dismantle",
+                        "source_definition": "spell:dismantle",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "rank_overrides": [
+                            {
+                                "minimum_rank": 4,
+                                "duration": {
+                                    "type": "fixed_seconds",
+                                    "seconds": 600
+                                }
+                            },
+                            {
+                                "minimum_rank": 6,
+                                "duration": {
+                                    "type": "until_trigger",
+                                    "trigger": "daily_preparations"
+                                }
+                            }
+                        ]
+                    }
+                ],
                 "focus_class": "none",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -4175,8 +6480,41 @@
                     "verbal"
                 ],
                 "range": "120 feet",
-                "area": "none",
+                "range_ft": 120,
+                "area": "20-foot burst",
+                "area_center": "target",
+                "area_options": [
+                    {
+                        "shape": "burst",
+                        "size_ft": 20
+                    }
+                ],
                 "targets": "1 creature with the minion trait that you summoned or permanently control",
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1,
+                    "roles": [
+                        {
+                            "id": "minion",
+                            "targeting": "ally",
+                            "minimum": 1,
+                            "maximum": 1,
+                            "relationship": "owned_by_actor",
+                            "required_traits_any": [
+                                "minion"
+                            ]
+                        }
+                    ],
+                    "target_filter": "all"
+                },
+                "target_preconditions": {
+                    "required_traits": [
+                        "minion"
+                    ],
+                    "ownership": "permanently_controlled_by_source"
+                },
+                "slay_target_before_area": true,
                 "duration": "none",
                 "save": "none",
                 "save_type": "none",
@@ -4206,7 +6544,11 @@
                 "damage": [
                     {
                         "formula": "6d6",
-                        "type": "fire",
+                        "type": "dynamic",
+                        "allowed_types": [
+                            "fire",
+                            "cold"
+                        ],
                         "persistent": false
                     }
                 ],
@@ -4220,6 +6562,7 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "mutations": [],
                 "focus_class": "none",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -4268,6 +6611,18 @@
                 ],
                 "range": "touch",
                 "area": "15-foot cone",
+                "targeting": "self_area",
+                "area_options": [
+                    {
+                        "shape": "cone",
+                        "size_ft": 15,
+                        "requires_direction": true
+                    }
+                ],
+                "target_selection_policy": {
+                    "mode": "all",
+                    "target_filter": "all"
+                },
                 "targets": "none",
                 "duration": "none",
                 "save": "Fortitude",
@@ -4297,13 +6652,13 @@
                 ],
                 "damage": [
                     {
-                        "formula": "none",
-                        "type": "none",
-                        "persistent": false
+                        "formula": "2d6",
+                        "type": "poison",
+                        "persistent": true
                     }
                 ],
                 "damage_type": [
-                    "none"
+                    "poison"
                 ],
                 "effects": {
                     "description": "Toxic spores swarm over creatures in the area, causing them to erupt in grotesque fungal growths. These noxious growths deal 2d6 persistent poison damage, and each creature must attempt a Fortitude save.",
@@ -4316,6 +6671,56 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-fungal-infestation-weakness",
+                        "effect_name": "Fungal Infestation weakness",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "persistent_poison_ended"
+                        },
+                        "value_payload": {
+                            "kind": "damage_weakness",
+                            "damage_types": [
+                                "fire",
+                                "slashing"
+                            ],
+                            "value": 1,
+                            "value_formula": "base_plus_one_per_two_ranks",
+                            "base_value": 1,
+                            "linked_condition": "persistent_damage_poison"
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-fungal-infestation-weakness",
+                        "effect_name": "Fungal Infestation weakness",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "persistent_poison_ended"
+                        },
+                        "value_payload": {
+                            "kind": "damage_weakness",
+                            "damage_types": [
+                                "fire",
+                                "slashing"
+                            ],
+                            "value": 2,
+                            "value_formula": "base_plus_two_per_two_ranks",
+                            "base_value": 2,
+                            "linked_condition": "persistent_damage_poison"
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -4460,11 +6865,33 @@
                     "verbal"
                 ],
                 "range": "30 feet",
+                "range_ft": 30,
                 "area": "none",
                 "targets": "1 metal item or metal creature",
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1,
+                    "allowed_scopes": [
+                        "item",
+                        "participant"
+                    ]
+                },
                 "duration": "none",
-                "save": "none",
-                "save_type": "none",
+                "runtime_inputs": [
+                    {
+                        "key": "release_hot_item",
+                        "label": "Release held item before the save resolves",
+                        "required": false,
+                        "input_type": "select",
+                        "options": [
+                            "yes",
+                            "no"
+                        ]
+                    }
+                ],
+                "save": "Reflex",
+                "save_type": "reflex",
                 "trigger": "none",
                 "requirements": "none",
                 "cost": "none",
@@ -4490,19 +6917,20 @@
                 ],
                 "damage": [
                     {
-                        "formula": "2d6",
-                        "type": "negative",
-                        "persistent": false
-                    },
-                    {
                         "formula": "4d6",
                         "type": "fire",
-                        "persistent": false
+                        "persistent": false,
+                        "target_scopes": [
+                            "participant"
+                        ]
                     },
                     {
                         "formula": "2d4",
                         "type": "fire",
-                        "persistent": true
+                        "persistent": true,
+                        "target_scopes": [
+                            "participant"
+                        ]
                     }
                 ],
                 "damage_type": [
@@ -4520,6 +6948,32 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "gm_adjudication",
+                        "target_scopes": [
+                            "item"
+                        ],
+                        "definition_id": "spell-heat-metal-item",
+                        "effect_name": "Heat Metal carried item",
+                        "value_payload": {
+                            "adjudication_type": "heat_metal_carried_item",
+                            "gm_prompt": "Resolve this Heat Metal item target in context. If the item is unattended, it becomes harmlessly hot for the spell's ordinary effect unless flammable material catches fire. If it is carried or worn, identify the holder, roll its Reflex save at the supplied DC, and apply 4d6 fire plus 2d4 persistent fire by the standard degree outcomes. Release may improve the save degree by one step. Use the supplied runtime input and the target's canonical inventory ownership; return plain-language action and outcome.",
+                            "runtime_inputs": [
+                                {
+                                    "key": "release_hot_item",
+                                    "label": "Release held item before the save resolves",
+                                    "required": false,
+                                    "input_type": "select",
+                                    "options": [
+                                        "yes",
+                                        "no"
+                                    ]
+                                }
+                            ]
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -4663,8 +7117,17 @@
                     "verbal"
                 ],
                 "range": "60 feet",
+                "range_ft": 60,
                 "area": "none",
                 "targets": "1 living creature",
+                "runtime_inputs": [
+                    {
+                        "key": "treasure_hex",
+                        "label": "Treasure location",
+                        "required": true,
+                        "input_type": "hex"
+                    }
+                ],
                 "duration": "varies",
                 "save": "Will",
                 "save_type": "will",
@@ -4710,6 +7173,89 @@
                 },
                 "conditions_caused": [
                     "fascinated"
+                ],
+                "mutations": [
+                    {
+                        "kind": "condition_apply",
+                        "degree": "success",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "fascinated",
+                        "value": 0,
+                        "duration": {
+                            "type": "end_of_turn"
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "fascinated",
+                        "value": 0,
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "fascinated",
+                        "value": 0,
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-phantasmal-treasure",
+                        "effect_name": "Phantasmal Treasure",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "value_payload": {
+                            "kind": "sensory_illusion",
+                            "perception_subject_type": "illusory_subject",
+                            "sense": "vision",
+                            "allows_disbelief": true,
+                            "target_only": true,
+                            "runtime_bindings": {
+                                "hex": "treasure_hex",
+                                "disbelief_dc": "spell_dc"
+                            }
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-phantasmal-treasure-compulsion",
+                        "effect_name": "Phantasmal Treasure compulsion",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "value_payload": {
+                            "kind": "treasure_focus_compulsion",
+                            "requires_all_actions_on_treasure": true,
+                            "runtime_bindings": {
+                                "treasure_hex": "treasure_hex"
+                            }
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -4758,7 +7304,19 @@
                     "verbal"
                 ],
                 "range": "120 feet",
+                "range_ft": 120,
                 "area": "20-foot burst",
+                "targeting": "area_origin",
+                "area_options": [
+                    {
+                        "shape": "burst",
+                        "size_ft": 20
+                    }
+                ],
+                "target_selection_policy": {
+                    "mode": "all",
+                    "target_filter": "all"
+                },
                 "targets": "none",
                 "duration": "sustained",
                 "save": "none",
@@ -4788,13 +7346,16 @@
                 ],
                 "damage": [
                     {
-                        "formula": "none",
-                        "type": "none",
-                        "persistent": false
+                        "formula": "4d8",
+                        "type": "water",
+                        "persistent": false,
+                        "required_target_traits": [
+                            "fire"
+                        ]
                     }
                 ],
                 "damage_type": [
-                    "none"
+                    "water"
                 ],
                 "effects": {
                     "description": "You cause the air in the area to become supersaturated with water vapor. Non-magical fires within the area are automatically extinguished. Fire creatures within the area take 4d8 damage (basic Fortitude save). Choose one magical fire, fire spell, or fire item in the area and attempt to counteract it. If you succeed against an item, the item loses its fire properties for 10 minutes (for instance, a +1 flaming longsword would become a +1 longsword). If the target is an artifact or similarly powerful item, you automatically fail to counteract it. When you Sustain this Spell, you can move the area of vapor anywhere within range, but the only effect when you do so is to automatically extinguish non-magical fires. If you have the Counterspell reaction, you can use quench to counter any spell with the fire trait instead of needing to have the triggering fire spell prepared or in your repertoire.",
@@ -4802,6 +7363,25 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "gm_adjudication",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-quench-fire-effects",
+                        "effect_name": "Quench fire suppression",
+                        "application_policy": {
+                            "apply_to_source": true
+                        },
+                        "value_payload": {
+                            "adjudication_type": "quench_fire_area",
+                            "gm_prompt": "Resolve the Quench area using current room context. Automatically extinguish non-magical fires in the 20-foot burst. Choose and counteract one magical fire, fire spell, or fire item in the area using normal counteract rules and the caster's spell rank; artifact-like targets fail automatically. On successful item counteraction, suppress that item's fire properties for 10 minutes. On Sustain, only extinguish/move the non-magical vapor area; do not repeat damage.",
+                            "runtime_inputs": []
+                        },
+                        "sustain_repeat": true
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -4857,6 +7437,17 @@
                 ],
                 "range": "none",
                 "area": "5-foot emanation",
+                "targeting": "self_area",
+                "area_options": [
+                    {
+                        "shape": "emanation",
+                        "size_ft": 5
+                    }
+                ],
+                "target_selection_policy": {
+                    "mode": "all",
+                    "target_filter": "all_except_source"
+                },
                 "targets": "none",
                 "duration": "1 minute",
                 "save": "Fortitude",
@@ -4901,6 +7492,42 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-reapers-lantern",
+                        "effect_name": "Reaper's Lantern aura",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "save_area_aura",
+                            "radius_ft": 5,
+                            "sustain_radius_increment_ft": 5,
+                            "save_type": "fortitude",
+                            "on_failure": {
+                                "living": {
+                                    "kind": "healing_multiplier",
+                                    "multiplier": 0.5
+                                },
+                                "undead": {
+                                    "kind": "condition_apply",
+                                    "condition": "enfeebled",
+                                    "value": 1
+                                }
+                            }
+                        },
+                        "sustain_repeat": true
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -4952,8 +7579,24 @@
                     "verbal"
                 ],
                 "range": "30 feet",
+                "range_ft": 30,
                 "area": "none",
                 "targets": "1 willing living creature or 1 undead creature",
+                "runtime_inputs": [
+                    {
+                        "key": "persistent_damage_condition",
+                        "label": "Persistent damage source to remove",
+                        "required": false,
+                        "input_type": "select",
+                        "options": [
+                            "persistent_damage_acid",
+                            "persistent_damage_bleed",
+                            "persistent_damage_fire",
+                            "persistent_damage_negative",
+                            "persistent_damage_poison"
+                        ]
+                    }
+                ],
                 "duration": "none",
                 "save": "none",
                 "save_type": "none",
@@ -4984,7 +7627,10 @@
                     {
                         "formula": "2d8",
                         "type": "positive",
-                        "persistent": false
+                        "persistent": false,
+                        "required_target_traits": [
+                            "undead"
+                        ]
                     }
                 ],
                 "damage_type": [
@@ -4996,6 +7642,68 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "heal",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "amount": 1,
+                        "healing_formula": "2d8",
+                        "excluded_target_traits": [
+                            "undead"
+                        ],
+                        "source": {
+                            "action_id": "spell:soothing_mist"
+                        }
+                    },
+                    {
+                        "kind": "condition_remove",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "excluded_target_traits": [
+                            "undead"
+                        ],
+                        "value_payload": {
+                            "runtime_bindings": {
+                                "condition": "persistent_damage_condition"
+                            }
+                        }
+                    },
+                    {
+                        "kind": "persistent_damage",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "branch_target_traits": [
+                            "undead"
+                        ],
+                        "condition": "persistent_damage_positive",
+                        "damage_type": "positive",
+                        "amount": 2,
+                        "source": {
+                            "action_id": "spell:soothing_mist"
+                        }
+                    },
+                    {
+                        "kind": "persistent_damage",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "branch_target_traits": [
+                            "undead"
+                        ],
+                        "condition": "persistent_damage_positive",
+                        "damage_type": "positive",
+                        "amount": 2,
+                        "source": {
+                            "action_id": "spell:soothing_mist"
+                        }
+                    }
                 ],
                 "focus_class": "ranger",
                 "focus_domain": "none",
@@ -5096,6 +7804,49 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-spirit-sense",
+                        "effect_name": "Spirit Sense",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 600
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "perception",
+                                "recall_knowledge",
+                                "skill",
+                                "armor_class",
+                                "saving_throw"
+                            ],
+                            "value": 1,
+                            "modifier_type": "status",
+                            "required_context_traits_any": [
+                                "spirit",
+                                "haunt"
+                            ]
+                        },
+                        "rank_overrides": [
+                            {
+                                "minimum_rank": 6,
+                                "duration": {
+                                    "type": "until_trigger",
+                                    "trigger": "daily_preparations"
+                                }
+                            }
+                        ]
+                    }
+                ],
                 "focus_class": "none",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -5145,7 +7896,19 @@
                     "verbal"
                 ],
                 "range": "120 feet",
+                "range_ft": 120,
                 "area": "20-foot burst",
+                "targeting": "area_origin",
+                "area_options": [
+                    {
+                        "shape": "burst",
+                        "size_ft": 20
+                    }
+                ],
+                "target_selection_policy": {
+                    "mode": "all",
+                    "target_filter": "all"
+                },
                 "targets": "none",
                 "duration": "none",
                 "save": "basic Fortitude",
@@ -5177,7 +7940,10 @@
                     {
                         "formula": "2d10",
                         "type": "negative",
-                        "persistent": false
+                        "persistent": false,
+                        "excluded_target_traits": [
+                            "undead"
+                        ]
                     }
                 ],
                 "damage_type": [
@@ -5189,6 +7955,31 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "save_context_modifiers": [
+                    {
+                        "condition": "diseased",
+                        "stat": "fortitude_save",
+                        "value": -2,
+                        "modifier_type": "circumstance"
+                    }
+                ],
+                "mutations": [
+                    {
+                        "kind": "gm_adjudication",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-sudden-blight-plants",
+                        "effect_name": "Sudden Blight plants",
+                        "application_policy": {
+                            "apply_to_source": true
+                        },
+                        "value_payload": {
+                            "adjudication_type": "sudden_blight_plants",
+                            "gm_prompt": "Using the selected 20-foot burst, rot all Small and Tiny non-creature plants, removing resulting ordinary difficult terrain, cover, and concealment. Counteract any magical effect on the affected plants first under normal counteract rules; report only the plain-language environmental result."
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -5242,6 +8033,18 @@
                 ],
                 "range": "none",
                 "area": "30-foot cone",
+                "targeting": "self_area",
+                "area_options": [
+                    {
+                        "shape": "cone",
+                        "size_ft": 30,
+                        "requires_direction": true
+                    }
+                ],
+                "target_selection_policy": {
+                    "mode": "all",
+                    "target_filter": "all"
+                },
                 "targets": "none",
                 "duration": "none",
                 "save": "basic Reflex",
@@ -5285,6 +8088,34 @@
                 },
                 "conditions_caused": [
                     "sickened"
+                ],
+                "mutations": [
+                    {
+                        "kind": "condition_apply",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "sickened",
+                        "value": 1,
+                        "duration": {
+                            "type": "encounter",
+                            "remaining": null
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "sickened",
+                        "value": 1,
+                        "duration": {
+                            "type": "encounter",
+                            "remaining": null
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -5337,6 +8168,14 @@
                 "area": "none",
                 "targets": "none",
                 "duration": "1 minute",
+                "runtime_inputs": [
+                    {
+                        "key": "lore_skill",
+                        "label": "Lore skill",
+                        "required": true,
+                        "input_type": "text"
+                    }
+                ],
                 "save": "none",
                 "save_type": "none",
                 "trigger": "none",
@@ -5376,6 +8215,35 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-access-lore",
+                        "effect_name": "Access Lore proficiency",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "skill:lore"
+                            ],
+                            "runtime_bindings": {
+                                "lore_skill": "lore_skill"
+                            },
+                            "dynamic_skill_stat": true,
+                            "value_formula": "level_plus_proficiency_bonus"
+                        }
+                    }
                 ],
                 "focus_class": "oracle",
                 "focus_domain": "none",
@@ -5483,6 +8351,47 @@
                 "conditions_caused": [
                     "frightened"
                 ],
+                "mutations": [
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "frightened",
+                        "value": 1,
+                        "degree": "success",
+                        "duration": {
+                            "type": "turn_end",
+                            "remaining": 1
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "frightened",
+                        "value": 2,
+                        "degree": "failure",
+                        "duration": {
+                            "type": "turn_end",
+                            "remaining": 1
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "frightened",
+                        "value": 3,
+                        "degree": "critical_failure",
+                        "duration": {
+                            "type": "turn_end",
+                            "remaining": 1
+                        }
+                    }
+                ],
                 "focus_class": "none",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -5576,6 +8485,49 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-ancestral-defense",
+                        "effect_name": "Ancestral Defense fortune",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "consume_on_use": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "roll_fortune_effect",
+                            "grants_fortune": true,
+                            "check_kinds": [
+                                "saving_throw"
+                            ],
+                            "save_types": [
+                                "will"
+                            ],
+                            "uses": 1
+                        }
+                    },
+                    {
+                        "kind": "gm_adjudication",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "application_policy": {
+                            "apply_to_source": true
+                        },
+                        "value_payload": {
+                            "adjudication_type": "oracle_predominant_ancestor",
+                            "gm_prompt": "Roll and resolve the oracle's new predominant ancestor under the character's existing mystery, then narrate the result without bypassing canonical actor state rules."
+                        }
+                    }
+                ],
                 "focus_class": "oracle",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -5626,8 +8578,10 @@
                     "verbal"
                 ],
                 "range": "60 feet",
+                "range_ft": 60,
                 "area": "none",
-                "targets": "none",
+                "targets": "1 unoccupied space",
+                "targeting": "area_origin",
                 "duration": "sustained up to 1 minute",
                 "save": "none",
                 "save_type": "none",
@@ -5668,6 +8622,49 @@
                 },
                 "conditions_caused": [
                     "grabbed"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-aqueous-orb",
+                        "effect_name": "Aqueous Orb",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "sustained_spell_end"
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "sustained_movable_area",
+                            "shape": "sphere",
+                            "diameter_ft": 10,
+                            "max_movement_ft": 10,
+                            "allows_multiple_sustains": true,
+                            "runtime_bindings": {
+                                "center_hex": "target_hex"
+                            }
+                        },
+                        "sustain_repeat": true
+                    },
+                    {
+                        "kind": "gm_adjudication",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "application_policy": {
+                            "apply_to_source": true
+                        },
+                        "value_payload": {
+                            "adjudication_type": "aqueous_orb_resolution",
+                            "gm_prompt": "Resolve the orb's movement to the selected origin, limited to 10 feet per Sustain and repeatable in the same round. Adjudicate traversed creatures, once-per-turn Reflex saves, engulfed grabbed state and aquatic/escape consequences, non-magical fire extinction, magical-fire counteracts, and release when the spell ends. Return the canonical mutation details needed for affected actors."
+                        },
+                        "sustain_repeat": true
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -5760,6 +8757,38 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-armor-of-bones",
+                        "effect_name": "Armor of Bones resistance",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_source_definition": true
+                        },
+                        "base_rank": 3,
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "resistance:cold",
+                                "resistance:electricity",
+                                "resistance:fire",
+                                "resistance:piercing",
+                                "resistance:slashing"
+                            ],
+                            "modifier_type": "untyped",
+                            "base_value": 3,
+                            "value_formula": "base_plus_one_per_rank"
+                        }
+                    }
+                ],
                 "focus_class": "oracle",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -5851,6 +8880,46 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-battlefield-persistence",
+                        "effect_name": "Battlefield Persistence save bonus",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "consume_on_use": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "saving_throw"
+                            ],
+                            "value": 2,
+                            "modifier_type": "status"
+                        }
+                    },
+                    {
+                        "kind": "gm_adjudication",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "application_policy": {
+                            "apply_to_source": true
+                        },
+                        "value_payload": {
+                            "adjudication_type": "battlefield_persistence_incapacitation",
+                            "gm_prompt": "If the triggering save is against an incapacitation effect, treat the oracle as 2 levels higher when applying the incapacitation rule; otherwise record that no level adjustment applies. Preserve the canonical +2 status save bonus already queued for the same save."
+                        }
+                    }
                 ],
                 "focus_class": "oracle",
                 "focus_domain": "none",

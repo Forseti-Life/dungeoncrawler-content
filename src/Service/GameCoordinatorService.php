@@ -435,8 +435,17 @@ class GameCoordinatorService {
 
     // 4. Validate the action.
     $published_placement = NULL;
-    if (($intent['type'] ?? '') === 'interact' && isset($dungeon_data['source_dungeon_id'])) {
-      $params = is_array($intent['params'] ?? NULL) ? $intent['params'] : [];
+    $params = is_array($intent['params'] ?? NULL) ? $intent['params'] : [];
+    $door_action = ($intent['type'] ?? '') === 'interact'
+      && in_array($params['interaction_type'] ?? NULL, ['open_door', 'close_door'], TRUE);
+    if ($door_action && (!isset($dungeon_data['source_dungeon_id'])
+      || !is_string($intent['target'] ?? NULL) || trim($intent['target']) === ''
+      || !is_string($params['door_room_id'] ?? NULL) || trim($params['door_room_id']) === ''
+      || !is_string($params['door_hex_id'] ?? NULL) || trim($params['door_hex_id']) === ''
+      || !is_int($params['door_q'] ?? NULL) || !is_int($params['door_r'] ?? NULL))) {
+      return $this->errorResponse('A placed door and its hex are required.', $game_state);
+    }
+    if (($intent['type'] ?? '') === 'interact' && isset($dungeon_data['source_dungeon_id']) && !$door_action) {
       $target = (new ActionTargetingService())->normalizeTargetRef(
         is_string($intent['target'] ?? NULL) ? $intent['target'] : NULL,
         $params
@@ -462,6 +471,7 @@ class GameCoordinatorService {
     $action_transaction = (($intent['type'] ?? '') === 'transition' || $published_interaction)
       ? $this->database->startTransaction()
       : NULL;
+    $pre_action_game_state = $game_state;
     try {
       // 5. Process the action.
       $this->campaignTimeResolver->beginDeferredTimeEffects($game_state);
@@ -470,6 +480,23 @@ class GameCoordinatorService {
         $campaign_id,
         $phase
       );
+      if ($door_action && ($action_result['success'] ?? TRUE)) {
+        try {
+          $action_result['result']['door_passable'] = $this->roomStateService->toggleHexDoor(
+            $campaign_id,
+            $actor_id,
+            $params['door_room_id'],
+            ['q' => $params['door_q'], 'r' => $params['door_r']],
+            $params['door_hex_id'],
+            $intent['target'],
+            $params['interaction_type'] === 'close_door'
+          );
+        }
+        catch (\DomainException $e) {
+          $action_transaction?->rollBack();
+          return $this->errorResponse($e->getMessage(), $pre_action_game_state);
+        }
+      }
       if ($published_interaction && ($action_result['success'] ?? TRUE)
         && in_array($published_placement['definition_ref']['family'] ?? NULL, ['item', 'actor'], TRUE)) {
         if ($this->questTouchpointService === NULL) {

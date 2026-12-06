@@ -37,7 +37,7 @@ class ArchitectureController extends ControllerBase {
     $editor = $registered['editor_gm'] ?? [];
     $surface_labels = [
       'storyline_builder' => 'Storyline Builder GM',
-      'dungeon_editor' => 'Dungeon Editor GM',
+      'dungeon_editor' => 'District Editor GM',
       'room_editor' => 'Room Editor GM',
       'definition_editor' => 'Definition Editor GM',
       'character_creation' => 'Character Creation GM',

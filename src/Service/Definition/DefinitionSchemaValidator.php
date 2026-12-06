@@ -199,6 +199,7 @@ final class DefinitionSchemaValidator {
       is_int($value) => 'integer',
       is_float($value) => 'number',
       is_string($value) => 'string',
+      $value instanceof \stdClass => 'object',
       is_array($value) && ($value === [] || array_is_list($value)) => 'array',
       is_array($value) => 'object',
       default => 'unknown',
@@ -283,12 +284,13 @@ final class DefinitionSchemaValidator {
 
     if ($actual === 'object') {
       $properties = $schema['properties'] ?? [];
+      $members = (array) $value;
       foreach ((array) ($schema['required'] ?? []) as $name) {
-        if (!array_key_exists($name, $value)) {
+        if (!array_key_exists($name, $members)) {
           $findings[] = self::finding('required_missing', self::child($pointer, (string) $name), $schema_pointer . '/required', "Property '{$name}' is required.");
         }
       }
-      foreach ($value as $name => $item) {
+      foreach ($members as $name => $item) {
         $child_pointer = self::child($pointer, (string) $name);
         if (array_key_exists($name, $properties)) {
           $findings = array_merge($findings, $this->check($properties[$name], $root, $item, $child_pointer, $schema_pointer . '/properties/' . $name));

@@ -96,6 +96,8 @@ src/Support/H3SpatialHelper.php
 
 This documentation example invokes existing transform, H3 and projection
 logic; it is not a second placement implementation or a product entry point.
+The measurements above predate native-cell publication and should not be
+compared directly to a run of this updated recipe.
 
 ```php
 <?php
@@ -127,11 +129,11 @@ function baselineFixture(array $recipe): array {
           ['q' => $q, 'r' => $r],
           ['origin' => ['q' => $roomIndex * 20, 'r' => 0], 'rotation_steps' => 0]
         );
-        $latLng = H3SpatialHelper::projectAxialHexToLatLng('h3-baseline', $level['q'], $level['r']);
+        $cell = H3SpatialHelper::projectDungeonLevelCell('h3-baseline', $level['q'], $level['r']);
         $hexes[] = [
           'q' => $level['q'], 'r' => $level['r'],
           'terrain_type' => 'stone_floor', 'elevation_ft' => 0,
-          'h3_index_res14' => H3SpatialHelper::latLngToH3Index($latLng['latitude'], $latLng['longitude'], 14),
+          'h3_index_res14' => $cell['h3_index'],
           'objects' => [],
         ];
       }
@@ -288,34 +290,10 @@ echo json_encode([
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), "\n";
 ```
 
-## Client resource and end-to-end latency protocol
+## Deferred client resource benchmark
 
-P1.3 defines this protocol; it does not claim browser measurements were run.
-P5.1/P6.1 must bind it to the accepted scope protocol and choose numeric
-budgets before dense-scope implementation acceptance.
-
-1. Use an isolated authorized campaign seeded with original fixtures. Fix
-   browser/version, viewport, hardware, viewer permissions and asset set;
-   record source and placement/policy revisions. Obtain a server snapshot
-   without permitting uncontrolled production hydration.
-2. Record cold and warm runs separately. Measure actor movement and resolution
-   switching at each supported preset, then repeat a fixed 100-step
-   movement/switch cycle. Include delayed/out-of-order requests, teleport,
-   instance/floor transfer, hidden objects and permission revocation.
-3. Measure request bytes (wire and decoded), server duration, parse/project/
-   reconcile duration, first accepted frame and first actionable frame.
-   Correlate request generation/snapshot IDs; superseded responses must not
-   count as successes. Record completeness and explicit budget rejection.
-4. Count retained scopes, entities, geometry, textures, image requests,
-   listeners, timers, subscriptions and in-flight work before/after each
-   cycle. Capture JS heap after comparable idle/GC conditions where available;
-   distinguish heap from texture/GPU estimates and renderer resource counts.
-   Do not use a heap proxy as proof shared GPU assets were freed.
-5. Demonstrate a retention plateau under the specified cache limit, disposal
-   on shell destruction, no resurrection from stale image/network completion
-   and safe shared-asset references. Verify off-screen persistence/simulation
-   still exists and reveal no private counts or remembered live positions.
-6. Publish raw sample counts, p50/p95, peak/steady resource counts and source/
-   fixture identities. Agree numeric payload, latency, radius and retention
-   budgets using these results. A synthetic projector timing cannot set
-   whole-client budgets by itself.
+The map MVP does not require a separate resource-retention benchmark,
+snapshot correlation, or a long movement/switch stress cycle. Use the
+existing focused map-load tests and the request budget already enforced by the
+server. Reopen browser benchmarking only if the whole-scope response proves
+too large or slow in ordinary use.

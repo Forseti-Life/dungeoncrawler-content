@@ -5,17 +5,755 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\Query\Select;
 use Drupal\Core\Database\StatementInterface;
+use Drupal\Core\Database\Statement\FetchAs;
+use Drupal\dungeoncrawler_content\Controller\HexMapController;
+use Drupal\Core\Logger\LoggerChannelFactoryInterface;
+use Drupal\dungeoncrawler_content\Service\ActorRuntimeStateStore;
+use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService;
 use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeSyncService;
+use Drupal\dungeoncrawler_content\Service\CampaignRuntimeStateStore;
+use Drupal\dungeoncrawler_content\Service\CanonicalProjectionService;
 use Drupal\dungeoncrawler_content\Service\CharacterPortraitGenerationService;
+use Drupal\dungeoncrawler_content\Service\CoordinatorRuntimeReadService;
+use Drupal\dungeoncrawler_content\Service\EncounterStateService;
 use Drupal\dungeoncrawler_content\Service\FollowerSubsystemService;
+use Drupal\dungeoncrawler_content\Service\MapVisualStateProjector;
 use Drupal\dungeoncrawler_content\Service\NpcSheetGenerationService;
+use Drupal\dungeoncrawler_content\Service\RoomRuntimeStateStore;
+use Drupal\dungeoncrawler_content\Service\RoomStateService;
+use Drupal\dungeoncrawler_content\Service\RuntimeBootstrapService;
+use Drupal\dungeoncrawler_content\Service\RuntimeGraphAssemblerService;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Tests\UnitTestCase;
+use Psr\Log\LoggerInterface;
 
 /**
  * @coversDefaultClass \Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeSyncService
  * @group dungeoncrawler_content
  */
 class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
+
+  public function testPublishedActorDoesNotEnterNpcGeneration(): void {
+    $database = $this->createMock(Connection::class);
+    $database->expects($this->never())->method('select');
+    $generation = $this->createMock(NpcSheetGenerationService::class);
+    $generation->expects($this->never())->method('enqueueNpcSheetGeneration');
+    $portrait = $this->createMock(CharacterPortraitGenerationService::class);
+    $portrait->expects($this->never())->method('generatePortrait');
+    $sync = new class($database, $this->createMock(FollowerSubsystemService::class), $generation, $portrait) extends CampaignCharacterRuntimeSyncService {
+      public function generate(array $state): void {
+        $this->ensureRuntimeNpcGenerationPipeline(9, ['instance_id' => 'placed-actor'], $state, 'actor');
+      }
+    };
+    $spawn = [
+      'room_id' => 'room',
+      'placement_instance_id' => 'placement',
+      'definition_version' => '1.0.0',
+      'definition_hash' => str_repeat('a', 64),
+    ];
+    $sync->generate(['_spawn' => $spawn]);
+
+    $spawn['definition_hash'] = 'invalid';
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('campaign_room_actor_spawn_provenance_invalid:placed-actor');
+    $sync->generate(['_spawn' => $spawn]);
+  }
+
+  public function testRuntimeOnlyNpcStillEntersGeneration(): void {
+    $generation = $this->createMock(NpcSheetGenerationService::class);
+    $generation->expects($this->once())->method('enqueueNpcSheetGeneration')
+      ->with(9, 'actor', $this->isType('array'));
+    $sync = new class($this->createMock(Connection::class), $this->createMock(FollowerSubsystemService::class), $generation) extends CampaignCharacterRuntimeSyncService {
+      public function generate(): void {
+        $this->ensureRuntimeNpcGenerationPipeline(9, ['instance_id' => 'actor', 'name' => 'Actor'], [], 'actor');
+      }
+      protected function ensureCampaignNpcLibraryRecord(int $campaign_id, string $content_id, array $seed_data): ?int {
+        return NULL;
+      }
+    };
+    $sync->generate();
+  }
+
+  public function testPublishedNpcPlacementsWithSameDefinitionKeepTheirIdentities(): void {
+    $options = ['database' => ':memory:', 'prefix' => ''];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, name TEXT, portrait TEXT, state_data TEXT, character_data TEXT, uid INTEGER, source_character_id INTEGER, position_q INTEGER, position_r INTEGER, position_h3 TEXT, location_ref TEXT, location_type TEXT, type TEXT)');
+    foreach ([['a', 1], ['b', 2]] as $index => [$id, $q]) {
+      $database->insert('dc_campaign_characters')->fields([
+        'id' => $index + 1, 'campaign_id' => 9, 'instance_id' => $id,
+        'name' => 'Guard', 'type' => 'npc', 'location_type' => 'room',
+        'location_ref' => 'room', 'position_q' => $q, 'position_r' => 0,
+        'position_h3' => 'cell-' . $id, 'character_data' => '{}',
+        'state_data' => json_encode([
+          'content_id' => 'guard', 'hidden' => $id === 'a', 'detected' => FALSE,
+          '_spawn' => ['definition_hash' => str_repeat('a', 64), 'orientation' => 3],
+        ]),
+      ])->execute();
+    }
+    $sync = new class($database, $this->createMock(FollowerSubsystemService::class)) extends CampaignCharacterRuntimeSyncService {
+      public function syncNpc(array $payload): array {
+        return $this->syncActiveRoomNpcEntities($payload, 9, 'room');
+      }
+      protected function resolveActiveRoomReferences(array $dungeon_payload, int $campaign_id, string $active_room_id): array {
+        return [$active_room_id];
+      }
+      protected function ensurePersistentNpcRuntimeIdentity(array $record, int $campaign_id, array $dungeon_payload): array {
+        return [$record, json_decode($record['state_data'], TRUE), $record['instance_id'], 'guard'];
+      }
+      protected function syncRuntimeActorInstitutionMemberships(int $campaign_id, string $actor_type, string $instance_id, array $actor_data): void {}
+      protected function ensureRuntimeNpcGenerationPipeline(int $campaign_id, array $record, array $state, string $content_id): void {}
+      protected function resolveRoomNpcPlacement(array $dungeon_payload, string $room_id, array $record, array $occupied): array {
+        return ['q' => (int) $record['position_q'], 'r' => (int) $record['position_r']];
+      }
+      protected function resolvePlacementRoomAndH3(array $dungeon_payload, string $preferred_room_id, array $placement, string $context): array {
+        return ['room_id' => $preferred_room_id, 'h3_index_res14' => 'cell-' . $placement['q']];
+      }
+      protected function persistRuntimePlacement(int $record_id, int $campaign_id, string $room_id, array $placement): void {}
+    };
+    $entities = [];
+    foreach (['b', 'a'] as $id) {
+      $entities[] = [
+        'entity_type' => 'npc', 'instance_id' => $id,
+        'entity_ref' => ['content_id' => 'guard'],
+        'placement' => ['room_id' => 'room', 'hex' => ['q' => 0, 'r' => 0]],
+        'state' => ['metadata' => ['display_name' => 'Guard']],
+      ];
+    }
+    $result = $sync->syncNpc(['active_room_id' => 'room', 'entities' => $entities]);
+    $by_id = array_column($result['entities'], NULL, 'instance_id');
+    self::assertCount(2, $by_id);
+    self::assertSame(1, $by_id['a']['placement']['hex']['q']);
+    self::assertSame(2, $by_id['b']['placement']['hex']['q']);
+    self::assertSame(1, $by_id['a']['state']['metadata']['campaign_character_id']);
+    self::assertSame(2, $by_id['b']['state']['metadata']['campaign_character_id']);
+    self::assertSame(3, $by_id['a']['placement']['facing']);
+    self::assertFalse(RoomStateService::shouldShowEntity($by_id['a']));
+    self::assertTrue(RoomStateService::shouldShowEntity($by_id['b']));
+
+    $result = $sync->syncNpc(['active_room_id' => 'room', 'entities' => []]);
+    $by_id = array_column($result['entities'], NULL, 'instance_id');
+    self::assertSame(3, $by_id['a']['placement']['facing']);
+    self::assertFalse(RoomStateService::shouldShowEntity($by_id['a']));
+    self::assertTrue(RoomStateService::shouldShowEntity($by_id['b']));
+  }
+
+  public function testNativeReadDoesNotRelocateNpc(): void {
+    $options = ['database' => ':memory:', 'prefix' => ''];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
+    $database->insert('dc_campaign_rooms')->fields([
+      'campaign_id' => 9, 'room_id' => 'room',
+      'layout_data' => '{"metadata":{"campaign_source":{"h3_normalization":"native_h3_level_space"}},"hexes":[]}',
+    ])->execute();
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, name TEXT, portrait TEXT, state_data TEXT, character_data TEXT, uid INTEGER, source_character_id INTEGER, position_q INTEGER, position_r INTEGER, position_h3 TEXT, location_ref TEXT, location_type TEXT, last_room_id TEXT, type TEXT, updated INTEGER)');
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 2, 'campaign_id' => 9, 'instance_id' => 'npc', 'name' => 'NPC', 'type' => 'npc',
+      'state_data' => '{}', 'character_data' => '{}', 'position_q' => 1, 'position_r' => 0,
+      'position_h3' => 'cell-old', 'location_type' => 'room', 'location_ref' => 'room', 'last_room_id' => 'room',
+    ])->execute();
+    $sync = new class($database, $this->createMock(FollowerSubsystemService::class)) extends CampaignCharacterRuntimeSyncService {
+      public function syncNpc(array $payload, bool $preserve): array {
+        return $this->syncActiveRoomNpcEntities($payload, 9, 'room', [], $preserve);
+      }
+      protected function resolveActiveRoomReferences(array $dungeon_payload, int $campaign_id, string $active_room_id): array {
+        return [$active_room_id];
+      }
+      protected function ensurePersistentNpcRuntimeIdentity(array $record, int $campaign_id, array $dungeon_payload): array {
+        return [$record, [], $record['instance_id'], 'npc'];
+      }
+      protected function syncRuntimeActorInstitutionMemberships(int $campaign_id, string $actor_type, string $instance_id, array $actor_data): void {}
+      protected function resolveCanonicalUndeadCryptNpcAnchor(string $content_id, string $room_id, array $dungeon_payload): ?array {
+        return ['q' => 2, 'r' => 0];
+      }
+      protected function ensureRuntimeNpcGenerationPipeline(int $campaign_id, array $record, array $state, string $content_id): void {}
+      protected function resolveRoomNpcPlacement(array $dungeon_payload, string $room_id, array $record, array $occupied): array {
+        return ['q' => $record['position_q'], 'r' => $record['position_r']];
+      }
+      protected function resolvePlacementRoomAndH3(array $dungeon_payload, string $preferred_room_id, array $placement, string $context): array {
+        return ['room_id' => $preferred_room_id, 'h3_index_res14' => 'cell-new'];
+      }
+    };
+    foreach ([[], [[
+      'entity_type' => 'npc', 'instance_id' => 'npc',
+      'placement' => ['room_id' => 'room', 'hex' => ['q' => 1, 'r' => 0]],
+    ]]] as $entities) {
+      try {
+        $sync->syncNpc(['active_room_id' => 'room', 'entities' => $entities], TRUE);
+        self::fail('A native read must not relocate an NPC.');
+      }
+      catch (\RuntimeException $exception) {
+        self::assertStringContainsString('runtime read cannot relocate the actor', $exception->getMessage());
+      }
+      $stored = $database->select('dc_campaign_characters', 'c')
+        ->fields('c', ['position_q', 'position_r', 'position_h3'])
+        ->condition('id', 2)->execute()->fetchAssoc();
+      self::assertSame([1, 0, 'cell-old'], [(int) $stored['position_q'], (int) $stored['position_r'], $stored['position_h3']]);
+    }
+    $result = $sync->syncNpc(['active_room_id' => 'room', 'entities' => []], FALSE);
+    self::assertSame(2, $result['entities'][0]['placement']['hex']['q']);
+  }
+
+  public function testNativeReadDoesNotRelocateFollower(): void {
+    $options = ['database' => ':memory:', 'prefix' => ''];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
+    foreach (['home', 'other'] as $room) {
+      $database->insert('dc_campaign_rooms')->fields([
+        'campaign_id' => 9, 'room_id' => $room,
+        'layout_data' => '{"metadata":{"campaign_source":{"h3_normalization":"native_h3_level_space"}},"hexes":[]}',
+      ])->execute();
+    }
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, location_type TEXT, location_ref TEXT, last_room_id TEXT, position_q INTEGER, position_r INTEGER, position_h3 TEXT, updated INTEGER)');
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 2, 'campaign_id' => 9, 'location_type' => 'room', 'location_ref' => 'other',
+      'last_room_id' => 'other', 'position_q' => 1, 'position_r' => 0, 'position_h3' => 'cell-old',
+    ])->execute();
+    $followers = $this->createMock(FollowerSubsystemService::class);
+    $followers->method('resolveRuntimeFollowerProfiles')->willReturn([[
+      'instance_id' => 'companion', 'display_name' => 'Companion', 'role' => 'companion',
+    ]]);
+    $sync = new class($database, $followers) extends CampaignCharacterRuntimeSyncService {
+      public array $follower = [
+        'id' => 2, 'instance_id' => 'companion', 'source_character_id' => 7,
+        'last_room_id' => 'other', 'position_q' => 1, 'position_r' => 0, 'position_h3' => 'cell-old',
+      ];
+      public function inject(array &$payload, bool $preserve): void {
+        $occupied = [];
+        $this->injectOwnedRuntimeFollowerEntities($payload, 9, ['id' => 1, 'source_character_id' => 7], [], 'home', 0, 0, $occupied, $preserve);
+      }
+      protected function resolveFollowerRuntimeRecord(int $campaign_id, string $instance_id, string $role, string $display_name, int $owner_runtime_character_id, int $owner_source_character_id): array {
+        return $this->follower;
+      }
+      protected function enforceFollowerRuntimeRecordIdentity(int $campaign_id, array $follower_record, string $expected_instance_id, int $owner_source_character_id, string $expected_display_name = ''): array {
+        return $follower_record;
+      }
+      protected function syncRuntimeActorInstitutionMemberships(int $campaign_id, string $actor_type, string $instance_id, array $actor_data): void {}
+      protected function resolveFollowerRuntimePlacement(array $dungeon_payload, array $follower_runtime_record, string $default_room_id, array $occupied = []): ?array {
+        return NULL;
+      }
+      protected function findAdjacentCompanionHex(array $dungeon_payload, string $room_id, int $owner_q, int $owner_r, array $occupied, bool $allow_owner_fallback = TRUE): array {
+        return ['q' => 2, 'r' => 0];
+      }
+      protected function resolvePlacementRoomAndH3(array $dungeon_payload, string $preferred_room_id, array $placement, string $context): array {
+        return ['room_id' => $preferred_room_id, 'h3_index_res14' => 'cell-new'];
+      }
+    };
+    foreach (['other', 'home'] as $room) {
+      $sync->follower['last_room_id'] = $room;
+      $database->update('dc_campaign_characters')->fields([
+        'location_ref' => $room, 'last_room_id' => $room,
+      ])->condition('id', 2)->execute();
+      $payload = ['campaign_id' => 9, 'active_room_id' => 'home', 'entities' => []];
+      try {
+        $sync->inject($payload, TRUE);
+        self::fail('A native read must not relocate the follower.');
+      }
+      catch (\RuntimeException $exception) {
+        self::assertStringContainsString('runtime read cannot relocate the actor', $exception->getMessage());
+      }
+      $stored = $database->select('dc_campaign_characters', 'c')
+        ->fields('c', ['location_ref', 'position_q', 'position_r', 'position_h3'])
+        ->condition('id', 2)->execute()->fetchAssoc();
+      self::assertSame([$room, 1, 0, 'cell-old'], [
+        $stored['location_ref'], (int) $stored['position_q'], (int) $stored['position_r'], $stored['position_h3'],
+      ]);
+    }
+    $sync->follower['last_room_id'] = 'other';
+    $database->update('dc_campaign_characters')->fields([
+      'location_ref' => 'other', 'last_room_id' => 'other', 'updated' => 123,
+    ])->condition('id', 2)->execute();
+    foreach ([[], [[
+      'entity_type' => 'npc', 'instance_id' => 'companion',
+      'placement' => ['room_id' => 'home', 'hex' => ['q' => 2, 'r' => 0], 'facing' => 3],
+      'state' => ['active' => TRUE],
+    ]]] as $entities) {
+      $payload = [
+        'campaign_id' => 9, 'active_room_id' => 'home', 'entities' => $entities,
+        'game_state' => ['phase' => 'exploration'],
+      ];
+      $sync->inject($payload, TRUE);
+      if ($entities !== []) {
+        self::assertSame('other', $payload['entities'][0]['placement']['room_id']);
+        self::assertSame(['q' => 1, 'r' => 0], $payload['entities'][0]['placement']['hex']);
+        self::assertSame('cell-old', $payload['entities'][0]['placement']['h3_index_res14']);
+        self::assertSame(3, $payload['entities'][0]['placement']['facing']);
+        self::assertTrue($payload['entities'][0]['state']['active']);
+      }
+      else {
+        self::assertSame([], $payload['entities']);
+      }
+      $stored = $database->select('dc_campaign_characters', 'c')
+        ->fields('c', ['location_ref', 'position_q', 'position_r', 'position_h3', 'updated'])
+        ->condition('id', 2)->execute()->fetchAssoc();
+      self::assertSame(['other', 1, 0, 'cell-old', 123], [
+        $stored['location_ref'], (int) $stored['position_q'], (int) $stored['position_r'],
+        $stored['position_h3'], (int) $stored['updated'],
+      ]);
+    }
+    $payload = ['campaign_id' => 9, 'active_room_id' => 'home', 'entities' => [], 'game_state' => ['phase' => 'encounter']];
+    try {
+      $sync->inject($payload, TRUE);
+      self::fail('An encounter must not use the exploration follower projection.');
+    }
+    catch (\RuntimeException $exception) {
+      self::assertStringContainsString('runtime read cannot relocate the actor', $exception->getMessage());
+    }
+    $payload = ['campaign_id' => 9, 'active_room_id' => 'home', 'entities' => []];
+    $sync->inject($payload, FALSE);
+    self::assertSame('home', $payload['entities'][0]['placement']['room_id']);
+    self::assertSame(2, $payload['entities'][0]['placement']['hex']['q']);
+  }
+
+  public function testNativeReadDoesNotRelocatePlayerToStaleActiveRoom(): void {
+    $options = ['database' => ':memory:', 'prefix' => ''];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
+    $database->insert('dc_campaign_rooms')->fields([
+      'campaign_id' => 9,
+      'room_id' => 'actual',
+      'layout_data' => '{"metadata":{"campaign_source":{"h3_normalization":"native_h3_level_space"}},"hexes":[]}',
+    ])->execute();
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, location_ref TEXT, position_q INTEGER, position_r INTEGER, position_h3 TEXT)');
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 1, 'campaign_id' => 9, 'location_ref' => 'actual',
+      'position_q' => 2, 'position_r' => 3, 'position_h3' => 'cell',
+    ])->execute();
+    $sync = new class($database, $this->createMock(FollowerSubsystemService::class)) extends CampaignCharacterRuntimeSyncService {
+      protected function loadActivePlayerRecords(int $campaign_id): array {
+        return [[
+          'id' => 1, 'source_character_id' => 7, 'instance_id' => 'hero',
+          'location_ref' => 'actual', 'position_q' => 2, 'position_r' => 3, 'position_h3' => 'cell',
+        ]];
+      }
+      protected function syncActiveRoomNpcEntities(array $payload, int $campaign_id, string $room_id, array $context = [], bool $preserve_native_actor_placement = FALSE): array {
+        throw new \RuntimeException('npc sync reached');
+      }
+    };
+    $payload = ['active_room_id' => 'stale', 'dungeon_id' => 'old-dungeon', 'rooms' => [], 'entities' => []];
+    foreach (['hero', NULL] as $preferred_actor_id) {
+      try {
+        $sync->syncActiveRoomPlayerEntities($payload, 9, $preferred_actor_id, [], TRUE);
+        self::fail('A native read must not relocate the player.');
+      }
+      catch (\RuntimeException $exception) {
+        self::assertStringContainsString('native actor hero', $exception->getMessage());
+        self::assertStringContainsString('actual', $exception->getMessage());
+        self::assertStringContainsString('stale', $exception->getMessage());
+      }
+    }
+
+    $bootstrap = $this->createMock(RuntimeBootstrapService::class);
+    $bootstrap->method('resolveRuntimeCharacterIdForActor')->willReturn(1);
+    $bootstrap->method('loadAuthoritativeDungeonRowForRuntimeRead')->willReturn([
+      'id' => 1, 'dungeon_id' => 'old-dungeon', 'dungeon_data' => json_encode($payload),
+    ]);
+    $graph = $this->createMock(RuntimeGraphAssemblerService::class);
+    $graph->method('buildRuntimeGraph')->willReturnCallback(static fn($campaign, $dungeon, $data) => $data);
+    $game = $this->createMock(CampaignRuntimeStateStore::class);
+    $game->method('loadGameState')->willReturn(['active_room_id' => 'stale']);
+    $actors = $this->createMock(ActorRuntimeStateStore::class);
+    $actors->method('loadActorEntities')->willReturn([[
+      'instance_id' => 'hero', 'entity_type' => 'player_character',
+      'placement' => ['room_id' => 'actual', 'hex' => ['q' => 2, 'r' => 3]],
+    ]]);
+    $rooms = $this->createMock(RoomRuntimeStateStore::class);
+    $rooms->method('loadRoomStates')->willReturn([]);
+    $logger = $this->createMock(LoggerInterface::class);
+    $logger->expects(self::once())->method('error')->with(
+      self::stringContains('Failed to load coordinator runtime read context'),
+      self::callback(static fn(array $context): bool => str_contains($context['@error'], 'native actor hero')),
+    );
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn($logger);
+    $reader = new CoordinatorRuntimeReadService($bootstrap, $graph, $game, $actors, $sync, $rooms, $logger_factory);
+    self::assertNull($reader->resolveActionAvailabilityContext(9, 'hero'));
+    $runtime_resolver = $this->createMock(CampaignCharacterRuntimeResolverService::class);
+    $runtime_resolver->method('loadRuntimeRecord')->willReturn(['instance_id' => 'hero']);
+    $controller = (new \ReflectionClass(HexMapController::class))->newInstanceWithoutConstructor();
+    (new \ReflectionProperty(HexMapController::class, 'campaignCharacterRuntimeResolver'))->setValue($controller, $runtime_resolver);
+    (new \ReflectionProperty(HexMapController::class, 'campaignCharacterRuntimeSync'))->setValue($controller, $sync);
+    try {
+      (new \ReflectionMethod($controller, 'injectCampaignCharacterEntities'))->invoke(
+        $controller, $payload, ['campaign_id' => 9, 'character_id' => 1]
+      );
+      self::fail('A native map read must not relocate the player.');
+    }
+    catch (\RuntimeException $exception) {
+      self::assertStringContainsString('native actor hero', $exception->getMessage());
+    }
+    $stored = $database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['location_ref', 'position_q', 'position_r', 'position_h3'])
+      ->condition('id', 1)->execute()->fetchAssoc();
+    self::assertSame(['actual', 2, 3, 'cell'], [
+      $stored['location_ref'], (int) $stored['position_q'], (int) $stored['position_r'], $stored['position_h3'],
+    ]);
+
+    try {
+      $sync->syncActiveRoomPlayerEntities($payload, 9, 'hero');
+      self::fail('Explicit initialization must retain its existing path.');
+    }
+    catch (\RuntimeException $exception) {
+      self::assertSame('npc sync reached', $exception->getMessage());
+    }
+    $database->update('dc_campaign_rooms')->fields(['layout_data' => '{"hexes":[]}'])->condition('room_id', 'actual')->execute();
+    try {
+      $sync->syncActiveRoomPlayerEntities($payload, 9, 'hero', [], TRUE);
+      self::fail('Legacy rooms must retain their existing path.');
+    }
+    catch (\RuntimeException $exception) {
+      self::assertSame('npc sync reached', $exception->getMessage());
+    }
+  }
+
+  public function testFollowerLookupPreservesH3PlacementAtLocalOrigin(): void {
+    $options = ['database' => ':memory:', 'prefix' => ''];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, source_character_id INTEGER, instance_id TEXT, name TEXT, role TEXT, type TEXT, portrait TEXT, character_data TEXT, position_q INTEGER, position_r INTEGER, position_h3 TEXT, location_type TEXT, location_ref TEXT, last_room_id TEXT, state_data TEXT)');
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 1, 'campaign_id' => 9, 'source_character_id' => 7,
+      'instance_id' => 'follower', 'name' => 'Follower', 'role' => 'companion',
+      'type' => 'npc', 'position_q' => 0, 'position_r' => 0,
+      'position_h3' => 'cell-origin', 'location_type' => 'room', 'location_ref' => 'room', 'last_room_id' => 'room',
+      'character_data' => '{}', 'state_data' => '{}',
+    ])->execute();
+    $service = new class($database, $this->createMock(FollowerSubsystemService::class)) extends CampaignCharacterRuntimeSyncService {
+      public function lookup(): array {
+        return $this->queryFollowerRuntimeRecord(9, ['companion'], ['instance_id' => 'follower']);
+      }
+      public function placement(array $record): ?array {
+        return $this->resolveFollowerRuntimePlacement([
+          'rooms' => ['room' => ['hexes' => [
+            ['q' => 0, 'r' => 0, 'h3_index_res14' => 'cell-origin'],
+            ['q' => 1, 'r' => 0, 'h3_index_res14' => 'cell-other'],
+          ]]],
+          'entities' => [],
+        ], $record, 'room');
+      }
+    };
+
+    $record = $service->lookup();
+    self::assertSame('cell-origin', $record['position_h3'] ?? NULL);
+    self::assertSame(['room_id' => 'room', 'placement' => ['q' => 0, 'r' => 0]], $service->placement($record));
+
+    $database->update('dc_campaign_characters')->fields(['last_room_id' => 'stale'])->condition('id', 1)->execute();
+    self::assertSame(['room_id' => 'room', 'placement' => ['q' => 0, 'r' => 0]], $service->placement($service->lookup()));
+    $database->update('dc_campaign_characters')->fields(['location_ref' => 'other', 'last_room_id' => 'room'])->condition('id', 1)->execute();
+    self::assertNull($service->placement($service->lookup()));
+    $database->update('dc_campaign_characters')->fields(['location_ref' => 'room'])->condition('id', 1)->execute();
+
+    $database->update('dc_campaign_characters')->fields([
+      'state_data' => '{"placement":{"room_id":"room","hex":{"q":1,"r":0}}}',
+    ])->condition('id', 1)->execute();
+    self::assertSame(['room_id' => 'room', 'placement' => ['q' => 0, 'r' => 0]], $service->placement($service->lookup()));
+
+    $database->update('dc_campaign_characters')->fields(['position_h3' => ''])->condition('id', 1)->execute();
+    self::assertSame(['room_id' => 'room', 'placement' => ['q' => 1, 'r' => 0]], $service->placement($service->lookup()));
+    $database->update('dc_campaign_characters')->fields(['state_data' => '{}'])->condition('id', 1)->execute();
+    self::assertNull($service->placement($service->lookup()));
+  }
+
+  /**
+   * Native sparse level coordinates must never become actor-local positions.
+   */
+  public function testSparsePlacementUsesCampaignNativeRoomLocalCoordinates(): void {
+    $options = ['database' => ':memory:', 'prefix' => ''];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_dungeons} (campaign_id INTEGER, dungeon_id TEXT)');
+    $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (id INTEGER, dungeon_id TEXT, room_id TEXT, h3_resolution INTEGER, cell_role TEXT, h3_index TEXT, source_q INTEGER, source_r INTEGER, metadata TEXT)');
+    $database->insert('dc_campaign_dungeons')->fields(['campaign_id' => 9, 'dungeon_id' => 'site'])->execute();
+    $database->insert('dc_campaign_dungeons')->fields(['campaign_id' => 10, 'dungeon_id' => 'other'])->execute();
+    $database->insert('dc_campaign_rooms')->fields([
+      'campaign_id' => 9,
+      'room_id' => 'rotated',
+      'layout_data' => json_encode([
+        'metadata' => ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']],
+        'hexes' => [
+          ['q' => 2, 'r' => -1, 'h3_index_res14' => 'cell-a'],
+          ['q' => 3, 'r' => -1, 'h3_index_res14' => 'cell-b'],
+        ],
+      ], JSON_THROW_ON_ERROR),
+    ])->execute();
+    foreach ([
+      ['id' => 1, 'room_id' => 'rotated', 'h3_index' => 'cell-a', 'source_q' => 20, 'source_r' => 30, 'cell_role' => 'room_hex'],
+      ['id' => 2, 'room_id' => 'rotated', 'h3_index' => 'cell-b', 'source_q' => 20, 'source_r' => 31, 'cell_role' => 'room_hex'],
+      ['id' => 3, 'room_id' => 'rotated', 'h3_index' => 'cell-a', 'source_q' => 20, 'source_r' => 30, 'cell_role' => 'entry_gateway'],
+      ['id' => 4, 'room_id' => 'legacy', 'h3_index' => 'old-cell', 'source_q' => 4, 'source_r' => 5, 'cell_role' => 'room_hex'],
+    ] as $row) {
+      $database->insert('dungeoncrawler_content_h3_room_cells')
+        ->fields($row + ['dungeon_id' => 'site', 'h3_resolution' => 14])->execute();
+    }
+    $database->insert('dungeoncrawler_content_h3_room_cells')->fields([
+      'id' => 5, 'dungeon_id' => 'other', 'room_id' => 'rotated', 'h3_resolution' => 14,
+      'cell_role' => 'room_hex', 'h3_index' => 'cell-a', 'source_q' => 20, 'source_r' => 30,
+    ])->execute();
+    $service = new class($database, $this->createMock(FollowerSubsystemService::class)) extends CampaignCharacterRuntimeSyncService {
+      public function placement(array $payload, string $room, array $preferred, array $occupied = []): ?array {
+        return $this->resolveRoomHexPlacementFromSparseStorage($payload, $room, $preferred, $occupied);
+      }
+      public function cell(array $payload, string $room, int $q, int $r): string {
+        return $this->resolvePlacementH3IndexRes14FromSparseStorage($payload, $room, $q, $r);
+      }
+      public function entry(array $payload, string $room): ?array {
+        return $this->resolveRoomEntryHexCoordinate($payload, $room);
+      }
+      public function hexes(array $payload, string $room): array {
+        return $this->getRoomHexes($payload, $room);
+      }
+    };
+    $payload = ['campaign_id' => 9, 'dungeon_id' => 'site', 'rooms' => []];
+    self::assertSame(['q' => 2, 'r' => -1], $service->placement($payload, 'rotated', ['h3_index_res14' => 'cell-a']));
+    self::assertSame(['q' => 3, 'r' => -1], $service->placement($payload, 'rotated', ['h3_index_res14' => 'cell-a'], ['2,-1' => TRUE]));
+    self::assertSame('cell-a', $service->cell($payload, 'rotated', 2, -1));
+    self::assertSame('', $service->cell($payload, 'rotated', 20, 30));
+    self::assertCount(2, $service->hexes($payload, 'rotated'));
+    self::assertSame(['q' => 2, 'r' => -1], $service->entry($payload, 'rotated'));
+    self::assertSame(['q' => 4, 'r' => 5], $service->placement($payload, 'legacy', ['q' => 4, 'r' => 5]));
+    self::assertSame('old-cell', $service->cell($payload, 'legacy', 4, 5));
+
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, position_q INTEGER, position_r INTEGER, position_h3 TEXT, last_room_id TEXT, location_type TEXT, location_ref TEXT, updated INTEGER)');
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 1, 'campaign_id' => 9, 'position_q' => 2, 'position_r' => -1,
+      'position_h3' => 'cell-a', 'last_room_id' => 'rotated',
+      'location_type' => 'room', 'location_ref' => 'rotated', 'updated' => 1,
+    ])->execute();
+    $sync = new class($database, $this->createMock(FollowerSubsystemService::class)) extends CampaignCharacterRuntimeSyncService {
+      protected function loadActivePlayerRecords(int $campaign_id): array {
+        return [[
+          'id' => 1, 'source_character_id' => 7, 'instance_id' => 'hero',
+          'name' => 'Hero', 'character_data' => '{}', 'position_q' => 2,
+          'position_r' => -1, 'position_h3' => 'cell-a', 'location_ref' => 'rotated',
+          'hp_current' => 10, 'hp_max' => 10, 'armor_class' => 10,
+        ]];
+      }
+      protected function syncActiveRoomNpcEntities(array $payload, int $campaign_id, string $room_id, array $context = [], bool $preserve_native_actor_placement = FALSE): array {
+        return $payload;
+      }
+      protected function loadCanonicalPlayerCharacterState(array $record, int $campaign_id): array {
+        return [];
+      }
+    };
+    $result = $sync->syncActiveRoomPlayerEntities([
+      'dungeon_id' => 'site', 'active_room_id' => 'rotated', 'rooms' => [], 'entities' => [],
+    ], 9, 'hero');
+    $stored = $database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['position_q', 'position_r', 'position_h3', 'location_ref'])
+      ->condition('campaign_id', 9)->condition('id', 1)->execute()->fetchAssoc();
+    self::assertSame('rotated', $stored['location_ref']);
+    self::assertSame(2, (int) $stored['position_q']);
+    self::assertSame(-1, (int) $stored['position_r']);
+    self::assertSame('cell-a', $stored['position_h3']);
+    self::assertSame(['q' => 2, 'r' => -1, 'h3_index_res14' => 'cell-a'], $result['entities'][0]['placement']['hex']);
+    $result = $sync->syncActiveRoomPlayerEntities([
+      'dungeon_id' => 'site', 'active_room_id' => 'rotated',
+      'rooms' => ['rotated' => ['hexes' => [['q' => 3, 'r' => -1, 'h3_index_res14' => 'cell-b']]]],
+      'entities' => [],
+    ], 9, 'hero');
+    self::assertSame(['q' => 2, 'r' => -1, 'h3_index_res14' => 'cell-a'], $result['entities'][0]['placement']['hex']);
+    $stored = $database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['position_q', 'position_r', 'position_h3'])
+      ->condition('campaign_id', 9)->condition('id', 1)->execute()->fetchAssoc();
+    self::assertSame([2, -1, 'cell-a'], [(int) $stored['position_q'], (int) $stored['position_r'], $stored['position_h3']]);
+    try {
+      $sync->syncActiveRoomPlayerEntities([
+        'dungeon_id' => 'site', 'active_room_id' => 'rotated', 'rooms' => [],
+        'entities' => [[
+          'entity_type' => 'npc', 'instance_id' => 'blocker',
+          'placement' => ['room_id' => 'rotated', 'hex' => ['q' => 2, 'r' => -1]],
+        ]],
+      ], 9, 'hero', [], TRUE);
+      self::fail('A native read must not move the actor to another hex.');
+    }
+    catch (\RuntimeException $exception) {
+      self::assertStringContainsString('runtime read cannot relocate the actor', $exception->getMessage());
+    }
+    $stored = $database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['position_q', 'position_r', 'position_h3'])
+      ->condition('campaign_id', 9)->condition('id', 1)->execute()->fetchAssoc();
+    self::assertSame([2, -1, 'cell-a'], [(int) $stored['position_q'], (int) $stored['position_r'], $stored['position_h3']]);
+    $this->expectException(\RuntimeException::class);
+    $this->expectExceptionMessage('native room rotated is not indexed in dungeon other');
+    $service->hexes(['campaign_id' => 9, 'dungeon_id' => 'other', 'rooms' => []], 'rotated');
+  }
+
+  public function testNativeSparseRowsCannotSubstituteForMissingLocalLayout(): void {
+    $options = ['database' => ':memory:', 'prefix' => ''];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
+    $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (id INTEGER, dungeon_id TEXT, room_id TEXT, h3_resolution INTEGER, cell_role TEXT, h3_index TEXT, source_q INTEGER, source_r INTEGER, metadata TEXT)');
+    foreach (['room_hex', 'entry_gateway'] as $index => $role) {
+      $database->insert('dungeoncrawler_content_h3_room_cells')->fields([
+        'id' => $index + 1, 'dungeon_id' => 'site', 'room_id' => 'missing',
+        'h3_resolution' => 14, 'cell_role' => $role, 'h3_index' => 'cell',
+        'source_q' => 2, 'source_r' => 3,
+        'metadata' => '{"normalization":"native_h3_level_space"}',
+      ])->execute();
+    }
+    $service = new class($database, $this->createMock(FollowerSubsystemService::class)) extends CampaignCharacterRuntimeSyncService {
+      public function lookup(string $kind): mixed {
+        $payload = ['campaign_id' => 9, 'dungeon_id' => 'site', 'rooms' => []];
+        return match ($kind) {
+          'placement' => $this->resolveRoomHexPlacementFromSparseStorage($payload, 'missing', ['q' => 2, 'r' => 3], []),
+          'cell' => $this->resolvePlacementH3IndexRes14FromSparseStorage($payload, 'missing', 2, 3),
+          'entry' => $this->resolveRoomEntryHexCoordinate($payload, 'missing'),
+        };
+      }
+    };
+    foreach (['placement', 'cell', 'entry'] as $kind) {
+      try {
+        $service->lookup($kind);
+        self::fail("Native $kind lookup must require its campaign room layout.");
+      }
+      catch (\RuntimeException $exception) {
+        self::assertStringContainsString('missing its authoritative local layout', $exception->getMessage());
+      }
+    }
+  }
+
+  /**
+   * Neighbor markers use current actor and combat positions without writes.
+   */
+  public function testScopedNeighborActorsUseAuthoritativePositionsAndVisibility(): void {
+    $base = [
+      'type' => 'npc', 'is_active' => 1, 'location_ref' => 'neighbor',
+      'position_q' => 1, 'position_r' => 0, 'state_data' => '{}',
+    ];
+    $rows = [];
+    foreach ([
+      ['id' => 1, 'instance_id' => 'ordinary', 'name' => 'Ordinary', 'state_data' => '{"inventory":["secret"]}'],
+      ['id' => 2, 'instance_id' => 'detected', 'name' => 'Detected', 'state_data' => '{"hidden":true,"detected":true}'],
+      ['id' => 3, 'instance_id' => 'root-hidden', 'name' => 'Hidden', 'state_data' => '{"metadata":{"hidden":true},"state":{}}'],
+      ['id' => 4, 'instance_id' => 'observer-hidden', 'name' => 'Hidden from observer'],
+      ['id' => 5, 'instance_id' => 'inactive', 'name' => 'Inactive', 'type' => 'pc', 'is_active' => 0],
+      ['id' => 6, 'instance_id' => 'outside', 'name' => 'Outside', 'position_q' => 3],
+      ['id' => 7, 'instance_id' => 'combat', 'name' => 'Combat', 'location_ref' => 'active', 'position_q' => 0],
+      ['id' => 8, 'instance_id' => 'departed', 'name' => 'Departed'],
+    ] as $row) {
+      $rows[] = $row + $base;
+    }
+    $statement = $this->createMock(StatementInterface::class);
+    $statement->method('fetchAll')->with(FetchAs::Associative)->willReturn($rows);
+    $database = $this->createMock(Connection::class);
+    $database->method('select')->with('dc_campaign_characters', 'cc')->willReturn($this->createSelectMock($statement));
+    $database->expects($this->never())->method('insert');
+    $database->expects($this->never())->method('update');
+    $database->expects($this->never())->method('delete');
+    $runtime = $this->createMock(CampaignRuntimeStateStore::class);
+    $runtime->method('loadGameState')->willReturn([
+      'phase' => 'encounter', 'encounter_id' => 42,
+      'visibility' => ['observer' => ['observer-hidden' => 'undetected']],
+    ]);
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('tryGetState')->with(42)->willReturn([
+      'campaign_id' => 9, 'status' => 'active', 'room_id' => 'neighbor',
+      'participants' => [
+        ['entity_id' => 'combat', 'position_q' => 2, 'position_r' => 0],
+        ['entity_id' => 'departed', 'position_q' => 3, 'position_r' => 0],
+      ],
+    ]);
+    $projection = $this->getMockBuilder(CanonicalProjectionService::class)->disableOriginalConstructor()->onlyMethods([])->getMock();
+    $service = new CampaignCharacterRuntimeSyncService($database, $this->createMock(FollowerSubsystemService::class));
+    $payload = [
+      'active_room_id' => 'active',
+      'rooms' => ['neighbor' => ['hexes' => [
+        ['q' => 1, 'r' => 0, 'h3_index_res14' => 'cell-1'],
+        ['q' => 2, 'r' => 0, 'h3_index_res14' => 'cell-2'],
+        ['q' => 3, 'r' => 0, 'h3_index_res14' => 'outside'],
+      ]]],
+      'entities' => [
+        ['entity_type' => 'npc', 'instance_id' => 'stale', 'placement' => ['room_id' => 'neighbor']],
+        ['entity_type' => 'npc', 'instance_id' => 'combat', 'placement' => ['room_id' => 'active']],
+        ['entity_type' => 'item', 'instance_id' => 'item', 'placement' => ['room_id' => 'neighbor']],
+      ],
+    ];
+    $result = $service->projectScopedNeighborActors($payload, 9, [
+      'actor_instance_id' => 'observer',
+      'cells_by_room' => ['active' => [], 'neighbor' => ['cell-1' => [], 'cell-2' => []]],
+    ], $encounters, $projection, $runtime);
+
+    $this->assertSame(['item', 'ordinary', 'detected', 'combat'], array_column($result['entities'], 'instance_id'));
+    $combat = $result['entities'][3];
+    $this->assertSame('neighbor', $combat['placement']['room_id']);
+    $this->assertSame(2, $combat['placement']['hex']['q']);
+    $this->assertTrue($combat['h3_map_only']);
+    $this->assertStringNotContainsString('secret', json_encode($result, JSON_THROW_ON_ERROR));
+  }
+
+  public function testNeighborMarkersAreFilteredFromRawAndVisualPayloadsByRoomFog(): void {
+    $options = ['database' => ':memory:', 'prefix' => ''];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, name TEXT, type TEXT, is_active INTEGER, location_type TEXT, location_ref TEXT, position_q INTEGER, position_r INTEGER, state_data TEXT)');
+    foreach ([
+      ['id' => 1, 'instance_id' => 'visible', 'position_q' => 0, 'campaign_id' => 9],
+      ['id' => 2, 'instance_id' => 'fogged', 'position_q' => 1, 'campaign_id' => 9],
+      ['id' => 3, 'instance_id' => 'other-campaign', 'position_q' => 0, 'campaign_id' => 10],
+    ] as $row) {
+      $database->insert('dc_campaign_characters')->fields($row + [
+        'name' => 'Actor', 'type' => 'npc', 'is_active' => 1, 'location_type' => 'room',
+        'location_ref' => 'b', 'position_r' => 0, 'state_data' => '{}',
+      ])->execute();
+    }
+    $changes_before = $database->query('SELECT total_changes()')->fetchField();
+    $a = '8e754e64992d6df';
+    $b = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellAtOffset($a, 1, 0);
+    $c = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellAtOffset($a, 2, 0);
+    $marker = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
+    $payload = [
+      'active_room_id' => 'a',
+      'rooms' => [
+        'a' => ['room_id' => 'a', 'metadata' => $marker, 'hexes' => [
+          ['q' => 0, 'r' => 0, 'h3_index_res14' => $a],
+        ]],
+        'b' => ['room_id' => 'b', 'metadata' => $marker, 'gameplay_state' => ['visible_hex_ids' => [$b]], 'hexes' => [
+          ['q' => 0, 'r' => 0, 'h3_index_res14' => $b],
+          ['q' => 1, 'r' => 0, 'h3_index_res14' => $c],
+        ]],
+      ],
+      'entities' => [],
+    ];
+    $scope = ['actor_instance_id' => 'observer', 'cells_by_room' => ['a' => [$a => []], 'b' => [$b => [], $c => []]]];
+    $runtime = $this->createMock(CampaignRuntimeStateStore::class);
+    $runtime->method('loadGameState')->willReturn(NULL);
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->expects($this->never())->method('tryGetState');
+    $projection = $this->getMockBuilder(CanonicalProjectionService::class)->disableOriginalConstructor()->onlyMethods([])->getMock();
+    $service = new CampaignCharacterRuntimeSyncService($database, $this->createMock(FollowerSubsystemService::class));
+    $projected = $service->projectScopedNeighborActors($payload, 9, $scope, $encounters, $projection, $runtime);
+    $this->assertSame(['visible', 'fogged'], array_column($projected['entities'], 'instance_id'));
+    $visual = (new MapVisualStateProjector())->project($projected, [], [], $scope);
+    $controller = (new \ReflectionClass(HexMapController::class))->newInstanceWithoutConstructor();
+    $raw = (new \ReflectionMethod($controller, 'applyNativeH3CellScope'))->invoke($controller, $projected, $scope);
+    $this->assertSame(['visible'], array_column($raw['entities'], 'instance_id'));
+    $this->assertSame(['visible'], array_column($visual['occupants']['entities'], 'occupant_id'));
+    $this->assertSame([], $visual['actor_roster']['entries']);
+    $this->assertSame($changes_before, $database->query('SELECT total_changes()')->fetchField());
+  }
+
+  public function testNeighborActorReadIsLimitedToScopedRoomsOutsideCombat(): void {
+    $statement = $this->createMock(StatementInterface::class);
+    $statement->method('fetchAll')->with(FetchAs::Associative)->willReturn([]);
+    $select = $this->createMock(Select::class);
+    $select->method('fields')->willReturnSelf();
+    $conditions = [];
+    $select->method('condition')->willReturnCallback(
+      static function ($field, $value, $operator = NULL) use (&$conditions, $select) {
+        $conditions[$field] = [$value, $operator];
+        return $select;
+      }
+    );
+    $select->method('execute')->willReturn($statement);
+    $database = $this->createMock(Connection::class);
+    $database->method('select')->willReturn($select);
+    $runtime = $this->createMock(CampaignRuntimeStateStore::class);
+    $runtime->method('loadGameState')->willReturn(NULL);
+    $service = new CampaignCharacterRuntimeSyncService($database, $this->createMock(FollowerSubsystemService::class));
+    $service->projectScopedNeighborActors([
+      'active_room_id' => 'active', 'rooms' => ['neighbor' => ['hexes' => []]], 'entities' => [],
+    ], 9, [
+      'actor_instance_id' => 'observer', 'cells_by_room' => ['active' => [], 'neighbor' => []],
+    ], $this->createMock(EncounterStateService::class), $this->createMock(CanonicalProjectionService::class), $runtime);
+    $this->assertSame([['neighbor'], 'IN'], $conditions['location_ref']);
+  }
 
   /**
    * @covers ::syncActiveRoomPlayerEntities
@@ -26,7 +764,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     $follower_subsystem->method('resolveRuntimeFollowerProfiles')->willReturn([]);
 
     $player_statement = $this->createMock(StatementInterface::class);
-    $player_statement->method('fetchAll')->with(\PDO::FETCH_ASSOC)->willReturn([
+    $player_statement->method('fetchAll')->with(FetchAs::Associative)->willReturn([
       [
         'id' => 218,
         'character_id' => 205,
@@ -53,7 +791,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
       ],
     ]);
     $npc_statement = $this->createMock(StatementInterface::class);
-    $npc_statement->method('fetchAll')->with(\PDO::FETCH_ASSOC)->willReturn([]);
+    $npc_statement->method('fetchAll')->with(FetchAs::Associative)->willReturn([]);
     $room_statement = $this->createMock(StatementInterface::class);
     $room_statement->method('fetchField')->willReturn(FALSE);
 
@@ -159,7 +897,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     $follower_subsystem->method('resolveRuntimeFollowerProfiles')->willReturn([]);
 
     $player_statement = $this->createMock(StatementInterface::class);
-    $player_statement->method('fetchAll')->with(\PDO::FETCH_ASSOC)->willReturn([
+    $player_statement->method('fetchAll')->with(FetchAs::Associative)->willReturn([
       [
         'id' => 992,
         'character_id' => 4488,
@@ -196,7 +934,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
       ],
     ]);
     $npc_statement = $this->createMock(StatementInterface::class);
-    $npc_statement->method('fetchAll')->with(\PDO::FETCH_ASSOC)->willReturn([]);
+    $npc_statement->method('fetchAll')->with(FetchAs::Associative)->willReturn([]);
     $room_statement = $this->createMock(StatementInterface::class);
     $room_statement->method('fetchField')->willReturn(FALSE);
 
@@ -268,7 +1006,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     };
 
     $npc_statement = $this->createMock(StatementInterface::class);
-    $npc_statement->method('fetchAll')->with(\PDO::FETCH_ASSOC)->willReturn([
+    $npc_statement->method('fetchAll')->with(FetchAs::Associative)->willReturn([
       [
         'id' => 259,
         'instance_id' => 'npc_scholar_npc',
@@ -369,7 +1107,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     };
 
     $npc_statement = $this->createMock(StatementInterface::class);
-    $npc_statement->method('fetchAll')->with(\PDO::FETCH_ASSOC)->willReturn([
+    $npc_statement->method('fetchAll')->with(FetchAs::Associative)->willReturn([
       [
         'id' => 640,
         'instance_id' => 'npc_skeleton_guard_alpha',
@@ -460,7 +1198,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     };
 
     $npc_statement = $this->createMock(StatementInterface::class);
-    $npc_statement->method('fetchAll')->with(\PDO::FETCH_ASSOC)->willReturn([
+    $npc_statement->method('fetchAll')->with(FetchAs::Associative)->willReturn([
       [
         'id' => 641,
         'instance_id' => 'npc_skeleton_guard_alpha',
@@ -554,7 +1292,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     };
 
     $npc_statement = $this->createMock(StatementInterface::class);
-    $npc_statement->method('fetchAll')->with(\PDO::FETCH_ASSOC)->willReturn([
+    $npc_statement->method('fetchAll')->with(FetchAs::Associative)->willReturn([
       [
         'id' => 259,
         'instance_id' => 'npc_scholar_npc',
@@ -683,7 +1421,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     };
 
     $npc_statement = $this->createMock(StatementInterface::class);
-    $npc_statement->method('fetchAll')->with(\PDO::FETCH_ASSOC)->willReturn([
+    $npc_statement->method('fetchAll')->with(FetchAs::Associative)->willReturn([
       [
         'id' => 398,
         'instance_id' => 'npc_tavern_keeper',
@@ -782,9 +1520,9 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     $service = new CampaignCharacterRuntimeSyncService($database, $follower_subsystem);
 
     $player_statement = $this->createMock(StatementInterface::class);
-    $player_statement->method('fetchAll')->with(\PDO::FETCH_ASSOC)->willReturn([]);
+    $player_statement->method('fetchAll')->with(FetchAs::Associative)->willReturn([]);
     $npc_statement = $this->createMock(StatementInterface::class);
-    $npc_statement->method('fetchAll')->with(\PDO::FETCH_ASSOC)->willReturn([
+    $npc_statement->method('fetchAll')->with(FetchAs::Associative)->willReturn([
       [
         'id' => 259,
         'instance_id' => 'npc_scholar_npc',
@@ -876,7 +1614,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     };
 
     $npc_statement = $this->createMock(StatementInterface::class);
-    $npc_statement->method('fetchAll')->with(\PDO::FETCH_ASSOC)->willReturn([
+    $npc_statement->method('fetchAll')->with(FetchAs::Associative)->willReturn([
       [
         'id' => 329,
         'instance_id' => 'npc_bousterous',
@@ -1017,7 +1755,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     };
 
     $npc_statement = $this->createMock(StatementInterface::class);
-    $npc_statement->method('fetchAll')->with(\PDO::FETCH_ASSOC)->willReturn([
+    $npc_statement->method('fetchAll')->with(FetchAs::Associative)->willReturn([
       [
         'id' => 931,
         'instance_id' => 'npc_familiar_weasel',

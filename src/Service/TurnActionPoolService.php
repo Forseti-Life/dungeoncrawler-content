@@ -31,6 +31,12 @@ final class TurnActionPoolService {
       $pools[] = [
         'source_id' => (string) ($override['source_feat'] ?? $override['id'] ?? 'restricted-actions'),
         'allowed_scope' => $scope,
+        'allowed_scopes' => array_map(
+          'strtolower',
+          array_map('strval', (array) (
+            $override['extra_action_scopes'] ?? []
+          ))
+        ),
         'remaining' => $remaining,
         'expires' => (string) ($override['expires'] ?? 'end_of_turn'),
       ];
@@ -47,7 +53,7 @@ final class TurnActionPoolService {
     $scope = strtolower(trim($scope));
     foreach ((array) ($turn['restricted_action_pools'] ?? []) as $pool) {
       if (is_array($pool)
-        && strtolower((string) ($pool['allowed_scope'] ?? '')) === $scope
+        && self::poolAllowsScope($pool, $scope)
         && (int) ($pool['remaining'] ?? 0) >= $cost) {
         return TRUE;
       }
@@ -86,7 +92,7 @@ final class TurnActionPoolService {
     $pools = array_values((array) ($turn['restricted_action_pools'] ?? []));
     foreach ($pools as &$pool) {
       if (!is_array($pool)
-        || strtolower((string) ($pool['allowed_scope'] ?? '')) !== $scope
+        || !self::poolAllowsScope($pool, $scope)
         || (int) ($pool['remaining'] ?? 0) < $cost) {
         continue;
       }
@@ -98,4 +104,23 @@ final class TurnActionPoolService {
     return FALSE;
   }
 
+  /**
+   * Whether one restricted pool authorizes the requested action scope.
+   *
+   * @param array<string, mixed> $pool
+   */
+  private static function poolAllowsScope(
+    array $pool,
+    string $scope
+  ): bool {
+    $scope = strtolower(trim($scope));
+    $allowed_scopes = array_map(
+      'strtolower',
+      array_map('strval', (array) ($pool['allowed_scopes'] ?? []))
+    );
+    return in_array($scope, $allowed_scopes, TRUE)
+      || strtolower(trim((string) (
+        $pool['allowed_scope'] ?? ''
+      ))) === $scope;
+  }
 }

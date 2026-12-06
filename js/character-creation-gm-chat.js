@@ -17,6 +17,7 @@ import {
         let pending = false;
         let restored = false;
         const settings = () => drupalSettings.dungeoncrawlerCharacterGm;
+        const runtimeMode = settings().shellMode === 'character_sheet';
         const endpoint = () => settings().endpointTemplate.replace('/0/gm', '/' + settings().characterId + '/gm');
         const setStatus = (message, error = false) => {
           status.textContent = message;
@@ -71,7 +72,9 @@ import {
             });
             restored = true;
           }
-          setStatus('Character draft inspected. The GM uses the same validation as the wizard.');
+          setStatus(runtimeMode
+            ? 'Character instance inspected. The GM can review the build and use native progression tools.'
+            : 'Character draft inspected. The GM uses the same validation as the wizard.');
         };
         const ensureDraft = async () => {
           if (settings().characterId) return;
@@ -91,7 +94,9 @@ import {
           pending = true;
           sendButton.disabled = true;
           root.setAttribute('aria-busy', 'true');
-          setStatus('Waiting for the character GM. Valid requested edits will be saved automatically...');
+          setStatus(runtimeMode
+            ? 'Waiting for the character GM. Runtime changes are limited to native progression tools...'
+            : 'Waiting for the character GM. Valid requested edits will be saved automatically...');
           try {
             if (maySave) await Drupal.characterCreationWorkspace?.lock();
             await ensureDraft();
@@ -118,6 +123,14 @@ import {
             }
             showContext(data);
             const saved = ['apply_character_draft_updates', 'autofill_character_draft', 'apply_actor_changes'].includes(result.tool) && !result.dry_run;
+            const progressionStarted =
+              result.tool === 'begin_character_level_up';
+            if (progressionStarted) {
+              document.dispatchEvent(new CustomEvent(
+                'character:progression-changed',
+                { detail: { characterId: settings().characterId } }
+              ));
+            }
             if (saved) {
               if (Drupal.characterCreationWorkspace) {
                 await Drupal.characterCreationWorkspace.refresh({ saved: true });
@@ -127,7 +140,11 @@ import {
                 return;
               }
             }
-            setStatus(saved ? 'Changes saved. You can edit them again at any time.' : 'GM response ready.');
+            setStatus(saved
+              ? 'Changes saved. You can edit them again at any time.'
+              : (progressionStarted
+                ? 'Level-up started. Resolve the choices in the Progression section.'
+                : 'GM response ready.'));
           }
           finally {
             if (maySave) Drupal.characterCreationWorkspace?.unlock();

@@ -37,6 +37,95 @@ final class RoomPlacementContainment {
   }
 
   /**
+   * Finds the smallest containing placement, excluding specified placements.
+   *
+   * @param array<string, array<string, true>> $footprints
+   *   Transformed room footprints keyed by placement ID.
+   * @param list<string> $excluded
+   *   Placements that cannot be the containing room.
+   */
+  public static function immediateParent(array $footprints, string $child_id, array $excluded = []): ?string {
+    $child = $footprints[$child_id] ?? [];
+    if ($child === []) {
+      return NULL;
+    }
+    $parent_id = NULL;
+    $parent_size = PHP_INT_MAX;
+    foreach ($footprints as $candidate_id => $candidate) {
+      if ($candidate_id === $child_id || in_array($candidate_id, $excluded, TRUE) || count($candidate) >= $parent_size) {
+        continue;
+      }
+      if (self::strictlyContains($candidate, $child)) {
+        $parent_id = $candidate_id;
+        $parent_size = count($candidate);
+      }
+    }
+    return $parent_id;
+  }
+
+  /**
+   * Finds the immediate non-excluded parent for every nested placement.
+   *
+   * @return array<string, string>
+   *   Parent placement ID keyed by child placement ID.
+   */
+  public static function immediateParents(array $footprints, array $excluded = []): array {
+    $parents = [];
+    foreach ($footprints as $child_id => $_) {
+      if (in_array($child_id, $excluded, TRUE)) {
+        continue;
+      }
+      $parent = self::immediateParent($footprints, $child_id, $excluded);
+      if ($parent !== NULL) {
+        $parents[$child_id] = $parent;
+      }
+    }
+    return $parents;
+  }
+
+  /**
+   * Finds the innermost placement at a level hex, without authorizing movement.
+   *
+   * The caller must supply placements from one authorized level context.
+   *
+   * @param array<string, array<string, true>> $footprints
+   *   Transformed room footprints keyed by placement ID.
+   *
+   * @throws \DomainException
+   *   If overlapping placements cannot form one strict containment chain.
+   */
+  public static function innermostAtHex(array $footprints, array $hex): ?string {
+    if (!isset($hex['q'], $hex['r']) || !is_int($hex['q']) || !is_int($hex['r'])) {
+      throw new \InvalidArgumentException('Room ownership requires integer level q and r.');
+    }
+    $key = self::key($hex);
+    $matches = [];
+    foreach ($footprints as $id => $footprint) {
+      if (isset($footprint[$key])) {
+        $matches[$id] = $footprint;
+      }
+    }
+    $ids = array_keys($matches);
+    foreach ($ids as $i => $a) {
+      for ($j = $i + 1, $count = count($ids); $j < $count; $j++) {
+        $b = $ids[$j];
+        if (!self::nested($matches[$a], $matches[$b])) {
+          throw new \DomainException(sprintf('Ambiguous room ownership at level hex %s: placements %s and %s overlap without strict containment.', $key, $a, $b));
+        }
+      }
+    }
+    $innermost = NULL;
+    $size = PHP_INT_MAX;
+    foreach ($matches as $id => $footprint) {
+      if (count($footprint) < $size) {
+        $innermost = $id;
+        $size = count($footprint);
+      }
+    }
+    return $innermost;
+  }
+
+  /**
    * Invalid overlap pairs for one occupancy cell.
    *
    * @param list<string> $ids

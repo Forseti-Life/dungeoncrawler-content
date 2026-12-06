@@ -61,6 +61,14 @@ assert(
 );
 
 assert(
+  gameShell.includes("if (Number(this.mapVisualState?.map_meta?.h3_scope?.display_resolution || 14) === 9) {")
+    && gameShell.includes('District view is for overview. Switch to Tactical (r14) to pick a target.')
+    && gameShell.indexOf('District view is for overview. Switch to Tactical (r14) to pick a target.')
+      < gameShell.indexOf('this.targetPickController?.beginTargetPickSession({ actionKey, button, promptLabel });'),
+  'District resolution blocks tactical target picking and directs users to r14'
+);
+
+assert(
   gameShell.includes("if (key === 'attack' || key === 'demoralize' || key === 'feint' || key === 'point_out') {")
     && gameShell.includes("if (key === 'cast_spell' || key === 'spell') {")
     && gameShell.includes("if (key === 'command_animal') {")

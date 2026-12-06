@@ -62,5 +62,38 @@ class EffectProjectionServiceTest extends UnitTestCase {
     $this->assertSame('Mage Armor', $projection['condition_tooltips']['mage_armor']['name']);
   }
 
+  public function testShieldInstanceProjectsOneAcPoint(): void {
+    $instances = $this->createMock(EffectInstanceService::class);
+    $instances->method('hasStorage')->willReturn(TRUE);
+    $instances->method('listActivePersistentActorEffectInstances')
+      ->willReturn([[
+        'definition_id' => 'spell-shield',
+        'target_subscope' => 'spell-shield',
+        'value_payload' => [
+          'impacts' => [[
+            'target' => 'defenses.armorClass.otherBonuses',
+            'operation' => 'add',
+            'value' => 1,
+          ]],
+          'hardness' => 5,
+        ],
+      ]]);
+    $instances->method('buildPersistentAdjustmentProjection')
+      ->willReturn(['armor_class' => 1, 'speed' => 0]);
+    $service = new EffectProjectionService($instances);
+
+    $projection = $service->projectPersistentActorEffects(
+      '8535',
+      1173,
+      'pc-1173-1033'
+    );
+
+    $this->assertSame(1, $projection['adjustments']['armor_class']);
+    $this->assertSame(
+      5,
+      $projection['instances'][0]['value_payload']['hardness']
+    );
+  }
+
 }
 

@@ -89,9 +89,10 @@ class GmTranscriptPersistencePipeline {
       );
     }
 
+    $encoded = json_encode($dungeon_data, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
     $this->database->update('dc_campaign_dungeons')
       ->fields([
-        'dungeon_data' => json_encode($dungeon_data),
+        'dungeon_data' => $encoded,
         'updated' => time(),
       ])
       ->condition('dungeon_id', $dungeon_id)

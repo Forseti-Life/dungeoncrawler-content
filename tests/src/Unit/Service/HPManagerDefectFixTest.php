@@ -8,7 +8,12 @@ use Drupal\Core\Database\Query\Select;
 use Drupal\Core\Database\Query\Update;
 use Drupal\Core\Database\StatementInterface;
 use Drupal\dungeoncrawler_content\Service\ConditionManager;
+use Drupal\dungeoncrawler_content\Service\CombatCalculator;
+use Drupal\dungeoncrawler_content\Service\CombatEffectModifierService;
+use Drupal\dungeoncrawler_content\Service\EffectLifecycleService;
+use Drupal\dungeoncrawler_content\Service\EffectRollModifierService;
 use Drupal\dungeoncrawler_content\Service\HPManager;
+use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -89,6 +94,206 @@ class HPManagerDefectFixTest extends UnitTestCase {
       1
     );
     $this->assertSame(3, $slash['final_damage']);
+  }
+
+  public function testActivePhysicalResistanceFeedsHpDamageOwner(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'definition_id' => 'spell-inspire-defense-resistance',
+      'value_payload' => [
+        'kind' => 'modifier_effect',
+        'stats' => ['physical_resistance'],
+        'value' => 3,
+        'modifier_type' => 'untyped',
+      ],
+    ]]);
+    $effect_modifier = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+    $hp = new HPManager(
+      $this->db,
+      $this->conditionManager,
+      NULL,
+      $effect_modifier
+    );
+    $this->wireSelect([
+      'id' => 7,
+      'hp' => 20,
+      'max_hp' => 20,
+      'temp_hp' => 0,
+      'entity_data' => '{"resistances":[],"weaknesses":[],"immunities":[]}',
+      'entity_ref' => 'defender',
+      'entity_id' => 'defender',
+    ]);
+    $captured = [];
+    $this->wireUpdates($captured);
+    $this->wireConditions();
+
+    $result = $hp->applyDamage(
+      7,
+      8,
+      'bludgeoning',
+      ['damage_categories' => ['physical']],
+      1
+    );
+
+    $this->assertSame(5, $result['final_damage']);
+  }
+
+  public function testActiveTypedResistanceFeedsHpDamageOwner(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'definition_id' => 'spell-armor-of-bones',
+      'value_payload' => [
+        'kind' => 'modifier_effect',
+        'stats' => [
+          'resistance:cold',
+          'resistance:electricity',
+          'resistance:fire',
+          'resistance:piercing',
+          'resistance:slashing',
+        ],
+        'value' => 4,
+        'modifier_type' => 'untyped',
+      ],
+    ]]);
+    $hp = new HPManager(
+      $this->db,
+      $this->conditionManager,
+      NULL,
+      new CombatEffectModifierService(
+        $lifecycle,
+        new EffectRollModifierService(
+          new NumberGenerationService(),
+          new CombatCalculator()
+        )
+      )
+    );
+    $this->wireSelect([
+      'id' => 7,
+      'hp' => 20,
+      'max_hp' => 20,
+      'temp_hp' => 0,
+      'entity_data' => '{"resistances":[],"weaknesses":[],"immunities":[]}',
+      'entity_ref' => 'defender',
+      'entity_id' => 'defender',
+    ]);
+    $captured = [];
+    $this->wireUpdates($captured);
+    $this->wireConditions();
+
+    $fire = $hp->applyDamage(7, 9, 'fire', [], 1);
+    $this->assertSame(5, $fire['final_damage']);
+
+    $this->wireSelect([
+      'id' => 7,
+      'hp' => 20,
+      'max_hp' => 20,
+      'temp_hp' => 0,
+      'entity_data' => '{"resistances":[],"weaknesses":[],"immunities":[]}',
+      'entity_ref' => 'defender',
+      'entity_id' => 'defender',
+    ]);
+    $acid = $hp->applyDamage(7, 9, 'acid', [], 1);
+    $this->assertSame(9, $acid['final_damage']);
+  }
+
+  public function testDamageAppliesSourceOwnedConsequenceToAttacker(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')
+      ->willReturnCallback(
+        static function (string $scope, string $target): array {
+          if ($scope !== 'participant' || $target !== 'animal') {
+            return [];
+          }
+          return [[
+            'definition_id' => 'spell-wilding-word-sickened',
+            'value_payload' => [
+              'kind' => 'damage_consequence_effect',
+              'against_entity_ref' => 'defender',
+              'condition' => 'sickened',
+              'value' => 2,
+            ],
+          ]];
+        }
+      );
+    $effects = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+    $this->conditionManager->expects($this->once())
+      ->method('applyCondition')
+      ->with(
+        8,
+        'sickened',
+        2,
+        ['type' => 'encounter', 'remaining' => NULL],
+        $this->callback(static fn(array $source): bool =>
+          ($source['effect_definition_id'] ?? '')
+            === 'spell-wilding-word-sickened'
+        ),
+        1
+      )
+      ->willReturn(90);
+    $hp = new HPManager(
+      $this->db,
+      $this->conditionManager,
+      NULL,
+      $effects
+    );
+    $select_count = 0;
+    $select = $this->createMock(Select::class);
+    $select->method('fields')->willReturnSelf();
+    $select->method('condition')->willReturnSelf();
+    $select->method('range')->willReturnSelf();
+    $select->method('execute')->willReturnCallback(
+      function () use (&$select_count) {
+        $select_count++;
+        $statement = $this->createMock(StatementInterface::class);
+        $statement->method('fetchAssoc')->willReturn(
+          $select_count === 1
+            ? [
+              'id' => 7,
+              'hp' => 20,
+              'max_hp' => 20,
+              'temp_hp' => 0,
+              'entity_data' =>
+                '{"resistances":[],"weaknesses":[],"immunities":[]}',
+              'entity_ref' => '{"entity_id":"defender"}',
+              'entity_id' => 'defender',
+            ]
+            : [
+              'id' => 8,
+              'entity_id' => 'animal',
+              'entity_ref' => '{"entity_id":"animal"}',
+            ]
+        );
+        return $statement;
+      }
+    );
+    $this->db->method('select')->willReturn($select);
+    $this->wireUpdates();
+
+    $result = $hp->applyDamage(
+      7,
+      8,
+      'fire',
+      [
+        'action_id' => 'strike',
+        'attacker' => 8,
+      ],
+      1
+    );
+
+    $this->assertSame(8, $result['final_damage']);
+    $this->assertCount(1, $result['damage_consequences']);
   }
 
   // ---------------------------------------------------------------------------

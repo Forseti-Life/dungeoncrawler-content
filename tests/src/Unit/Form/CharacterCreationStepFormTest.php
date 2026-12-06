@@ -27,6 +27,7 @@ use Drupal\dungeoncrawler_content\Service\ImageGenerationIntegrationService;
 use Drupal\dungeoncrawler_content\Service\InstitutionMembershipService;
 use Drupal\dungeoncrawler_content\Service\InstitutionNormalizationService;
 use Drupal\dungeoncrawler_content\Service\SchemaLoader;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Drupal\Tests\UnitTestCase;
@@ -37,6 +38,113 @@ use Drupal\Tests\UnitTestCase;
  * @coversDefaultClass \Drupal\dungeoncrawler_content\Form\CharacterCreationStepForm
  */
 class CharacterCreationStepFormTest extends UnitTestCase {
+
+  /**
+   * @dataProvider equipmentWrites
+   */
+  public function testEquipmentWritesRejectUncomposedActorsBeforeSaving(string $method): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, state_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_item_instances} (item_instance_id TEXT)');
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 1,
+      'campaign_id' => 1,
+      'state_data' => '{"storyline_actor_source_hash":"unverified"}',
+    ])->execute();
+    $database->insert('dc_campaign_item_instances')->fields(['item_instance_id' => 'existing'])->execute();
+    $form = (new \ReflectionClass(CharacterCreationStepForm::class))->newInstanceWithoutConstructor();
+    (new \ReflectionProperty(CharacterCreationStepForm::class, 'database'))->setValue($form, $database);
+    $args = $method === 'persistSubmittedDraft'
+      ? [new FormState(), [], 7, 1, 1, 1, FALSE, [['id' => 'new']]]
+      : [1, 1, [['id' => 'new']]];
+    try {
+      (new \ReflectionMethod($form, $method))->invokeArgs($form, $args);
+      $this->fail('Equipment writes must not bypass source composition.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_actor_inventory_composition_unavailable:1', $exception->getMessage());
+    }
+    $this->assertSame('existing', $database->query('SELECT item_instance_id FROM {dc_campaign_item_instances}')->fetchField());
+  }
+
+  public static function equipmentWrites(): array {
+    return [['persistSubmittedDraft'], ['createCampaignItemInstances']];
+  }
+
+  /**
+   * Gear replacement rechecks actor composition inside its transaction.
+   */
+  public function testEquipmentReplacementRechecksActor(): void {
+    $options = ['database' => ':memory:'];
+    $database = new class(SqliteConnection::open($options), $options) extends SqliteConnection {
+
+      /**
+       * Simulates an actor becoming marked after preflight.
+       */
+      public function startTransaction($name = '') {
+        $this->update('dc_campaign_characters')->fields([
+          'state_data' => '{"storyline_actor_source_hash":"unverified"}',
+        ])->condition('id', 1)->execute();
+        return parent::startTransaction($name);
+      }
+
+    };
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, state_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_item_instances} (item_instance_id TEXT)');
+    $database->insert('dc_campaign_characters')->fields(['id' => 1, 'campaign_id' => 1, 'state_data' => '{}'])->execute();
+    $database->insert('dc_campaign_item_instances')->fields(['item_instance_id' => 'existing'])->execute();
+    $form = (new \ReflectionClass(CharacterCreationStepForm::class))->newInstanceWithoutConstructor();
+    (new \ReflectionProperty(CharacterCreationStepForm::class, 'database'))->setValue($form, $database);
+    try {
+      (new \ReflectionMethod($form, 'createCampaignItemInstances'))->invoke($form, 1, 1, [['id' => 'new']]);
+      $this->fail('A newly marked actor must block gear replacement.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_actor_inventory_composition_unavailable:1', $exception->getMessage());
+    }
+    $this->assertSame('existing', $database->query('SELECT item_instance_id FROM {dc_campaign_item_instances}')->fetchField());
+    $this->assertFalse($database->inTransaction());
+  }
+
+  /**
+   * A failed gear batch restores the previously persisted instances.
+   */
+  public function testEquipmentReplacementRollsBackOnFailure(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, state_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT, item_id TEXT, location_type TEXT, location_ref TEXT, quantity INTEGER, state_data TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, item_instance_id))');
+    $database->insert('dc_campaign_characters')->fields(['id' => 1, 'campaign_id' => 1, 'state_data' => '{}'])->execute();
+    $database->insert('dc_campaign_item_instances')->fields([
+      'campaign_id' => 1,
+      'item_instance_id' => 'existing',
+      'item_id' => 'old',
+      'location_type' => 'character_inventory',
+      'location_ref' => '1',
+      'quantity' => 1,
+      'state_data' => '{}',
+      'created' => 1,
+      'updated' => 1,
+    ])->execute();
+    $form = (new \ReflectionClass(CharacterCreationStepForm::class))->newInstanceWithoutConstructor();
+    (new \ReflectionProperty(CharacterCreationStepForm::class, 'database'))->setValue($form, $database);
+    $time = $this->createMock(TimeInterface::class);
+    $time->method('getRequestTime')->willReturn(100);
+    (new \ReflectionProperty(CharacterCreationStepForm::class, 'time'))->setValue($form, $time);
+    try {
+      (new \ReflectionMethod($form, 'createCampaignItemInstances'))
+        ->invoke($form, 1, 1, [['id' => 'new'], ['id' => 'new']]);
+      $this->fail('Duplicate starting gear must fail.');
+    }
+    catch (\Exception $exception) {
+      $this->assertStringContainsString('UNIQUE constraint failed', $exception->getMessage());
+    }
+    $rows = $database->select('dc_campaign_item_instances', 'i')->fields('i')->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    $this->assertCount(1, $rows);
+    $this->assertSame('existing', $rows[0]['item_instance_id']);
+    $this->assertFalse($database->inTransaction());
+  }
 
   /**
    * @covers ::buildAdaptedCantripSelectionSection

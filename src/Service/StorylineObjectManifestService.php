@@ -23,12 +23,30 @@ final class StorylineObjectManifestService {
    * Builds a partial candidate, not an attested complete publication.
    *
    * Both lists must cover every direct site and quest. Quest pins may also
-   * include explicitly selected quests from frozen room actor defaults.
+   * include explicitly selected quests from frozen room actor defaults or
+   * item quest associations. An optional source hash selects recorded quest
+   * history instead of the current mutable row; it does not attest publication.
+   * A published definition's task captures select their recorded sources.
+   * Item source and definition pins likewise select recorded history without
+   * attesting publication.
    *
+   * @param array $definition
+   *   Candidate storyline definition.
    * @param array<int, array{dungeon_id:string,version_id:string}> $site_pins
-   * @param array<int, array{quest_id:string,version:string}> $quest_pins
+   *   Exact published site versions.
+   * @param array<int, array{quest_id:string,version:string,source_hash?:string}> $quest_pins
+   *   Quest versions and optional recorded source hashes. Direct quests with
+   *   captures in the definition need no separate pin.
+   * @param array<int, array{item_id:string,source_hash:string}> $item_source_pins
+   *   Optional recorded source hashes for referenced inventory items.
+   * @param array<int, array{item_id:string,snapshot_hash:string}> $item_definition_pins
+   *   Optional recorded placement snapshot hashes for referenced items.
+   * @param array<int, array{actor_id:string,source_hash:string}> $actor_source_pins
+   *   Optional recorded library source hashes for directly referenced actors.
+   * @param array<int, array{actor_id:string,snapshot_hash:string}> $actor_definition_pins
+   *   Optional recorded placement snapshot hashes for directly referenced actors.
    */
-  public function describeCandidate(array $definition, array $site_pins, array $quest_pins): array {
+  public function describeCandidate(array $definition, array $site_pins, array $quest_pins, array $item_source_pins = [], array $item_definition_pins = [], array $actor_source_pins = [], array $actor_definition_pins = []): array {
     $template_id = $definition['template_id'] ?? NULL;
     if (!is_string($template_id) || $template_id === '' || trim($template_id) !== $template_id) {
       throw new \InvalidArgumentException('storyline_object_manifest_template_invalid');
@@ -36,6 +54,73 @@ final class StorylineObjectManifestService {
     $assets = $this->realization->describeStorylineAssets($definition);
     $sites = $this->indexPins($site_pins, 'dungeon_id', 'version_id');
     $quest_versions = $this->indexPins($quest_pins, 'quest_id', 'version');
+    $item_source_hashes = $this->indexPins($item_source_pins, 'item_id', 'source_hash');
+    $item_definition_hashes = $this->indexPins($item_definition_pins, 'item_id', 'snapshot_hash');
+    $actor_source_hashes = $this->indexPins($actor_source_pins, 'actor_id', 'source_hash');
+    $actor_definition_hashes = $this->indexPins($actor_definition_pins, 'actor_id', 'snapshot_hash');
+    foreach ($item_source_hashes as $id => $hash) {
+      if (preg_match('/^[a-f0-9]{64}$/D', $hash) !== 1) {
+        throw new \InvalidArgumentException('storyline_object_manifest_item_source_hash_invalid:' . $id);
+      }
+    }
+    foreach ($item_definition_hashes as $id => $hash) {
+      if (preg_match('/^[a-f0-9]{64}$/D', $hash) !== 1) {
+        throw new \InvalidArgumentException('storyline_object_manifest_item_definition_hash_invalid:' . $id);
+      }
+    }
+    foreach ($actor_source_hashes as $id => $hash) {
+      if (preg_match('/^[a-f0-9]{64}$/D', $hash) !== 1) {
+        throw new \InvalidArgumentException('storyline_object_manifest_actor_source_hash_invalid:' . $id);
+      }
+    }
+    foreach ($actor_definition_hashes as $id => $hash) {
+      if (preg_match('/^[a-f0-9]{64}$/D', $hash) !== 1) {
+        throw new \InvalidArgumentException('storyline_object_manifest_actor_definition_hash_invalid:' . $id);
+      }
+    }
+    $captures = $definition['metadata']['quest_source_captures'] ?? [];
+    if (!is_array($captures) || !array_is_list($captures)) {
+      throw new \UnexpectedValueException('storyline_object_manifest_quest_captures_invalid');
+    }
+    $captured_versions = $this->indexPins($captures, 'quest_id', 'version');
+    $captured_hashes = $this->indexPins(array_values(array_filter(
+      $captures,
+      static fn(array $capture): bool => array_key_exists('source_hash', $capture),
+    )), 'quest_id', 'source_hash');
+    $quest_source_hashes = [];
+    foreach ($quest_pins as $pin) {
+      $id = $pin['quest_id'];
+      if (($definition['metadata']['quest_capture_contract'] ?? '') === 'published-v1'
+        && isset($captured_versions[$id]) && !isset($captured_hashes[$id])) {
+        continue;
+      }
+      if (array_key_exists('source_hash', $pin)) {
+        if (!is_string($pin['source_hash']) || preg_match('/^[a-f0-9]{64}$/D', $pin['source_hash']) !== 1) {
+          throw new \InvalidArgumentException('storyline_object_manifest_quest_source_hash_invalid:' . $id);
+        }
+        $quest_source_hashes[$id] = $pin['source_hash'];
+      }
+    }
+    foreach ($captured_versions as $id => $version) {
+      $hash = $captured_hashes[$id] ?? NULL;
+      if (($hash === NULL && ($definition['metadata']['quest_capture_contract'] ?? '') !== 'published-v1')
+        || ($hash !== NULL && preg_match('/^[a-f0-9]{64}$/D', $hash) !== 1)) {
+        throw new \UnexpectedValueException('storyline_object_manifest_quest_capture_invalid:' . $id);
+      }
+      if (!isset($quest_versions[$id])) {
+        continue;
+      }
+      if ($quest_versions[$id] !== $version
+        || ($hash !== NULL && isset($quest_source_hashes[$id]) && $quest_source_hashes[$id] !== $hash)) {
+        throw new \UnexpectedValueException('storyline_object_manifest_quest_capture_conflict:' . $id);
+      }
+      if ($hash !== NULL) {
+        $quest_source_hashes[$id] = $hash;
+      }
+      elseif (($definition['metadata']['quest_capture_contract'] ?? '') === 'published-v1') {
+        unset($quest_source_hashes[$id]);
+      }
+    }
     $this->assertExactIdentities($assets['dungeons'], 'dungeon_id', $sites, 'site');
     $site_set = $this->dungeons->describeSet(array_map(
       static fn($id, string $version): array => ['dungeon_id' => (string) $id, 'version_id' => $version],
@@ -43,6 +128,7 @@ final class StorylineObjectManifestService {
       array_values($sites),
     ));
     $site_quest_references = [];
+    $site_item_quest_references = [];
     foreach ($site_set['dungeons'] as $site) {
       foreach ($site['snapshot_actor_quest_defaults'] as $actor_defaults) {
         foreach (['quests', 'starter_quests'] as $list) {
@@ -57,8 +143,17 @@ final class StorylineObjectManifestService {
           }
         }
       }
+      foreach ($site['unresolved_item_quest_associations'] as $association) {
+        $site_item_quest_references[$association['quest_id']][] = [
+          'dungeon_id' => $site['dungeon_id'],
+          'room_placement_id' => $association['room_placement_id'],
+          'item_instance_id' => $association['item_instance_id'],
+          'item_id' => $association['item_id'],
+        ];
+      }
     }
     ksort($site_quest_references, SORT_STRING);
+    ksort($site_item_quest_references, SORT_STRING);
     $direct_quests = [];
     foreach ($assets['quests'] as $asset) {
       $id = $asset['quest_id'] ?? NULL;
@@ -66,9 +161,15 @@ final class StorylineObjectManifestService {
         throw new \UnexpectedValueException('storyline_object_manifest_identity_invalid:quest');
       }
       $direct_quests[$id] = TRUE;
+      if (!isset($quest_versions[$id]) && isset($captured_versions[$id])) {
+        $quest_versions[$id] = $captured_versions[$id];
+        if (isset($captured_hashes[$id])) {
+          $quest_source_hashes[$id] = $captured_hashes[$id];
+        }
+      }
     }
     if (array_diff_key($direct_quests, $quest_versions) !== []
-      || array_diff_key($quest_versions, $direct_quests, $site_quest_references) !== []) {
+      || array_diff_key($quest_versions, $direct_quests, $site_quest_references, $site_item_quest_references) !== []) {
       throw new \UnexpectedValueException('storyline_object_manifest_pins_incomplete:quest');
     }
     $site_index = array_column($site_set['dungeons'], NULL, 'dungeon_id');
@@ -93,8 +194,12 @@ final class StorylineObjectManifestService {
       if ($id === '' || isset($actors[$id])) {
         throw new \UnexpectedValueException('storyline_object_manifest_actor_invalid:' . $id);
       }
-      $definition_snapshot = $this->definitions->placementSnapshot('actor', $id);
-      $runtime_source = $this->realization->describeStorylineActorSource($id);
+      $definition_snapshot = isset($actor_definition_hashes[$id])
+        ? $this->definitions->describeRecordedStorylineActorDefinition($id, $actor_definition_hashes[$id])['snapshot']
+        : $this->definitions->placementSnapshot('actor', $id);
+      $runtime_source = isset($actor_source_hashes[$id])
+        ? $this->realization->describeRecordedStorylineActorSource($id, $actor_source_hashes[$id])
+        : $this->realization->describeStorylineActorSource($id);
       $this->realization->assertStorylineActorSourcePin($id, $runtime_source);
       $this->definitions->assertActorSnapshotMatchesSource($id, $definition_snapshot, $runtime_source['snapshot']['source']);
       $direct_definitions[] = $definition_snapshot;
@@ -103,24 +208,48 @@ final class StorylineObjectManifestService {
         'definition_snapshot' => $definition_snapshot,
       ];
     }
+    if (array_diff_key($actor_source_hashes, $actors) !== []) {
+      throw new \UnexpectedValueException('storyline_object_manifest_actor_source_pins_unreferenced');
+    }
+    if (array_diff_key($actor_definition_hashes, $actors) !== []) {
+      throw new \UnexpectedValueException('storyline_object_manifest_actor_definition_pins_unreferenced');
+    }
     foreach ($assets['items'] as $item) {
       $id = (string) $item['content_id'];
       if ($id === '' || isset($items[$id])) {
         throw new \UnexpectedValueException('storyline_object_manifest_item_invalid:' . $id);
       }
-      $items[$id] = $this->definitions->placementSnapshot('item', $id);
+      $items[$id] = $this->itemDefinitionSnapshot($id, $item_definition_hashes);
       $direct_definitions[] = $items[$id];
     }
     $quests = [];
+    $quest_ownership_evidence = [];
     $quest_references = [];
     $quest_prerequisite_references = [];
+    $quest_goal_sources = [];
     $quest_institutions = [];
     $loot_tables = [];
     $loot_items = [];
     $reward_inventory_ids = [];
+    $prerequisite_inventory_ids = [];
     foreach ($quest_versions as $id => $version) {
-      $quests[$id] = $this->quests->describeStorylineQuestSource($id, $version);
-      $quest_references[$id] = CanonicalQuestTemplateService::describeStorylineQuestReferences($id, $quests[$id]);
+      $id = (string) $id;
+      if (isset($quest_source_hashes[$id])) {
+        $quests[$id] = $this->quests->describeRecordedStorylineQuestSource($id, $version, $quest_source_hashes[$id]);
+      }
+      elseif (($definition['metadata']['quest_capture_contract'] ?? '') === 'published-v1'
+        && isset($captured_versions[$id])) {
+        $quests[$id] = $this->quests->describePublishedStorylineQuestSource($id, $version);
+      }
+      else {
+        $quests[$id] = $this->quests->describeStorylineQuestSource($id, $version);
+      }
+      $quest_ownership_evidence[$id] = $this->quests->describeStorylineQuestOwnership($id, $quests[$id]);
+      $quest_goal_sources[$id] = QuestGoalContract::describeStorylineGoalSource($definition, (string) $id, $quests[$id]);
+      $quest_references[$id] = array_merge(
+        CanonicalQuestTemplateService::describeStorylineQuestReferences($id, $quests[$id]),
+        $quest_goal_sources[$id]['snapshot']['unresolved_reward_references'],
+      );
       $quest_prerequisite_references[$id] = $this->questValidator->describePrerequisiteReferences(
         CanonicalQuestTemplateService::storylineQuestPrerequisites($id, $quests[$id]),
       );
@@ -128,12 +257,16 @@ final class StorylineObjectManifestService {
         if ($reference['kind'] === 'institution') {
           $quest_institutions[$reference['value']] = TRUE;
         }
+        elseif ($reference['kind'] === 'inventory_item') {
+          $prerequisite_inventory_ids[$reference['value']] = TRUE;
+        }
       }
       foreach ($quest_references[$id] as $reference) {
         if ($reference['kind'] === 'institution') {
           $quest_institutions[trim($reference['value'])] = TRUE;
         }
-        if ($reference['kind'] === 'item' && str_starts_with($reference['path'], 'rewards_schema.items')) {
+        if ($reference['kind'] === 'item' && (str_starts_with($reference['path'], 'rewards_schema.items')
+          || str_contains($reference['path'], '.rewards.items'))) {
           $reward_inventory_ids[trim($reference['value'])] = TRUE;
         }
         if ($reference['kind'] !== 'loot_table') {
@@ -146,7 +279,7 @@ final class StorylineObjectManifestService {
             $item_id = $entry['item_id'];
             $reward_inventory_ids[$item_id] = TRUE;
             if (!isset($loot_items[$item_id])) {
-              $loot_items[$item_id] = $this->definitions->placementSnapshot('item', $item_id);
+              $loot_items[$item_id] = $this->itemDefinitionSnapshot($item_id, $item_definition_hashes);
               $direct_definitions[] = $loot_items[$item_id];
             }
           }
@@ -154,6 +287,15 @@ final class StorylineObjectManifestService {
         }
       }
     }
+    $affiliation_inputs = $this->describeActorAffiliationInputs($definition, $actors);
+    $affiliation_library_references = [];
+    foreach ($affiliation_inputs['actor_sources'] as $inputs) {
+      $this->collectAffiliationLibraryReferences($inputs, $affiliation_library_references);
+    }
+    foreach ($affiliation_inputs['storyline_contacts'] as $contact) {
+      $this->collectAffiliationLibraryReferences($contact['inputs'], $affiliation_library_references);
+    }
+    ksort($affiliation_library_references, SORT_STRING);
     $institution_references = [];
     $institution_rows = $definition['metadata']['storyline_builder']['institutions'] ?? [];
     if (!is_array($institution_rows) || !array_is_list($institution_rows)) {
@@ -167,7 +309,8 @@ final class StorylineObjectManifestService {
     }
     $institution_references = array_values(array_unique(array_merge(
       $institution_references,
-      array_keys($quest_institutions),
+      array_map('strval', array_keys($quest_institutions)),
+      array_map('strval', array_keys($affiliation_library_references)),
     )));
     $institution_sources = $this->institutions->describeStorylineInstitutionSources($institution_references);
     $giver_policy_source = $quests === [] ? NULL : $this->questGenerator->describeStorylineQuestGiverPolicySource();
@@ -194,17 +337,27 @@ final class StorylineObjectManifestService {
         }
       }
     }
-    $all_inventory_ids = $actor_inventory_ids + $reward_inventory_ids;
+    $direct_item_ids = array_fill_keys(array_keys($items), TRUE);
+    $all_inventory_ids = $actor_inventory_ids + $reward_inventory_ids + $prerequisite_inventory_ids
+      + $direct_item_ids + $site_items;
     ksort($all_inventory_ids, SORT_STRING);
+    if (array_diff_key($item_source_hashes, $all_inventory_ids) !== []) {
+      throw new \UnexpectedValueException('storyline_object_manifest_item_source_pins_unreferenced');
+    }
+    if (array_diff_key($item_definition_hashes, $all_inventory_ids) !== []) {
+      throw new \UnexpectedValueException('storyline_object_manifest_item_definition_pins_unreferenced');
+    }
     $all_inventory_sources = [];
     $all_inventory_definitions = [];
     foreach ($all_inventory_ids as $item_id => $_) {
       $item_id = (string) $item_id;
-      $source = $this->inventory->describeStorylineInventoryItemSource($item_id);
+      $source = isset($item_source_hashes[$item_id])
+        ? $this->inventory->describeRecordedStorylineInventoryItemSource($item_id, $item_source_hashes[$item_id])
+        : $this->inventory->describeStorylineInventoryItemSource($item_id);
       $template = $this->inventory->requireStorylineInventoryItemSource($item_id, $source);
       $definition_snapshot = $items[$item_id] ?? $loot_items[$item_id] ?? NULL;
-      if ($definition_snapshot === NULL && $template !== NULL) {
-        $definition_snapshot = $this->definitions->placementSnapshot('item', $item_id);
+      if ($definition_snapshot === NULL && ($template !== NULL || isset($item_definition_hashes[$item_id]))) {
+        $definition_snapshot = $this->itemDefinitionSnapshot($item_id, $item_definition_hashes);
       }
       if (($template === NULL && isset($site_items[$item_id]))
         || ($definition_snapshot !== NULL && ($template === NULL
@@ -229,26 +382,52 @@ final class StorylineObjectManifestService {
       'actors' => $actors,
       'items' => $items,
       'quests' => $quests,
+      'unresolved_quest_ownership_evidence' => $quest_ownership_evidence,
       'unresolved_site_actor_quest_references' => $site_quest_references,
+      'unresolved_site_item_quest_references' => $site_item_quest_references,
       'unresolved_quest_references' => $quest_references,
       'unresolved_quest_prerequisite_references' => $quest_prerequisite_references,
+      'unresolved_quest_goal_sources' => $quest_goal_sources,
       'quest_loot_tables' => $loot_tables,
       'quest_loot_items' => $loot_items,
       'unresolved_quest_giver_policy_source' => $giver_policy_source,
       'unresolved_objective_type_source' => $objective_type_source,
       'institutions' => $institution_sources,
       'unresolved_actor_relationship_references' => $this->describeActorRelationshipReferences($definition, $actors),
-      'unresolved_actor_affiliation_inputs' => $this->describeActorAffiliationInputs($definition, $actors),
+      'unresolved_actor_affiliation_inputs' => $affiliation_inputs,
+      'unresolved_actor_affiliation_library_references' => array_map('strval', array_keys($affiliation_library_references)),
       'unresolved_actor_inventory_inputs' => $inventory_inputs,
       'unresolved_actor_inventory_registry_sources' => array_intersect_key($all_inventory_sources, $actor_inventory_ids),
       'unresolved_actor_inventory_item_definitions' => array_intersect_key($all_inventory_definitions, $actor_inventory_ids),
+      'unresolved_direct_item_inventory_registry_sources' => array_intersect_key($all_inventory_sources, $direct_item_ids),
+      'unresolved_site_item_inventory_registry_sources' => array_intersect_key($all_inventory_sources, $site_items),
       'unresolved_reward_inventory_registry_sources' => array_intersect_key($all_inventory_sources, $reward_inventory_ids),
       'unresolved_reward_inventory_item_definitions' => array_intersect_key($all_inventory_definitions, $reward_inventory_ids),
+      'unresolved_prerequisite_inventory_registry_sources' => array_intersect_key($all_inventory_sources, $prerequisite_inventory_ids),
+      'unresolved_prerequisite_inventory_item_definitions' => array_intersect_key($all_inventory_definitions, $prerequisite_inventory_ids),
       'other_direct_references' => $this->realization->describeStorylineReferenceIdentities($definition),
       'complete' => FALSE,
     ];
+    if ($item_definition_hashes !== []) {
+      $candidate['unresolved_item_definition_history_pins'] = $item_definition_hashes;
+    }
+    if ($actor_source_hashes !== []) {
+      $candidate['unresolved_actor_source_history_pins'] = $actor_source_hashes;
+    }
+    if ($actor_definition_hashes !== []) {
+      $candidate['unresolved_actor_definition_history_pins'] = $actor_definition_hashes;
+    }
     $candidate['candidate_content_hash'] = hash('sha256', json_encode($candidate, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
     return $candidate;
+  }
+
+  /**
+   * Resolves the selected history or the current placement definition.
+   */
+  private function itemDefinitionSnapshot(string $item_id, array $history_hashes): array {
+    return isset($history_hashes[$item_id])
+      ? $this->definitions->describeRecordedStorylineItemDefinition($item_id, $history_hashes[$item_id])['snapshot']
+      : $this->definitions->placementSnapshot('item', $item_id);
   }
 
   /**
@@ -280,6 +459,17 @@ final class StorylineObjectManifestService {
     }
     ksort($result, SORT_STRING);
     return $result;
+  }
+
+  /**
+   * Collects explicitly library-backed affiliations, not campaign subjects.
+   */
+  private function collectAffiliationLibraryReferences(array $inputs, array &$references): void {
+    foreach ($inputs as $input) {
+      if (($input['source_asset_type'] ?? NULL) === InstitutionLibraryService::CAMPAIGN_SOURCE_ASSET_TYPE) {
+        $references[$input['source_asset_id']] = TRUE;
+      }
+    }
   }
 
   private function describeActorAffiliationInputs(array $definition, array $actors): array {

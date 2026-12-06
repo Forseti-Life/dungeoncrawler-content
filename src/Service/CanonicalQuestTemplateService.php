@@ -11,7 +11,7 @@ use Drupal\Core\Database\Connection;
  * family. It is the single service that knows the canonical quest-template
  * system of record (`dc_canonical_quests`) and the quarantine holding set.
  *
- * Current canonical rows are mutable, even at the same semantic version.
+ * Current canonical rows are mutable; published versions are immutable.
  * Runtime quest instances and their progress are owned by
  * {@see QuestStateService} via {@see QuestStateStore}.
  *
@@ -28,6 +28,8 @@ class CanonicalQuestTemplateService {
    */
   public const CANONICAL_TABLE = 'dc_canonical_quests';
   public const OWNER_TABLE = 'dc_canonical_quest_owners';
+  public const SOURCE_HISTORY_TABLE = 'dc_canonical_quest_source_versions';
+  public const PUBLICATION_TABLE = 'dc_canonical_quest_publications';
 
   /**
    * Quarantine family label for quest templates.
@@ -161,10 +163,8 @@ class CanonicalQuestTemplateService {
   /**
    * Resolve the canonical, non-quarantined quest template ref or hard-fail.
    *
-   * Binds a runtime instance's `source_template_id` (+ optional
-   * `template_version`) to a current canonical row. A semantic version does
-   * not make that row immutable. Missing, quarantined or ambiguous sources
-   * fail rather than substituting a template by name or selecting arbitrarily.
+   * Binds a runtime instance to an exact published version when available,
+   * or to a current canonical row for legacy references.
    *
    * @param string $template_id
    *   Canonical quest template id (the instance `source_template_id`).
@@ -186,12 +186,36 @@ class CanonicalQuestTemplateService {
       'version' => (string) $entry['version'],
       'name' => (string) ($entry['name'] ?? ''),
       'quest_type' => (string) ($entry['quest_type'] ?? ''),
-      'source_table' => self::CANONICAL_TABLE,
+      'source_table' => $version !== NULL && $this->loadPublishedQuestSource(trim($template_id), trim($version)) !== NULL
+        ? self::SOURCE_HISTORY_TABLE : self::CANONICAL_TABLE,
     ];
   }
 
   /**
-   * Resolve a unique current row, not an immutable publication snapshot.
+   * Resolves the quest version used by a campaign instance.
+   */
+  public function requireCampaignQuestTemplateRow(int $campaign_id, string $storyline_id, string $template_id, ?string $version): array {
+    if ($version === NULL || !str_starts_with($version, 'd:')) {
+      return $this->requireCanonicalQuestTemplateRow($template_id, $version);
+    }
+    $json = $this->database->select('dc_campaign_storylines', 's')
+      ->fields('s', ['storyline_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('storyline_id', $storyline_id)
+      ->execute()->fetchField();
+    if ($json === FALSE) {
+      throw new \OutOfBoundsException('storyline_quest_draft_source_missing:' . $template_id . ':' . $version);
+    }
+    $storyline = json_decode((string) $json, TRUE, 512, JSON_THROW_ON_ERROR);
+    $source = $storyline['metadata']['quest_draft_sources'][$template_id] ?? NULL;
+    if (!is_array($source) || ($source['template_id'] ?? NULL) !== $template_id || ($source['version'] ?? NULL) !== $version) {
+      throw new \OutOfBoundsException('storyline_quest_draft_source_missing:' . $template_id . ':' . $version);
+    }
+    return $source;
+  }
+
+  /**
+   * Resolve an exact published version or a unique current row.
    *
    * An omitted version is allowed only when the ID has one current row.
    */
@@ -208,6 +232,15 @@ class CanonicalQuestTemplateService {
     }
 
     $version = $version !== NULL ? trim($version) : NULL;
+    if ($version !== NULL && $version !== '') {
+      $published = $this->loadPublishedQuestSource($template_id, $version);
+      if ($published !== NULL) {
+        if ($this->isQuarantined($template_id)) {
+          throw new \OutOfBoundsException('quest_template_quarantined:' . $template_id);
+        }
+        return $published;
+      }
+    }
 
     $query = $this->database->select(self::CANONICAL_TABLE, 't')
       ->fields('t')
@@ -242,6 +275,132 @@ class CanonicalQuestTemplateService {
   }
 
   /**
+   * Loads the content named by an exact published version, if one exists.
+   */
+  private function loadPublishedQuestSource(string $template_id, string $version): ?array {
+    if (!$this->database->schema()->tableExists(self::PUBLICATION_TABLE)) {
+      return NULL;
+    }
+    $publication = $this->database->select(self::PUBLICATION_TABLE, 'p')
+      ->fields('p')->condition('template_id', $template_id)->condition('version', $version)
+      ->execute()->fetchAssoc();
+    if (!is_array($publication)) {
+      return NULL;
+    }
+    if ($publication['template_id'] !== $template_id || $publication['version'] !== $version) {
+      throw new \OutOfBoundsException('quest_template_missing:' . $template_id);
+    }
+    $encoded = $this->database->select(self::SOURCE_HISTORY_TABLE, 's')
+      ->fields('s', ['source_data'])
+      ->condition('source_hash', $publication['source_hash'])
+      ->condition('template_id', $template_id)
+      ->condition('version', $version)
+      ->execute()->fetchField();
+    if ($encoded === FALSE) {
+      throw new \OutOfBoundsException('quest_published_source_missing:' . $template_id . ':' . $version);
+    }
+    $snapshot = json_decode((string) $encoded, TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($snapshot['source'] ?? NULL)) {
+      throw new \UnexpectedValueException('quest_published_source_invalid:' . $template_id . ':' . $version);
+    }
+    return $snapshot['source'];
+  }
+
+  /**
+   * Requires a published quest version, without selecting a mutable row.
+   */
+  public function requirePublishedQuestTemplateRow(string $template_id, string $version): array {
+    if (!$this->database->schema()->tableExists(self::PUBLICATION_TABLE)) {
+      throw new \RuntimeException('storyline_quest_publication_storage_unavailable');
+    }
+    $source = $this->loadPublishedQuestSource($template_id, $version);
+    if ($source === NULL) {
+      throw new \OutOfBoundsException('quest_published_version_missing:' . $template_id . ':' . $version);
+    }
+    if ($this->isQuarantined($template_id)) {
+      throw new \OutOfBoundsException('quest_template_quarantined:' . $template_id);
+    }
+    return $source;
+  }
+
+  /**
+   * Publishes an owned quest source as a new immutable semantic version.
+   *
+   * The enclosing transaction writes the source and holds the quest owner lock.
+   */
+  public function publishStorylineQuestVersion(string $template_id, string $version, string $storyline_id): array {
+    if (!$this->database->inTransaction()) {
+      throw new \LogicException('storyline_quest_record_transaction_required');
+    }
+    if (!$this->database->schema()->tableExists(self::PUBLICATION_TABLE)) {
+      throw new \RuntimeException('storyline_quest_publication_storage_unavailable');
+    }
+    $this->lockQuestOwner($template_id, $storyline_id);
+    $source = $this->loadQuestRowForSourceHistory($template_id, $version);
+    $this->assertQuestOwnerMatches($template_id, $source['storyline_template_id'], $storyline_id);
+    $used = [];
+    foreach ([self::CANONICAL_TABLE, self::SOURCE_HISTORY_TABLE, self::PUBLICATION_TABLE] as $table) {
+      $versions = $this->database->select($table, 'q')->fields('q', ['version'])
+        ->condition('template_id', $template_id)->execute()->fetchCol();
+      foreach ($versions as $used_version) {
+        $used[(string) $used_version] = TRUE;
+      }
+    }
+    if ($this->database->schema()->tableExists('dc_campaign_quests')) {
+      $versions = $this->database->select('dc_campaign_quests', 'q')
+        ->fields('q', ['template_version'])->condition('source_template_id', $template_id)
+        ->execute()->fetchCol();
+      foreach ($versions as $used_version) {
+        $used[(string) $used_version] = TRUE;
+      }
+    }
+    $latest = '1.0.0';
+    foreach (array_keys($used) as $used_version) {
+      if (preg_match('/^\d+\.\d+\.\d+$/D', $used_version)
+        && version_compare($used_version, $latest, '>')) {
+        $latest = $used_version;
+      }
+    }
+    [$major, $minor, $patch] = explode('.', $latest);
+    $published_version = $major . '.' . $minor . '.' . ((int) $patch + 1);
+    $source['version'] = $published_version;
+    return $this->recordPublishedQuestSource($source);
+  }
+
+  /**
+   * Publishes the exact version just written in the enclosing transaction.
+   */
+  public function publishQuestVersion(string $template_id, string $version, string $storyline_id): array {
+    if (!$this->database->inTransaction()) {
+      throw new \LogicException('storyline_quest_record_transaction_required');
+    }
+    if (!$this->database->schema()->tableExists(self::PUBLICATION_TABLE)) {
+      throw new \RuntimeException('storyline_quest_publication_storage_unavailable');
+    }
+    $this->lockQuestOwner($template_id, $storyline_id);
+    $source = $this->loadQuestRowForSourceHistory($template_id, $version);
+    $this->assertQuestOwnerMatches($template_id, $source['storyline_template_id'], $storyline_id);
+    return $this->recordPublishedQuestSource($source);
+  }
+
+  /**
+   * Stores a published source selected under the quest owner lock.
+   */
+  private function recordPublishedQuestSource(array $source): array {
+    $published_hash = $this->recordQuestSource($source);
+    $this->database->insert(self::PUBLICATION_TABLE)->fields([
+      'template_id' => $source['template_id'],
+      'version' => $source['version'],
+      'source_hash' => $published_hash,
+    ])->execute();
+    return [
+      'template_id' => $source['template_id'],
+      'version' => $source['version'],
+      'source_hash' => $published_hash,
+    ];
+  }
+
+  /**
    * Captures a candidate exact quest source, not a publication attestation.
    */
   public function describeStorylineQuestSource(string $template_id, string $version): array {
@@ -249,17 +408,210 @@ class CanonicalQuestTemplateService {
       || $version === '' || trim($version) !== $version) {
       throw new \InvalidArgumentException('storyline_quest_source_reference_invalid');
     }
+    $this->assertQuestNotQuarantinedForSourceCapture($template_id);
     $row = $this->requireCanonicalQuestTemplateRow($template_id, $version);
+    return self::questSourcePin($row);
+  }
+
+  /**
+   * Describes a published quest without selecting a mutable current row.
+   */
+  public function describePublishedStorylineQuestSource(string $template_id, string $version): array {
+    $this->assertQuestNotQuarantinedForSourceCapture($template_id);
+    return self::questSourcePin($this->requirePublishedQuestTemplateRow($template_id, $version));
+  }
+
+  /**
+   * Builds the same source representation for current and recorded rows.
+   */
+  private static function questSourcePin(array $row): array {
     $snapshot = [
       'schema_version' => 'storyline-quest-source-v1',
-      'template_id' => $template_id,
-      'version' => $version,
+      'template_id' => $row['template_id'],
+      'version' => $row['version'],
       'source' => $row,
     ];
     return [
       'snapshot' => $snapshot,
       'snapshot_hash' => hash('sha256', json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)),
     ];
+  }
+
+  /**
+   * Loads exact recorded source content, without implying publication trust.
+   */
+  public function loadRecordedQuestSource(string $template_id, string $version, string $hash): array {
+    if ($template_id === '' || trim($template_id) !== $template_id
+      || $version === '' || trim($version) !== $version
+      || preg_match('/^[a-f0-9]{64}$/D', $hash) !== 1) {
+      throw new \InvalidArgumentException('storyline_quest_source_reference_invalid');
+    }
+    $rows = $this->database->select(self::SOURCE_HISTORY_TABLE, 's')->fields('s')
+      ->condition('source_hash', $hash)->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    if ($rows === []) {
+      throw new \OutOfBoundsException('storyline_quest_source_history_missing:' . $template_id . ':' . $hash);
+    }
+    $row = $rows[0];
+    if (count($rows) !== 1 || ($row['source_hash'] ?? NULL) !== $hash
+      || ($row['template_id'] ?? NULL) !== $template_id || ($row['version'] ?? NULL) !== $version
+      || !is_string($row['source_data'] ?? NULL)
+      || (!is_int($row['captured_at'] ?? NULL) && (!is_string($row['captured_at'] ?? NULL)
+        || preg_match('/^[1-9][0-9]*$/D', $row['captured_at']) !== 1
+        || (string) (int) $row['captured_at'] !== $row['captured_at']))
+      || (int) $row['captured_at'] <= 0) {
+      throw new \UnexpectedValueException('storyline_quest_source_history_invalid:' . $template_id . ':' . $hash);
+    }
+    $snapshot = json_decode($row['source_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($snapshot)) {
+      throw new \UnexpectedValueException('storyline_quest_source_history_invalid:' . $template_id . ':' . $hash);
+    }
+    $pin = ['snapshot' => $snapshot, 'snapshot_hash' => $hash];
+    $source = self::requireStorylineQuestSourcePin($template_id, $pin);
+    if (($source['version'] ?? NULL) !== $version
+      || !hash_equals($hash, hash('sha256', $row['source_data']))) {
+      throw new \UnexpectedValueException('storyline_quest_source_history_invalid:' . $template_id . ':' . $hash);
+    }
+    return $pin;
+  }
+
+  /**
+   * Selects recorded quest content for an unattested storyline candidate.
+   */
+  public function describeRecordedStorylineQuestSource(string $template_id, string $version, string $hash): array {
+    $this->assertQuestNotQuarantinedForSourceCapture($template_id);
+    return $this->loadRecordedQuestSource($template_id, $version, $hash);
+  }
+
+  /**
+   * Reports ownership evidence without creating or transferring ownership.
+   */
+  public function describeStorylineQuestOwnership(string $template_id, array $pin): array {
+    $source = self::requireStorylineQuestSourcePin($template_id, $pin);
+    if (!array_key_exists('storyline_template_id', $source)
+      || ($source['storyline_template_id'] !== NULL && (!is_string($source['storyline_template_id'])
+        || trim($source['storyline_template_id']) !== $source['storyline_template_id']))) {
+      throw new \UnexpectedValueException('storyline_quest_source_owner_invalid:' . $template_id);
+    }
+    if (!$this->database->schema()->tableExists(self::OWNER_TABLE)) {
+      throw new \LogicException('storyline_quest_owner_storage_unavailable:' . $template_id);
+    }
+    $rows = $this->database->select(self::OWNER_TABLE, 'o')->fields('o')
+      ->condition('template_id', $template_id)->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($rows) > 1) {
+      throw new \UnexpectedValueException('storyline_quest_owner_record_invalid:' . $template_id);
+    }
+    $declared = $source['storyline_template_id'] === '' ? NULL : $source['storyline_template_id'];
+    if ($rows === []) {
+      return ['status' => 'unregistered', 'source_owner' => $declared, 'authority_owner' => NULL];
+    }
+    $owner = $rows[0];
+    $this->assertQuestOwnerRecordValid($template_id, $owner);
+    if ((int) $owner['initialized'] === 0) {
+      return ['status' => 'unregistered', 'source_owner' => $declared, 'authority_owner' => NULL];
+    }
+    $authority = $owner['storyline_template_id'];
+    $status = $authority !== $declared ? 'mismatch' : ($authority === NULL ? 'unowned' : 'matched');
+    return ['status' => $status, 'source_owner' => $declared, 'authority_owner' => $authority];
+  }
+
+  /**
+   * Records an unchanged current source after an owner-locked revision check.
+   *
+   * The returned source is history, not an object publication attestation.
+   */
+  public function recordCurrentStorylineQuestSource(string $template_id, string $version, string $storyline_id, string $expected_hash): array {
+    if ($template_id === '' || trim($template_id) !== $template_id
+      || $version === '' || trim($version) !== $version
+      || $storyline_id === '' || trim($storyline_id) !== $storyline_id
+      || preg_match('/^[a-f0-9]{64}$/D', $expected_hash) !== 1) {
+      throw new \InvalidArgumentException('storyline_quest_source_reference_invalid');
+    }
+    $transaction = $this->database->startTransaction();
+    try {
+      $this->assertQuestNotQuarantinedForSourceCapture($template_id);
+      $this->lockQuestOwner($template_id, $storyline_id);
+      $row = $this->loadQuestRowForSourceHistory($template_id, $version);
+      $this->assertQuestOwnerMatches($template_id, $row['storyline_template_id'], $storyline_id);
+      $pin = self::questSourcePin($row);
+      if (!hash_equals($expected_hash, $pin['snapshot_hash'])) {
+        throw new \DomainException('storyline_quest_source_revision_conflict:' . $template_id . ':' . $version);
+      }
+      $this->recordQuestSource($row);
+      return $pin;
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+  }
+
+  /**
+   * Requires available quarantine storage and an unquarantined quest.
+   */
+  private function assertQuestNotQuarantinedForSourceCapture(string $template_id): void {
+    if (!$this->database->schema()->tableExists(self::QUARANTINE_TABLE)) {
+      throw new \LogicException('quest_quarantine_storage_unavailable:' . $template_id);
+    }
+    if ($this->isQuarantined($template_id)) {
+      throw new \OutOfBoundsException('quest_template_quarantined:' . $template_id);
+    }
+  }
+
+  /**
+   * Records an exact source while its canonical writer holds the owner lock.
+   */
+  private function recordQuestSource(array $row): string {
+    if (!$this->database->inTransaction()) {
+      throw new \LogicException('storyline_quest_source_history_transaction_required');
+    }
+    $pin = self::questSourcePin($row);
+    $id = $row['template_id'];
+    $version = $row['version'];
+    self::requireStorylineQuestSourcePin($id, $pin);
+    $encoded = json_encode($pin['snapshot'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+    $hash = $pin['snapshot_hash'];
+    $existing = $this->database->select(self::SOURCE_HISTORY_TABLE, 's')->fields('s')
+      ->condition('source_hash', $hash)->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    if ($existing === []) {
+      $this->database->insert(self::SOURCE_HISTORY_TABLE)->fields([
+        'source_hash' => $hash,
+        'template_id' => $id,
+        'version' => $version,
+        'source_data' => $encoded,
+        'captured_at' => time(),
+      ])->execute();
+    }
+    $saved = $this->loadRecordedQuestSource($id, $version, $hash);
+    if ($saved !== $pin || ($existing !== [] && (count($existing) !== 1 || ($existing[0]['source_data'] ?? NULL) !== $encoded))) {
+      throw new \UnexpectedValueException('storyline_quest_source_history_integrity_invalid:' . $id . ':' . $hash);
+    }
+    return $hash;
+  }
+
+  /**
+   * Reads one just-written quest row by exact identity.
+   */
+  private function loadQuestRowForSourceHistory(string $template_id, string $version): array {
+    $rows = $this->database->select(self::CANONICAL_TABLE, 'q')->fields('q')
+      ->condition('template_id', $template_id)->condition('version', $version)
+      ->forUpdate()->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($rows) !== 1 || ($rows[0]['template_id'] ?? NULL) !== $template_id
+      || ($rows[0]['version'] ?? NULL) !== $version) {
+      throw new \UnexpectedValueException('storyline_quest_source_history_row_invalid:' . $template_id . ':' . $version);
+    }
+    return $rows[0];
+  }
+
+  /**
+   * Requires stored fields to match the writer's intended database values.
+   */
+  private function assertWrittenQuestSource(array $row, array $fields): void {
+    foreach ($fields as $field => $expected) {
+      if (!array_key_exists($field, $row)
+        || ($expected === NULL ? $row[$field] !== NULL : ($row[$field] === NULL || (string) $row[$field] !== (string) $expected))) {
+        throw new \UnexpectedValueException('storyline_quest_source_write_mismatch:' . $row['template_id'] . ':' . $field);
+      }
+    }
   }
 
   /**
@@ -270,7 +622,7 @@ class CanonicalQuestTemplateService {
   public static function requireStorylineQuestSourcePin(string $template_id, array $pin): array {
     $snapshot = $pin['snapshot'] ?? NULL;
     $hash = $pin['snapshot_hash'] ?? NULL;
-    if ($template_id === '' || !is_array($snapshot) || !is_string($hash)
+    if ($template_id === '' || trim($template_id) !== $template_id || !is_array($snapshot) || !is_string($hash)
       || preg_match('/^[a-f0-9]{64}$/', $hash) !== 1) {
       throw new \UnexpectedValueException('storyline_quest_source_pin_invalid:' . $template_id);
     }
@@ -278,7 +630,7 @@ class CanonicalQuestTemplateService {
     $source = $snapshot['source'] ?? NULL;
     if (($snapshot['schema_version'] ?? NULL) !== 'storyline-quest-source-v1'
       || ($snapshot['template_id'] ?? NULL) !== $template_id
-      || !is_string($version) || $version === ''
+      || !is_string($version) || $version === '' || trim($version) !== $version
       || !is_array($source) || ($source['template_id'] ?? NULL) !== $template_id
       || ($source['version'] ?? NULL) !== $version) {
       throw new \UnexpectedValueException('storyline_quest_source_pin_identity_invalid:' . $template_id);
@@ -316,8 +668,30 @@ class CanonicalQuestTemplateService {
       if (!is_object($phase) || !is_array($phase->objectives ?? NULL)) {
         throw new \UnexpectedValueException('storyline_quest_reference_phase_invalid:' . $template_id . ':' . $index);
       }
+      self::assertStorylineQuestObjectiveShapes($phase->objectives, 'objectives_schema[' . $index . '].objectives');
     }
     return json_decode($source['objectives_schema'], TRUE, 512, JSON_THROW_ON_ERROR);
+  }
+
+  /**
+   * Checks JSON shapes before associative decoding conflates objects and lists.
+   */
+  private static function assertStorylineQuestObjectiveShapes(array $objectives, string $path): void {
+    foreach ($objectives as $index => $objective) {
+      $objective_path = $path . '[' . $index . ']';
+      if (!is_object($objective)) {
+        throw new \UnexpectedValueException('storyline_quest_reference_objective_invalid:' . $objective_path);
+      }
+      foreach (['children', 'objectives', 'sub_objectives'] as $field) {
+        if (!property_exists($objective, $field)) {
+          continue;
+        }
+        if (!is_array($objective->{$field})) {
+          throw new \UnexpectedValueException('storyline_quest_reference_children_invalid:' . $objective_path . ':' . $field);
+        }
+        self::assertStorylineQuestObjectiveShapes($objective->{$field}, $objective_path . '.' . $field);
+      }
+    }
   }
 
   private static function decodeStorylineQuestPrerequisites(string $template_id, array $source): array {
@@ -361,45 +735,56 @@ class CanonicalQuestTemplateService {
     foreach ($decoded['objectives_schema'] as $index => $phase) {
       self::collectQuestObjectiveReferences($phase['objectives'], 'objectives_schema[' . $index . '].objectives', $references);
     }
-    if (array_key_exists('items', $decoded['rewards_schema'])) {
-      $items = $decoded['rewards_schema']['items'];
+    array_push($references, ...self::describeStorylineQuestRewardReferences($template_id, $decoded['rewards_schema'], 'rewards_schema'));
+    return $references;
+  }
+
+  /**
+   * Lists unresolved references in a quest reward payload.
+   *
+   * This does not validate reward quantities or attest referenced objects.
+   */
+  public static function describeStorylineQuestRewardReferences(string $template_id, array $rewards, string $path): array {
+    $references = [];
+    if (array_key_exists('items', $rewards)) {
+      $items = $rewards['items'];
       if (!is_array($items)) {
         throw new \UnexpectedValueException('storyline_quest_reference_rewards_invalid:' . $template_id);
       }
       $entries = array_is_list($items) ? $items : [$items];
       foreach ($entries as $index => $entry) {
-        $path = array_is_list($items) ? 'rewards_schema.items[' . $index . ']' : 'rewards_schema.items';
+        $item_path = array_is_list($items) ? $path . '.items[' . $index . ']' : $path . '.items';
         if (is_string($entry)) {
           if (trim($entry) === '') {
-            throw new \UnexpectedValueException('storyline_quest_reference_reward_entry_invalid:' . $template_id . ':' . $path);
+            throw new \UnexpectedValueException('storyline_quest_reference_reward_entry_invalid:' . $template_id . ':' . $item_path);
           }
-          self::appendQuestReference($references, 'item', $path, $entry);
+          self::appendQuestReference($references, 'item', $item_path, $entry);
         }
         elseif (is_array($entry)) {
           if (isset($entry['item_id']) || isset($entry['id'])) {
             $field = isset($entry['item_id']) ? 'item_id' : 'id';
             if (!is_string($entry[$field]) || trim($entry[$field]) === '') {
-              throw new \UnexpectedValueException('storyline_quest_reference_reward_entry_invalid:' . $template_id . ':' . $path);
+              throw new \UnexpectedValueException('storyline_quest_reference_reward_entry_invalid:' . $template_id . ':' . $item_path);
             }
-            self::appendQuestReference($references, 'item', $path . '.' . $field, $entry[$field]);
+            self::appendQuestReference($references, 'item', $item_path . '.' . $field, $entry[$field]);
           }
           elseif (!array_is_list($items) && isset($entry['loot_table'])) {
             if (!is_string($entry['loot_table']) || trim($entry['loot_table']) === '') {
-              throw new \UnexpectedValueException('storyline_quest_reference_reward_entry_invalid:' . $template_id . ':' . $path);
+              throw new \UnexpectedValueException('storyline_quest_reference_reward_entry_invalid:' . $template_id . ':' . $item_path);
             }
-            self::appendQuestReference($references, 'loot_table', $path . '.loot_table', $entry['loot_table']);
+            self::appendQuestReference($references, 'loot_table', $item_path . '.loot_table', $entry['loot_table']);
           }
           else {
-            throw new \UnexpectedValueException('storyline_quest_reference_reward_entry_invalid:' . $template_id . ':' . $path);
+            throw new \UnexpectedValueException('storyline_quest_reference_reward_entry_invalid:' . $template_id . ':' . $item_path);
           }
         }
         else {
-          throw new \UnexpectedValueException('storyline_quest_reference_reward_entry_invalid:' . $template_id . ':' . $path);
+          throw new \UnexpectedValueException('storyline_quest_reference_reward_entry_invalid:' . $template_id . ':' . $item_path);
         }
       }
     }
-    if (array_key_exists('reputation', $decoded['rewards_schema'])) {
-      $reputation = $decoded['rewards_schema']['reputation'];
+    if (array_key_exists('reputation', $rewards)) {
+      $reputation = $rewards['reputation'];
       if (!is_array($reputation) || !array_is_list($reputation)) {
         throw new \UnexpectedValueException('storyline_quest_reference_reputation_invalid:' . $template_id);
       }
@@ -407,7 +792,7 @@ class CanonicalQuestTemplateService {
         if (!is_array($entry) || !is_string($entry['institution'] ?? NULL) || trim($entry['institution']) === '') {
           throw new \UnexpectedValueException('storyline_quest_reference_reputation_entry_invalid:' . $template_id . ':' . $index);
         }
-        self::appendQuestReference($references, 'institution', 'rewards_schema.reputation[' . $index . '].institution', $entry['institution']);
+        self::appendQuestReference($references, 'institution', $path . '.reputation[' . $index . '].institution', $entry['institution']);
       }
     }
     return $references;
@@ -430,11 +815,14 @@ class CanonicalQuestTemplateService {
       ] as $field => $kind) {
         self::appendQuestReference($references, $kind, $objective_path . '.' . $field, $objective[$field] ?? NULL);
       }
-      if (array_key_exists('children', $objective)) {
-        if (!is_array($objective['children']) || !array_is_list($objective['children'])) {
-          throw new \UnexpectedValueException('storyline_quest_reference_children_invalid:' . $objective_path);
+      foreach (['children', 'objectives', 'sub_objectives'] as $field) {
+        if (!array_key_exists($field, $objective)) {
+          continue;
         }
-        self::collectQuestObjectiveReferences($objective['children'], $objective_path . '.children', $references);
+        if (!is_array($objective[$field]) || !array_is_list($objective[$field])) {
+          throw new \UnexpectedValueException('storyline_quest_reference_children_invalid:' . $objective_path . ':' . $field);
+        }
+        self::collectQuestObjectiveReferences($objective[$field], $objective_path . '.' . $field, $references);
       }
     }
   }
@@ -575,10 +963,15 @@ class CanonicalQuestTemplateService {
       $contract = array_replace($row, $fields);
       unset($contract['id'], $contract['created_at'], $contract['updated_at'], $contract['contract_hash']);
       $fields['contract_hash'] = hash('sha256', json_encode($contract, JSON_THROW_ON_ERROR));
+      $this->recordQuestSource($row);
       $this->database->update(self::CANONICAL_TABLE)->fields($fields)->condition('id', $row['id'])->execute();
+      $written = $this->loadQuestRowForSourceHistory($template_id, $version);
+      $this->assertWrittenQuestSource($written, $fields);
+      $source_hash = $this->recordQuestSource($written);
       return [
         'template_id' => $template_id,
         'version' => $version,
+        'source_hash' => $source_hash,
         'created' => FALSE,
         'updated' => TRUE,
         'storyline_references_repaired' => TRUE,
@@ -618,7 +1011,7 @@ class CanonicalQuestTemplateService {
       'objectives_schema' => $record['objectives_schema'],
       'story_impact' => $record['story_impact'],
     ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
-    return $this->writeQuestRecord($record, $create_only, FALSE, FALSE, $hash, $serialized_fields);
+    return $this->writeQuestRecord($record, $create_only, FALSE, FALSE, $hash, $serialized_fields, TRUE);
   }
 
   /**
@@ -635,7 +1028,7 @@ class CanonicalQuestTemplateService {
     }
   }
 
-  private function writeQuestRecord(array $record, bool $create_only, bool $owner_required, bool $objectives_required, ?string $contract_hash = NULL, array $serialized_fields = []): array {
+  private function writeQuestRecord(array $record, bool $create_only, bool $owner_required, bool $objectives_required, ?string $contract_hash = NULL, array $serialized_fields = [], bool $allow_published_replay = FALSE): array {
     $template_id = trim((string) ($record['template_id'] ?? ''));
     $storyline_id = trim((string) ($record['storyline_template_id'] ?? ''));
     $version = trim((string) ($record['version'] ?? ''));
@@ -649,8 +1042,12 @@ class CanonicalQuestTemplateService {
       throw new \LogicException('storyline_quest_record_transaction_required');
     }
     $this->lockQuestOwner($template_id, $storyline_id);
+    $published = $this->loadPublishedQuestSource($template_id, $version);
+    if ($published !== NULL && !$allow_published_replay) {
+      throw new \DomainException('quest_published_version_immutable:' . $template_id . ':' . $version);
+    }
     $existing = $this->database->select(self::CANONICAL_TABLE, 'q')
-      ->fields('q', ['id', 'template_id', 'version', 'storyline_template_id'])
+      ->fields('q')
       ->condition('template_id', $template_id)
       ->forUpdate()
       ->execute()
@@ -693,11 +1090,34 @@ class CanonicalQuestTemplateService {
       'story_impact' => $encode((array) ($record['story_impact'] ?? [])),
       'updated_at' => $now,
     ];
+    if ($published !== NULL) {
+      foreach ($fields as $field => $value) {
+        if (in_array($field, ['updated_at', 'contract_hash'], TRUE)) {
+          continue;
+        }
+        $previous = $published[$field] ?? NULL;
+        if (in_array($field, ['tags', 'prerequisites', 'objectives_schema', 'rewards_schema', 'story_impact'], TRUE)) {
+          $previous = $encode(json_decode((string) $previous, FALSE, 512, JSON_THROW_ON_ERROR));
+          $value = $encode(json_decode((string) $value, FALSE, 512, JSON_THROW_ON_ERROR));
+        }
+        if ($previous !== $value && !($previous !== NULL && $value !== NULL && !is_array($previous) && !is_array($value) && (string) $previous === (string) $value)) {
+          throw new \DomainException('quest_published_version_immutable:' . $template_id . ':' . $version);
+        }
+      }
+      return [
+        'template_id' => $template_id,
+        'version' => $version,
+        'created' => FALSE,
+        'published_replay' => TRUE,
+        'contract_hash' => $contract_hash,
+      ];
+    }
     $insert_fields = $fields + ['template_id' => $template_id, 'version' => $version, 'created_at' => $now];
     if ($version_row === NULL) {
       $this->database->insert(self::CANONICAL_TABLE)->fields($insert_fields)->execute();
     }
     else {
+      $this->recordQuestSource($version_row);
       $query = $this->database->update(self::CANONICAL_TABLE)
         ->fields($fields)
         ->condition('id', $version_row['id']);
@@ -710,7 +1130,10 @@ class CanonicalQuestTemplateService {
       $query->execute();
     }
 
-    $receipt = ['template_id' => $template_id, 'created' => $existing === []];
+    $written = $this->loadQuestRowForSourceHistory($template_id, $version);
+    $this->assertWrittenQuestSource($written, $version_row === NULL ? $insert_fields : $fields);
+    $source_hash = $this->recordQuestSource($written);
+    $receipt = ['template_id' => $template_id, 'version' => $version, 'source_hash' => $source_hash, 'created' => $existing === []];
     if ($contract_hash !== NULL) {
       $receipt['contract_hash'] = $contract_hash;
     }

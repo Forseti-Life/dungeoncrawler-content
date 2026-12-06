@@ -205,6 +205,42 @@ class PlayerAgentHarnessServiceTest extends UnitTestCase {
   }
 
   /**
+   * Door intents must use the authorized profile's actor.
+   *
+   * @covers ::runStep
+   */
+  public function testDoorIntentMustUseProfileActor(): void {
+    foreach (['pc-1' => TRUE, 'pc-2' => FALSE] as $intent_actor => $allowed) {
+      $adapter = $this->createMock(PlayerAgentRuntimeAdapterInterface::class);
+      $adapter->method('buildSnapshot')->willReturn([
+        'success' => TRUE, 'phase' => 'encounter', 'state_version' => 1,
+        'game_state' => ['phase' => 'encounter'],
+      ]);
+      $adapter->expects($allowed ? $this->once() : $this->never())
+        ->method('submitIntent')->willReturn(['success' => TRUE]);
+      $session = $this->createMock(SessionService::class);
+      $planner = $this->getMockBuilder(ActorProcessFlowPlanner::class)
+        ->disableOriginalConstructor()->onlyMethods(['planDecision'])->getMock();
+      $planner->method('planDecision')->willReturn([
+        'type' => 'intent',
+        'intent' => [
+          'type' => 'interact', 'actor' => $intent_actor,
+          'params' => ['interaction_type' => 'open_door'],
+        ],
+      ]);
+      $harness = new PlayerAgentHarnessService(
+        $adapter, new PlayerAgentExplorationPolicy(), new PlayerAgentEncounterPolicy(),
+        new PlayerAgentProgressTracker($session), NULL, $planner
+      );
+      $result = $harness->runStep(12, ['actor_id' => 'pc-1', 'character_id' => 77], []);
+      $this->assertSame($allowed, $result['success']);
+      if (!$allowed) {
+        $this->assertSame('Player agent door intent actor does not match its profile.', $result['error']);
+      }
+    }
+  }
+
+  /**
    * @covers ::runStep
    */
   public function testRunStepUsesDeterministicProcessFlowPlannerBeforePolicyFallback(): void {

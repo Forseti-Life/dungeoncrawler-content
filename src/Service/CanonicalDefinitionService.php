@@ -205,6 +205,55 @@ class CanonicalDefinitionService {
   }
 
   /**
+   * Resolves the canonical item source selected by its exact version.
+   */
+  public function requireCanonicalItemVersion(string $item_id, string $version): array {
+    if ($this->isQuarantined('item', $item_id)) {
+      throw new \OutOfBoundsException('definition_quarantined:item:' . $item_id);
+    }
+
+    $source = (new CanonicalItemVersionStorage($this->database))->load($item_id, $version);
+    $data = json_decode((string) $source['schema_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $category = $data['category'] ?? $data['item_type'] ?? $data['type'] ?? 'item';
+    $entry = $this->normalizeDefinition('item', $item_id, $version, (string) $source['name'], (string) $category, $data, 'dungeoncrawler_content_registry');
+    return [
+      'definition_id' => $item_id,
+      'version' => $version,
+      'family' => 'item',
+      'label' => $entry['label'],
+      'category' => $entry['category'],
+      'source_table' => $entry['source_authority']['source_table'],
+      'source_hash' => $entry['source_authority']['source_hash'],
+    ];
+  }
+
+  /**
+   * Resolves an item's current published canonical definition.
+   */
+  public function requireCurrentCanonicalItem(string $item_id): array {
+    $current = (new CanonicalItemVersionStorage($this->database))->describe($item_id);
+    return $this->requireCanonicalItemVersion($item_id, $current['version']);
+  }
+
+  /**
+   * Builds a definition reference from a campaign's item copy.
+   */
+  public function campaignItemDefinitionRef(string $item_id, array $source): array {
+    $data = self::decodeSnapshotRegistryPayload('item', $item_id, $source['schema_data']);
+    $category = $data['category'] ?? $data['item_type'] ?? $data['type'] ?? 'item';
+    $entry = $this->normalizeDefinition('item', $item_id, $source['source_version'], $source['name'], (string) $category, $data, 'dc_campaign_content_registry');
+    return [
+      'definition_id' => $item_id,
+      'version' => $source['source_version'],
+      'family' => 'item',
+      'label' => $entry['label'],
+      'category' => $entry['category'],
+      'source_table' => $entry['source_authority']['source_table'],
+      'source_hash' => $entry['source_authority']['source_hash'],
+    ];
+  }
+
+  /**
    * Payload property holding the identity for a family.
    */
   public function idProperty(string $family): string {
@@ -473,8 +522,246 @@ class CanonicalDefinitionService {
     if ($definition_id === '' || trim($definition_id) !== $definition_id) {
       throw new \InvalidArgumentException('definition_snapshot_identity_invalid:' . $family . ':' . $definition_id);
     }
+    $this->assertFamily($family);
+    if (!$this->database->schema()->tableExists('dungeoncrawler_content_definition_quarantine')) {
+      throw new \LogicException('definition_quarantine_storage_unavailable:' . $family . ':' . $definition_id);
+    }
+    if ($this->isQuarantined($family, $definition_id)) {
+      throw new \OutOfBoundsException('definition_quarantined:' . $family . ':' . $definition_id);
+    }
     $entry = $this->loadCanonicalEntryInternal($family, $definition_id, TRUE);
     return $this->snapshotEntry($family, $definition_id, $entry);
+  }
+
+  /**
+   * Captures a candidate item placement snapshot, not publication evidence.
+   */
+  public function describeStorylineItemDefinition(string $item_id): array {
+    $snapshot = $this->placementSnapshot('item', $item_id);
+    return [
+      'snapshot' => $snapshot,
+      'snapshot_hash' => hash('sha256', self::encodeStorylineDefinitionSnapshot($snapshot)),
+    ];
+  }
+
+  /**
+   * Captures a candidate actor placement snapshot, not publication evidence.
+   */
+  public function describeStorylineActorDefinition(string $actor_id): array {
+    $snapshot = $this->placementSnapshot('actor', $actor_id);
+    return [
+      'snapshot' => $snapshot,
+      'snapshot_hash' => hash('sha256', self::encodeStorylineDefinitionSnapshot($snapshot)),
+    ];
+  }
+
+  /**
+   * Records an unchanged library NPC placement snapshot.
+   */
+  public function recordCurrentStorylineActorDefinition(string $actor_id, string $expected_hash): array {
+    self::assertStorylineActorDefinitionReference($actor_id, $expected_hash);
+    if (!$this->database->schema()->tableExists('dc_canonical_actor_definition_versions')) {
+      throw new \LogicException('storyline_actor_definition_history_unavailable');
+    }
+    $transaction = $this->database->startTransaction();
+    try {
+      $source = $this->loadStorylineActorDefinitionRow($actor_id);
+      $pin = $this->describeStorylineActorDefinition($actor_id);
+      $this->assertActorSnapshotMatchesSource($actor_id, $pin['snapshot'], $source);
+      if (!hash_equals($expected_hash, $pin['snapshot_hash'])) {
+        throw new \DomainException('storyline_actor_definition_revision_conflict:' . $actor_id);
+      }
+      $encoded = self::encodeStorylineDefinitionSnapshot($pin['snapshot']);
+      $existing = $this->database->select('dc_canonical_actor_definition_versions', 's')->fields('s')
+        ->condition('snapshot_hash', $expected_hash)->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+      if ($existing === []) {
+        $this->database->insert('dc_canonical_actor_definition_versions')->fields([
+          'snapshot_hash' => $expected_hash,
+          'actor_id' => $actor_id,
+          'snapshot_data' => $encoded,
+          'captured_at' => time(),
+        ])->execute();
+      }
+      $saved = $this->describeRecordedStorylineActorDefinition($actor_id, $expected_hash);
+      $current_source = $this->loadStorylineActorDefinitionRow($actor_id);
+      $current = $this->describeStorylineActorDefinition($actor_id);
+      if ($saved !== $pin || $current !== $pin || $current_source !== $source
+        || ($existing !== [] && (count($existing) !== 1 || ($existing[0]['snapshot_data'] ?? NULL) !== $encoded))) {
+        throw new \UnexpectedValueException('storyline_actor_definition_history_integrity_invalid:' . $actor_id . ':' . $expected_hash);
+      }
+      return $pin;
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+  }
+
+  /**
+   * Loads recorded actor placement history without asserting publication.
+   */
+  public function describeRecordedStorylineActorDefinition(string $actor_id, string $hash): array {
+    self::assertStorylineActorDefinitionReference($actor_id, $hash);
+    return $this->loadRecordedStorylineDefinition('actor', $actor_id, $hash);
+  }
+
+  /**
+   * Requires an exact actor identity and snapshot hash.
+   */
+  private static function assertStorylineActorDefinitionReference(string $actor_id, string $hash): void {
+    if ($actor_id === '' || trim($actor_id) !== $actor_id || preg_match('/^[a-f0-9]{64}$/D', $hash) !== 1) {
+      throw new \InvalidArgumentException('storyline_actor_definition_reference_invalid');
+    }
+  }
+
+  /**
+   * Locks and identifies the canonical library row for an NPC definition.
+   */
+  private function loadStorylineActorDefinitionRow(string $actor_id): array {
+    $rows = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['id', 'instance_id', 'type', 'status', 'lifecycle_state', 'name', 'character_data'])
+      ->condition('campaign_id', 0)->condition('instance_id', $actor_id)
+      ->range(0, 2)->forUpdate()->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($rows) !== 1 || ($rows[0]['instance_id'] ?? NULL) !== $actor_id
+      || (int) ($rows[0]['id'] ?? 0) <= 0 || (int) ($rows[0]['status'] ?? 0) === 2
+      || ($rows[0]['type'] ?? NULL) !== 'npc' || ($rows[0]['lifecycle_state'] ?? NULL) !== 'canonical_template') {
+      throw new \UnexpectedValueException('storyline_actor_definition_source_invalid:' . $actor_id);
+    }
+    return $rows[0];
+  }
+
+  /**
+   * Records an unchanged current item placement snapshot.
+   *
+   * V1 snapshots do not preserve every JSON shape; registry source history
+   * must be retained separately. This does not attest publication.
+   */
+  public function recordCurrentStorylineItemDefinition(string $item_id, string $expected_hash): array {
+    self::assertStorylineItemDefinitionReference($item_id, $expected_hash);
+    if (!$this->database->schema()->tableExists('dc_canonical_item_definition_versions')) {
+      throw new \LogicException('storyline_item_definition_history_unavailable');
+    }
+    $transaction = $this->database->startTransaction();
+    try {
+      $rows = $this->database->select('dungeoncrawler_content_registry', 'r')
+        ->fields('r', ['content_id', 'content_type'])
+        ->condition('content_type', 'item')->condition('content_id', $item_id)
+        ->range(0, 2)->forUpdate()->execute()->fetchAll(\PDO::FETCH_ASSOC);
+      if (count($rows) !== 1 || ($rows[0]['content_id'] ?? NULL) !== $item_id || ($rows[0]['content_type'] ?? NULL) !== 'item') {
+        throw new \UnexpectedValueException('storyline_item_definition_source_invalid:' . $item_id);
+      }
+      $pin = $this->describeStorylineItemDefinition($item_id);
+      if (!hash_equals($expected_hash, $pin['snapshot_hash'])) {
+        throw new \DomainException('storyline_item_definition_revision_conflict:' . $item_id);
+      }
+      $encoded = self::encodeStorylineDefinitionSnapshot($pin['snapshot']);
+      $existing = $this->database->select('dc_canonical_item_definition_versions', 's')->fields('s')
+        ->condition('snapshot_hash', $expected_hash)->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+      if ($existing === []) {
+        $this->database->insert('dc_canonical_item_definition_versions')->fields([
+          'snapshot_hash' => $expected_hash,
+          'item_id' => $item_id,
+          'snapshot_data' => $encoded,
+          'captured_at' => time(),
+        ])->execute();
+      }
+      $saved = $this->describeRecordedStorylineItemDefinition($item_id, $expected_hash);
+      $current = $this->describeStorylineItemDefinition($item_id);
+      if ($saved !== $pin || $current !== $pin
+        || ($existing !== [] && (count($existing) !== 1 || ($existing[0]['snapshot_data'] ?? NULL) !== $encoded))) {
+        throw new \UnexpectedValueException('storyline_item_definition_history_integrity_invalid:' . $item_id . ':' . $expected_hash);
+      }
+      return $pin;
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+  }
+
+  /**
+   * Loads recorded item placement history without asserting publication.
+   */
+  public function describeRecordedStorylineItemDefinition(string $item_id, string $hash): array {
+    self::assertStorylineItemDefinitionReference($item_id, $hash);
+    return $this->loadRecordedStorylineDefinition('item', $item_id, $hash);
+  }
+
+  /**
+   * Validates stored placement history using its canonical definition family.
+   */
+  private function loadRecordedStorylineDefinition(string $family, string $id, string $hash): array {
+    $table = 'dc_canonical_' . $family . '_definition_versions';
+    $id_field = $family . '_id';
+    $error = 'storyline_' . $family . '_definition_history_';
+    if (!$this->database->schema()->tableExists($table)) {
+      throw new \LogicException($error . 'unavailable');
+    }
+    if (!$this->database->schema()->tableExists('dungeoncrawler_content_definition_quarantine')) {
+      throw new \LogicException('definition_quarantine_storage_unavailable:' . $family . ':' . $id);
+    }
+    if ($this->isQuarantined($family, $id)) {
+      throw new \OutOfBoundsException('definition_quarantined:' . $family . ':' . $id);
+    }
+    $rows = $this->database->select($table, 's')->fields('s')
+      ->condition('snapshot_hash', $hash)->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    if ($rows === []) {
+      throw new \OutOfBoundsException($error . 'missing:' . $id . ':' . $hash);
+    }
+    $row = $rows[0];
+    $created = $row['captured_at'] ?? NULL;
+    if (count($rows) !== 1 || ($row['snapshot_hash'] ?? NULL) !== $hash || ($row[$id_field] ?? NULL) !== $id
+      || !is_string($row['snapshot_data'] ?? NULL)
+      || (!is_int($created) && (!is_string($created) || preg_match('/^[1-9][0-9]*$/D', $created) !== 1
+        || (string) (int) $created !== $created))
+      || (int) $created <= 0 || !hash_equals($hash, hash('sha256', $row['snapshot_data']))) {
+      throw new \UnexpectedValueException($error . 'invalid:' . $id . ':' . $hash);
+    }
+    try {
+      $snapshot = json_decode($row['snapshot_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    }
+    catch (\JsonException $exception) {
+      throw new \UnexpectedValueException($error . 'invalid:' . $id . ':' . $hash, 0, $exception);
+    }
+    $version = is_array($snapshot) ? ($snapshot['definition_version'] ?? NULL) : NULL;
+    if (!is_string($version) || $version === '' || !self::placementSnapshotMatches($snapshot, $family, $id, $version)
+      || self::encodeStorylineDefinitionSnapshot($snapshot) !== $row['snapshot_data']) {
+      throw new \UnexpectedValueException($error . 'invalid:' . $id . ':' . $hash);
+    }
+    return ['snapshot' => $snapshot, 'snapshot_hash' => $hash];
+  }
+
+  /**
+   * Requires an exact item identity and SHA-256 reference.
+   */
+  private static function assertStorylineItemDefinitionReference(string $item_id, string $hash): void {
+    if ($item_id === '' || trim($item_id) !== $item_id || preg_match('/^[a-f0-9]{64}$/D', $hash) !== 1) {
+      throw new \InvalidArgumentException('storyline_item_definition_reference_invalid');
+    }
+  }
+
+  /**
+   * Preserves numeric types in the recorded snapshot encoding.
+   */
+  private static function encodeStorylineDefinitionSnapshot(array $snapshot): string {
+    return json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+  }
+
+  /**
+   * Decodes the object payload of a registry source selected for capture.
+   */
+  public static function decodeSnapshotRegistryPayload(string $family, string $definition_id, string $encoded): array {
+    try {
+      $object = json_decode($encoded, FALSE, 512, JSON_THROW_ON_ERROR);
+      $data = json_decode($encoded, TRUE, 512, JSON_THROW_ON_ERROR);
+    }
+    catch (\JsonException $exception) {
+      throw new \UnexpectedValueException('definition_snapshot_source_invalid:' . $family . ':' . $definition_id, 0, $exception);
+    }
+    if (!$object instanceof \stdClass || !is_array($data)) {
+      throw new \UnexpectedValueException('definition_snapshot_source_invalid:' . $family . ':' . $definition_id);
+    }
+    return $data;
   }
 
   /**
@@ -710,9 +997,9 @@ class CanonicalDefinitionService {
    *    id already exists;
    *  - $expected_version, when given, must match the stored version or the
    *    save is rejected as a concurrent edit;
-   *  - a definition referenced by any published room version has its patch
-   *    version incremented; the rooms keep their pinned version and are
-   *    reported back so the author sees the blast radius.
+   *  - semantic-versioned actor and item edits advance the patch version;
+   *    other definitions do so when referenced by a published room.
+   *    Referencing rooms are reported so the author sees the blast radius.
    *
    * @return array{family: string, definition_id: string, created: bool, previous_version: ?string, version: string, affected_rooms: array}
    *
@@ -767,7 +1054,7 @@ class CanonicalDefinitionService {
         ? $this->normalizeSemanticVersion($payload['version'] ?? '')
         : '1.0.0';
     }
-    elseif ($affected_rooms !== []) {
+    elseif (self::advancesVersionOnEdit($family, $current, $affected_rooms)) {
       $version = $this->incrementPatch($this->normalizeSemanticVersion($current));
     }
     else {
@@ -826,22 +1113,33 @@ class CanonicalDefinitionService {
         'schema_data' => $this->encode($payload),
         'updated' => $now,
       ];
-      if ($creating) {
-        $this->database->insert('dungeoncrawler_content_registry')
-          ->fields($fields + [
-            'content_type' => $this->registryContentType($family),
-            'content_id' => $definition_id,
-            'source_file' => 'definition_editor',
-            'created' => $now,
-          ])
-          ->execute();
+      $write = function () use ($family, $definition_id, $creating, $current, $fields, $now) {
+        if ($family === 'item' && $this->currentVersion($family, $definition_id) !== $current) {
+          throw new \RuntimeException('definition_version_conflict');
+        }
+        if ($creating) {
+          return $this->database->insert('dungeoncrawler_content_registry')
+            ->fields($fields + [
+              'content_type' => $this->registryContentType($family),
+              'content_id' => $definition_id,
+              'source_file' => 'definition_editor',
+              'created' => $now,
+            ])
+            ->execute();
+        }
+        else {
+          return $this->database->update('dungeoncrawler_content_registry')
+            ->fields($fields)
+            ->condition('content_type', $this->registryContentType($family))
+            ->condition('content_id', $definition_id)
+            ->execute();
+        }
+      };
+      if ($family === 'item') {
+        (new CanonicalItemVersionStorage($this->database))->writeCurrent($definition_id, $write);
       }
       else {
-        $this->database->update('dungeoncrawler_content_registry')
-          ->fields($fields)
-          ->condition('content_type', $this->registryContentType($family))
-          ->condition('content_id', $definition_id)
-          ->execute();
+        $write();
       }
     }
 
@@ -937,6 +1235,14 @@ class CanonicalDefinitionService {
     }
 
     return $m[1] . '.' . $m[2] . '.' . ((int) $m[3] + 1);
+  }
+
+  /**
+   * Whether an edit creates a new canonical version.
+   */
+  public static function advancesVersionOnEdit(string $family, string $current_version, array $affected_rooms): bool {
+    return $affected_rooms !== [] || (in_array($family, [self::ACTOR_FAMILY, 'item'], TRUE)
+      && preg_match('/^\d+\.\d+(?:\.\d+)?$/D', $current_version) === 1);
   }
 
   /**
@@ -1305,7 +1611,12 @@ class CanonicalDefinitionService {
     if ($snapshot && ($row['content_id'] !== $definition_id || $row['content_type'] !== $this->registryContentType($family))) {
       throw new \UnexpectedValueException('definition_snapshot_source_identity_mismatch:' . $family . ':' . $definition_id);
     }
-    $data = json_decode((string) $row['schema_data'], TRUE) ?: [];
+    if ($snapshot) {
+      $data = self::decodeSnapshotRegistryPayload($family, $definition_id, (string) $row['schema_data']);
+    }
+    else {
+      $data = json_decode((string) $row['schema_data'], TRUE) ?: [];
+    }
 
     return [
       'family' => $family,

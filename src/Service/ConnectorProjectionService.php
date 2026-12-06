@@ -17,6 +17,13 @@ final class ConnectorProjectionService {
   public function __construct(private readonly Connection $database) {}
 
   /**
+   * Builds the stable ID used for a parent-to-contained-entry connector.
+   */
+  private static function implicitConnectionId(string $prefix, string $dungeon_id, string $parent_id, string $child_id, string $port_id): string {
+    return $prefix . '-' . hash('sha256', implode('|', [$dungeon_id, $parent_id, $child_id, $port_id]));
+  }
+
+  /**
    * @return array<int, array<string, mixed>>
    *   Rows ready for dungeoncrawler_content_connections insertion.
    */
@@ -38,6 +45,7 @@ final class ConnectorProjectionService {
     $ports = [];
     $street_placement = NULL;
     $street_hexes = [];
+    $district_origin = H3SpatialHelper::districtOrigin($aggregate);
     foreach ($aggregate['room_placements'] ?? [] as $placement) {
       $placement_id = (string) ($placement['placement_id'] ?? '');
       $room = $this->roomVersion((string) ($placement['version_id'] ?? ''));
@@ -48,7 +56,7 @@ final class ConnectorProjectionService {
       $placement_hexes[$placement_id] = RoomPlacementContainment::hexes($room, $placement);
       if (($aggregate['kind'] ?? 'dungeon') === 'district' && ($room['room_type'] ?? '') === 'street') {
         if ($street_placement !== NULL) {
-          throw new DungeonCommandRejectedException('connector_projection_failed', [$this->finding('district_street_ambiguous', 'District connector projection requires exactly one street placement.', [])]);
+          throw new DungeonCommandRejectedException('connector_projection_failed', [$this->finding('district_street_ambiguous', 'District connector projection permits at most one street placement.', [])]);
         }
         $street_placement = [
           'placement_id' => $placement_id,
@@ -60,7 +68,13 @@ final class ConnectorProjectionService {
       }
       foreach ($this->roomPorts($room) as $port) {
         $level = RoomPlacementTransformer::toLevelPort(['q' => $port['q'], 'r' => $port['r']], $port['edge'], $placement);
-        $lat_lng = H3SpatialHelper::projectAxialHexToLatLng($dungeon_id, $level['q'], $level['r']);
+        $cell = H3SpatialHelper::projectDungeonLevelCell(
+          $dungeon_id,
+          $level['q'],
+          $level['r'],
+          (string) ($aggregate['kind'] ?? 'dungeon'),
+          $district_origin,
+        );
         $ports[$placement_id . ':' . $port['port_id']] = [
           'placement_id' => $placement_id,
           'room_id' => (string) $placement['room_id'],
@@ -72,11 +86,7 @@ final class ConnectorProjectionService {
           'edge' => $level['edge'],
           'q' => $level['q'],
           'r' => $level['r'],
-          'h3_index_res14' => H3SpatialHelper::latLngToH3Index(
-            (float) $lat_lng['latitude'],
-            (float) $lat_lng['longitude'],
-            14
-          ),
+          'h3_index_res14' => $cell['h3_index'],
         ];
       }
     }
@@ -138,15 +148,19 @@ final class ConnectorProjectionService {
       ];
     }
 
-    if (($aggregate['kind'] ?? 'dungeon') === 'district') {
-      if ($street_placement === NULL) {
-        throw new DungeonCommandRejectedException('connector_projection_failed', [$this->finding('district_street_missing', 'District connector projection requires a street placement.', [])]);
+    $excluded_parents = $street_placement === NULL ? [] : [$street_placement['placement_id']];
+    $parents = RoomPlacementContainment::immediateParents($placement_hexes, $excluded_parents);
+    if ($street_placement !== NULL) {
+      $rows = array_merge($rows, $this->districtStreetContactRows($dungeon_id, $street_placement, $street_hexes, $ports, array_keys($parents)));
+    }
+    $explicit_endpoints = [];
+    foreach ($aggregate['port_links'] ?? [] as $link) {
+      foreach (['from', 'to'] as $side) {
+        $endpoint = $link[$side] ?? [];
+        $explicit_endpoints[(string) ($endpoint['placement_id'] ?? '') . ':' . (string) ($endpoint['port_id'] ?? '')] = TRUE;
       }
-      $rows = array_merge($rows, $this->districtStreetContactRows($dungeon_id, $street_placement, $street_hexes, $ports));
     }
-    else {
-      $rows = array_merge($rows, $this->nestedRoomContactRows($dungeon_id, $placement_hexes, $ports, $placements));
-    }
+    $rows = array_merge($rows, $this->nestedRoomContactRows($dungeon_id, $placement_hexes, $ports, $placements, $excluded_parents, $explicit_endpoints));
 
     return $rows;
   }
@@ -156,39 +170,22 @@ final class ConnectorProjectionService {
    *
    * @return array<int, array<string, mixed>>
    */
-  private function nestedRoomContactRows(string $dungeon_id, array $placement_hexes, array $ports, array $placements): array {
+  private function nestedRoomContactRows(string $dungeon_id, array $placement_hexes, array $ports, array $placements, array $excluded_parents = [], array $explicit_endpoints = []): array {
     $rows = [];
     foreach ($ports as $port) {
       if (($port['kind'] ?? '') !== 'entry') {
         continue;
       }
       $child_id = (string) ($port['placement_id'] ?? '');
-      $child = $placement_hexes[$child_id] ?? [];
-      if ($child === []) {
+      if (in_array($child_id, $excluded_parents, TRUE) || isset($explicit_endpoints[$child_id . ':' . (string) ($port['port_id'] ?? '')])) {
         continue;
       }
-      $parent_id = '';
-      $parent_size = PHP_INT_MAX;
-      foreach ($placement_hexes as $candidate_id => $candidate) {
-        if ($candidate_id === $child_id || count($candidate) >= $parent_size) {
-          continue;
-        }
-        if (RoomPlacementContainment::strictlyContains($candidate, $child)) {
-          $parent_id = $candidate_id;
-          $parent_size = count($candidate);
-        }
-      }
-      if ($parent_id === '') {
+      $parent_id = RoomPlacementContainment::immediateParent($placement_hexes, $child_id, $excluded_parents);
+      if ($parent_id === NULL) {
         continue;
       }
-      $identity = implode('|', [
-        $dungeon_id,
-        $parent_id,
-        $child_id,
-        (string) $port['port_id'],
-      ]);
       $rows[] = [
-        'connection_id' => 'contained-entry-' . hash('sha256', $identity),
+        'connection_id' => self::implicitConnectionId('contained-entry', $dungeon_id, $parent_id, $child_id, (string) $port['port_id']),
         'dungeon_id' => $dungeon_id,
         'from_room_id' => (string) ($placements[$parent_id]['room_id'] ?? ''),
         'to_room_id' => (string) $port['room_id'],
@@ -222,24 +219,19 @@ final class ConnectorProjectionService {
    * @return array<int, array<string, mixed>>
    *   Rows ready for dungeoncrawler_content_connections insertion.
    */
-  private function districtStreetContactRows(string $dungeon_id, array $street, array $street_hexes, array $ports): array {
+  private function districtStreetContactRows(string $dungeon_id, array $street, array $street_hexes, array $ports, array $nested_ids = []): array {
     $rows = [];
     foreach ($ports as $port) {
-      if (($port['kind'] ?? '') !== 'entry' || ($port['placement_id'] ?? '') === ($street['placement_id'] ?? '')) {
+      if (($port['kind'] ?? '') !== 'entry' || ($port['placement_id'] ?? '') === ($street['placement_id'] ?? '')
+        || in_array($port['placement_id'] ?? '', $nested_ids, TRUE)) {
         continue;
       }
       $hex_key = RoomPlacementTransformer::hexKey(['q' => (int) $port['q'], 'r' => (int) $port['r']]);
       if (!isset($street_hexes[$hex_key])) {
         continue;
       }
-      $identity = implode('|', [
-        $dungeon_id,
-        (string) $street['placement_id'],
-        (string) $port['placement_id'],
-        (string) $port['port_id'],
-      ]);
       $rows[] = [
-        'connection_id' => 'district-entry-' . hash('sha256', $identity),
+        'connection_id' => self::implicitConnectionId('district-entry', $dungeon_id, (string) $street['placement_id'], (string) $port['placement_id'], (string) $port['port_id']),
         'dungeon_id' => $dungeon_id,
         'from_room_id' => (string) $street['room_id'],
         'to_room_id' => (string) $port['room_id'],

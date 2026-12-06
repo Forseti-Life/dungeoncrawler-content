@@ -37,7 +37,7 @@ class EditorGmNextStepTest extends TestCase {
       'message' => sprintf('Placements %s and %s claim the same level hex, first at (0, 0).', self::HALL, self::CRYPT),
       'route' => 'draft_command',
       'subjects' => [['placement_id' => self::HALL], ['placement_id' => self::CRYPT]],
-    ]]), 'Dungeon Editor');
+    ]]), 'District Editor');
 
     $this->assertSame([
       'Validation finding: The places "Great Hall" and "Lower Crypt" overlap on the map. Options: ask the GM to fix this finding now, skip to the next finding, or switch focus to warnings.',
@@ -55,8 +55,8 @@ class EditorGmNextStepTest extends TestCase {
     $management = new AgentHarnessManagementService();
 
     $this->assertSame([
-      'Validation finding: The place "Lower Crypt" uses a version of the room "Old Crypt" that is not published. This needs work in the Room Editor, not a dungeon edit. Options: open the room "Old Crypt" in the Room Editor, or continue dungeon changes.',
-    ], $management->nextStepFromSavedState($this->dungeonSnapshot([$unresolved]), 'Dungeon Editor'));
+      'Validation finding: The place "Lower Crypt" uses a version of the room "Old Crypt" that is not published. This needs work in the Room Editor, not a district edit. Options: open the room "Old Crypt" in the Room Editor, or continue district changes.',
+    ], $management->nextStepFromSavedState($this->dungeonSnapshot([$unresolved]), 'District Editor'));
 
     $step = $management->nextStepFromSavedState($this->dungeonSnapshot([$unresolved, [
       'severity' => 'error',
@@ -64,7 +64,7 @@ class EditorGmNextStepTest extends TestCase {
       'message' => 'Exit port "east" is used by 2 links.',
       'route' => 'draft_command',
       'subjects' => [['placement_id' => self::HALL], ['port_id' => 'east'], ['link_id' => 'a'], ['link_id' => 'b']],
-    ]]), 'Dungeon Editor');
+    ]]), 'District Editor');
     $this->assertStringStartsWith('Validation finding: The exit "east" on "Great Hall" is used by 2 links;', $step[0]);
   }
 
@@ -74,7 +74,7 @@ class EditorGmNextStepTest extends TestCase {
 
     $this->assertSame(
       ['Choose which room is the level entrance.'],
-      (new AgentHarnessManagementService())->nextStepFromSavedState($snapshot, 'Dungeon Editor'),
+      (new AgentHarnessManagementService())->nextStepFromSavedState($snapshot, 'District Editor'),
     );
   }
 

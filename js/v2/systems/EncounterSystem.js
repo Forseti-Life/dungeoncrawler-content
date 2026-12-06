@@ -8,7 +8,7 @@
 import { getActionRailCost } from '../utils/action-utils.js';
 import { ACTION_SELECTION_HANDLERS, isRestActivityActionKey } from '../contracts/action-rail-contract.js';
 import { normalizeAuthoritativeStateActorRef } from '../utils/authoritative-state-utils.js';
-import { describeResolutionOutcome } from '../utils/action-result-utils.js';
+import { describeResolutionOutcome } from '../utils/action-result-utils.js?v=20261204-effect-removal-summary-1';
 
 export class EncounterSystem {
   constructor(shell, bus) {
@@ -630,6 +630,20 @@ export class EncounterSystem {
     });
   }
 
+  async executeDirectShareInfectiousEnthusiasm(button) {
+    await this.executeDirectTargetedAction(
+      'share_infectious_enthusiasm',
+      button,
+      {
+        missingTargetMessage:
+          'Select the ally who cast Infectious Enthusiasm.',
+        fallbackErrorMessage:
+          'Unable to catch that observer bonus.',
+        targetRequired: true,
+      }
+    );
+  }
+
   async executeDirectTreatPoison(button) {
     await this.executeDirectTargetedAction('treat_poison', button, {
       targetRequired: false,
@@ -1047,6 +1061,108 @@ export class EncounterSystem {
     const targetSelection = this._resolveTargetSelectionContract(button);
     const targetRoomId = String(button?.dataset?.targetRoomId || '').trim();
     const spellTargetRef = selectedTargetRef;
+    const spellTargetHex = payload.targeting === 'self_area'
+      ? null
+      : targetHex;
+    const damageTypeSelect = button
+      ?.closest?.('.action-rail__entry')
+      ?.querySelector?.('[data-spell-damage-type]');
+    const selectedDamageType = String(damageTypeSelect?.value || '').trim().toLowerCase();
+    if (damageTypeSelect && !selectedDamageType) {
+      this._appendChatLine('System', 'Choose a damage type before casting this spell.', 'system');
+      return;
+    }
+    let spellRuntimeContext = selectedDamageType
+      ? { damage_type: selectedDamageType }
+      : undefined;
+    const effectStatSelect = button
+      ?.closest?.('.action-rail__entry')
+      ?.querySelector?.('[data-spell-effect-stat]');
+    const selectedEffectStat = String(effectStatSelect?.value || '').trim().toLowerCase();
+    if (effectStatSelect && !selectedEffectStat) {
+      this._appendChatLine('System', 'Choose which check receives the spell bonus.', 'system');
+      return;
+    }
+    if (selectedEffectStat) {
+      spellRuntimeContext = {
+        ...(spellRuntimeContext || {}),
+        effect_stat: selectedEffectStat,
+      };
+    }
+    const itemVariantSelect = button
+      ?.closest?.('.action-rail__entry')
+      ?.querySelector?.('[data-spell-item-variant]');
+    const selectedItemVariant = String(itemVariantSelect?.value || '').trim().toLowerCase();
+    if (itemVariantSelect && !selectedItemVariant) {
+      this._appendChatLine('System', 'Choose an instrument before casting this spell.', 'system');
+      return;
+    }
+    if (selectedItemVariant) {
+      spellRuntimeContext = {
+        ...(spellRuntimeContext || {}),
+        item_variant: selectedItemVariant,
+      };
+    }
+    const gmRuntimeInputs = button
+      ?.closest?.('.action-rail__entry')
+      ?.querySelectorAll?.('[data-spell-gm-input]') || [];
+    for (const input of gmRuntimeInputs) {
+      const key = String(input?.dataset?.spellGmInput || '').trim();
+      const value = input?.type === 'checkbox'
+        ? Boolean(input.checked)
+        : String(input?.value || '').trim();
+      if (key && input?.required && !value) {
+        this._appendChatLine('System', `Enter ${input.getAttribute('aria-label') || key}.`, 'system');
+        return;
+      }
+      if (key) {
+        spellRuntimeContext = {
+          ...(spellRuntimeContext || {}),
+          [key]: value,
+        };
+      }
+    }
+    const areaShapeSelect = button
+      ?.closest?.('.action-rail__entry')
+      ?.querySelector?.('[data-spell-area-shape]');
+    const selectedAreaShape = String(areaShapeSelect?.value || '').trim().toLowerCase();
+    if (areaShapeSelect && !selectedAreaShape) {
+      this._appendChatLine('System', 'Choose an area shape before casting this spell.', 'system');
+      return;
+    }
+    const areaDirectionSelect = button
+      ?.closest?.('.action-rail__entry')
+      ?.querySelector?.('[data-spell-area-direction]');
+    const selectedAreaDirection = String(areaDirectionSelect?.value || '').trim();
+    if (areaDirectionSelect && !selectedAreaDirection) {
+      this._appendChatLine('System', 'Choose an area direction before casting this spell.', 'system');
+      return;
+    }
+    const destinationQInput = button
+      ?.closest?.('.action-rail__entry')
+      ?.querySelector?.('[data-spell-destination-q]');
+    const destinationRInput = button
+      ?.closest?.('.action-rail__entry')
+      ?.querySelector?.('[data-spell-destination-r]');
+    const destinationQ = Number(destinationQInput?.value);
+    const destinationR = Number(destinationRInput?.value);
+    const hasDestinationInput = Boolean(destinationQInput && destinationRInput);
+    if (hasDestinationInput && (
+      destinationQInput.value === ''
+      || destinationRInput.value === ''
+      || !Number.isInteger(destinationQ)
+      || !Number.isInteger(destinationR)
+    )) {
+      this._appendChatLine('System', 'Enter the campaign item destination q and r coordinates.', 'system');
+      return;
+    }
+    if (hasDestinationInput) {
+      spellRuntimeContext = {
+        ...(spellRuntimeContext || {}),
+        destination_hex: { q: destinationQ, r: destinationR },
+        destination_room_id: targetRoomId || context.runtimeContext?.activeRoomId || context.runtimeContext?.roomId || '',
+      };
+    }
     console.info('[EncounterSystem] cast_spell prepared payload', {
       actorRef: context.actorRef || null,
       characterId: context.characterId || null,
@@ -1057,7 +1173,7 @@ export class EncounterSystem {
       targeting: payload.targeting,
       targetRequired: payload.targetRequired,
       targetRef: spellTargetRef || null,
-      targetHex: targetHex || null,
+      targetHex: spellTargetHex || null,
       targetRoomId: targetRoomId || null,
       targets,
       targetSelection,
@@ -1083,10 +1199,13 @@ export class EncounterSystem {
         is_focus_spell: payload.isFocusSpell,
         is_cantrip: payload.spellLevel === 0,
         targeting_mode: payload.targeting,
+        area_shape: selectedAreaShape || undefined,
+        direction: selectedAreaDirection || undefined,
         character_id: context.characterId,
-        target_hex: targetHex || undefined,
+        target_hex: spellTargetHex || undefined,
         target_room_id: targetRoomId || undefined,
         targets: targets.length > 0 ? targets : undefined,
+        spell_runtime_context: spellRuntimeContext,
         ...targetSelection,
       }, spellTargetRef ? { target: spellTargetRef } : {});
 
@@ -1148,10 +1267,13 @@ export class EncounterSystem {
             is_focus_spell: payload.isFocusSpell,
             is_cantrip: payload.spellLevel === 0,
             targeting_mode: payload.targeting,
+            area_shape: selectedAreaShape || undefined,
+            direction: selectedAreaDirection || undefined,
             character_id: context.characterId,
-            target_hex: targetHex || undefined,
+            target_hex: spellTargetHex || undefined,
             target_room_id: targetRoomId || undefined,
             targets: targets.length > 0 ? targets : undefined,
+            spell_runtime_context: spellRuntimeContext,
             ...targetSelection,
           },
         }),
@@ -1217,6 +1339,117 @@ export class EncounterSystem {
     );
     await hexmap.loadCharacterFromApi?.(context.characterId);
     this._refreshActionRail();
+    } finally {
+      this._endActionRailRequest(button);
+    }
+  }
+
+  async executeDirectSustainSpell(button) {
+    if (!this._beginActionRailRequest(button)) {
+      return;
+    }
+    try {
+      const context = this._getActionRailContext();
+      const coordinator = context.hexmap?.gameCoordinator || null;
+      if (!coordinator?.api || !context.actorRef) {
+        this._appendChatLine('System', 'Sustain requires an active encounter actor.', 'system');
+        return;
+      }
+      const spellId = String(button.dataset.spellId || '').trim();
+      if (!spellId) {
+        this._appendChatLine('System', 'Sustain requires an active spell id.', 'system');
+        return;
+      }
+      const qInput = button.closest('.action-rail__entry')
+        ?.querySelector('[data-spell-destination-q]');
+      const rInput = button.closest('.action-rail__entry')
+        ?.querySelector('[data-spell-destination-r]');
+      const q = Number(qInput?.value);
+      const r = Number(rInput?.value);
+      if (qInput && rInput && (
+        qInput.value === ''
+        || rInput.value === ''
+        || !Number.isInteger(q)
+        || !Number.isInteger(r)
+      )) {
+        this._appendChatLine('System', 'Enter destination q and r coordinates before sustaining this spell.', 'system');
+        return;
+      }
+      const spellRuntimeContext = {};
+      const gmRuntimeInputs = button.closest('.action-rail__entry')
+        ?.querySelectorAll('[data-spell-gm-input]') || [];
+      for (const input of gmRuntimeInputs) {
+        const key = String(input?.dataset?.spellGmInput || '').trim();
+        const value = input?.type === 'checkbox'
+          ? Boolean(input.checked)
+          : String(input?.value || '').trim();
+        if (key && input?.required && !value) {
+          this._appendChatLine(
+            'System',
+            `Choose ${key.replace(/_/g, ' ')} before sustaining this spell.`,
+            'system'
+          );
+          return;
+        }
+        if (key) {
+          spellRuntimeContext[key] = value;
+        }
+      }
+      const result = await this._sendCoordinatorActionWithResync(
+        coordinator,
+        'sustain_spell',
+        context.actorRef,
+        {
+          spell_id: spellId,
+          action_cost: 1,
+          ...(qInput && rInput ? {
+            target_hex: { q, r },
+          } : {}),
+          ...(Object.keys(spellRuntimeContext).length > 0
+            ? { spell_runtime_context: spellRuntimeContext }
+            : {}),
+        }
+      );
+      if (!result?.success) {
+        this._appendChatLine('System', result?.error || result?.result?.error || 'Unable to sustain that spell.', 'system');
+        return;
+      }
+      coordinator.applyAuthoritativeUpdate?.(result);
+      this._appendChatLine('System', `Sustained ${spellId.replace(/[_-]+/g, ' ')}.`, 'system');
+      this._refreshActionRail();
+    } finally {
+      this._endActionRailRequest(button);
+    }
+  }
+
+  async executeDirectDismissSpell(button) {
+    if (!this._beginActionRailRequest(button)) {
+      return;
+    }
+    try {
+      const context = this._getActionRailContext();
+      const coordinator = context.hexmap?.gameCoordinator || null;
+      const spellId = String(button.dataset.spellId || '').trim();
+      if (!coordinator?.api || !context.actorRef || !spellId) {
+        this._appendChatLine('System', 'Dismiss requires an active encounter spell.', 'system');
+        return;
+      }
+      const result = await this._sendCoordinatorActionWithResync(
+        coordinator,
+        'dismiss_spell',
+        context.actorRef,
+        {
+          spell_id: spellId,
+          action_cost: 0,
+        }
+      );
+      if (!result?.success) {
+        this._appendChatLine('System', result?.error || result?.result?.error || 'Unable to dismiss that spell.', 'system');
+        return;
+      }
+      coordinator.applyAuthoritativeUpdate?.(result);
+      this._appendChatLine('System', `Dismissed ${spellId.replace(/[_-]+/g, ' ')}.`, 'system');
+      this._refreshActionRail();
     } finally {
       this._endActionRailRequest(button);
     }

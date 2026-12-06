@@ -6,6 +6,7 @@ use Drupal\Component\Uuid\UuidInterface;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\DungeonEditorGmToolContext;
+use Drupal\dungeoncrawler_content\Service\EditorGm\DungeonValidationTroubleshootingGuide;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorCanonicalGenerationPlanService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\BuildSiteFromStoryBriefTool;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomBuildService;
@@ -22,8 +23,10 @@ class BuildSiteFromStoryBriefToolTest extends UnitTestCase {
 
   /**
    * Missing rooms are built first; nothing is laid out until they exist.
+   *
+   * @dataProvider siteKinds
    */
-  public function testBuildsTheRoomsTheStoryNamesBeforeLayingOut(): void {
+  public function testBuildsTheRoomsTheStoryNamesBeforeLayingOut(string $kind): void {
     $rooms = $this->createMock(CanonicalRoomBuildService::class);
     $rooms->method('isPublished')->willReturnCallback(static fn(string $id): bool => $id === 'cave-mouth');
     $rooms->expects($this->once())->method('build')->with(
@@ -44,7 +47,7 @@ class BuildSiteFromStoryBriefToolTest extends UnitTestCase {
       ['command_type' => 'place_room', 'payload' => ['room_id' => 'warren']],
     ]]]);
     $editor = $this->createMock(DungeonEditorService::class);
-    $editor->method('getDraft')->willReturn(['draft_id' => 'd1', 'revision' => 3, 'dungeon' => ['dungeon_id' => 'kobold-caves', 'room_placements' => []]]);
+    $editor->method('getDraft')->willReturn(['draft_id' => 'd1', 'revision' => 3, 'dungeon' => ['dungeon_id' => 'kobold-caves', 'kind' => $kind, 'room_placements' => []]]);
     $applied = [];
     $editor->method('applyCommand')->willReturnCallback(function (string $draft_id, array $command) use (&$applied): array {
       $applied[] = [$command['type'], $command['expected_revision']];
@@ -80,28 +83,32 @@ class BuildSiteFromStoryBriefToolTest extends UnitTestCase {
       ->execute(['expected_revision' => 3], $this->context($editor));
   }
 
-  public function testDistrictBuildRequiresGroundBeforeAnyRoom(): void {
-    $rooms = $this->createMock(CanonicalRoomBuildService::class);
-    $rooms->expects($this->never())->method('build');
-    $generation = $this->createMock(EditorCanonicalGenerationPlanService::class);
-    $generation->expects($this->never())->method('generateDungeonLayout');
+  public static function siteKinds(): array {
+    return [['dungeon'], ['district']];
+  }
+
+  /**
+   * @dataProvider streetGuidanceCases
+   */
+  public function testMissingStoryRoomGuidanceMatchesAvailableGround(array $placements, string $tool): void {
     $editor = $this->createMock(DungeonEditorService::class);
-    $editor->method('getDraft')->willReturn([
-      'draft_id' => 'd1',
-      'revision' => 3,
-      'dungeon' => [
-        'dungeon_id' => 'kobold-caves',
-        'kind' => 'district',
-        'room_placements' => [],
-      ],
-    ]);
-    $editor->method('describe')->willReturn(['placements' => []]);
+    $editor->method('validateDraft')->willReturn(['findings' => [[
+      'severity' => 'error',
+      'code' => 'story_room_not_placed',
+      'message' => 'Story room not placed: cave-mouth.',
+    ]]]);
+    $editor->method('describe')->willReturn(['kind' => 'district', 'placements' => $placements]);
+    $editor->method('roomLibrary')->willReturn([['room_id' => 'cave-mouth']]);
 
-    $result = $this->tool($this->brief(['cave-mouth', 'warren']), $rooms, $generation)
-      ->execute(['expected_revision' => 3], $this->context($editor));
+    $packet = DungeonValidationTroubleshootingGuide::packet($this->context($editor));
+    $this->assertSame($tool, $packet['required_tool']);
+  }
 
-    $this->assertSame('district_ground_required', $result['state']);
-    $this->assertSame(2, $result['building_count']);
+  public static function streetGuidanceCases(): array {
+    return [
+      [[], 'plan_dungeon_commands'],
+      [[['room' => ['room_type' => 'street']]], 'plan_district_building'],
+    ];
   }
 
   private function tool(array $brief, CanonicalRoomBuildService $rooms, EditorCanonicalGenerationPlanService $generation): BuildSiteFromStoryBriefTool {

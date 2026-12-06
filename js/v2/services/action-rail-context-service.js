@@ -360,6 +360,7 @@ export function buildActionRailContext(stateManager) {
     actorPortraitUrl,
     characterId,
     runtimeContext,
+    runtimeGameState,
     phaseSnapshot,
     encounterId,
     campaignClock,

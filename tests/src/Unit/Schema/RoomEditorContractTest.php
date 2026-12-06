@@ -569,7 +569,6 @@ class RoomEditorContractTest extends UnitTestCase {
       'definition_ref' => ['family' => 'actor'],
       'anchor_hex' => ['q' => 10, 'r' => 21],
       'facing' => 0,
-      'footprint' => [['q' => 0, 'r' => 0]],
     ];
     $collision->invoke($service, $room, $candidate, 'building');
     $candidate['anchor_hex'] = ['q' => 11, 'r' => 20];
@@ -951,6 +950,7 @@ class RoomEditorContractTest extends UnitTestCase {
             'instance_id' => '22222222-2222-4222-8222-222222222222',
             'definition_ref' => ['family' => 'actor', 'definition_id' => 'npc_tavern_keeper', 'version' => '1.0.0'],
             'anchor_hex' => ['q' => 0, 'r' => 0],
+            'footprint' => [['q' => 0, 'r' => 0]],
             'facing' => 0,
             'elevation_ft' => 0,
             'overrides' => [],

@@ -1,6 +1,15 @@
 # H3 spatial coordinate and projection contract
 
-Updated: 2026-12-03. P2.2 specification complete; not implemented.
+**Superseded in part:** Native H3 indexes identify map hexes. The legacy
+axial grid can map multiple centers to one H3 cell and cannot be silently
+relabelled as a native grid. References below to source-cell UUIDs and the
+five-foot axial grid as the permanent map are historical proposals. See the
+[revised direction](H3_RESOLUTION_SCOPE_IMPLEMENTATION_PLAN.md).
+
+Updated: 2026-12-04. P2.2 specification complete; runtime cutover is not
+implemented. The shared H3 helper now provides the five-foot frame's
+level-center projection with domain checking, but no runtime owner uses it.
+It validates centers only, not full geometry or cross-context authorization.
 
 Depends on P1.2 and P2.1 in the
 [delivery plan](H3_RESOLUTION_SCOPE_IMPLEMENTATION_PLAN.md).
@@ -106,6 +115,16 @@ includes the relevant context and projection revision. Same H3 text in
 different contexts is not adjacency or shared ownership. Queries without
 complete context fail with producer/consumer information.
 
+Separate district dungeons may be explicitly bound to a shared geographic
+frame and city, without merging their runtime identities. Such bindings
+alone do not establish authorization, traversal, or a cross-context query.
+The user requires neighboring district dungeons; the existing same-context
+scope contract does not yet support their combined r11 neighborhood.
+Implement authorized cross-context discovery and snapshots, plus an atomic
+actor context handoff on ordinary legal movement, before claiming seamless
+walking or prefetch across district boundaries. Waypoints and the existing
+navigation methodology serve quick travel, not ordinary border crossing.
+
 ### C03 - Transform once, then project
 
 The only integer room-to-level transform is
@@ -188,8 +207,10 @@ actor/attachment height is an explicit offset when its owner supports it.
 Do not infer vertical separation from depth or flatten stacked levels into
 one H3 scope.
 
-Default tactical scope stays in one level context. A connector may reference
-endpoints in two distinct contexts without asserting geometric adjacency.
+Unbound or vertically distinct levels stay isolated. Explicitly bound,
+coplanar district contexts in one authorized city are an exception: their
+current-plus-neighbor r11 scope is shared, without merging owner identities.
+A connector may reference endpoints in two distinct contexts without asserting geometric adjacency.
 Cross-level range, light or effects require an explicit vertical/portal
 policy in P4.1 and actual datum relationships where metric comparison is
 required. Without them, the operation is unsupported, not zero-height.
@@ -349,7 +370,7 @@ $native = FFI::cdef(
    int cellToParent(H3Index cell, int res, H3Index *out);',
   'libh3.so.1'
 );
-$origin = H3SpatialHelper::projectAxialHexToLatLng('scope-probe', 0, 0);
+$origin = ['latitude' => 0.000421, 'longitude' => 0.000870];
 $groups = [];
 $lineageDifferences = [];
 for ($q = -10; $q <= 10; $q++) {

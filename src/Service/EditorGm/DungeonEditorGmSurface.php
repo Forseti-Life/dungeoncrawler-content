@@ -140,7 +140,7 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
   }
 
   public function label(): string {
-    return 'Dungeon Editor';
+    return 'District Editor';
   }
 
   public function validationForDungeon(string $dungeon_id, string $profile): array {

@@ -13,24 +13,22 @@ final class StorylineDefinitionOverlayService {
   ) {}
 
   /**
-   * Applies an overlay to a hash-verified definition snapshot.
+   * Applies an overlay to the selected definition version.
    *
    * This checks the definition schema, not publication attestation, ownership,
    * cross-object compatibility, or runtime composition.
    */
   public function apply(string $family, string $definition_id, string $version, array $pin, array $operations): array {
     $snapshot = $pin['snapshot'] ?? NULL;
-    $hash = $pin['snapshot_hash'] ?? NULL;
     if (!in_array($family, CanonicalDefinitionService::FAMILIES, TRUE)
       || $definition_id === '' || trim($definition_id) !== $definition_id
       || $version === '' || trim($version) !== $version
-      || !is_array($snapshot) || !is_string($hash) || preg_match('/^[a-f0-9]{64}$/', $hash) !== 1
-      || !CanonicalDefinitionService::placementSnapshotMatches($snapshot, $family, $definition_id, $version)) {
+      || !is_array($snapshot)
+      || ($snapshot['family'] ?? NULL) !== $family
+      || ($snapshot['definition_id'] ?? NULL) !== $definition_id
+      || ($snapshot['definition_version'] ?? NULL) !== $version
+      || !is_array($snapshot['payload'] ?? NULL)) {
       throw new \UnexpectedValueException('storyline_overlay_definition_pin_invalid:' . $family . ':' . $definition_id);
-    }
-    $actual = hash('sha256', json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
-    if (!hash_equals($hash, $actual)) {
-      throw new \UnexpectedValueException('storyline_overlay_definition_pin_integrity_invalid:' . $family . ':' . $definition_id);
     }
     $payload = $snapshot['payload'];
     $id_field = $this->definitions->idProperty($family);

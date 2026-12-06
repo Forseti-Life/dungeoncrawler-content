@@ -2,6 +2,7 @@
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\Core\Database\Connection;
 use Drupal\dungeoncrawler_content\Service\ObjectState\ObjectRef;
 use Drupal\dungeoncrawler_content\Service\ObjectState\ObjectStateEnvelope;
 use Drupal\dungeoncrawler_content\Service\ObjectState\ObjectStateProviderInterface;
@@ -25,10 +26,8 @@ use Drupal\dungeoncrawler_content\Service\ObjectState\ObjectStateProviderInterfa
  *   service permitted to consume it for current-state reads (frozen container
  *   allowlist). The store is a pure query lane, extracted only to break the DI
  *   cycle so exactly one current-state authority remains.
- * - The canonical library definition (immutable) is owned by
- *   {@see CanonicalDefinitionService}; this owner binds a mutable campaign
- *   instance to its canonical definition ref/version explicitly and never
- *   substitutes an item by slug/name.
+ * - {@see CanonicalDefinitionService} owns library definitions. Campaign
+ *   copies take precedence over their canonical sources.
  *
  * Every read is guarded by {@see CampaignLifecycleService}: archived/legacy
  * campaigns hard-fail with `legacy_campaign_archived` and are never read by the
@@ -73,6 +72,7 @@ class ItemStateService implements ObjectStateProviderInterface {
     protected ItemInstanceStore $itemInstanceStore,
     protected CanonicalDefinitionService $canonicalDefinitions,
     protected CampaignLifecycleService $campaignLifecycle,
+    protected Connection $database,
   ) {}
 
   /**
@@ -111,6 +111,22 @@ class ItemStateService implements ObjectStateProviderInterface {
   }
 
   /**
+   * Retrieve the current item states located in a campaign room.
+   *
+   * @return array<int, array<string, mixed>>
+   *   Current states for room item instances.
+   */
+  public function getRoomStates(int $campaign_id, string $room_id): array {
+    $this->campaignLifecycle->assertLaunchable($campaign_id);
+    (new StorylineActorSourceBindingStorage($this->database))
+      ->assertCampaignInventoryCompositionReady($campaign_id);
+    return array_map(
+      fn(array $row): array => $this->assembleItemState($row),
+      $this->itemInstanceStore->loadRoomRows($campaign_id, $room_id)
+    );
+  }
+
+  /**
    * Assemble the canonical current-state read from a raw item-instance row.
    *
    * Guards the owning campaign first, then binds the canonical definition,
@@ -131,17 +147,23 @@ class ItemStateService implements ObjectStateProviderInterface {
     if ($campaign_id !== NULL && $campaign_id > 0) {
       $this->campaignLifecycle->assertLaunchable($campaign_id);
     }
+    (new StorylineActorSourceBindingStorage($this->database))
+      ->assertCampaignInventoryCompositionReady($campaign_id);
 
-    // 2) Bind the canonical, non-quarantined definition explicitly. Missing or
-    // quarantined/noncanonical definitions hard-fail; no slug/name substitution.
+    // 2) Bind the canonical definition or explicitly transient item.
     if ($item_id === '') {
       throw new \OutOfBoundsException('item_definition_missing: instance references no definition id.');
     }
-    $definition = $this->canonicalDefinitions->requireCanonicalDefinitionRef(self::DEFINITION_FAMILY, $item_id);
-
-    $state = json_decode((string) ($row['state_data'] ?? '{}'), TRUE);
-    if (!is_array($state)) {
-      $state = [];
+    $state = self::decodeStoredInstanceState($row);
+    if (is_array($state['transient_campaign_item'] ?? NULL)) {
+      $definition = $this->transientItemDefinitionRef(
+        $state,
+        $item_id,
+        $item_instance_id
+      );
+    }
+    else {
+      $definition = $this->canonicalDefinitions->requireCurrentCanonicalItem($item_id);
     }
 
     $location_type = strtolower(trim((string) ($row['location_type'] ?? '')));
@@ -188,6 +210,125 @@ class ItemStateService implements ObjectStateProviderInterface {
       'created' => $created,
       'updated' => $updated,
     ];
+  }
+
+  /**
+   * Builds an attested definition reference from one temporary item instance.
+   */
+  private function transientItemDefinitionRef(
+    array $state,
+    string $item_id,
+    string $item_instance_id,
+  ): array {
+    $lifecycle = $state['transient_campaign_item'] ?? NULL;
+    $name = trim((string) ($state['name'] ?? ''));
+    $category = trim((string) (
+      $state['item_type'] ?? $state['type'] ?? ''
+    ));
+    if (!is_array($lifecycle)
+      || ($lifecycle['schema_version'] ?? '')
+        !== 'transient-campaign-item-v1'
+      || trim((string) ($lifecycle['source_definition'] ?? '')) === ''
+      || (int) ($lifecycle['created_at'] ?? 0) <= 0
+      || (int) ($lifecycle['expires_at'] ?? 0)
+        <= (int) ($lifecycle['created_at'] ?? 0)
+      || $name === ''
+      || $category === '') {
+      throw new \UnexpectedValueException(
+        'transient_campaign_item_contract_invalid:' . $item_instance_id
+      );
+    }
+    return [
+      'definition_id' => $item_id,
+      'version' => 'transient-campaign-item-v1',
+      'family' => 'item',
+      'label' => $name,
+      'category' => $category,
+      'source_table' => 'dc_campaign_item_instances',
+      'source_hash' => hash(
+        'sha256',
+        json_encode([
+          'item_id' => $item_id,
+          'name' => $name,
+          'category' => $category,
+          'lifecycle' => $lifecycle,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)
+      ),
+    ];
+  }
+
+  /**
+   * Selects the instance or campaign's captured item source version.
+   */
+  public static function resolveSourceVersion(Connection $database, array $row, array $state): ?string {
+    $has_instance_version = array_key_exists('source_item_version', $state);
+    $source_version = $state['source_item_version'] ?? NULL;
+    $campaign_id = (int) ($row['campaign_id'] ?? 0);
+    if (!$has_instance_version && $campaign_id > 0) {
+      $item_id = (string) ($row['item_id'] ?? '');
+      $source_version = $database->select('dc_campaign_content_registry', 'r')
+        ->fields('r', ['source_version'])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('content_type', 'item')
+        ->condition('content_id', $item_id)
+        ->condition('source_content_id', $item_id)
+        ->execute()->fetchField();
+      $source_version = $source_version === FALSE ? NULL : $source_version;
+    }
+    if ($source_version !== NULL || $has_instance_version) {
+      if (!is_string($source_version) || $source_version === '') {
+        throw new \UnexpectedValueException('item_instance_source_version_invalid:' . (string) ($row['item_instance_id'] ?? ''));
+      }
+      return $source_version;
+    }
+    return NULL;
+  }
+
+  /**
+   * Loads the campaign-owned copy when the item was projected into a campaign.
+   */
+  public static function loadCampaignItemSource(Connection $database, array $row): ?array {
+    $campaign_id = (int) ($row['campaign_id'] ?? 0);
+    if ($campaign_id <= 0 || !$database->schema()->tableExists('dc_campaign_content_registry')) {
+      return NULL;
+    }
+    $item_id = (string) ($row['item_id'] ?? '');
+    $source = $database->select('dc_campaign_content_registry', 'r')->fields('r')
+      ->condition('campaign_id', $campaign_id)->condition('content_type', 'item')
+      ->condition('content_id', $item_id)->condition('source_content_id', $item_id)
+      ->execute()->fetchAssoc();
+    return is_array($source) && !empty($source['source_version']) ? $source : NULL;
+  }
+
+  /**
+   * Decodes instance data without allowing it to replace its row identity.
+   *
+   * @return array<string, mixed>
+   *   The stored instance state.
+   */
+  public static function decodeStoredInstanceState(array $row): array {
+    $instance_id = (string) ($row['item_instance_id'] ?? '');
+    $item_id = (string) ($row['item_id'] ?? '');
+    $encoded = $row['state_data'] ?? '{}';
+    if (!is_string($encoded)) {
+      throw new \UnexpectedValueException('item_instance_state_invalid:' . $instance_id);
+    }
+    try {
+      $object = json_decode($encoded, FALSE, 512, JSON_THROW_ON_ERROR);
+      $state = json_decode($encoded, TRUE, 512, JSON_THROW_ON_ERROR);
+    }
+    catch (\JsonException $exception) {
+      throw new \UnexpectedValueException('item_instance_state_invalid:' . $instance_id, 0, $exception);
+    }
+    if (!$object instanceof \stdClass || !is_array($state)) {
+      throw new \UnexpectedValueException('item_instance_state_invalid:' . $instance_id);
+    }
+    foreach (['id' => $item_id, 'item_id' => $item_id, 'item_instance_id' => $instance_id] as $key => $expected) {
+      if (array_key_exists($key, $state) && $state[$key] !== $expected) {
+        throw new \UnexpectedValueException('item_instance_state_identity_conflict:' . $instance_id . ':' . $key);
+      }
+    }
+    return $state;
   }
 
   /**

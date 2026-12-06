@@ -3,6 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Geometry;
 
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer as T;
+use Drupal\dungeoncrawler_content\Geometry\RoomPlacementContainment;
 use Drupal\dungeoncrawler_content\Geometry\PlacementRules;
 use Drupal\dungeoncrawler_content\Geometry\DistrictInfillPlanner;
 use Drupal\dungeoncrawler_content\Geometry\DungeonReflowPlanner;
@@ -20,6 +21,46 @@ use Drupal\Tests\UnitTestCase;
  * @group dungeon_editor
  */
 class RoomPlacementTransformerTest extends UnitTestCase {
+
+  public function testInnermostPlacementResolvesNestedRoomHexes(): void {
+    $footprints = [
+      'street' => ['0:0' => TRUE, '1:0' => TRUE, '2:0' => TRUE, '3:0' => TRUE],
+      'building' => ['1:0' => TRUE, '2:0' => TRUE, '3:0' => TRUE],
+      'cellar' => ['2:0' => TRUE],
+    ];
+    $this->assertSame('street', RoomPlacementContainment::innermostAtHex($footprints, ['q' => 0, 'r' => 0]));
+    $this->assertSame('building', RoomPlacementContainment::innermostAtHex($footprints, ['q' => 1, 'r' => 0]));
+    $this->assertSame('cellar', RoomPlacementContainment::innermostAtHex(array_reverse($footprints, TRUE), ['q' => 2, 'r' => 0]));
+    $this->assertNull(RoomPlacementContainment::innermostAtHex($footprints, ['q' => 9, 'r' => 0]));
+  }
+
+  public function testInnermostPlacementRejectsAmbiguousOverlaps(): void {
+    $footprints = [
+      'room-a' => ['0:0' => TRUE, '1:0' => TRUE],
+      'room-b' => ['0:0' => TRUE, '-1:0' => TRUE],
+      'nested' => ['0:0' => TRUE],
+    ];
+    $this->expectException(\DomainException::class);
+    $this->expectExceptionMessage('overlap without strict containment');
+    RoomPlacementContainment::innermostAtHex($footprints, ['q' => 0, 'r' => 0]);
+  }
+
+  public function testInnermostPlacementUsesTransformedRoomGeometryWithoutLinks(): void {
+    $placement = ['origin' => ['q' => 4, 'r' => -3], 'rotation_steps' => 1];
+    $footprints = [
+      'outer' => RoomPlacementContainment::hexes(['hexes' => [
+        ['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0], ['q' => 0, 'r' => 1],
+      ]], $placement),
+      'inner' => RoomPlacementContainment::hexes(['hexes' => [['q' => 0, 'r' => 0]]], $placement),
+    ];
+    $this->assertSame('inner', RoomPlacementContainment::innermostAtHex($footprints, T::toLevel(['q' => 0, 'r' => 0], $placement)));
+    $this->assertSame('outer', RoomPlacementContainment::innermostAtHex($footprints, T::toLevel(['q' => 1, 'r' => 0], $placement)));
+  }
+
+  public function testInnermostPlacementRequiresLevelCoordinates(): void {
+    $this->expectException(\InvalidArgumentException::class);
+    RoomPlacementContainment::innermostAtHex([], ['q' => 0]);
+  }
 
   public function testDungeonReflowOrdinaryDungeonChangesEnclosure(): void {
     $rooms = [];

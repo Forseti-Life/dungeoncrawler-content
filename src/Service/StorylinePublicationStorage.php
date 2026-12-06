@@ -14,13 +14,13 @@ final class StorylinePublicationStorage {
   public function __construct(private readonly Connection $database) {}
 
   public function record(string $template_id, array $definition): string {
-    if ($template_id === '' || ($definition['template_id'] ?? NULL) !== $template_id) {
+    if ($template_id === '' || trim($template_id) !== $template_id || ($definition['template_id'] ?? NULL) !== $template_id) {
       throw new \InvalidArgumentException('storyline_publication_identity_mismatch:' . $template_id);
     }
     $encoded = json_encode($definition, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     $id = hash('sha256', $encoded);
     $existing_rows = $this->database->select(self::TABLE, 'v')
-      ->fields('v', ['publication_id', 'template_id', 'template_data'])
+      ->fields('v', ['publication_id', 'template_id', 'template_data', 'created_at', 'is_publication'])
       ->condition('publication_id', $id)
       ->range(0, 2)
       ->execute()
@@ -31,15 +31,27 @@ final class StorylinePublicationStorage {
         || $existing['template_id'] !== $template_id || $existing['template_data'] !== $encoded) {
         throw new \UnexpectedValueException('storyline_publication_integrity_invalid:' . $id);
       }
+      self::assertValidMetadata($existing, $id);
       return $id;
     }
-    $this->database->insert(self::TABLE)->fields([
-      'publication_id' => $id,
-      'template_id' => $template_id,
-      'template_data' => $encoded,
-      'created_at' => time(),
-    ])->execute();
-    return $id;
+    $transaction = $this->database->startTransaction();
+    try {
+      $this->database->insert(self::TABLE)->fields([
+        'publication_id' => $id,
+        'template_id' => $template_id,
+        'template_data' => $encoded,
+        'created_at' => time(),
+      ])->execute();
+      $snapshot = $this->load($template_id, $id);
+      if ($snapshot['is_publication']) {
+        throw new \UnexpectedValueException('storyline_publication_unexpected_marker:' . $id);
+      }
+      return $id;
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
   }
 
   public function recordVerified(string $template_id, array $definition, array $receipt): string {
@@ -66,17 +78,28 @@ final class StorylinePublicationStorage {
    * Attests content published by the canonical writer.
    */
   public function recordPublished(string $template_id, array $definition): string {
-    $id = $this->record($template_id, $definition);
-    $this->database->update(self::TABLE)
-      ->fields(['is_publication' => 1])
-      ->condition('publication_id', $id)
-      ->condition('template_id', $template_id)
-      ->execute();
-    return $id;
+    $transaction = $this->database->startTransaction();
+    try {
+      $id = $this->record($template_id, $definition);
+      $this->database->update(self::TABLE)
+        ->fields(['is_publication' => 1])
+        ->condition('publication_id', $id)
+        ->condition('template_id', $template_id)
+        ->execute();
+      $publication = $this->load($template_id, $id);
+      if (!$publication['is_publication']) {
+        throw new \UnexpectedValueException('storyline_publication_not_attested:' . $id);
+      }
+      return $id;
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
   }
 
   public function load(string $template_id, string $publication_id): array {
-    if ($template_id === '' || preg_match('/^[a-f0-9]{64}$/', $publication_id) !== 1) {
+    if ($template_id === '' || trim($template_id) !== $template_id || preg_match('/^[a-f0-9]{64}$/', $publication_id) !== 1) {
       throw new \InvalidArgumentException('storyline_publication_reference_invalid');
     }
     $rows = $this->database->select(self::TABLE, 'v')
@@ -94,6 +117,7 @@ final class StorylinePublicationStorage {
       throw new \UnexpectedValueException('storyline_publication_identity_mismatch:' . $publication_id);
     }
     $row = $rows[0];
+    self::assertValidMetadata($row, $publication_id);
     $encoded = (string) $row['template_data'];
     if (!hash_equals($publication_id, hash('sha256', $encoded))) {
       throw new \UnexpectedValueException('storyline_publication_integrity_invalid:' . $publication_id);
@@ -109,6 +133,56 @@ final class StorylinePublicationStorage {
       'created_at' => (int) $row['created_at'],
       'is_publication' => (bool) $row['is_publication'],
     ];
+  }
+
+  /**
+   * Loads a published storyline by its canonical version.
+   *
+   * Set $preserve_json_types to retain the distinction between JSON objects
+   * and arrays in template_data.
+   */
+  public function loadVersion(string $template_id, string $version, bool $preserve_json_types = FALSE): array {
+    $rows = $this->database->select(self::TABLE, 'v')
+      ->fields('v', ['publication_id', 'template_data', 'created_at'])
+      ->condition('template_id', $template_id)
+      ->condition('is_publication', 1)
+      ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    $match = NULL;
+    foreach ($rows as $row) {
+      $definition = json_decode((string) $row['template_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+      if (($definition['metadata']['version'] ?? $definition['version'] ?? NULL) !== $version) {
+        continue;
+      }
+      if ($match !== NULL) {
+        throw new \UnexpectedValueException('storyline_publication_version_ambiguous:' . $template_id . ':' . $version);
+      }
+      $match = [
+        'publication_id' => (string) $row['publication_id'],
+        'template_id' => $template_id,
+        'template_data' => $preserve_json_types
+          ? json_decode((string) $row['template_data'], FALSE, 512, JSON_THROW_ON_ERROR)
+          : $definition,
+        'created_at' => (int) $row['created_at'],
+        'is_publication' => TRUE,
+      ];
+    }
+    if ($match === NULL) {
+      throw new \OutOfBoundsException('storyline_publication_version_not_found:' . $template_id . ':' . $version);
+    }
+    return $match;
+  }
+
+  /**
+   * Requires valid storage metadata before trusting or replaying a snapshot.
+   */
+  private static function assertValidMetadata(array $row, string $publication_id): void {
+    $created = $row['created_at'] ?? NULL;
+    if ((!is_int($created) && (!is_string($created) || preg_match('/^[1-9][0-9]*$/D', $created) !== 1
+      || (string) (int) $created !== $created))
+      || (int) $created <= 0
+      || !in_array($row['is_publication'] ?? NULL, [0, 1, '0', '1'], TRUE)) {
+      throw new \UnexpectedValueException('storyline_publication_metadata_invalid:' . $publication_id);
+    }
   }
 
 }

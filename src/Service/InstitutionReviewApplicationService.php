@@ -147,14 +147,32 @@ class InstitutionReviewApplicationService {
       throw new \InvalidArgumentException('Campaign review rows require actor_row_id.');
     }
 
+    $transaction = $this->database->startTransaction();
+    try {
+      return $this->writeCampaignDecision($review_row, $actor_row_id);
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+  }
+
+  /**
+   * Applies the review while holding the affected actor row lock.
+   */
+  private function writeCampaignDecision(array $review_row, int $actor_row_id): array {
     $actor_row = $this->database->select('dc_campaign_characters', 'c')
       ->fields('c', ['id', 'state_data', 'updated'])
       ->condition('id', $actor_row_id)
       ->range(0, 1)
+      ->forUpdate()
       ->execute()
       ->fetchAssoc();
     if (!is_array($actor_row)) {
       throw new \InvalidArgumentException(sprintf('Campaign runtime actor row %d was not found.', $actor_row_id));
+    }
+    if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked($actor_row_id, $actor_row['state_data'] ?? NULL, TRUE)) {
+      throw new \DomainException('storyline_actor_institution_review_unavailable:' . $actor_row_id);
     }
 
     $state_data = $this->decodeJsonArray($actor_row['state_data'] ?? NULL);

@@ -10,7 +10,7 @@
  *   - If RenderComponent.spriteKey resolves to a loaded PIXI texture → PIXI.Sprite
  *   - Fallback: PIXI.Graphics circle colored by entity type
  *
- * Fires no bus events (rendering only).
+ * Emits canvas:actor-motion as a token glides.
  *
  * Subscribes to bus events:
  *   room:entities-changed  — rebuild tokens for full entity set
@@ -72,6 +72,8 @@ export class HexTokenRenderer {
     this._lastRoomTransitionId = '';
     /** @type {object|null} Active drag state */
     this._dragState = null;
+    this._motions = new Map();
+    this._motionFrame = null;
 
     this._unsubs = [];
   }
@@ -146,7 +148,12 @@ export class HexTokenRenderer {
    * Clear all tokens from the object container.
    * @private
    */
-  _clearAll() {
+  _clearAll(preserveMotion = false) {
+    if (!preserveMotion) {
+      for (const key of this._motions.keys()) this._finishMotion(key);
+      if (this._motionFrame !== null) window.cancelAnimationFrame(this._motionFrame);
+      this._motionFrame = null;
+    }
     this._clearCrowdedHexHoverState();
     this._hideEntityTooltip();
     this._tokens.forEach((container) => {
@@ -164,10 +171,13 @@ export class HexTokenRenderer {
    * @private
    */
   _rebuildAll(entities) {
-    this._clearAll();
+    this._clearAll(true);
 
     const objectContainer = this.hexCanvas?.objectContainer;
-    if (!objectContainer || !window.PIXI) return;
+    if (!objectContainer || !window.PIXI) {
+      for (const key of this._motions.keys()) this._finishMotion(key);
+      return;
+    }
 
     for (const entity of entities) {
       const pos = entity.getComponent?.('PositionComponent');
@@ -176,6 +186,13 @@ export class HexTokenRenderer {
       if (!pos || !render || render.visible === false) continue;
 
       const token = this._buildTokenContainer(entity, pos, render, identity);
+      const motion = this._motions.get(this._motionKey(entity));
+      if (motion) {
+        motion.token = token;
+        motion.entity = entity;
+        token.x = token._baseX = motion.x;
+        token.y = token._baseY = motion.y;
+      }
       token.zIndex = getZIndex(identity?.entityType ?? 'unknown', pos.q, pos.r);
       objectContainer.addChild(token);
       this._tokens.set(entity.id, token);
@@ -184,6 +201,9 @@ export class HexTokenRenderer {
     objectContainer.sortableChildren = true;
     objectContainer.sortChildren?.();
 
+    for (const [key, motion] of this._motions) {
+      if (!motion.token?.parent) this._finishMotion(key);
+    }
     this._applyStackingVisibility();
   }
 
@@ -433,6 +453,7 @@ export class HexTokenRenderer {
     }
 
     event?.stopPropagation?.();
+    if (this._motions.has(this._motionKey(entity))) return;
     const global = event?.data?.global || null;
     this._dragState = {
       token,
@@ -512,6 +533,8 @@ export class HexTokenRenderer {
 
     const global = event?.data?.global || null;
     const droppedHex = this.hexCanvas?.globalToAxial(global?.x, global?.y);
+    drag.token.x = drag.originX;
+    drag.token.y = drag.originY;
     let success = false;
     if (droppedHex && Number.isFinite(Number(droppedHex.q)) && Number.isFinite(Number(droppedHex.r))) {
       success = await Promise.resolve(this.options?.onDropEntity?.({
@@ -601,16 +624,66 @@ export class HexTokenRenderer {
     const pos = entity.getComponent?.('PositionComponent');
     if (!pos) return;
     const { x, y } = this.hexCanvas.axialToPixel(pos.q, pos.r, this.hexCanvas.config.hexSize);
-    token._baseX = x;
-    token._baseY = y;
-    token.x = x;
-    token.y = y;
+    const key = this._motionKey(entity);
+    const previous = this._motions.get(key);
+    if (previous && previous.toX === x && previous.toY === y) return;
+    const distance = Math.hypot(x - token.x, y - token.y);
+    const isActor = this.options?.isActor?.(entity) === true;
+    if (!isActor || distance < 0.01) {
+      if (previous) this._finishMotion(key);
+      token.x = token._baseX = x;
+      token.y = token._baseY = y;
+    } else {
+      const duration = Math.min(2500, Math.max(450, distance / (Math.sqrt(3) * this.hexCanvas.config.hexSize) * 450));
+      this._motions.set(key, {
+        token, entity, x: token.x, y: token.y,
+        fromX: token.x, fromY: token.y, toX: x, toY: y,
+        start: performance.now(), duration, waiters: previous?.waiters || [],
+      });
+      if (this._motionFrame === null) this._motionFrame = window.requestAnimationFrame((time) => this._advanceMotions(time));
+    }
 
     this._applyStackingVisibility();
 
-    if (this._spreadExpandedHexKey === `${Number(pos.q)}:${Number(pos.r)}`) {
+    if (!isActor && this._spreadExpandedHexKey === `${Number(pos.q)}:${Number(pos.r)}`) {
       this._setEntitySpreadForHex(pos.q, pos.r, true);
     }
+  }
+
+  _motionKey(entity) {
+    return String(entity?.instanceId || entity?.dcEntityRef || entity?.id || '');
+  }
+
+  _advanceMotions(time) {
+    this._motionFrame = null;
+    for (const [key, motion] of this._motions) {
+      const progress = Math.min(1, Math.max(0, (time - motion.start) / motion.duration));
+      const eased = progress * progress * (3 - 2 * progress);
+      motion.x = motion.fromX + (motion.toX - motion.fromX) * eased;
+      motion.y = motion.fromY + (motion.toY - motion.fromY) * eased;
+      motion.token.x = motion.token._baseX = motion.x;
+      motion.token.y = motion.token._baseY = motion.y;
+      this.bus.emit('canvas:actor-motion', { entity: motion.entity });
+      if (progress === 1) this._finishMotion(key);
+    }
+    if (this._motions.size) this._motionFrame = window.requestAnimationFrame((next) => this._advanceMotions(next));
+  }
+
+  _finishMotion(key) {
+    const motion = this._motions.get(key);
+    if (!motion) return;
+    this._motions.delete(key);
+    motion.waiters.forEach((resolve) => resolve());
+  }
+
+  waitForMotion(entity) {
+    const motion = this._motions.get(this._motionKey(entity));
+    return motion ? new Promise((resolve) => motion.waiters.push(resolve)) : Promise.resolve();
+  }
+
+  getRenderedPosition(entity) {
+    const token = this._tokens.get(entity?.id);
+    return token ? { x: token._baseX, y: token._baseY } : null;
   }
 
   /**

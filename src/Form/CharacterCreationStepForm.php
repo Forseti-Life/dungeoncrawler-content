@@ -35,6 +35,7 @@ use Drupal\dungeoncrawler_content\Service\ImageGenerationIntegrationService;
 use Drupal\dungeoncrawler_content\Service\CharacterPortraitGenerationService;
 use Drupal\dungeoncrawler_content\Service\SchemaLoader;
 use Drupal\dungeoncrawler_content\Service\SpellCatalogService;
+use Drupal\dungeoncrawler_content\Service\StorylineActorSourceBindingStorage;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
@@ -1568,6 +1569,10 @@ class CharacterCreationStepForm extends FormBase {
     int|string|null $character_id, int|string|null $campaign_id,
     int $next_version, bool $setup_shell, array $selected_items,
   ): void {
+    if ($step === 7 && $campaign_id && $selected_items !== []) {
+      (new StorylineActorSourceBindingStorage($this->database))
+        ->assertCampaignInventoryCompositionReady((int) $campaign_id);
+    }
     $character_data = $this->characterManager->canonicalizeCharacterData($this->wizardHardening->syncWizardDraftFromCharacterData($character_data));
     if (CharacterCreationValidationService::isCreatureCharacter($character_data)) {
       $character_data['ancestry'] = 'creature';
@@ -2186,6 +2191,24 @@ class CharacterCreationStepForm extends FormBase {
    *   'bulk', 'traits' keys.
    */
   private function createCampaignItemInstances(int $campaign_id, int $character_id, array $selected_items): void {
+    (new StorylineActorSourceBindingStorage($this->database))
+      ->assertCampaignInventoryCompositionReady($campaign_id);
+    $transaction = $this->database->startTransaction();
+    try {
+      (new StorylineActorSourceBindingStorage($this->database))
+        ->assertCampaignInventoryCompositionReady($campaign_id, TRUE);
+      $this->createCampaignItemInstancesLocked($campaign_id, $character_id, $selected_items);
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+  }
+
+  /**
+   * Replaces starting gear while the campaign actor guard is held.
+   */
+  private function createCampaignItemInstancesLocked(int $campaign_id, int $character_id, array $selected_items): void {
     $now = $this->time->getRequestTime();
 
     // Remove any existing instances for this character in this campaign to

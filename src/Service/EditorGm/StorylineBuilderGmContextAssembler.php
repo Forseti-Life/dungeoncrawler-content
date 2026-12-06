@@ -65,7 +65,8 @@ final class StorylineBuilderGmContextAssembler implements EditorGmContextAssembl
         ],
         'dependency_quest_inspection' => [
           'tool' => 'inspect_storyline_quest_references',
-          'instructions' => 'For quest-related dependency questions, inspect current quest references and explain them in plain language. They are unresolved, not ownership or version pins; ambiguous targets, locations and placeholders must not be guessed. Draft publication can change quest sources.',
+          'record_source_tool' => 'record_storyline_quest_source',
+          'instructions' => 'For quest-related dependency questions, inspect current quest references and explain them in plain language. They are unresolved, not ownership or version pins; ambiguous targets, locations and placeholders must not be guessed. Only when explicitly asked to record an owned task source, use the inspected version and observed source hash with record_storyline_quest_source. Recording history does not publish objects, establish provenance or create a dependency. Draft publication can change quest sources.',
         ],
         'warning_resolution' => [
           'refresh_tool' => 'get_storyline_draft_status',
@@ -113,7 +114,7 @@ final class StorylineBuilderGmContextAssembler implements EditorGmContextAssembl
           'manual_review_flag_required' => FALSE,
           'final_signoff_is_publication_receipt' => TRUE,
           'publication_receipt' => $draft['publication_receipt'] ?? NULL,
-          'instructions' => 'Review runs canonical validation. There is no separate review-completed checkbox or signoff document to invent. An explicit "Review and create" or final-signoff command publishes the current revision through publish_storyline_draft and stores its native publication receipt. Never substitute another review or change story content for that command.',
+          'instructions' => 'Review runs canonical validation. There is no separate review-completed checkbox or signoff document to invent. An explicit "Review and create" or final-signoff command publishes the current revision through publish_storyline_draft and stores its native publication receipt. That receipt covers the storyline template, not an attested complete set of frozen linked objects. The completion percentage measures authoring, not full object publication or safe dependency reuse. Explain this distinction in plain language when asked. Never substitute another review or change story content for that command.',
         ],
       ],
       'validation_summary' => [

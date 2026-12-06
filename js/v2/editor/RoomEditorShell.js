@@ -33,7 +33,7 @@
 /* global PIXI */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261202-building-footprints-2';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261206-scope-fade-1';
 import { SpriteService } from '../../SpriteService.js?v=20261129-terrain-texture-wire-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
 import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-terrain-texture-wire-1';
@@ -70,7 +70,7 @@ const FAMILY_COLORS = {
 };
 
 const TERRAIN_TYPES = [
-  'stone_floor', 'rough_stone', 'smooth_stone', 'dirt', 'mud', 'sand',
+  'stone_floor', 'rough_stone', 'smooth_stone', 'dirt', 'mud', 'sand', 'snow',
   'water_shallow', 'water_deep', 'ice', 'lava', 'fungal_growth', 'bone',
   'crystal', 'metal_grate', 'wooden_floor', 'carpet', 'rubble', 'void', 'wall',
 ];
@@ -85,7 +85,7 @@ const ROOM_TYPES = [
   'trap_room', 'puzzle_room', 'vault_room', 'safe_room', 'street',
 ];
 
-const SIZE_CATEGORIES = ['tiny', 'small', 'medium', 'large', 'huge', 'gargantuan'];
+const SIZE_CATEGORIES = ['tiny', 'small', 'medium', 'large', 'huge', 'gargantuan', 'district'];
 
 /** Facing index to compass name, as the token notch is drawn (0 is north, clockwise). */
 const FACING_NAMES = ['N', 'NE', 'SE', 'S', 'SW', 'NW'];

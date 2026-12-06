@@ -12,6 +12,7 @@ use Drupal\dungeoncrawler_content\Geometry\RoomPortEdgePolicy;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorDraftStatusProjection;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorWarningReview;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
  * Canonical room authoring authority for drafts, commands, and publication.
@@ -22,7 +23,7 @@ class RoomEditorService {
 
 
   private const TERRAIN_TYPES = [
-    'stone_floor', 'rough_stone', 'smooth_stone', 'dirt', 'mud', 'sand',
+    'stone_floor', 'rough_stone', 'smooth_stone', 'dirt', 'mud', 'sand', 'snow',
     'water_shallow', 'water_deep', 'ice', 'lava', 'fungal_growth', 'bone',
     'crystal', 'metal_grate', 'wooden_floor', 'carpet', 'rubble', 'void', 'wall',
   ];
@@ -48,7 +49,7 @@ class RoomEditorService {
     'trap_room', 'puzzle_room', 'vault_room', 'safe_room', 'street',
   ];
 
-  private const SIZE_CATEGORIES = ['tiny', 'small', 'medium', 'large', 'huge', 'gargantuan'];
+  private const SIZE_CATEGORIES = ['tiny', 'small', 'medium', 'large', 'huge', 'gargantuan', 'district'];
   private const SIZE_HEX_RANGES = [
     'tiny' => [1, 12],
     'small' => [1, 24],
@@ -56,6 +57,7 @@ class RoomEditorService {
     'large' => [7, 75],
     'huge' => [20, 120],
     'gargantuan' => [40, 500],
+    'district' => [1, 10000],
   ];
 
   /**
@@ -1322,6 +1324,39 @@ class RoomEditorService {
     if ($expected_base !== $draft['base_version_id']) {
       throw new \RuntimeException('base_version_conflict');
     }
+    if ($draft['status'] === 'published') {
+      $stored = $this->database->select('dungeoncrawler_content_room_editor_drafts', 'd')
+        ->fields('d', ['room_payload', 'payload_hash', 'revision', 'status', 'published_version_id'])
+        ->condition('draft_id', $draft_id)
+        ->execute()->fetchAssoc();
+      if (!is_array($stored) || (int) $stored['revision'] !== (int) $draft['revision']
+        || $stored['status'] !== 'published' || $stored['published_version_id'] !== $draft['published_version_id']) {
+        throw new \RuntimeException('revision_conflict');
+      }
+      $payload = (string) $stored['room_payload'];
+      $hash = hash('sha256', $payload);
+      if (!hash_equals((string) $stored['payload_hash'], $hash)) {
+        throw new \RuntimeException('published_room_draft_payload_integrity_invalid:' . $draft_id);
+      }
+      $published_room = $this->loadPublishedPayload((string) $draft['published_version_id']);
+      if (($published_room['room_id'] ?? NULL) !== $draft['room_id']) {
+        throw new \RuntimeException('published_room_draft_identity_mismatch:' . $draft_id);
+      }
+      $replay = $this->completeExistingPublicationReplay(
+        'dungeoncrawler_content_room_versions',
+        'dungeoncrawler_content_rooms',
+        'room_id',
+        (string) $draft['room_id'],
+        $hash,
+        'dungeoncrawler_content_room_editor_drafts',
+        $draft_id,
+        (int) $draft['revision'],
+      );
+      if ($replay === NULL) {
+        throw new \DomainException('draft_not_active');
+      }
+      return ['room_id' => $draft['room_id'], 'payload_hash' => $hash] + $replay;
+    }
     $preparation = $this->preparePublication($draft_id, (int) $request['expected_revision']);
     $draft = $preparation['draft'];
     if (empty($preparation['validation']['is_valid'])) {
@@ -1410,6 +1445,7 @@ class RoomEditorService {
         throw new \DomainException('version_already_exists');
       }
 
+      $this->capturePublicationItemDefinitions($room);
       $this->database->insert('dungeoncrawler_content_room_versions')
         ->fields([
           'version_id' => $version_id,
@@ -1490,6 +1526,25 @@ class RoomEditorService {
         : $current_base,
       'rebased_from_version_id' => $rebased_from_version_id,
     ];
+  }
+
+  /**
+   * Capture item sources atomically with the room that pins them.
+   */
+  private function capturePublicationItemDefinitions(array $room): void {
+    $versions = new CanonicalItemVersionStorage($this->database);
+    foreach ((array) ($room['placements'] ?? []) as $placement) {
+      $reference = $placement['definition_ref'] ?? [];
+      if (($reference['family'] ?? NULL) !== 'item') {
+        continue;
+      }
+      $item_id = (string) ($reference['definition_id'] ?? '');
+      $captured = $versions->capture($item_id);
+      if ($captured['version'] !== ($reference['version'] ?? NULL)
+        || $this->definitions->placementSnapshot('item', $item_id) !== ($placement['definition_snapshot'] ?? NULL)) {
+        throw new \DomainException('room_item_definition_revision_conflict:' . $item_id);
+      }
+    }
   }
 
   /**
@@ -1770,6 +1825,46 @@ class RoomEditorService {
           throw new \DomainException('hex_already_exists');
         }
         $room['hexes'][] = $hex;
+        break;
+
+      case 'set_district_footprint':
+        $origin = $payload['h3_origin'] ?? NULL;
+        $terrain = $payload['terrain_type'] ?? NULL;
+        if (!is_array($origin)
+          || (!is_int($origin['latitude'] ?? NULL) && !is_float($origin['latitude'] ?? NULL))
+          || (!is_int($origin['longitude'] ?? NULL) && !is_float($origin['longitude'] ?? NULL))
+          || !is_string($terrain) || !in_array($terrain, self::TERRAIN_TYPES, TRUE)
+          || count($room['entry_ports']) !== 1 || $room['exit_ports'] !== []) {
+          throw new \InvalidArgumentException('district_footprint_invalid');
+        }
+        $anchor = H3SpatialHelper::latLngToH3Index((float) $origin['latitude'], (float) $origin['longitude'], H3SpatialHelper::TACTICAL_RESOLUTION);
+        $hexes = [];
+        $previous_hexes = [];
+        foreach ($room['hexes'] as $hex) {
+          $previous_hexes[$hex['q'] . ':' . $hex['r']] = $hex;
+        }
+        foreach (H3SpatialHelper::districtTacticalCells($anchor) as $cell) {
+          $offset = H3SpatialHelper::h3CellOffset($anchor, $cell);
+          $key = $offset['q'] . ':' . $offset['r'];
+          $hex = $previous_hexes[$key] ?? ($offset + ['elevation_ft' => 0, 'lighting' => 'bright_light']);
+          if (isset($hex['h3_index_res14']) && $hex['h3_index_res14'] !== $cell) {
+            throw new \DomainException('district_footprint_existing_h3_mismatch');
+          }
+          $hex['terrain_type'] = $terrain;
+          $hexes[] = $hex;
+          unset($previous_hexes[$key]);
+        }
+        if ($previous_hexes !== []) {
+          throw new \DomainException('district_footprint_existing_hex_outside');
+        }
+        $room['hexes'] = $hexes;
+        $room['size_category'] = 'district';
+        $room['metadata']['district_footprint_anchor'] = $anchor;
+        $room['terrain']['type'] = $terrain;
+        $target = RoomPortEdgePolicy::target($room, $room['entry_ports'][0]);
+        $room['entry_ports'][0]['hex'] = $target['hex'];
+        $room['entry_ports'][0]['edge'] = $target['edge'];
+        $room['entry_ports'][0]['arrival_facing'] = ($target['edge'] + 3) % 6;
         break;
 
       case 'set_street_footprint':
@@ -3490,12 +3585,11 @@ class RoomEditorService {
       if (is_array($hex) && is_numeric($hex['q'] ?? NULL) && is_numeric($hex['r'] ?? NULL)) {
         $existing_h3 = trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? ''));
         if ($existing_h3 === '') {
-          $latlng = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::projectAxialHexToLatLng($room_id, (int) $hex['q'], (int) $hex['r']);
-          $existing_h3 = strtolower(\Drupal\dungeoncrawler_content\Support\H3SpatialHelper::latLngToH3Index(
-            (float) $latlng['latitude'],
-            (float) $latlng['longitude'],
-            14
-          ));
+          $existing_h3 = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::projectDungeonLevelCell(
+            $room_id,
+            (int) $hex['q'],
+            (int) $hex['r'],
+          )['h3_index'];
         }
         $hex['h3_index'] = strtolower($existing_h3);
         $hex['h3_index_res14'] = strtolower($existing_h3);
@@ -3606,7 +3700,7 @@ class RoomEditorService {
   }
 
   private function encode(mixed $value): string {
-    return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
   }
 
   /**

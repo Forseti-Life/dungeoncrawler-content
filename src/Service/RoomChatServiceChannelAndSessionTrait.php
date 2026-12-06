@@ -467,7 +467,8 @@ trait RoomChatServiceChannelAndSessionTrait {
     string $opened_by,
     string $target_entity_ref,
     string $target_name,
-    string $source_ability = 'whisper'
+    string $source_ability = 'whisper',
+    array $extra_meta = []
   ): array {
     try {
       $dungeon_snapshot = $this->loadLatestDungeonSnapshot($campaign_id, $room_id);
@@ -499,7 +500,8 @@ trait RoomChatServiceChannelAndSessionTrait {
       $opened_by,
       $target_entity_ref,
       $target_name,
-      $source_ability
+      $source_ability,
+      $extra_meta
     );
 
     if ($result['success']) {

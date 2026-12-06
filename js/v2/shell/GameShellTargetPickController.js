@@ -78,7 +78,28 @@ export class GameShellTargetPickController {
     }
     if (shell._targetPickPromptEl instanceof HTMLElement) {
       shell._targetPickPromptEl.hidden = !active;
-      shell._targetPickPromptEl.textContent = active ? String(promptLabel || 'Pick target').trim() : '';
+      shell._targetPickPromptEl.replaceChildren();
+      if (active) {
+        const text = document.createElement('span');
+        text.textContent = String(promptLabel || 'Pick target').trim();
+        shell._targetPickPromptEl.appendChild(text);
+        const session = shell._targetPickSession;
+        const selected = Array.isArray(session?.selectedTargets)
+          ? session.selectedTargets.length
+          : 0;
+        const minimum = Number(session?.minTargets || 1);
+        if (String(session?.completionPolicy || '') === 'manual'
+          && selected >= minimum) {
+          const finish = document.createElement('button');
+          finish.type = 'button';
+          finish.className = 'btn btn-action';
+          finish.textContent = 'Finish selection';
+          finish.addEventListener('click', () => {
+            this.completeTargetPickSession();
+          }, { once: true });
+          shell._targetPickPromptEl.appendChild(finish);
+        }
+      }
     }
     const instruction = document.getElementById('action-instruction');
     if (instruction instanceof HTMLElement && active) {
@@ -121,6 +142,24 @@ export class GameShellTargetPickController {
     const allowDuplicateTargets = executionButton?.dataset?.allowDuplicateTargets === '1';
     const rangeFt = Number(executionButton?.dataset?.rangeFt || 0);
     const maxRangeFt = Number.isFinite(rangeFt) && rangeFt > 0 ? Math.max(0, Math.trunc(rangeFt)) : null;
+    let targetRoles = [];
+    const targetRolesRaw = String(
+      executionButton?.dataset?.targetRolesJson || ''
+    ).trim();
+    if (targetRolesRaw) {
+      try {
+        const parsed = JSON.parse(targetRolesRaw);
+        if (Array.isArray(parsed)) {
+          targetRoles = parsed.filter((role) => (
+            role
+            && typeof role === 'object'
+            && String(role.id || '').trim()
+          ));
+        }
+      } catch (_error) {
+        targetRoles = [];
+      }
+    }
     const resolvedPrompt = String(promptLabel || '').trim() || 'Pick target';
     shell._targetPickSession = {
       actionKey: normalizedAction,
@@ -134,11 +173,15 @@ export class GameShellTargetPickController {
       completionPolicy,
       allowDuplicateTargets,
       maxRangeFt,
+      targetRoles,
       selectedTargets: [],
       sourceSurface: 'action-rail',
     };
     shell.activateGameShellTab('map');
-    const prompt = maxTargets > 1 ? `${resolvedPrompt} (0/${maxTargets})` : resolvedPrompt;
+    const firstRole = targetRoles[0] || null;
+    const prompt = firstRole
+      ? `Pick ${String(firstRole.label || firstRole.id).trim()} target (0/${maxTargets})`
+      : (maxTargets > 1 ? `${resolvedPrompt} (0/${maxTargets})` : resolvedPrompt);
     this.setTargetPickOverlay(true, prompt);
     console.info('[GameShell] target pick session started', {
       actionKey: normalizedAction,
@@ -150,6 +193,7 @@ export class GameShellTargetPickController {
       selectionMode,
       completionPolicy,
       maxRangeFt,
+      targetRoles,
     });
   }
 
@@ -237,7 +281,10 @@ export class GameShellTargetPickController {
     }
     const actor = this.resolveEntityByInstanceRef(session.actorRef) || shell.findLaunchPlayerEntity?.() || null;
     const targetEntity = this.resolvePrimaryHexEntity(q, r, providedEntities);
-    const kinds = Array.isArray(session.allowedKinds) ? session.allowedKinds : [];
+    const nextRole = this.resolveCurrentTargetRole(session);
+    const kinds = nextRole
+      ? [String(nextRole.targeting || '').trim().toLowerCase()]
+      : (Array.isArray(session.allowedKinds) ? session.allowedKinds : []);
     const button = session.button;
     console.info('[GameShell] target pick click received', {
       actionKey: session.actionKey,
@@ -274,6 +321,7 @@ export class GameShellTargetPickController {
         target_entity_id: String(entity.id || '').trim() || null,
         target_hex: { q: Number(q), r: Number(r) },
         target_label: targetName || null,
+        target_role: nextRole ? String(nextRole.id || '').trim() : '',
       };
     };
 
@@ -345,6 +393,7 @@ export class GameShellTargetPickController {
         target_entity_id: null,
         target_hex: { q: Number(q), r: Number(r) },
         target_label: `Area origin (${q}, ${r})`,
+        target_role: nextRole ? String(nextRole.id || '').trim() : '',
       };
     } else if (kinds.includes('connected_room')) {
       const capability = shell.resolveNavigationCapabilityAtHex?.(q, r) || null;
@@ -388,18 +437,59 @@ export class GameShellTargetPickController {
     const maxTargets = Number.isFinite(Number(session.maxTargets)) ? Number(session.maxTargets) : 1;
     const minTargets = Number.isFinite(Number(session.minTargets)) ? Number(session.minTargets) : 1;
     const completionPolicy = String(session.completionPolicy || '').trim().toLowerCase();
-    const shouldComplete = selectedCount >= minTargets
+    const shouldComplete = completionPolicy !== 'manual'
+      && selectedCount >= minTargets
       && (session.selectionMode !== 'multi' || completionPolicy === 'min_targets' || selectedCount >= maxTargets);
     if (!shouldComplete) {
-      this.setTargetPickOverlay(true, `${session.promptLabel} (${selectedCount}/${maxTargets})`);
+      const followingRole = this.resolveCurrentTargetRole(session);
+      const rolePrompt = followingRole
+        ? `Pick ${String(followingRole.label || followingRole.id).trim()} target`
+        : session.promptLabel;
+      this.setTargetPickOverlay(true, `${rolePrompt} (${selectedCount}/${maxTargets})`);
       return true;
     }
 
-    this.applyLegacySelectionDataset(button, session.selectedTargets[0] || null);
-    button.dataset.targetsJson = JSON.stringify(session.selectedTargets || []);
-    button.dataset.targetQ = button.dataset.targetQ || String(q);
-    button.dataset.targetR = button.dataset.targetR || String(r);
-    shell.setSelectedHex(q, r, { emitDetails: false });
+    this.completeTargetPickSession(q, r);
+    return true;
+  }
+
+  completeTargetPickSession(q = null, r = null) {
+    const shell = this.shell;
+    const session = shell._targetPickSession;
+    if (!session) {
+      return false;
+    }
+    const selected = Array.isArray(session.selectedTargets)
+      ? session.selectedTargets
+      : [];
+    const minimum = Math.max(1, Number(session.minTargets || 1));
+    if (selected.length < minimum) {
+      this.setTargetPickOverlay(
+        true,
+        `${session.promptLabel} (select at least ${minimum})`
+      );
+      return false;
+    }
+    const button = session.button;
+    const last = selected[selected.length - 1] || null;
+    const resolvedQ = q ?? Number(last?.target_hex?.q);
+    const resolvedR = r ?? Number(last?.target_hex?.r);
+    this.applyLegacySelectionDataset(button, selected[0] || null);
+    button.dataset.targetsJson = JSON.stringify(selected);
+    if (Number.isFinite(Number(resolvedQ))) {
+      button.dataset.targetQ = String(resolvedQ);
+    }
+    if (Number.isFinite(Number(resolvedR))) {
+      button.dataset.targetR = String(resolvedR);
+    }
+    if (Number.isFinite(Number(resolvedQ))
+      && Number.isFinite(Number(resolvedR))) {
+      shell.setSelectedHex(
+        Number(resolvedQ),
+        Number(resolvedR),
+        { emitDetails: false }
+      );
+    }
     const actionKey = String(session.actionKey || '').trim();
     this.clearTargetPickSession('picked');
     shell.bus.emit('user:action-selected', { actionKey, button });
@@ -455,6 +545,30 @@ export class GameShellTargetPickController {
     }
     session.selectedTargets.push(selection);
     return true;
+  }
+
+  resolveCurrentTargetRole(session = null) {
+    const roles = Array.isArray(session?.targetRoles)
+      ? session.targetRoles
+      : [];
+    if (roles.length === 0) {
+      return null;
+    }
+    const selected = Array.isArray(session.selectedTargets)
+      ? session.selectedTargets
+      : [];
+    const counts = new Map();
+    selected.forEach((target) => {
+      const role = String(target?.target_role || '').trim().toLowerCase();
+      if (role) {
+        counts.set(role, (counts.get(role) || 0) + 1);
+      }
+    });
+    return roles.find((role) => {
+      const id = String(role.id || '').trim().toLowerCase();
+      return (counts.get(id) || 0)
+        < Math.max(1, Number(role.maximum || 1));
+    }) || null;
   }
 
   applyLegacySelectionDataset(button, selection) {

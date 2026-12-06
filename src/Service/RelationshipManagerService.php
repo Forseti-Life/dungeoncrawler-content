@@ -82,7 +82,14 @@ class RelationshipManagerService {
    * Seeds storyline-specific runtime relationships from normalized contacts.
    */
   public function seedStorylineContacts(int $campaign_id, array $storyline, array $context = []): array {
+    $attaching = trim((string) ($context['attachment_plan_id'] ?? '')) !== '';
+    if ($attaching && !$this->database->inTransaction()) {
+      throw new \LogicException('Storyline attachment relationships require an active transaction.');
+    }
     if (!$this->isRelationshipStorageReady()) {
+      if ($attaching) {
+        throw new \RuntimeException('Storyline attachment relationship storage is not installed.');
+      }
       return [];
     }
 
@@ -209,6 +216,20 @@ class RelationshipManagerService {
           'runtime_entity_id' => $runtime_target_id,
         ];
 
+        $additions = NULL;
+        if (($intro_state['authored_in'] ?? '') === 'storyline_actor_relationships') {
+          if ($attaching) {
+            $additions = array_filter([
+              'bond' => $intro_state['bond'] ?? NULL,
+              'notes' => $introduction['notes'] ?? NULL,
+            ], static fn(mixed $value): bool => $value !== NULL && $value !== '');
+          }
+          foreach (['bond', 'notes'] as $field) {
+            if (($intro_state[$field] ?? NULL) === NULL || $intro_state[$field] === '') {
+              unset($intro_state[$field]);
+            }
+          }
+        }
         $this->upsertCampaignRelationship($campaign_id, [
           'source_type' => $entity_type,
           'source_id' => $runtime_entity_id,
@@ -218,7 +239,7 @@ class RelationshipManagerService {
           'attitude' => (string) ($introduction['attitude'] ?? $contact['attitude'] ?? 'indifferent'),
           'status' => (string) ($contact['availability'] ?? 'available'),
           'relationship_state' => $intro_state,
-        ], TRUE);
+        ], TRUE, $additions);
       }
 
       $seeded[] = $contact;
@@ -267,6 +288,32 @@ class RelationshipManagerService {
    */
   public function upsertRuntimeRelationship(int $campaign_id, array $relationship): int {
     return $this->upsertCampaignRelationship($campaign_id, $relationship);
+  }
+
+  /**
+   * Removes one explicitly identified runtime relationship.
+   */
+  public function removeRuntimeRelationship(
+    int $campaign_id,
+    string $relationship_id
+  ): int {
+    $relationship_id = trim($relationship_id);
+    if ($campaign_id <= 0 || $relationship_id === '') {
+      throw new \InvalidArgumentException(
+        'Runtime relationship deletion requires campaign and relationship ids.'
+      );
+    }
+    if (!$this->isRelationshipStorageReady()) {
+      throw new \RuntimeException(
+        'Runtime relationship storage is not installed.'
+      );
+    }
+    return (int) $this->database->delete(
+      'dc_campaign_relationships'
+    )
+      ->condition('campaign_id', $campaign_id)
+      ->condition('relationship_id', $relationship_id)
+      ->execute();
   }
 
   /**
@@ -392,7 +439,7 @@ class RelationshipManagerService {
   /**
    * Creates or updates one campaign relationship edge.
    */
-  protected function upsertCampaignRelationship(int $campaign_id, array $relationship, bool $insert_only = FALSE): int {
+  protected function upsertCampaignRelationship(int $campaign_id, array $relationship, bool $insert_only = FALSE, ?array $additions = NULL): int {
     $source_type = $this->normalizeIdentifier((string) ($relationship['source_type'] ?? ''));
     $source_id = trim((string) ($relationship['source_id'] ?? ''));
     $target_type = $this->normalizeIdentifier((string) ($relationship['target_type'] ?? ''));
@@ -408,17 +455,43 @@ class RelationshipManagerService {
     }
 
     if ($insert_only) {
-      $existing_edge = $this->database->select('dc_campaign_relationships', 'r')
-        ->fields('r', ['id'])
+      $query = $this->database->select('dc_campaign_relationships', 'r')
+        ->fields('r', $additions === NULL ? ['id'] : ['id', 'relationship_state'])
         ->condition('campaign_id', $campaign_id)
         ->condition('source_type', $source_type)
         ->condition('source_id', $source_id)
         ->condition('target_type', $target_type)
         ->condition('target_id', $target_id)
         ->condition('relationship_type', $relationship_type)
-        ->range(0, 1)
-        ->execute()
-        ->fetchField();
+        ->range(0, $additions === NULL ? 1 : 2);
+      if ($additions !== NULL) {
+        if (!$this->database->inTransaction()) {
+          throw new \LogicException('Additive storyline relationships require an active transaction.');
+        }
+        $query->forUpdate();
+        $existing_edges = $query->execute()->fetchAll(\PDO::FETCH_ASSOC);
+        if (count($existing_edges) > 1) {
+          throw new \UnexpectedValueException('storyline_relationship_identity_ambiguous:' . $relationship_id);
+        }
+        $existing_edge = $existing_edges[0] ?? NULL;
+        if ($existing_edge) {
+          $updated = (new StorylineAdditiveOverlayService())->addToJsonObject(
+            $existing_edge['relationship_state'] ?? NULL,
+            $additions,
+            'campaign relationship state: ' . $relationship_id
+          );
+          if ($updated !== NULL) {
+            $this->database->update('dc_campaign_relationships')
+              ->fields(['relationship_state' => $updated, 'updated_at' => time()])
+              ->condition('id', (int) $existing_edge['id'])
+              ->execute();
+          }
+          return 0;
+        }
+      }
+      else {
+        $existing_edge = $query->execute()->fetchField();
+      }
       if ($existing_edge !== FALSE && $existing_edge !== NULL) {
         return 0;
       }
@@ -434,6 +507,9 @@ class RelationshipManagerService {
       ->fetchAssoc();
 
     if ($insert_only && $existing) {
+      if ($additions !== NULL) {
+        throw new \UnexpectedValueException('storyline_relationship_identity_conflict:' . $relationship_id);
+      }
       return 0;
     }
 

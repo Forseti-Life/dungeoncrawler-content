@@ -12,6 +12,8 @@ use Drupal\dungeoncrawler_content\Service\FeatLibraryService;
 use Drupal\dungeoncrawler_content\Service\FollowerSubsystemService;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
 use Drupal\dungeoncrawler_content\Service\NpcPsychologyService;
+use Drupal\dungeoncrawler_content\Service\QuestGeneratorService;
+use Drupal\dungeoncrawler_content\Service\QuestTrackerService;
 use Drupal\dungeoncrawler_content\Service\RelationshipManagerService;
 use Drupal\Tests\UnitTestCase;
 
@@ -24,7 +26,10 @@ use Drupal\Tests\UnitTestCase;
  */
 class CharacterViewControllerStateSliceTest extends UnitTestCase {
 
-  protected function buildController(): CharacterViewController {
+  protected function buildController(
+    ?QuestTrackerService $quest_tracker = NULL,
+    ?QuestGeneratorService $quest_generator = NULL
+  ): CharacterViewController {
     return new CharacterViewController(
       $this->createMock(CharacterManager::class),
       $this->createMock(ActorStateService::class),
@@ -36,71 +41,80 @@ class CharacterViewControllerStateSliceTest extends UnitTestCase {
       $this->createMock(FollowerSubsystemService::class),
       $this->createMock(Connection::class),
       $this->createMock(TimeInterface::class),
+      $quest_tracker,
+      $quest_generator,
     );
   }
 
   /**
-   * @covers ::splitCharacterStateForSheet
+   * @covers ::buildCampaignQuestPayload
+   * @covers ::resolveQuestSheetObjectives
    */
-  public function testSplitCharacterStateForSheetPreservesArrayBuckets(): void {
-    $controller = $this->buildController();
-    $method = new \ReflectionMethod($controller, 'splitCharacterStateForSheet');
+  public function testCampaignQuestPayloadUsesResolvedRuntimeCharacter(): void {
+    $active = ['quest_id' => 'active-quest', 'status' => 'active'];
+    $offered = ['quest_id' => 'offered-quest', 'status' => 'offered'];
+    $lead = ['quest_id' => 'lead-quest', 'status' => 'lead'];
+    $completed = [
+      'quest_id' => 'completed-quest',
+      'status' => 'completed',
+      'completed_at' => 123,
+    ];
+    $tracker = $this->createMock(QuestTrackerService::class);
+    $tracker->expects($this->once())
+      ->method('getCharacterQuestTracking')
+      ->with(1171, 8500)
+      ->willReturn([$active, $offered, $lead, $completed]);
+    $generator = $this->createMock(QuestGeneratorService::class);
+    $generator->expects($this->once())
+      ->method('buildQuestSummaryPayload')
+      ->with(
+        'room-1',
+        [$active],
+        [$offered],
+        [$lead],
+        1171,
+        [$completed]
+      )
+      ->willReturn([
+        'active' => [[
+          'quest_id' => 'active-quest',
+          'current_phase' => 2,
+          'objective_states' => [
+            ['phase' => 1, 'objectives' => [['objective_id' => 'old']]],
+            ['phase' => 2, 'objectives' => [['objective_id' => 'current']]],
+          ],
+          'quest_data' => ['description' => 'Runtime quest'],
+        ]],
+        'offers' => [],
+        'leads' => [],
+        'completed' => [],
+      ]);
+
+    $controller = $this->buildController($tracker, $generator);
+    $method = new \ReflectionMethod($controller, 'buildCampaignQuestPayload');
     $method->setAccessible(TRUE);
 
-    $state = [
-      'basicInfo' => ['level' => 3],
-      'resources' => ['hero_points' => 2],
-      'defenses' => ['ac' => 19],
-      'skills' => ['acrobatics' => 8],
-      'features' => ['feats' => ['fleet']],
-      'traits' => ['human', 'humanoid'],
-      'conditions' => [['name' => 'Frightened', 'value' => 1]],
-      'descriptors' => ['appearance' => 'scarred'],
-      'spells' => ['slots' => [1 => 2]],
-    ];
+    $payload = $method->invoke($controller, 1171, 8500, 'room-1');
 
-    $slices = $method->invoke($controller, $state);
-
-    $this->assertSame($state['basicInfo'], $slices['basic_info']);
-    $this->assertSame($state['resources'], $slices['resources']);
-    $this->assertSame($state['defenses'], $slices['defenses']);
-    $this->assertSame($state['skills'], $slices['skills']);
-    $this->assertSame($state['features'], $slices['features']);
-    $this->assertSame($state['traits'], $slices['traits']);
-    $this->assertSame($state['conditions'], $slices['conditions']);
-    $this->assertSame($state['descriptors'], $slices['descriptors']);
-    $this->assertSame($state['spells'], $slices['spells']);
+    $this->assertCount(1, $payload);
+    $this->assertSame('Runtime quest', $payload[0]['description']);
+    $this->assertSame(
+      [['objective_id' => 'current']],
+      $payload[0]['objectives']
+    );
   }
 
   /**
-   * @covers ::splitCharacterStateForSheet
+   * @covers ::buildCampaignQuestPayload
    */
-  public function testSplitCharacterStateForSheetDefaultsMissingBucketsToEmptyArrays(): void {
+  public function testCampaignQuestPayloadRequiresQuestServices(): void {
     $controller = $this->buildController();
-    $method = new \ReflectionMethod($controller, 'splitCharacterStateForSheet');
+    $method = new \ReflectionMethod($controller, 'buildCampaignQuestPayload');
     $method->setAccessible(TRUE);
 
-    $slices = $method->invoke($controller, [
-      'basicInfo' => 'invalid',
-      'resources' => NULL,
-      'defenses' => 'n/a',
-      'skills' => FALSE,
-      'features' => 1,
-      'traits' => 'tag',
-      'conditions' => 'condition',
-      'descriptors' => 99,
-      'spells' => 'none',
-    ]);
-
-    $this->assertSame([], $slices['basic_info']);
-    $this->assertSame([], $slices['resources']);
-    $this->assertSame([], $slices['defenses']);
-    $this->assertSame([], $slices['skills']);
-    $this->assertSame([], $slices['features']);
-    $this->assertSame([], $slices['traits']);
-    $this->assertSame([], $slices['conditions']);
-    $this->assertSame([], $slices['descriptors']);
-    $this->assertSame([], $slices['spells']);
+    $this->expectException(\LogicException::class);
+    $this->expectExceptionMessage('Quest services are required');
+    $method->invoke($controller, 1171, 8500, NULL);
   }
 
 }

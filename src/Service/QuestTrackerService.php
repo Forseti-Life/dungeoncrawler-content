@@ -161,6 +161,8 @@ class QuestTrackerService {
     ?int $character_id = NULL,
     ?int $party_id = NULL
   ): bool {
+    (new StorylineActorSourceBindingStorage($this->database))
+      ->assertCampaignInventoryCompositionReady($campaign_id);
     try {
       // Load quest
       $quest = $this->loadCampaignQuest($campaign_id, $quest_id);
@@ -197,11 +199,7 @@ class QuestTrackerService {
         $progress_record = $this->loadProgressByScope($campaign_id, $quest_id, $character_id, $party_id);
         $active_phase = max(1, (int) ($progress_record['current_phase'] ?? 1));
         if ($quest_status === 'offered') {
-          $this->database->update('dc_campaign_quests')
-            ->fields(['status' => 'active'])
-            ->condition('campaign_id', $campaign_id)
-            ->condition('quest_id', $quest_id)
-            ->execute();
+          (new CampaignQuestStorage($this->database))->updateQuest($campaign_id, $quest_id, ['status' => 'active']);
           $this->notifyStorylineManager($campaign_id, $quest_id, 'quest_started', $character_id, [
             'party_id' => $party_id,
             'status' => 'active',
@@ -274,11 +272,7 @@ class QuestTrackerService {
 
       if ($quest_status === 'offered') {
         // Update quest status to active.
-        $this->database->update('dc_campaign_quests')
-          ->fields(['status' => 'active'])
-          ->condition('campaign_id', $campaign_id)
-          ->condition('quest_id', $quest_id)
-          ->execute();
+        (new CampaignQuestStorage($this->database))->updateQuest($campaign_id, $quest_id, ['status' => 'active']);
       }
 
       $this->materializeCollectQuestItemsForActivePhase($campaign_id, $quest, $progress_phase);
@@ -387,6 +381,29 @@ class QuestTrackerService {
    * Ensure active-phase collect objectives have room item instances to collect.
    */
   protected function materializeCollectQuestItemsForActivePhase(int $campaign_id, array $quest, int $active_phase = 1): void {
+    (new StorylineActorSourceBindingStorage($this->database))
+      ->assertCampaignInventoryCompositionReady($campaign_id);
+    $transaction = $this->database->startTransaction();
+    try {
+      (new StorylineActorSourceBindingStorage($this->database))
+        ->assertCampaignInventoryCompositionReady($campaign_id, TRUE);
+      $this->materializeCollectQuestItemsLocked($campaign_id, $quest, $active_phase);
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw new StorylineSyncContractException(sprintf(
+        'Quest collectible materialization failed for campaign %d quest "%s": %s',
+        $campaign_id,
+        (string) ($quest['quest_id'] ?? ''),
+        $exception->getMessage(),
+      ), 0, $exception);
+    }
+  }
+
+  /**
+   * Materializes collectibles while the campaign actor guard is held.
+   */
+  private function materializeCollectQuestItemsLocked(int $campaign_id, array $quest, int $active_phase): void {
     if (
       $campaign_id <= 0
       || !$this->database->schema()->tableExists('dc_campaign_item_instances')
@@ -463,20 +480,33 @@ class QuestTrackerService {
         ];
 
         $this->database->merge('dc_campaign_item_instances')
-          ->keys([
-            'campaign_id' => $campaign_id,
-            'item_instance_id' => $item_instance_id,
-          ])
-          ->fields([
+          ->insertFields([
             'item_id' => $item_id,
             'location_type' => 'room',
             'location_ref' => $room_id,
             'quantity' => 1,
-            'state_data' => json_encode($item_state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'state_data' => json_encode($item_state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+            'created' => $now,
             'updated' => $now,
           ])
-          ->expression('created', 'COALESCE(created, :created)', [':created' => $now])
+          ->keys([
+            'campaign_id' => $campaign_id,
+            'item_instance_id' => $item_instance_id,
+          ])
           ->execute();
+        $rows = $this->database->select('dc_campaign_item_instances', 'i')
+          ->fields('i', ['campaign_id', 'item_instance_id', 'item_id'])
+          ->condition('campaign_id', $campaign_id)
+          ->condition('item_instance_id', $item_instance_id)
+          ->range(0, 2)
+          ->forUpdate()
+          ->execute()
+          ->fetchAll(\PDO::FETCH_ASSOC);
+        if (count($rows) !== 1 || (int) $rows[0]['campaign_id'] !== $campaign_id
+          || $rows[0]['item_instance_id'] !== $item_instance_id
+          || $rows[0]['item_id'] !== $item_id) {
+          throw new \UnexpectedValueException('storyline_quest_collectible_identity_conflict:' . $item_instance_id);
+        }
       }
     }
   }
@@ -563,6 +593,8 @@ class QuestTrackerService {
    * Reconcile active-phase collect objectives against items already carried by the character.
    */
   public function reconcileCarriedCollectObjectivesForCharacter(int $campaign_id, array $quest, int $character_id): void {
+    (new StorylineActorSourceBindingStorage($this->database))
+      ->assertCampaignInventoryCompositionReady($campaign_id);
     if (
       $campaign_id <= 0
       || $character_id <= 0
@@ -697,6 +729,8 @@ class QuestTrackerService {
     ?int $character_id = NULL,
     bool $explicit_search = FALSE,
   ): array {
+    (new StorylineActorSourceBindingStorage($this->database))
+      ->assertCampaignInventoryCompositionReady($campaign_id);
     try {
       // Load current progress
       $progress_record = $this->loadProgress($campaign_id, $quest_id, $character_id);
@@ -806,6 +840,7 @@ class QuestTrackerService {
    * The quest's goal with its runtime state, or NULL when it has none.
    */
   public function loadQuestGoal(array $quest): ?array {
+    $this->assertQuestRuntimeCompositionReady($quest);
     $quest_data = json_decode((string) ($quest['quest_data'] ?? ''), TRUE);
     $goal = is_array($quest_data) ? ($quest_data['goal'] ?? NULL) : NULL;
 
@@ -819,11 +854,9 @@ class QuestTrackerService {
       throw new \DomainException('quest_goal_quest_data_invalid:' . $quest_id);
     }
     $quest_data['goal'] = $goal;
-    $this->database->update('dc_campaign_quests')
-      ->fields(['quest_data' => json_encode($quest_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('quest_id', $quest_id)
-      ->execute();
+    (new CampaignQuestStorage($this->database))->updateQuest($campaign_id, $quest_id, [
+      'quest_data' => json_encode($quest_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+    ]);
   }
 
   /**
@@ -1027,6 +1060,9 @@ class QuestTrackerService {
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
 
+    foreach ($quests as $quest) {
+      $this->assertQuestRuntimeCompositionReady($quest);
+    }
     $revealed = [];
     foreach ($quests as $quest) {
       $goal = $this->loadQuestGoal($quest);
@@ -1165,6 +1201,8 @@ class QuestTrackerService {
       throw new \InvalidArgumentException(sprintf("Quest completion outcome must be 'success' or 'failure'; got '%s' (campaign_id=%d, quest_id=%s).", $outcome, $campaign_id, $quest_id));
     }
 
+    (new StorylineActorSourceBindingStorage($this->database))
+      ->assertCampaignInventoryCompositionReady($campaign_id);
     $now = $this->time->getRequestTime();
     $progress_record = $this->loadProgress($campaign_id, $quest_id, $character_id);
     $quest = $this->loadCampaignQuest($campaign_id, $quest_id);
@@ -1192,7 +1230,7 @@ class QuestTrackerService {
       ? QuestGoalContract::approach($goal, $goal['resolved']['approach_id'])
       : NULL;
     // The approach that achieved the goal may carry its own reward.
-    $rewards = $this->assertQuestRewardContract(
+    $rewards = QuestRewardContract::validate(
       $achieved_approach['rewards'] ?? json_decode((string) ($quest['generated_rewards'] ?? ''), TRUE),
       $quest_id
     );
@@ -1212,6 +1250,9 @@ class QuestTrackerService {
         $character_id
       ));
     }
+    if ($outcome === 'success') {
+      $this->assertQuestItemRewardCompositionReady($reward_target, $rewards['items']);
+    }
     $completion_objective_states = json_decode((string) ($progress_record['objective_states'] ?? '[]'), TRUE);
     if (
       strtolower(trim($outcome)) === 'success'
@@ -1226,22 +1267,15 @@ class QuestTrackerService {
     }
 
     // Update requested scope progress record.
-    $this->database->update('dc_campaign_quest_progress')
-      ->fields([
-        'completed_at' => $now,
-        'outcome' => $outcome,
-      ])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('quest_id', $quest_id)
-      ->condition('character_id', $progress_character_id)
-      ->execute();
+    (new CampaignQuestStorage($this->database))->updateProgress($campaign_id, $quest_id, [
+      'completed_at' => $now,
+      'outcome' => $outcome,
+    ], [['character_id', $progress_character_id]]);
 
     // A failed quest is over but not completed: it opens nothing after it.
-    $this->database->update('dc_campaign_quests')
-      ->fields(['status' => $outcome === 'success' ? 'completed' : 'failed'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('quest_id', $quest_id)
-      ->execute();
+    (new CampaignQuestStorage($this->database))->updateQuest($campaign_id, $quest_id, [
+      'status' => $outcome === 'success' ? 'completed' : 'failed',
+    ]);
 
     $rewards_applied = [];
     $narrator_notes = [];
@@ -1712,6 +1746,8 @@ class QuestTrackerService {
       throw new \RuntimeException('Quest reward target is missing canonical row_id.');
     }
 
+    $normalized_items = QuestRewardContract::normalizeItems($rewards['items'] ?? []);
+    $this->assertQuestItemRewardCompositionReady($reward_target, $normalized_items);
     $applied = [];
 
     $xp = (int) $rewards['xp'];
@@ -1726,7 +1762,6 @@ class QuestTrackerService {
       $applied['gold'] = $gold;
     }
 
-    $normalized_items = $this->normalizeQuestRewardItems($rewards['items'] ?? []);
     if ($normalized_items !== []) {
       $applied_items = $this->applyQuestItemRewards($reward_target, $normalized_items);
       if ($applied_items !== []) {
@@ -1735,6 +1770,24 @@ class QuestTrackerService {
     }
 
     return $applied;
+  }
+
+  /**
+   * Check inventory composition before any mutation for item rewards.
+   */
+  protected function assertQuestItemRewardCompositionReady(array $target, array $items): void {
+    if ($items === []) {
+      return;
+    }
+    $row_id = (int) ($target['row_id'] ?? 0);
+    $campaign_id = (int) ($target['campaign_id'] ?? 0);
+    if ($row_id <= 0 || $campaign_id <= 0) {
+      throw new \RuntimeException('Quest item reward target is missing canonical campaign or row id.');
+    }
+    if ($this->characterStateService === NULL) {
+      throw new \RuntimeException('CharacterStateService is required to validate quest item rewards.');
+    }
+    $this->characterStateService->assertStorylineInventoryCompositionReady((string) $row_id, $campaign_id);
   }
 
   /**
@@ -1853,111 +1906,6 @@ class QuestTrackerService {
     $state['basicInfo']['gold'] = (int) ($currency['gp'] ?? 0);
 
     $this->characterStateService->setState($character_id, $state, NULL, $campaign_id, $instance_id);
-  }
-
-  /**
-   * Normalize generated item rewards into inventory-grantable tuples.
-   *
-   * @param mixed $raw_items
-   *   Reward item contract payload.
-   *
-   * @return array<int, array<string, mixed>>
-   *   Normalized entries with item_id + quantity + source payload.
-   */
-  protected function normalizeQuestRewardItems(mixed $raw_items): array {
-    if (!is_array($raw_items) || !array_is_list($raw_items)) {
-      throw new \RuntimeException('Quest reward contract violation: items must be a list.');
-    }
-
-    $items = $raw_items;
-    $normalized = [];
-    foreach ($items as $item) {
-      if (!is_array($item)) {
-        throw new \RuntimeException('Quest reward contract violation: every reward item must be an object.');
-      }
-
-      $item_id = trim((string) ($item['item_id'] ?? ''));
-      if ($item_id === '') {
-        throw new \RuntimeException('Quest reward contract violation: reward item is missing item_id.');
-      }
-
-      $quantity = $item['quantity'] ?? 1;
-      if (!is_int($quantity) || $quantity < 1) {
-        throw new \RuntimeException(sprintf(
-          'Quest reward contract violation: item %s has invalid quantity.',
-          $item_id
-        ));
-      }
-
-      $normalized[] = [
-        'item_id' => $item_id,
-        'quantity' => $quantity,
-        'source' => $item,
-      ];
-    }
-
-    return $normalized;
-  }
-
-  /**
-   * Validate and normalize the canonical quest reward contract shape.
-   *
-   * @return array{xp:int,gold:int,items:array<int,array<string,mixed>>}
-   */
-  protected function assertQuestRewardContract(mixed $decoded_rewards, string $quest_id): array {
-    if (!is_array($decoded_rewards)) {
-      throw new \RuntimeException(sprintf(
-        'Quest reward contract violation for %s: generated_rewards must decode to an object.',
-        $quest_id
-      ));
-    }
-
-    foreach (['xp', 'gold', 'items'] as $required_key) {
-      if (!array_key_exists($required_key, $decoded_rewards)) {
-        throw new \RuntimeException(sprintf(
-          'Quest reward contract violation for %s: missing required key "%s".',
-          $quest_id,
-          $required_key
-        ));
-      }
-    }
-
-    $xp = $decoded_rewards['xp'];
-    $gold = $decoded_rewards['gold'];
-    if (!is_int($xp) || $xp < 0) {
-      throw new \RuntimeException(sprintf(
-        'Quest reward contract violation for %s: xp must be a non-negative integer.',
-        $quest_id
-      ));
-    }
-    if (!is_int($gold) || $gold < 0) {
-      throw new \RuntimeException(sprintf(
-        'Quest reward contract violation for %s: gold must be a non-negative integer.',
-        $quest_id
-      ));
-    }
-
-    $items = $this->normalizeQuestRewardItems($decoded_rewards['items']);
-
-    // Optional: standing with named institutions, [{institution, amount}].
-    $reputation = $decoded_rewards['reputation'] ?? [];
-    if (!is_array($reputation) || !array_is_list($reputation)) {
-      throw new \RuntimeException(sprintf('Quest reward contract violation for %s: reputation must be a list of {institution, amount}.', $quest_id));
-    }
-    foreach ($reputation as $row) {
-      if (!is_array($row) || array_diff(array_keys($row), ['institution', 'amount']) !== []
-        || !is_string($row['institution'] ?? NULL) || trim($row['institution']) === ''
-        || !is_int($row['amount'] ?? NULL) || $row['amount'] === 0) {
-        throw new \RuntimeException(sprintf('Quest reward contract violation for %s: each reputation row is {institution: library institution, amount: non-zero integer}.', $quest_id));
-      }
-    }
-
-    return [
-      'xp' => $xp,
-      'gold' => $gold,
-      'items' => $items,
-      'reputation' => $reputation,
-    ];
   }
 
   /**
@@ -2238,6 +2186,7 @@ class QuestTrackerService {
     if ($quests === []) {
       return [];
     }
+    $this->assertQuestCollectionRuntimeReady($quests);
 
     $progress_rows = $this->database->select('dc_campaign_quest_progress', 'qp')
       ->fields('qp')
@@ -2311,6 +2260,7 @@ class QuestTrackerService {
     if ($quests === []) {
       return [];
     }
+    $this->assertQuestCollectionRuntimeReady($quests);
 
     $progress_rows = $this->database->select('dc_campaign_quest_progress', 'qp')
       ->fields('qp')
@@ -2361,13 +2311,13 @@ class QuestTrackerService {
   }
 
   /**
-   * Deduplicate open quest rows by source template to prevent split progression.
+   * Deduplicate legacy rows by template and versioned rows by storyline.
    *
    * @param array<int, array<string, mixed>> $rows
    *   Quest rows with merged progress.
    *
    * @return array<int, array<string, mixed>>
-   *   Rows with at most one open row per source_template_id.
+   *   Quest rows with duplicate open entries removed.
    */
   protected function dedupeOpenQuestRowsByTemplate(array $rows): array {
     if ($rows === []) {
@@ -2381,6 +2331,25 @@ class QuestTrackerService {
       'lead' => 3,
       'available' => 4,
     ];
+
+    $campaign_id = (int) ($rows[0]['campaign_id'] ?? 0);
+    $storyline_ids = array_values(array_unique(array_filter(array_map(
+      static fn(array $row): string => trim((string) ($row['storyline_id'] ?? '')),
+      array_filter($rows, 'is_array'),
+    ))));
+    $storylines = [];
+    if ($campaign_id > 0 && $storyline_ids !== []) {
+      $storyline_rows = $this->database->select('dc_campaign_storylines', 's')
+        ->fields('s', ['storyline_id', 'storyline_data'])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('storyline_id', $storyline_ids, 'IN')
+        ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+      foreach ($storyline_rows as $storyline) {
+        $storylines[(string) $storyline['storyline_id']] = json_decode(
+          (string) $storyline['storyline_data'], TRUE, 512, JSON_THROW_ON_ERROR
+        );
+      }
+    }
 
     $deduped = [];
     foreach ($rows as $row) {
@@ -2402,7 +2371,12 @@ class QuestTrackerService {
         continue;
       }
 
-      $key = 'template:' . $template_id;
+      $storyline_id = (string) ($row['storyline_id'] ?? '');
+      $data = $storylines[$storyline_id] ?? NULL;
+      $versioned = is_array($data) && StorylineManagerService::capturedQuestVersion($data, $template_id) !== NULL;
+      $key = $versioned
+        ? json_encode(['versioned', $template_id, (string) ($row['template_version'] ?? ''), $storyline_id], JSON_THROW_ON_ERROR)
+        : json_encode(['legacy', $template_id], JSON_THROW_ON_ERROR);
       if (!isset($deduped[$key])) {
         $deduped[$key] = $row;
         continue;
@@ -2656,13 +2630,15 @@ class QuestTrackerService {
     int $character_id
   ): array {
     // TODO: Add prerequisite checking
-    return $this->database->select('dc_campaign_quests', 'q')
+    $quests = $this->database->select('dc_campaign_quests', 'q')
       ->fields('q')
       ->condition('campaign_id', $campaign_id)
       ->condition('location_id', $location_id)
       ->condition('status', ['offered', 'lead'], 'IN')
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
+    $this->assertQuestCollectionRuntimeReady($quests);
+    return $quests;
   }
 
   /**
@@ -2760,7 +2736,28 @@ class QuestTrackerService {
       ->execute()
       ->fetchAssoc();
 
+    if (is_array($result)) {
+      $this->assertQuestRuntimeCompositionReady($result);
+    }
+
     return $result ?: NULL;
+  }
+
+  /**
+   * Rejects source-bound quests until their runtime inputs are composed.
+   */
+  private function assertQuestRuntimeCompositionReady(array $quest): void {
+    (new StorylineQuestSourceBindingStorage($this->database))->assertRuntimeCompositionReady($quest);
+  }
+
+  /**
+   * Checks a collection before progress is reconciled or exposed.
+   */
+  private function assertQuestCollectionRuntimeReady(array $quests): void {
+    $bindings = new StorylineQuestSourceBindingStorage($this->database);
+    foreach ($quests as $quest) {
+      $bindings->assertRuntimeCompositionReady($quest);
+    }
   }
 
   /**
@@ -2991,18 +2988,15 @@ class QuestTrackerService {
       return;
     }
 
-    $this->database->update('dc_campaign_quest_progress')
-      ->fields([
-        'character_id' => $character_id,
-        'party_id' => NULL,
-        'last_updated' => $this->time->getRequestTime(),
-      ])
-      ->condition('id', $progress_row_id)
-      ->condition('campaign_id', $campaign_id)
-      ->condition('quest_id', $quest_id)
-      ->condition('character_id', NULL, 'IS NULL')
-      ->condition('party_id', NULL, 'IS NULL')
-      ->execute();
+    (new CampaignQuestStorage($this->database))->updateProgress($campaign_id, $quest_id, [
+      'character_id' => $character_id,
+      'party_id' => NULL,
+      'last_updated' => $this->time->getRequestTime(),
+    ], [
+      ['id', $progress_row_id],
+      ['character_id', NULL, 'IS NULL'],
+      ['party_id', NULL, 'IS NULL'],
+    ]);
   }
 
   /**
@@ -3094,18 +3088,16 @@ class QuestTrackerService {
     }
 
     $now = $this->time->getRequestTime();
-    $this->database->insert('dc_campaign_quest_progress')
-      ->fields([
-        'campaign_id' => $campaign_id,
-        'quest_id' => $quest_id,
-        'character_id' => $character_id,
-        'party_id' => $party_id,
-        'objective_states' => json_encode($objective_states),
-        'current_phase' => $current_phase,
-        'started_at' => $now,
-        'last_updated' => $now,
-      ])
-      ->execute();
+    (new CampaignQuestStorage($this->database))->insertProgress([
+      'campaign_id' => $campaign_id,
+      'quest_id' => $quest_id,
+      'character_id' => $character_id,
+      'party_id' => $party_id,
+      'objective_states' => json_encode($objective_states),
+      'current_phase' => $current_phase,
+      'started_at' => $now,
+      'last_updated' => $now,
+    ]);
   }
 
   /**
@@ -3119,29 +3111,21 @@ class QuestTrackerService {
     array $objective_states,
     int $current_phase
   ): void {
-    $query = $this->database->update('dc_campaign_quest_progress')
-      ->fields([
-        'objective_states' => json_encode($objective_states),
-        'current_phase' => $current_phase,
-        'last_updated' => $this->time->getRequestTime(),
-      ])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('quest_id', $quest_id);
-
     if ($character_id !== NULL) {
-      $query->condition('character_id', $character_id);
-      $query->condition('party_id', NULL, 'IS NULL');
+      $conditions = [['character_id', $character_id], ['party_id', NULL, 'IS NULL']];
     }
     elseif ($party_id !== NULL) {
-      $query->condition('party_id', $party_id);
-      $query->condition('character_id', NULL, 'IS NULL');
+      $conditions = [['party_id', $party_id], ['character_id', NULL, 'IS NULL']];
     }
     else {
-      $query->condition('character_id', NULL, 'IS NULL');
-      $query->condition('party_id', NULL, 'IS NULL');
+      $conditions = [['character_id', NULL, 'IS NULL'], ['party_id', NULL, 'IS NULL']];
     }
 
-    $query->execute();
+    (new CampaignQuestStorage($this->database))->updateProgress($campaign_id, $quest_id, [
+      'objective_states' => json_encode($objective_states),
+      'current_phase' => $current_phase,
+      'last_updated' => $this->time->getRequestTime(),
+    ], $conditions);
   }
 
   /**
@@ -3287,6 +3271,8 @@ class QuestTrackerService {
     string $canonical_item_id,
     int $required_quantity
   ): void {
+    (new StorylineActorSourceBindingStorage($this->database))
+      ->assertCampaignInventoryCompositionReady($campaign_id);
     if ($required_quantity <= 0) {
       return;
     }
@@ -4218,15 +4204,10 @@ class QuestTrackerService {
       }
       unset($phase_row);
 
-      $this->database->update('dc_campaign_quest_progress')
-        ->fields([
-          'current_phase' => $new_phase,
-          'objective_states' => json_encode($objective_states),
-        ])
-        ->condition('campaign_id', $campaign_id)
-        ->condition('quest_id', $quest_id)
-        ->condition('character_id', $character_id, is_null($character_id) ? 'IS NULL' : '=')
-        ->execute();
+      (new CampaignQuestStorage($this->database))->updateProgress($campaign_id, $quest_id, [
+        'current_phase' => $new_phase,
+        'objective_states' => json_encode($objective_states),
+      ], [['character_id', $character_id, is_null($character_id) ? 'IS NULL' : '=']]);
 
       $quest = $this->loadCampaignQuest($campaign_id, $quest_id);
       if (is_array($quest) && $quest !== []) {

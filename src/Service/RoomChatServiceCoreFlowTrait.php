@@ -700,7 +700,19 @@ trait RoomChatServiceCoreFlowTrait {
         ] + $this->buildEncounterProgressSnapshotFromDungeonData($dungeon_data));
         $stage_started_at = hrtime(true);
         $gm_result = $this->gmReplyOrchestration->generateRoomReply(
-          fn (): ?array => $this->generateGmReply($campaign_id, $room_id, $room_index, $dungeon_id, $dungeon_data, $character_id, $encounter_prefix, $channel),
+          fn (): ?array => $this->generateGmReply(
+            $campaign_id,
+            $room_id,
+            $room_index,
+            $dungeon_id,
+            $dungeon_data,
+            $character_id,
+            $encounter_prefix,
+            $channel,
+            is_array($response_options['gm_context'] ?? NULL)
+              ? $response_options['gm_context']
+              : []
+          ),
           $this->buildGmReplyEntryContext($campaign_id, $room_id, $channel, $is_gm_direct_channel)
         );
         $this->recordDebugStage('generate_gm_reply', $stage_started_at, [
@@ -727,7 +739,9 @@ trait RoomChatServiceCoreFlowTrait {
 
       // Quest state must be evaluated before NPC turn generation so NPC dialogue
       // sees current authoritative quest status for this turn.
-      if ($channel === 'room' && $gm_result !== NULL) {
+      if ($channel === 'room'
+        && $gm_result !== NULL
+        && empty($response_options['gm_context'])) {
         $quest_updates_pre_npc = $this->activateMentionedAvailableQuests(
           $campaign_id,
           $room_id,
@@ -745,6 +759,7 @@ trait RoomChatServiceCoreFlowTrait {
       $can_evaluate_room_interjections = (
         $channel === 'room'
         && $type === 'player'
+        && empty($response_options['gm_context'])
         && ($gm_result === NULL || empty($gm_result['suppress_npc_interjections']))
       );
       if ($can_evaluate_room_interjections) {
@@ -803,7 +818,9 @@ trait RoomChatServiceCoreFlowTrait {
       $result['npc_interjections'] = $npc_interjections;
     }
     $quest_updates = $quest_updates_pre_npc;
-    if ($channel === 'room' && $gm_result !== NULL) {
+    if ($channel === 'room'
+      && $gm_result !== NULL
+      && empty($response_options['gm_context'])) {
       if (!empty($npc_interjections)) {
         $post_npc_quest_updates = $this->activateMentionedAvailableQuests(
           $campaign_id,
@@ -818,7 +835,7 @@ trait RoomChatServiceCoreFlowTrait {
         $quest_updates = $this->mergeQuestUpdatePayloads($quest_updates, $post_npc_quest_updates);
       }
     }
-    else {
+    elseif (empty($response_options['gm_context'])) {
       $quest_updates = $this->activateMentionedAvailableQuests(
         $campaign_id,
         $room_id,
@@ -831,6 +848,8 @@ trait RoomChatServiceCoreFlowTrait {
       );
     }
     if (
+      empty($response_options['gm_context'])
+      &&
       $defer_npc_interjections
       && $turn_harness_result !== NULL
       && !empty($turn_harness_result['messages'])

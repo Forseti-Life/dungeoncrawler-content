@@ -29,7 +29,7 @@
  */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261202-building-footprints-2';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261206-scope-fade-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
 import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-terrain-texture-wire-1';
 import {
@@ -213,7 +213,7 @@ export class DungeonEditorShell {
     this._bindGmEvents();
     this._appendGmMessage(
       'assistant',
-      'Welcome to the Dungeon Editor GM. Building a connected dungeon is hard; describe what you want to create, edit, inspect, or validate, and I will help you use the same dungeon-authoring capabilities available in this interface.',
+      'Welcome to the District Editor GM. Describe the district or dungeon you want to create, edit, inspect, or validate, and I will help you use the authoring capabilities available in this interface.',
     );
     this._bindAuthoringEvents();
     this._initCanvas();
@@ -744,10 +744,12 @@ export class DungeonEditorShell {
         this._renderMetadataForm();
         return;
       }
-      if (String(this.model[key]) === String(value)) {
+      const current = key === 'map_context_id' ? this.model.metadata?.map_context_id ?? '' : this.model[key];
+      if (String(current) === String(value)) {
         return;
       }
-      this.applyCommand('set_dungeon_metadata', { changes: { [key]: value } }).then((result) => {
+      const changes = key === 'map_context_id' ? { metadata: { map_context_id: value } } : { [key]: value };
+      this.applyCommand('set_dungeon_metadata', { changes }).then((result) => {
         if (!result) {
           this._renderMetadataForm();
         }
@@ -812,14 +814,14 @@ export class DungeonEditorShell {
   }
 
   /**
-   * True for the one street room of a district dungeon, which is fixed.
+   * True for a district's fixed ground layer.
    */
-  _isDistrictStreet(placementId) {
+  _isDistrictGround(placementId) {
     if (this.model?.kind !== 'district') {
       return false;
     }
     const placement = (this.model.placements || []).find((p) => p.placement_id === placementId);
-    return placement?.room?.room_type === 'street';
+    return placement?.room?.room_type === 'street' || placement?.room?.size_category === 'district';
   }
 
   _selectedPlacement() {
@@ -1147,7 +1149,7 @@ export class DungeonEditorShell {
     }
     // Pick the smallest nested room on top, and only select its ground
     // container when no room covers the hex.
-    const nested = claimants.filter((id) => !this._isDistrictStreet(id));
+    const nested = claimants.filter((id) => !this._isDistrictGround(id));
     const pickable = (nested.length ? nested : claimants)
       .slice()
       .sort((a, b) => this._placementHexes(a).size - this._placementHexes(b).size);
@@ -1155,7 +1157,7 @@ export class DungeonEditorShell {
     this._selectPlacement(placementId);
     const placement = this._selectedPlacement();
     // The street is the ground the buildings stand on; it never moves.
-    if (button !== 0 || this._busy || !placement?.resolved || this._drag || this._isDistrictStreet(placement.placement_id)) {
+    if (button !== 0 || this._busy || !placement?.resolved || this._drag || this._isDistrictGround(placement.placement_id)) {
       return;
     }
     // Anchor = the grabbed hex in room-local space, so it tracks the cursor.
@@ -1188,7 +1190,7 @@ export class DungeonEditorShell {
       return;
     }
     const projection = projectDungeonMap(this.model, {
-      baseLayer: (placement) => this._isDistrictStreet(placement.placement_id),
+      baseLayer: (placement) => this._isDistrictGround(placement.placement_id),
       tint: (index, count) => placementTint(index, count),
       occupancy: this._conflictOccupancy(),
       portHighlight: (key) => this._portHighlight(key),
@@ -1272,7 +1274,7 @@ export class DungeonEditorShell {
         ? await this._getJson(this.urls.draft.replace('{draft_id}', encodeURIComponent(draftId)), loadToken)
         : dungeonId
           ? await this._getJson(`${String(this.urls.open || '').replace('{dungeon_id}', encodeURIComponent(dungeonId))}${publishedVersionId ? `?published=1&version_id=${encodeURIComponent(publishedVersionId)}` : ''}`, loadToken)
-          : await this._postJson(this.urls.create, {}, loadToken);
+          : await this._postJson(this.urls.create, { kind: 'district' }, loadToken);
       this.draft = response.data;
       this._history = [];
       this._redoStack = [];
@@ -1611,7 +1613,9 @@ export class DungeonEditorShell {
     }
     form.querySelectorAll('[data-dungeon-editor-meta]').forEach((field) => {
       const key = field.getAttribute('data-dungeon-editor-meta');
-      field.value = this.model ? String(this.model[key] ?? '') : '';
+      field.value = this.model
+        ? String((key === 'map_context_id' ? this.model.metadata?.map_context_id : this.model[key]) ?? '')
+        : '';
       field.disabled = !this.model;
     });
   }

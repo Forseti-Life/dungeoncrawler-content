@@ -555,6 +555,11 @@ function dungeoncrawler_content_schema() {
         'length' => 100,
         'not null' => FALSE,
       ],
+      'source_version' => [
+        'type' => 'varchar',
+        'length' => 128,
+        'not null' => FALSE,
+      ],
       'created' => [
         'type' => 'int',
         'not null' => TRUE,
@@ -2679,6 +2684,7 @@ function dungeoncrawler_content_schema() {
       'cell_role' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => 'room_hex'],
       'h3_resolution' => ['type' => 'int', 'size' => 'tiny', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 13],
       'h3_index' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE, 'default' => ''],
+      'h3_chunk_res11' => ['type' => 'varchar', 'length' => 32, 'not null' => FALSE],
       'source_q' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
       'source_r' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
       'center_latitude' => ['type' => 'float', 'size' => 'big', 'not null' => FALSE],
@@ -2693,6 +2699,8 @@ function dungeoncrawler_content_schema() {
     ],
     'indexes' => [
       'dungeon_resolution' => ['dungeon_id', 'h3_resolution'],
+      'dungeon_chunk' => ['dungeon_id', 'h3_chunk_res11'],
+      'dungeon_chunk_role_res' => ['dungeon_id', 'h3_chunk_res11', 'cell_role', 'h3_resolution'],
       'h3_lookup' => ['h3_resolution', 'h3_index'],
       'room_lookup' => ['room_id', 'h3_resolution'],
       'cell_role' => ['cell_role'],
@@ -2947,6 +2955,89 @@ function dungeoncrawler_content_schema() {
     ],
     'primary key' => ['template_id'],
   ];
+  $schema['dc_canonical_quest_source_versions'] = [
+    'description' => 'Exact quest source history; not a full publication attestation.',
+    'fields' => [
+      'source_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
+      'template_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'version' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
+      'source_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'captured_at' => ['type' => 'int', 'not null' => TRUE],
+    ],
+    'primary key' => ['source_hash'],
+    'indexes' => ['template_version' => ['template_id', 'version']],
+  ];
+  $schema['dc_canonical_quest_publications'] = [
+    'description' => 'Immutable published versions of canonical quests.',
+    'fields' => [
+      'template_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'version' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
+      'source_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
+    ],
+    'primary key' => ['template_id', 'version'],
+  ];
+  $schema['dc_canonical_item_source_versions'] = [
+    'description' => 'Exact item registry source history; not publication attestation.',
+    'fields' => [
+      'source_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
+      'item_id' => ['type' => 'varchar', 'length' => 100, 'not null' => TRUE],
+      'source_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'captured_at' => ['type' => 'int', 'not null' => TRUE],
+    ],
+    'primary key' => ['source_hash'],
+    'indexes' => ['item_id' => ['item_id']],
+  ];
+  $schema['dc_canonical_item_definition_versions'] = [
+    'description' => 'Recorded item placement snapshots; not publication attestation.',
+    'fields' => [
+      'snapshot_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
+      'item_id' => ['type' => 'varchar', 'length' => 100, 'not null' => TRUE],
+      'snapshot_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'captured_at' => ['type' => 'int', 'not null' => TRUE],
+    ],
+    'primary key' => ['snapshot_hash'],
+    'indexes' => ['item_id' => ['item_id']],
+  ];
+  $schema['dc_canonical_actor_source_versions'] = [
+    'description' => 'Exact actor library source history; not publication attestation.',
+    'fields' => [
+      'source_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
+      'actor_id' => ['type' => 'varchar', 'length' => 191, 'not null' => TRUE],
+      'source_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'captured_at' => ['type' => 'int', 'not null' => TRUE],
+    ],
+    'primary key' => ['source_hash'],
+    'indexes' => ['actor_id' => ['actor_id']],
+  ];
+  $schema['dc_canonical_actor_definition_versions'] = [
+    'description' => 'Recorded actor placement snapshots; not publication attestation.',
+    'fields' => [
+      'snapshot_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
+      'actor_id' => ['type' => 'varchar', 'length' => 191, 'not null' => TRUE],
+      'snapshot_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'captured_at' => ['type' => 'int', 'not null' => TRUE],
+    ],
+    'primary key' => ['snapshot_hash'],
+    'indexes' => ['actor_id' => ['actor_id']],
+  ];
+  $schema['dc_canonical_actor_publications'] = [
+    'description' => 'Canonical actor sources keyed by actor and version.',
+    'fields' => [
+      'actor_id' => ['type' => 'varchar', 'length' => 191, 'not null' => TRUE],
+      'version' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
+      'source_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+    ],
+    'primary key' => ['actor_id', 'version'],
+  ];
+  $schema['dc_canonical_item_publications'] = [
+    'description' => 'Canonical item sources keyed by item and version.',
+    'fields' => [
+      'item_id' => ['type' => 'varchar', 'length' => 100, 'not null' => TRUE],
+      'version' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'source_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+    ],
+    'primary key' => ['item_id', 'version'],
+  ];
   $schema['dungeoncrawler_content_quest_chains'] = [
     'fields' => [
       'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
@@ -3016,6 +3107,27 @@ function dungeoncrawler_content_schema() {
     ],
     'primary key' => ['campaign_character_id'],
     'unique keys' => ['actor_uuid' => ['actor_uuid']],
+    'indexes' => ['campaign_id' => ['campaign_id']],
+  ];
+  $schema['dc_storyline_quest_source_bindings'] = [
+    'description' => 'Quest realization source bindings, not publication attestations.',
+    'fields' => [
+      'campaign_quest_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'campaign_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'quest_id' => ['type' => 'varchar', 'length' => 100, 'not null' => TRUE],
+      'template_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'template_version' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
+      'source_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
+      'instance_token' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
+      'instance_source_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
+      'captures_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
+      'institution_sources_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'objective_type_source_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'label_source_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'goal_source_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+    ],
+    'primary key' => ['campaign_quest_id'],
+    'unique keys' => ['instance_token' => ['instance_token']],
     'indexes' => ['campaign_id' => ['campaign_id']],
   ];
   $schema['dc_dungeon_connector_snapshots'] = [
@@ -3321,6 +3433,7 @@ function dungeoncrawler_content_schema() {
       'storyline_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
       'variables' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
       'template_version' => ['type' => 'varchar', 'length' => 32, 'not null' => FALSE],
+      'revision' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 1],
       'contract_hash' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
       'created_at' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
       'updated_at' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
@@ -3553,8 +3666,10 @@ function dungeoncrawler_content_schema() {
       'quest_type' => ['type' => 'varchar', 'length' => 50, 'not null' => TRUE],
       'quest_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
       'generated_objectives' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'objective_states' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
       'generated_rewards' => ['type' => 'text', 'not null' => TRUE],
       'template_version' => ['type' => 'varchar', 'length' => 32, 'not null' => FALSE],
+      'revision' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 1],
       'contract_hash' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
       'status' => ['type' => 'varchar', 'length' => 50, 'not null' => TRUE, 'default' => 'available'],
       'giver_npc_id' => ['type' => 'int', 'not null' => FALSE],
@@ -4571,6 +4686,205 @@ function dungeoncrawler_content_update_10251(): string {
     $schema->createTable('dc_storyline_actor_source_bindings', dungeoncrawler_content_schema()['dc_storyline_actor_source_bindings']);
   }
   return 'Installed storyline actor source binding storage.';
+}
+
+/**
+ * Installs durable exact canonical quest source history.
+ */
+function dungeoncrawler_content_update_10252(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_canonical_quest_source_versions')) {
+    $schema->createTable('dc_canonical_quest_source_versions', dungeoncrawler_content_schema()['dc_canonical_quest_source_versions']);
+  }
+  return 'Installed canonical quest source history.';
+}
+
+/**
+ * Installs durable quest realization source bindings.
+ */
+function dungeoncrawler_content_update_10253(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_storyline_quest_source_bindings')) {
+    $schema->createTable('dc_storyline_quest_source_bindings', dungeoncrawler_content_schema()['dc_storyline_quest_source_bindings']);
+  }
+  return 'Installed storyline quest source binding storage.';
+}
+
+/**
+ * Installs durable exact item registry source history.
+ */
+function dungeoncrawler_content_update_10254(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_canonical_item_source_versions')) {
+    $schema->createTable('dc_canonical_item_source_versions', dungeoncrawler_content_schema()['dc_canonical_item_source_versions']);
+  }
+  return 'Installed item registry source history.';
+}
+
+/**
+ * Installs durable item placement snapshot history.
+ */
+function dungeoncrawler_content_update_10255(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_canonical_item_definition_versions')) {
+    $schema->createTable('dc_canonical_item_definition_versions', dungeoncrawler_content_schema()['dc_canonical_item_definition_versions']);
+  }
+  return 'Installed item placement snapshot history.';
+}
+
+/**
+ * Installs durable exact actor library source history.
+ */
+function dungeoncrawler_content_update_10256(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_canonical_actor_source_versions')) {
+    $schema->createTable('dc_canonical_actor_source_versions', dungeoncrawler_content_schema()['dc_canonical_actor_source_versions']);
+  }
+  return 'Installed actor library source history.';
+}
+
+/**
+ * Installs durable actor placement snapshot history.
+ */
+function dungeoncrawler_content_update_10257(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_canonical_actor_definition_versions')) {
+    $schema->createTable('dc_canonical_actor_definition_versions', dungeoncrawler_content_schema()['dc_canonical_actor_definition_versions']);
+  }
+  return 'Installed actor placement snapshot history.';
+}
+
+/**
+ * Installs immutable canonical quest publication versions.
+ */
+function dungeoncrawler_content_update_10258(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_canonical_quest_publications')) {
+    $schema->createTable('dc_canonical_quest_publications', dungeoncrawler_content_schema()['dc_canonical_quest_publications']);
+  }
+  return 'Installed canonical quest publication storage.';
+}
+
+/**
+ * Adds independent revisions to campaign storyline instances.
+ */
+function dungeoncrawler_content_update_10259(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->fieldExists('dc_campaign_storylines', 'revision')) {
+    $schema->addField('dc_campaign_storylines', 'revision', dungeoncrawler_content_schema()['dc_campaign_storylines']['fields']['revision']);
+  }
+  return 'Installed campaign storyline instance revisions.';
+}
+
+/**
+ * Adds independent revisions to campaign quest instances.
+ */
+function dungeoncrawler_content_update_10260(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->fieldExists('dc_campaign_quests', 'revision')) {
+    $schema->addField('dc_campaign_quests', 'revision', dungeoncrawler_content_schema()['dc_campaign_quests']['fields']['revision']);
+  }
+  return 'Installed campaign quest instance revisions.';
+}
+
+/**
+ * Adds the quest objective field used by generated campaign quests.
+ */
+function dungeoncrawler_content_update_10261(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->fieldExists('dc_campaign_quests', 'objective_states')) {
+    $schema->addField('dc_campaign_quests', 'objective_states', dungeoncrawler_content_schema()['dc_campaign_quests']['fields']['objective_states']);
+  }
+  return 'Installed campaign quest objective states.';
+}
+
+/**
+ * Installs canonical actor version storage.
+ */
+function dungeoncrawler_content_update_10262(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_canonical_actor_publications')) {
+    $schema->createTable('dc_canonical_actor_publications', dungeoncrawler_content_schema()['dc_canonical_actor_publications']);
+  }
+  return 'Installed canonical actor version storage.';
+}
+
+/**
+ * Installs canonical item version storage.
+ */
+function dungeoncrawler_content_update_10264(): string {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('dc_canonical_item_publications')) {
+    $schema->createTable('dc_canonical_item_publications', dungeoncrawler_content_schema()['dc_canonical_item_publications']);
+  }
+  if (!$schema->fieldExists('dc_campaign_content_registry', 'source_version')) {
+    $schema->addField('dc_campaign_content_registry', 'source_version', dungeoncrawler_content_schema()['dc_campaign_content_registry']['fields']['source_version']);
+  }
+  return 'Installed canonical item version storage.';
+}
+
+/**
+ * Index native room-cell chunk queries with their role and resolution filters.
+ */
+function dungeoncrawler_content_update_10265(): string {
+  $schema = \Drupal::database()->schema();
+  $table = 'dungeoncrawler_content_h3_room_cells';
+  $definition = dungeoncrawler_content_schema()[$table];
+  if (!$schema->indexExists($table, 'dungeon_chunk_role_res')) {
+    $schema->addIndex($table, 'dungeon_chunk_role_res', $definition['indexes']['dungeon_chunk_role_res'], $definition);
+  }
+  return 'Installed the scoped H3 room-cell chunk query index.';
+}
+
+/**
+ * Index native room-cell centers by their containing r11 chunk.
+ */
+function dungeoncrawler_content_update_10263(&$sandbox): string {
+  $database = \Drupal::database();
+  $schema = $database->schema();
+  $table = 'dungeoncrawler_content_h3_room_cells';
+  if (!$schema->tableExists($table)) {
+    throw new \RuntimeException('H3 room-cell table is required for chunk indexing.');
+  }
+  $definition = dungeoncrawler_content_schema()[$table];
+  if (!$schema->fieldExists($table, 'h3_chunk_res11')) {
+    $schema->addField($table, 'h3_chunk_res11', $definition['fields']['h3_chunk_res11']);
+  }
+  if (!$schema->indexExists($table, 'dungeon_chunk')) {
+    $schema->addIndex($table, 'dungeon_chunk', $definition['indexes']['dungeon_chunk'], $definition);
+  }
+  if (!isset($sandbox['total'])) {
+    $sandbox['total'] = (int) $database->select($table, 'c')
+      ->condition('metadata', '%native_h3_level_space%', 'LIKE')
+      ->isNull('h3_chunk_res11')
+      ->countQuery()->execute()->fetchField();
+    $sandbox['processed'] = 0;
+  }
+  $rows = $database->select($table, 'c')->fields('c', ['id', 'h3_index', 'h3_resolution', 'metadata'])
+    ->condition('metadata', '%native_h3_level_space%', 'LIKE')
+    ->isNull('h3_chunk_res11')->orderBy('id')->range(0, 200)
+    ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+  foreach ($rows as $row) {
+    $metadata = json_decode((string) $row['metadata'], TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($metadata) || ($metadata['normalization'] ?? NULL) !== 'native_h3_level_space'
+      || (int) $row['h3_resolution'] !== 14
+      || \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellResolution((string) $row['h3_index']) !== 14) {
+      throw new \RuntimeException(sprintf('Invalid native H3 room-cell row %s during chunk indexing.', $row['id']));
+    }
+    $chunk = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellCenterIndex((string) $row['h3_index'], 11);
+    $updated = $database->update($table)->fields(['h3_chunk_res11' => $chunk])
+      ->condition('id', $row['id'])
+      ->condition('h3_index', $row['h3_index'])
+      ->condition('h3_resolution', 14)
+      ->condition('metadata', $row['metadata'])
+      ->isNull('h3_chunk_res11')->execute();
+    if ($updated !== 1) {
+      throw new \RuntimeException(sprintf('H3 room-cell row %s changed during chunk indexing.', $row['id']));
+    }
+    $sandbox['processed']++;
+  }
+  $sandbox['#finished'] = $sandbox['total'] === 0 ? 1 : min(1, $sandbox['processed'] / $sandbox['total']);
+  return 'Indexed ' . $sandbox['processed'] . ' native H3 room cells by r11 chunk.';
 }
 
 function _dungeoncrawler_content_actor_received_information_schema(): array {
@@ -7620,4 +7934,135 @@ function dungeoncrawler_content_update_10237(): string {
     $districts,
     $district_campaigns,
   );
+}
+
+/**
+ * Publishes the reusable creature actor summoned by Animate Rope.
+ */
+function dungeoncrawler_content_update_10266(): string {
+  $definitions = \Drupal::service(
+    'dungeoncrawler_content.canonical_definitions'
+  );
+  $actor_id = 'spell_animated_rope';
+  $version = $definitions->currentVersion('actor', $actor_id);
+  if ($version !== NULL) {
+    return sprintf(
+      'Animate Rope creature actor already exists at version %s.',
+      $version
+    );
+  }
+
+  $receipt = $definitions->saveDefinition('actor', NULL, [
+    'actor_id' => $actor_id,
+    'version' => '1.0.0',
+    'actor_type' => 'npc',
+    'display_name' => 'Animated Rope',
+    'source_module' => 'dungeoncrawler_content',
+    'state_data' => [
+      'name' => 'Animated Rope',
+      'class' => \Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService::CREATURE_CLASS,
+      'species' => 'construct',
+      'level' => -1,
+      'rarity' => 'common',
+      'traits' => ['construct', 'magical', 'mindless'],
+      'size' => 'Medium',
+      'hex_footprint' => 1,
+      'alignment' => 'N',
+      'attitude' => 'indifferent',
+      'hp_current' => 8,
+      'max_hp' => 8,
+      'ac' => 10,
+      'hardness' => 2,
+      'speed' => 10,
+      'perception' => 0,
+      'description' => 'A length of rope animated by spell. It follows its summoner commands; a standard rope is broken at 4 Hit Points.',
+      'conditions' => [],
+      'spawn' => [
+        'spawn_type' => 'summoned',
+      ],
+      'combat' => [
+        'aggression' => 'defensive',
+        'tactics' => 'basic',
+        'morale' => 'brave',
+      ],
+      'special_abilities' => [
+        [
+          'name' => 'Bind',
+          'action_cost' => '1',
+          'description' => 'Use the summoner spell attack modifier against Reflex DC. A success imposes a 10-foot Speed penalty; a critical success imposes 20 feet. The creature can Escape the summoner spell DC or break the rope.',
+          'traits' => ['attack', 'magical'],
+        ],
+        [
+          'name' => 'Coil',
+          'action_cost' => '1',
+          'description' => 'Form a tidy, coiled stack.',
+        ],
+        [
+          'name' => 'Crawl',
+          'action_cost' => '1',
+          'description' => 'Move one end of the rope 10 feet along a surface.',
+          'traits' => ['move'],
+        ],
+        [
+          'name' => 'Knot',
+          'action_cost' => '1',
+          'description' => 'Tie a sturdy knot in the animated rope.',
+        ],
+        [
+          'name' => 'Loop',
+          'action_cost' => '1',
+          'description' => 'Form a simple loop at one or both ends, or straighten the rope.',
+        ],
+        [
+          'name' => 'Tie',
+          'action_cost' => '1',
+          'description' => 'Tie around a willing creature or an attended or unattended permitted object.',
+        ],
+        [
+          'name' => 'Undo',
+          'action_cost' => '1',
+          'description' => 'Undo one knot, tie, or binding.',
+        ],
+      ],
+    ],
+  ]);
+
+  return sprintf(
+    'Published Animated Rope creature actor version %s.',
+    $receipt['version']
+  );
+}
+
+/**
+ * Capture missing current canonical item publications without inventing history.
+ */
+function dungeoncrawler_content_update_10267(&$sandbox): string {
+  $database = \Drupal::database();
+  $missing = static function () use ($database) {
+    $query = $database->select('dungeoncrawler_content_registry', 'r');
+    $query->leftJoin('dc_canonical_item_publications', 'p', 'p.item_id = r.content_id AND p.version = r.version');
+    return $query->condition('r.content_type', 'item')->isNull('p.item_id');
+  };
+  if (!isset($sandbox['total'])) {
+    $sandbox['total'] = (int) $missing()->countQuery()->execute()->fetchField();
+    $sandbox['processed'] = 0;
+  }
+  $ids = $missing()->fields('r', ['content_id'])->orderBy('r.content_id')->range(0, 100)
+    ->execute()->fetchCol();
+  $transaction = $database->startTransaction();
+  try {
+    $storage = new \Drupal\dungeoncrawler_content\Service\CanonicalItemVersionStorage($database);
+    foreach ($ids as $item_id) {
+      $storage->capture((string) $item_id);
+    }
+    unset($transaction);
+  }
+  catch (\Throwable $exception) {
+    $transaction->rollBack();
+    throw $exception;
+  }
+  $sandbox['processed'] += count($ids);
+  $remaining = (int) $missing()->countQuery()->execute()->fetchField();
+  $sandbox['#finished'] = $remaining === 0 ? 1 : min(0.99, $sandbox['processed'] / max(1, $sandbox['total']));
+  return 'Captured ' . $sandbox['processed'] . ' current canonical item publications.';
 }

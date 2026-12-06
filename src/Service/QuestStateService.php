@@ -5,6 +5,7 @@ namespace Drupal\dungeoncrawler_content\Service;
 use Drupal\dungeoncrawler_content\Service\ObjectState\ObjectRef;
 use Drupal\dungeoncrawler_content\Service\ObjectState\ObjectStateEnvelope;
 use Drupal\dungeoncrawler_content\Service\ObjectState\ObjectStateProviderInterface;
+use Drupal\dungeoncrawler_content\Exception\StorylineSyncContractException;
 
 /**
  * Canonical current-state retrieval owner for quests (Phase 4).
@@ -22,10 +23,10 @@ use Drupal\dungeoncrawler_content\Service\ObjectState\ObjectStateProviderInterfa
  *   instance identity (campaign + quest_id) via {@see QuestStateStore}. It
  *   never loads the quest *lists* and never infers a single quest by filtering
  *   a collection.
- * - It binds the mutable runtime instance to its immutable canonical quest
- *   template through {@see CanonicalQuestTemplateService} and hard-fails on a
- *   missing/quarantined template. It never substitutes a template by quest
- *   name/slug.
+ * - It binds an explicitly marked instance to recorded source history, or an
+ *   unbound instance to its current canonical row, through
+ *   {@see CanonicalQuestTemplateService}. Missing or quarantined sources fail;
+ *   recorded history does not itself attest publication.
  * - It merges the canonical template/definition with the single best applicable
  *   runtime progress scope using an explicit precedence contract
  *   (campaign vs character vs party). Ambiguous progress hard-fails.
@@ -117,6 +118,10 @@ class QuestStateService implements ObjectStateProviderInterface {
         $quest_id
       ));
     }
+    if (($instance['quest_id'] ?? NULL) !== $quest_id
+      || (int) ($instance['campaign_id'] ?? 0) !== $campaign_id) {
+      throw new \UnexpectedValueException('quest_instance_identity_mismatch:' . $quest_id);
+    }
 
     return $this->assembleQuestState($campaign_id, $instance, $character_id);
   }
@@ -133,18 +138,58 @@ class QuestStateService implements ObjectStateProviderInterface {
     $template_id = trim((string) ($instance['source_template_id'] ?? ''));
     $template_version = trim((string) ($instance['template_version'] ?? ''));
 
-    // 3) Bind the instance to a current canonical, non-quarantined row.
-    // A semantic version does not make that row an immutable publication pin.
+    // 3) Bind the instance to recorded source history when explicitly bound.
+    // Neither source history nor a realization binding attests publication.
     if ($template_id === '') {
       throw new \OutOfBoundsException('quest_template_missing: instance references no source template id.');
     }
-    $template = $this->canonicalQuestTemplates->requireCanonicalQuestTemplateRef(
-      $template_id,
-      $template_version !== '' ? $template_version : NULL
-    );
+    $binding = $this->questStateStore->loadStorylineSourceBinding($instance);
+    if ($binding === NULL) {
+      if (str_starts_with($template_version, 'd:')) {
+        $source = $this->canonicalQuestTemplates->requireCampaignQuestTemplateRow(
+          $campaign_id, (string) ($instance['storyline_id'] ?? ''), $template_id, $template_version
+        );
+        $template = [
+          'template_id' => $template_id,
+          'version' => $template_version,
+          'name' => (string) $source['name'],
+          'quest_type' => (string) $source['quest_type'],
+          'source_table' => 'dc_campaign_storylines',
+        ];
+      }
+      else {
+        $template = $this->canonicalQuestTemplates->requireCanonicalQuestTemplateRef(
+          $template_id,
+          $template_version !== '' ? $template_version : NULL
+        );
+      }
+    }
+    else {
+      $pin = $this->canonicalQuestTemplates->describeRecordedStorylineQuestSource(
+        $template_id, $template_version, $binding['source_hash'],
+      );
+      $source = CanonicalQuestTemplateService::requireStorylineQuestSourcePin($template_id, $pin);
+      if (!is_string($source['name'] ?? NULL) || !is_string($source['quest_type'] ?? NULL)) {
+        throw new \UnexpectedValueException('storyline_quest_binding_source_invalid:' . $quest_id);
+      }
+      $template = [
+        'template_id' => $template_id,
+        'version' => $template_version,
+        'name' => $source['name'],
+        'quest_type' => $source['quest_type'],
+        'source_table' => CanonicalQuestTemplateService::SOURCE_HISTORY_TABLE,
+      ];
+    }
 
     // 4) Select the single best applicable progress scope by explicit precedence.
     $progress_rows = $this->questStateStore->loadProgressRows($campaign_id, $quest_id);
+    if ($binding !== NULL && $progress_rows !== []) {
+      throw new StorylineSyncContractException(sprintf(
+        'Quest progress composition is not ready for source-bound quest (campaign=%d, quest=%s).',
+        $campaign_id,
+        $quest_id
+      ));
+    }
     $selection = $this->selectProgressByScope($campaign_id, $quest_id, $character_id, $progress_rows);
     $progress = $selection['row'];
     $scope = $selection['scope'];
@@ -162,7 +207,7 @@ class QuestStateService implements ObjectStateProviderInterface {
       'outcome' => NULL,
       'branch_choice' => NULL,
     ];
-    $version = $created_at > 0 ? $created_at : NULL;
+    $version = (int) $instance['revision'];
     $updated_at = NULL;
 
     if ($progress !== NULL) {
@@ -176,7 +221,6 @@ class QuestStateService implements ObjectStateProviderInterface {
         'branch_choice' => $this->stringOrNull($progress['branch_choice'] ?? NULL),
       ];
       $last_updated = (int) ($progress['last_updated'] ?? 0);
-      $version = $last_updated > 0 ? $last_updated : $version;
       $updated_at = $last_updated > 0 ? date(DATE_ATOM, $last_updated) : NULL;
     }
     else {

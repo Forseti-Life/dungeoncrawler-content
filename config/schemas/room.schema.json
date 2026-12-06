@@ -142,9 +142,10 @@
         "medium",
         "large",
         "huge",
-        "gargantuan"
+        "gargantuan",
+        "district"
       ],
-      "description": "Room size category. tiny=1 hex, small=2-3, medium=4-7, large=8-12, huge=13-19, gargantuan=20+."
+      "description": "Room size category. District denotes district-scale ground."
     },
     "terrain": {
       "type": "object",
@@ -162,6 +163,7 @@
             "dirt",
             "mud",
             "sand",
+            "snow",
             "water_shallow",
             "water_deep",
             "ice",

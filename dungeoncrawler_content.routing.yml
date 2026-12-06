@@ -511,7 +511,25 @@ dungeoncrawler_content.dungeon_editor:
   path: '/dungeoncrawler/dungeon-editor'
   defaults:
     _controller: '\Drupal\dungeoncrawler_content\Controller\DungeonEditorController::page'
-    _title: 'Dungeon Editor'
+    _title: 'District Editor'
+  requirements:
+    _user_is_logged_in: 'TRUE'
+
+dungeoncrawler_content.world_management:
+  path: '/dungeoncrawler/world-editor'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\DungeonEditorController::worldManagement'
+    _title: 'World Editor'
+  methods: [GET]
+  requirements:
+    _user_is_logged_in: 'TRUE'
+
+dungeoncrawler_content.world_management_legacy:
+  path: '/dungeoncrawler/world-management'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\DungeonEditorController::worldManagement'
+    _title: 'World Editor'
+  methods: [GET]
   requirements:
     _user_is_logged_in: 'TRUE'
 
@@ -519,7 +537,7 @@ dungeoncrawler_content.dungeon_editor_edit:
   path: '/dungeoncrawler/dungeon-editor/{dungeon_id}'
   defaults:
     _controller: '\Drupal\dungeoncrawler_content\Controller\DungeonEditorController::page'
-    _title: 'Dungeon Editor'
+    _title: 'District Editor'
   requirements:
     _user_is_logged_in: 'TRUE'
     dungeon_id: '[a-z0-9][a-z0-9_-]{0,99}'
@@ -529,6 +547,22 @@ dungeoncrawler_content.dungeon_editor_draft_create:
   defaults:
     _controller: '\Drupal\dungeoncrawler_content\Controller\DungeonEditorController::createDraft'
   methods: [POST]
+  requirements:
+    _user_is_logged_in: 'TRUE'
+
+dungeoncrawler_content.district_locations:
+  path: '/api/dungeon-editor/district-locations'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\DungeonEditorController::districtLocations'
+  methods: [GET]
+  requirements:
+    _user_is_logged_in: 'TRUE'
+
+dungeoncrawler_content.district_relocation_preview:
+  path: '/api/dungeon-editor/district-relocation-preview'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\DungeonEditorController::districtRelocationPreview'
+  methods: [GET]
   requirements:
     _user_is_logged_in: 'TRUE'
 

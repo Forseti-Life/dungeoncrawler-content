@@ -50,6 +50,26 @@ async function main() {
         ).innerText(),
         'Completed'
       );
+      assert.equal(
+        await page.locator(
+          '.dc-sheet__vital-box--hp .dc-sheet__hp-max'
+        ).innerText(),
+        '22'
+      );
+      assert.equal(
+        await page.locator(
+          '.dc-sheet__vital-box--ac .dc-sheet__vital-value'
+        ).innerText(),
+        '17'
+      );
+      assert.ok(await page.getByText(
+        'View HP breakdown',
+        { exact: true }
+      ).count() > 0);
+      assert.ok(await page.getByText(
+        'View AC breakdown',
+        { exact: true }
+      ).count() > 0);
       assert.ok(await page.locator(
         '.dc-sheet__progression-level'
       ).count() > 0);
@@ -61,6 +81,137 @@ async function main() {
       ).count() > 0);
       assert.ok(await page.locator(
         '.dc-sheet__feat-item.dc-sheet__card-entry'
+      ).count() > 0);
+      assert.equal(
+        await page.locator(
+          '[data-dc-sheet-inventory] .inventory-slot'
+        ).count(),
+        17
+      );
+      assert.equal(
+        await page.locator(
+          '[data-dc-sheet-inventory] ' +
+          '[data-dc-inventory-filter]'
+        ).count(),
+        6
+      );
+      assert.equal(
+        await page.locator(
+          '[data-dc-card-filter]'
+        ).count(),
+        3
+      );
+      assert.equal(
+        await page.locator(
+          '[data-dc-inventory-name-filter]'
+        ).count(),
+        1
+      );
+      assert.equal(
+        await page.locator(
+          '.dc-sheet__inventory-list'
+        ).evaluate(function (list) {
+          return getComputedStyle(list).gridTemplateColumns
+            .split(' ').length;
+        }),
+        5
+      );
+      assert.equal(
+        await page.locator(
+          '.dc-sheet__five-card-grid'
+        ).first().evaluate(function (grid) {
+          return getComputedStyle(grid).gridTemplateColumns
+            .split(' ').length;
+        }),
+        5
+      );
+      await page.locator(
+        '[data-dc-inventory-name-filter]'
+      ).fill('dagger');
+      assert.ok(await page.locator(
+        '[data-dc-inventory-item]:visible'
+      ).count() > 0);
+      await page.locator(
+        '[data-dc-inventory-name-filter]'
+      ).fill('');
+      assert.ok(await page.locator(
+        '.dc-sheet__attack-breakdown'
+      ).count() > 0);
+      assert.equal(await page.getByText(
+        'Arcane Dart',
+        { exact: true }
+      ).count(), 0);
+      const electricArc = page.locator(
+        '.dc-sheet__attack-card'
+      ).filter({
+        has: page.locator(
+          '.dc-sheet__attack-name',
+          { hasText: /^Electric Arc$/ }
+        ),
+      });
+      assert.equal(await electricArc.count(), 1);
+      assert.equal(await electricArc.evaluate(
+        (element) => element.classList.contains(
+          'dc-sheet__attack-card--unavailable'
+        )
+      ), false);
+      const magicMissile = page.locator(
+        '.dc-sheet__attack-card'
+      ).filter({
+        has: page.locator(
+          '.dc-sheet__attack-name',
+          { hasText: /^Magic Missile$/ }
+        ),
+      });
+      assert.equal(await magicMissile.count(), 1);
+      var magicUnavailable = await magicMissile.evaluate(
+        (element) => element.classList.contains(
+          'dc-sheet__attack-card--unavailable'
+        )
+      );
+      if (magicUnavailable) {
+        assert.match(
+          await magicMissile.innerText(),
+          /Not prepared|No rank/
+        );
+      }
+      var filterInputs = page.locator(
+        '[data-dc-card-filter]'
+      );
+      assert.equal(await filterInputs.count(), 3);
+      var spellFilter = filterInputs.last();
+      await spellFilter.fill('Electric Arc');
+      assert.ok(await page.locator(
+        '.dc-sheet__spell-choice-card:visible'
+      ).count() > 0);
+      assert.equal(await page.locator(
+        '.dc-sheet__spell-choice-card:visible'
+      ).evaluateAll(function (cards) {
+        return cards.every(function (card) {
+          return card.textContent
+            .toLowerCase()
+            .includes('electric arc');
+        });
+      }), true);
+      await spellFilter.fill('');
+      assert.equal(await page.locator(
+        '.dc-sheet__attack-breakdown:visible'
+      ).count(), 0);
+      assert.ok(await page.getByText(
+        'View attack breakdown',
+        { exact: true }
+      ).count() > 0);
+      assert.ok(await page.locator(
+        '.dc-sheet__save .dc-sheet__modifier-breakdown, ' +
+        '.dc-sheet__skill .dc-sheet__modifier-breakdown, ' +
+        '.dc-sheet__perception .dc-sheet__modifier-breakdown'
+      ).count() > 0);
+      assert.equal(await page.locator(
+        '.dc-sheet__modifier-breakdown:visible'
+      ).count(), 0);
+      assert.ok(await page.getByText(
+        'View modifier breakdown',
+        { exact: true }
       ).count() > 0);
       assert.ok(await page.getByRole(
         'heading',
@@ -74,6 +225,13 @@ async function main() {
         'Quest Payload',
         { exact: true }
       ).count(), 0);
+      assert.equal(await page.getByRole(
+        'heading',
+        { name: 'Personality & Backstory', exact: true }
+      ).count(), 0);
+      assert.equal(await page.locator(
+        '.dc-sheet__identity-details'
+      ).count(), 1);
       const spellSection = page.locator(
         '.dc-sheet__section'
       ).filter({ has: page.getByRole(
@@ -102,6 +260,28 @@ async function main() {
         ).count(),
         0
       );
+      const spellOrder = await page.locator(
+        '.dc-sheet__spell-preparation-grid ' +
+        '.dc-sheet__spell-choice-card'
+      ).evaluateAll(function (cards) {
+        return cards.map(function (card) {
+          var meta = card.querySelector(
+            '.dc-sheet__spell-choice-meta'
+          )?.textContent || '';
+          var match = meta.match(/Rank\s+(\d+)/i);
+          return {
+            rank: match ? Number(match[1]) : 0,
+            name: card.querySelector('strong')?.textContent || '',
+          };
+        });
+      });
+      var expectedSpellOrder = spellOrder.slice().sort(
+        function (left, right) {
+          return left.rank - right.rank
+            || left.name.localeCompare(right.name);
+        }
+      );
+      assert.deepEqual(spellOrder, expectedSpellOrder);
       assert.ok(await page.locator(
         '.dc-sheet__location-badge'
       ).count() > 0);
@@ -123,51 +303,58 @@ async function main() {
       assert.equal(
         await page.locator(
           '[data-dc-psychology-radar] ' +
-          '.dc-sheet__psychology-radar-legend ' +
-          '[data-psychology-axis]'
+          '.dc-sheet__psychology-radar-axis-label'
         ).count(),
         5
       );
       assert.equal(
         await page.locator(
-          '.dc-sheet__psychology-radar-label'
+          '.dc-sheet__psychology-radar-legend'
         ).count(),
         0
       );
-      assert.equal(
-        await page.locator(
-          '[data-psychology-axis] strong'
-        ).first().textContent(),
-        '82/100'
-      );
-      await page.locator(
-        '[data-psychology-axis] summary'
-      ).first().click();
-      assert.match(
-        await page.locator(
-          '[data-psychology-axis] p'
-        ).first().innerText(),
-        /0 = Impulse; 100 = Caution/
-      );
+      assert.equal(await page.locator(
+        '.dc-sheet__psychology-radar-hover-label__tooltip'
+      ).count(), 0);
       assert.ok(await page.locator(
-        '.dc-sheet__build-summary .dc-sheet__resource-card'
-      ).count() >= 4);
+        '.dc-sheet__build-details .dc-sheet__detail-chip'
+      ).count() >= 3);
       assert.match(
         await page.locator(
-          '.dc-sheet__build-summary'
+          '.dc-sheet__build-details'
         ).innerText(),
         /Conjuration/
       );
       assert.match(
         await page.locator(
-          '.dc-sheet__build-summary'
+          '.dc-sheet__build-details'
         ).innerText(),
         /Familiar/
       );
-      assert.ok(await page.locator(
+      assert.equal(
+        await page.locator('.dc-sheet__build-summary').count(),
+        0
+      );
+      const spellResourceCards = page.locator(
         '.dc-sheet__spell-resource-grid ' +
         '.dc-sheet__resource-card'
-      ).count() >= 8);
+      );
+      assert.ok(await spellResourceCards.count() >= 8);
+      assert.equal(
+        await page.locator(
+          '.dc-sheet__spell-resource-grid ' +
+          '.dc-sheet__resource-card ' +
+          '.dc-sheet__expandable-description'
+        ).count(),
+        await spellResourceCards.count()
+      );
+      assert.equal(
+        await spellResourceCards.evaluate(function (cards) {
+          return getComputedStyle(cards[0].parentElement)
+            .gridTemplateColumns.split(' ').length;
+        }),
+        5
+      );
       assert.match(
         await page.locator(
           '.dc-sheet__spell-resource-grid'

@@ -69,6 +69,22 @@ class ActorDocumentValidatorTest extends TestCase {
     }
   }
 
+  public function testAdditionalAttributesValidateObjectShapeAndScalarLists(): void {
+    $document = $this->statblock();
+    $document['narrative']['additional_attributes'] = (object) [
+      '0' => 'numeric key',
+      'known' => TRUE,
+      'allies' => ['a', 'b'],
+    ];
+    $report = $this->validator()->validate($document, ActorDocumentValidator::PROFILE_AUTHORING);
+    $this->assertTrue($report['valid_for_save']);
+
+    $document['narrative']['additional_attributes']->allies = [['nested' => 'invalid']];
+    $report = $this->validator()->validate($document, ActorDocumentValidator::PROFILE_AUTHORING);
+    $this->assertFalse($report['valid_for_save']);
+    $this->assertSame('/narrative/additional_attributes/allies', $report['findings'][0]['path']);
+  }
+
   public function testIncompleteDraftSavesButDoesNotPublish(): void {
     $document = $this->statblock();
     unset($document['build']['hit_points'], $document['identity']['size']);

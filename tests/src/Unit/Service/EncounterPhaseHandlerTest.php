@@ -6,11 +6,15 @@ use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\dungeoncrawler_content\Service\AiGmService;
+use Drupal\dungeoncrawler_content\Service\ActorActionAvailabilityService;
 use Drupal\dungeoncrawler_content\Service\CombatCalculator;
 use Drupal\dungeoncrawler_content\Service\CombatEncounterStore;
 use Drupal\dungeoncrawler_content\Service\CombatEngine;
+use Drupal\dungeoncrawler_content\Service\CombatResolutionContractService;
 use Drupal\dungeoncrawler_content\Service\CharacterStateService;
+use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeSyncService;
 use Drupal\dungeoncrawler_content\Service\ConditionManager;
+use Drupal\dungeoncrawler_content\Service\CanonicalProjectionService;
 use Drupal\dungeoncrawler_content\Service\EncounterAiIntegrationService;
 use Drupal\dungeoncrawler_content\Service\EncounterPhaseHandler;
 use Drupal\dungeoncrawler_content\Service\ExplorationPhaseHandler;
@@ -18,6 +22,7 @@ use Drupal\dungeoncrawler_content\Service\HPManager;
 use Drupal\dungeoncrawler_content\Service\NpcPsychologyService;
 use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
 use Drupal\dungeoncrawler_content\Service\RoomChatService;
+use Drupal\dungeoncrawler_content\Service\SpellCatalogService;
 use Drupal\Tests\UnitTestCase;
 use Psr\Log\LoggerInterface;
 
@@ -29,6 +34,340 @@ use Psr\Log\LoggerInterface;
  * @coversDefaultClass \Drupal\dungeoncrawler_content\Service\EncounterPhaseHandler
  */
 class EncounterPhaseHandlerTest extends UnitTestCase {
+
+  public function testSustainExistingSpellCastRequiresActiveSelection(): void {
+    $handler = $this->getMockBuilder(EncounterPhaseHandler::class)
+      ->disableOriginalConstructor()
+      ->onlyMethods(['processCastSpell'])
+      ->getMock();
+    $handler->method('processCastSpell')->willReturn([
+      'cast' => TRUE,
+      'mutations' => [],
+    ]);
+    $catalog = $this->createMock(
+      SpellCatalogService::class
+    );
+    $catalog->method('getSpell')->willReturn([
+      'id' => 'cackle',
+      'name' => 'Cackle',
+      'sustain_existing_spell' => TRUE,
+    ]);
+    (new \ReflectionProperty(
+      EncounterPhaseHandler::class,
+      'spellCatalog'
+    ))->setValue($handler, $catalog);
+    $method = new \ReflectionMethod(
+      EncounterPhaseHandler::class,
+      'routeCastSpellIntentExecution'
+    );
+    $game_state = [
+      'turn' => ['actions_remaining' => 3],
+      'spells' => ['sustained' => ['caster' => []]],
+    ];
+    $dungeon_data = [];
+
+    $result = $method->invokeArgs($handler, [
+      9,
+      'caster',
+      NULL,
+      [
+        'spell_id' => 'cackle',
+        'spell_name' => 'Cackle',
+        'action_cost' => 0,
+      ],
+      &$game_state,
+      &$dungeon_data,
+      7,
+    ]);
+
+    $this->assertSame(
+      'Cackle requires one spell currently sustained by this caster.',
+      $result['abort_response']['result']['error']
+    );
+  }
+
+  public function testTurnActionReplayCapturesThenRequiresSameSequence(): void {
+    $handler = (new \ReflectionClass(
+      EncounterPhaseHandler::class
+    ))->newInstanceWithoutConstructor();
+    $availability = $this->createMock(
+      ActorActionAvailabilityService::class
+    );
+    $availability->method('resolveEncounterAvailability')
+      ->willReturn(['available_actions' => ['stride']]);
+    (new \ReflectionProperty(
+      EncounterPhaseHandler::class,
+      'actionAvailability'
+    ))->setValue($handler, $availability);
+    $process = new \ReflectionMethod(
+      EncounterPhaseHandler::class,
+      'processTurnActionReplayIntent'
+    );
+    $start = new \ReflectionMethod(
+      EncounterPhaseHandler::class,
+      'startTurnActionReplayTurn'
+    );
+    $finish = new \ReflectionMethod(
+      EncounterPhaseHandler::class,
+      'finishTurnActionReplayTurn'
+    );
+    $game_state = [
+      'turn' => [
+        'entity' => 'target',
+        'actions_remaining' => 3,
+      ],
+      'turn_action_replays' => [
+        'target' => [
+          'stage' => 'waiting',
+          'captured_actions' => [],
+          'replay_actions' => [],
+        ],
+      ],
+    ];
+
+    $start->invokeArgs($handler, ['target', &$game_state]);
+    $this->assertNull($process->invokeArgs($handler, [
+      'stride',
+      'target',
+      NULL,
+      ['target_hex' => ['q' => 2, 'r' => 1]],
+      &$game_state,
+      [],
+    ]));
+    $finish->invokeArgs($handler, ['target', &$game_state]);
+    $this->assertSame(
+      'replay',
+      $game_state['turn_action_replays']['target']['stage']
+    );
+    $this->assertNotNull($process->invokeArgs($handler, [
+      'stride',
+      'target',
+      NULL,
+      ['target_hex' => ['q' => 3, 'r' => 1]],
+      &$game_state,
+      [],
+    ]));
+    $this->assertNull($process->invokeArgs($handler, [
+      'stride',
+      'target',
+      NULL,
+      ['target_hex' => ['q' => 2, 'r' => 1]],
+      &$game_state,
+      [],
+    ]));
+    $this->assertArrayNotHasKey(
+      'target',
+      $game_state['turn_action_replays']
+    );
+  }
+
+  public function testTurnActionReplayAllowsImpossibleActionWithStupefied(): void {
+    $handler = (new \ReflectionClass(
+      EncounterPhaseHandler::class
+    ))->newInstanceWithoutConstructor();
+    $availability = $this->createMock(
+      ActorActionAvailabilityService::class
+    );
+    $availability->method('resolveEncounterAvailability')
+      ->willReturn(['available_actions' => ['strike']]);
+    (new \ReflectionProperty(
+      EncounterPhaseHandler::class,
+      'actionAvailability'
+    ))->setValue($handler, $availability);
+    $store = $this->createMock(CombatEncounterStore::class);
+    $store->method('loadEncounter')->willReturn([
+      'participants' => [[
+        'id' => 7,
+        'entity_id' => 'target',
+      ]],
+    ]);
+    (new \ReflectionProperty(
+      EncounterPhaseHandler::class,
+      'encounterStore'
+    ))->setValue($handler, $store);
+    $projection = $this->createMock(CanonicalProjectionService::class);
+    $projection->method('findEncounterParticipantByEntityId')
+      ->willReturnCallback(
+        static fn(array $encounter, string $entity_id): ?array =>
+          array_values(array_filter(
+            (array) ($encounter['participants'] ?? []),
+            static fn(array $participant): bool =>
+              (string) ($participant['entity_id'] ?? '') === $entity_id
+          ))[0] ?? NULL
+      );
+    (new \ReflectionProperty(
+      EncounterPhaseHandler::class,
+      'canonicalProjectionService'
+    ))->setValue($handler, $projection);
+    $conditions = $this->createMock(ConditionManager::class);
+    $conditions->expects($this->once())
+      ->method('applyCondition')
+      ->with(7, 'stupefied', 1, 'end_of_turn', 'spell-deja-vu', 9);
+    (new \ReflectionProperty(
+      EncounterPhaseHandler::class,
+      'conditionManager'
+    ))->setValue($handler, $conditions);
+    $process = new \ReflectionMethod(
+      EncounterPhaseHandler::class,
+      'processTurnActionReplayIntent'
+    );
+    $game_state = [
+      'encounter_id' => 9,
+      'turn' => ['entity' => 'target'],
+      'turn_action_replays' => [
+        'target' => [
+          'stage' => 'replay',
+          'replay_actions' => [[
+            'type' => 'cast_spell',
+            'target_id' => '',
+            'specifics' => ['spell_id' => 'exhausted_spell'],
+          ]],
+          'definition_id' => 'spell-deja-vu',
+          'impossible_action_condition' => 'stupefied',
+          'impossible_action_condition_value' => 1,
+          'impossible_action_condition_duration' => 'end_of_turn',
+        ],
+      ],
+    ];
+
+    $this->assertNull($process->invokeArgs($handler, [
+      'strike',
+      'target',
+      'enemy',
+      [],
+      &$game_state,
+      [],
+    ]));
+    $this->assertArrayNotHasKey(
+      'target',
+      $game_state['turn_action_replays']
+    );
+  }
+
+  public function testDimTheLightHiddenStateExpiresAtTurnEnd(): void {
+    $handler = (new \ReflectionClass(
+      EncounterPhaseHandler::class
+    ))->newInstanceWithoutConstructor();
+    $store = $this->createMock(CombatEncounterStore::class);
+    $store->method('loadEncounter')->willReturn([
+      'participants' => [[
+        'id' => 7,
+        'entity_id' => 'sorcerer',
+      ]],
+    ]);
+    (new \ReflectionProperty(
+      EncounterPhaseHandler::class,
+      'encounterStore'
+    ))->setValue($handler, $store);
+    $projection = $this->createMock(CanonicalProjectionService::class);
+    $projection->method('findEncounterParticipantByEntityId')
+      ->willReturn([
+        'id' => 7,
+        'entity_id' => 'sorcerer',
+      ]);
+    (new \ReflectionProperty(
+      EncounterPhaseHandler::class,
+      'canonicalProjectionService'
+    ))->setValue($handler, $projection);
+    $conditions = $this->createMock(ConditionManager::class);
+    $conditions->method('hasCondition')->willReturn(FALSE);
+    (new \ReflectionProperty(
+      EncounterPhaseHandler::class,
+      'conditionManager'
+    ))->setValue($handler, $conditions);
+    $method = new \ReflectionMethod(
+      EncounterPhaseHandler::class,
+      'expireDimTheLightHiddenState'
+    );
+    $state = [
+      'dim_the_light_hidden' => [
+        'sorcerer' => ['observer'],
+      ],
+      'visibility' => [
+        'observer' => ['sorcerer' => 'hidden'],
+      ],
+    ];
+
+    $method->invokeArgs($handler, [
+      'sorcerer',
+      9,
+      &$state,
+    ]);
+
+    $this->assertSame(
+      'observed',
+      $state['visibility']['observer']['sorcerer']
+    );
+    $this->assertArrayNotHasKey(
+      'sorcerer',
+      $state['dim_the_light_hidden']
+    );
+  }
+
+  public function testGeniesVeilConditionExpiresWithCurrentTurn(): void {
+    $handler = (new \ReflectionClass(
+      EncounterPhaseHandler::class
+    ))->newInstanceWithoutConstructor();
+    $conditions = $this->createMock(ConditionManager::class);
+    $conditions->expects($this->once())
+      ->method('removeCondition')
+      ->with(2, 41, 9);
+    (new \ReflectionProperty(
+      EncounterPhaseHandler::class,
+      'conditionManager'
+    ))->setValue($handler, $conditions);
+    $method = new \ReflectionMethod(
+      EncounterPhaseHandler::class,
+      'expireCurrentTurnReactionConditions'
+    );
+    $state = [
+      'reaction_condition_expirations' => [
+        'attacker' => [[
+          'participant_id' => 2,
+          'condition_id' => 41,
+          'encounter_id' => 9,
+        ]],
+      ],
+    ];
+
+    $method->invokeArgs($handler, ['attacker', &$state]);
+    $this->assertArrayNotHasKey(
+      'attacker',
+      $state['reaction_condition_expirations']
+    );
+  }
+
+  public function testColdRoomBootstrapPreservesNativeActorPlacement(): void {
+    foreach ([TRUE, FALSE] as $cold_bootstrap) {
+      $sync = $this->createMock(CampaignCharacterRuntimeSyncService::class);
+      $sync->expects(self::once())->method('syncActiveRoomPlayerEntities')
+        ->with(self::anything(), 9, 'hero', self::anything(), $cold_bootstrap)
+        ->willThrowException(new \RuntimeException('sync reached'));
+      $handler = $this->getMockBuilder(EncounterPhaseHandler::class)
+        ->disableOriginalConstructor()
+        ->onlyMethods(['findRoomById', 'collectRoomRuntimeEntityHints', 'resolveCampaignCharacterRuntimeSyncService'])
+        ->getMock();
+      $handler->method('findRoomById')->willReturn(['room_id' => 'room']);
+      $handler->method('collectRoomRuntimeEntityHints')->willReturn([]);
+      $handler->method('resolveCampaignCharacterRuntimeSyncService')->willReturn($sync);
+      $game_state = [];
+      $dungeon_data = ['entities' => []];
+      try {
+        if ($cold_bootstrap) {
+          $handler->bootstrapRoomSceneFramework('room', $game_state, $dungeon_data, 9, 'hero');
+        }
+        else {
+          $method = new \ReflectionMethod($handler, 'resolveBootstrapEncounterInitialization');
+          $arguments = ['room', &$game_state, &$dungeon_data, 9, 'hero', FALSE];
+          $method->invokeArgs($handler, $arguments);
+        }
+        self::fail('Expected room hydration to reach the sync service.');
+      }
+      catch (\RuntimeException $exception) {
+        self::assertSame('sync reached', $exception->getMessage());
+      }
+    }
+  }
 
   public function testParticipantSyncReportsOnlyActorsWhoseRuntimeStateChanges(): void {
     $participants = [
@@ -887,6 +1226,36 @@ class EncounterPhaseHandlerTest extends UnitTestCase {
     $event_types = array_map(static fn(array $event): string => (string) ($event['type'] ?? ''), $response['events']);
     $this->assertContains('npc_choose_not_to_act', $event_types);
     $this->assertContains('turn_start', $event_types);
+  }
+
+  public function testRoomSceneTurnAdvancePreservesNativeActorPlacement(): void {
+    $handler = $this->buildHandler(intercept_bootstrap: TRUE);
+    $handler->expects(self::once())
+      ->method('resolveBootstrapEncounterInitialization')
+      ->with('room-a', self::anything(), self::anything(), 42, 'npc-1', TRUE)
+      ->willThrowException(new \RuntimeException('bootstrap reached'));
+    $game_state = [
+      'encounter_id' => NULL,
+      'phase' => 'encounter',
+      'round' => 1,
+      'encounter_context' => ['room_id' => 'room-a', 'mode' => 'room_scene'],
+      'turn' => ['entity' => 'pc-1', 'index' => 0, 'actions_remaining' => 0],
+      'initiative_order' => [
+        ['entity_id' => 'pc-1', 'team' => 'player'],
+        ['entity_id' => 'npc-1', 'team' => 'npc'],
+      ],
+    ];
+    $dungeon_data = [
+      'active_room_id' => 'room-a',
+      'entities' => [
+        ['entity_instance_id' => 'pc-1', 'entity_type' => 'player_character', 'placement' => ['room_id' => 'room-a', 'hex' => ['q' => 0, 'r' => 0]]],
+        ['entity_instance_id' => 'npc-1', 'entity_type' => 'npc', 'placement' => ['room_id' => 'room-a', 'hex' => ['q' => 1, 'r' => 0]]],
+      ],
+    ];
+    $method = new \ReflectionMethod($handler, 'processEndTurn');
+    $arguments = [NULL, 'pc-1', &$game_state, &$dungeon_data, 42];
+    $this->expectExceptionMessage('bootstrap reached');
+    $method->invokeArgs($handler, $arguments);
   }
 
   /**
@@ -2338,7 +2707,8 @@ class EncounterPhaseHandlerTest extends UnitTestCase {
     ?CombatEncounterStore $encounter_store = NULL,
     ?CharacterStateService $character_state = NULL,
     ?NpcPsychologyService $psychology_service = NULL,
-    ?NumberGenerationService $number_generation_service = NULL
+    ?NumberGenerationService $number_generation_service = NULL,
+    bool $intercept_bootstrap = FALSE
   ): EncounterPhaseHandler {
     $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
     $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
@@ -2354,7 +2724,7 @@ class EncounterPhaseHandlerTest extends UnitTestCase {
       ->with('dungeoncrawler_content.settings')
       ->willReturn($config);
 
-    return new EncounterPhaseHandler(
+    $arguments = [
       $this->createMock(Connection::class),
       $logger_factory,
       $this->createMock(CombatEngine::class),
@@ -2374,8 +2744,16 @@ class EncounterPhaseHandlerTest extends UnitTestCase {
       $character_state ?? $this->createMock(CharacterStateService::class),
       NULL,
       $room_chat ?? $this->createMock(RoomChatService::class),
-      $exploration
-    );
+      $exploration,
+    ];
+    if ($intercept_bootstrap) {
+      $arguments['combat_resolution_contract_service'] = $this->createMock(CombatResolutionContractService::class);
+      return $this->getMockBuilder(EncounterPhaseHandler::class)
+        ->setConstructorArgs($arguments)
+        ->onlyMethods(['resolveBootstrapEncounterInitialization'])
+        ->getMock();
+    }
+    return new EncounterPhaseHandler(...$arguments);
   }
 
   /**

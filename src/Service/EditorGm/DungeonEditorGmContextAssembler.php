@@ -3,7 +3,7 @@
 namespace Drupal\dungeoncrawler_content\Service\EditorGm;
 
 /**
- * Builds the grounded Dungeon Editor context every assistant turn starts from.
+ * Builds the grounded District Editor context every assistant turn starts from.
  *
  * Small on purpose: identity, counts, validation summary, publication state
  * and the declared toolset. Placement geometry and the room library stay

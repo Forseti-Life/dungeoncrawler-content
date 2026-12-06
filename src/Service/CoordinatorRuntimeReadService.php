@@ -366,7 +366,7 @@ class CoordinatorRuntimeReadService {
       $sync_active_room_players_ms = 0.0;
       if ($should_sync_active_room_players) {
         $stage_started_at = hrtime(true);
-        $decoded = $this->campaignCharacterRuntimeSync->syncActiveRoomPlayerEntities($decoded, $campaign_id, $preferred_actor_id, $diagnostic_context);
+        $decoded = $this->campaignCharacterRuntimeSync->syncActiveRoomPlayerEntities($decoded, $campaign_id, $preferred_actor_id, $diagnostic_context, TRUE);
         $sync_active_room_players_ms = round((hrtime(true) - $stage_started_at) / 1000000, 2);
       }
 

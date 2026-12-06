@@ -141,6 +141,25 @@ class RuntimeCanonicalContentResolver {
    * @return array<string,mixed>
    */
   public function resolvePublishedDungeonSource(array $source): array {
+    if (!array_key_exists('version_id', $source)) {
+      $dungeon_id = trim((string) ($source['dungeon_id'] ?? ''));
+      if ($dungeon_id === '') {
+        throw new RuntimeGenerationException('campaign_source_invalid', [
+          $this->finding('campaign_source_invalid', '/source/dungeon_id', 'A dungeon identity is required.'),
+        ]);
+      }
+      $rows = $this->database->select('dungeoncrawler_content_dungeons', 'd')
+        ->fields('d', ['dungeon_id', 'published_version_id'])
+        ->condition('dungeon_id', $dungeon_id)
+        ->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+      if (count($rows) !== 1 || ($rows[0]['dungeon_id'] ?? NULL) !== $dungeon_id
+        || trim((string) ($rows[0]['published_version_id'] ?? '')) === '') {
+        throw new RuntimeGenerationException('campaign_source_dungeon_version_not_published', [
+          $this->finding('campaign_source_dungeon_version_not_published', '/source/dungeon_id', sprintf('Dungeon %s has no unique current publication.', $dungeon_id)),
+        ]);
+      }
+      $source['version_id'] = (string) $rows[0]['published_version_id'];
+    }
     return $this->resolveDungeonSource($source, FALSE);
   }
 

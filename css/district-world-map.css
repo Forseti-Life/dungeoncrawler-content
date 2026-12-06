@@ -1,0 +1,65 @@
+.district-world {
+  max-width: 70rem;
+  margin: 1.5rem auto;
+  padding: 1rem;
+}
+
+.district-world label {
+  display: inline-block;
+  margin: 0.4rem;
+}
+
+.district-world-map__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 1rem;
+}
+
+.district-world-map {
+  position: relative;
+  display: block;
+  width: min(100%, 38rem);
+  height: min(60vw, 32rem);
+  min-height: 18rem;
+  margin: 1rem 0;
+  background: #e8f2f7;
+  border: 1px solid #6c8492;
+}
+
+.district-world-map__scale {
+  position: absolute;
+  right: 6rem;
+  bottom: 2.5rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 0.3rem;
+  background: rgba(26, 32, 44, 0.9);
+  color: #fff;
+  font-size: 0.8rem;
+  pointer-events: none;
+}
+
+.district-world-map__cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  max-width: 38rem;
+}
+
+.district-world-map__cell {
+  background: #263445;
+  color: #fff;
+}
+
+.district-world-map__cell.is-occupied {
+  background: #fff;
+  color: #17212c;
+}
+
+.district-world-map__cell.is-member {
+  background: #68a77d;
+}
+
+.district-world-map__cell.is-selected {
+  outline: 3px solid #bb4f11;
+}

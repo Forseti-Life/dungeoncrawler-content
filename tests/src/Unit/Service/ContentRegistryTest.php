@@ -3,7 +3,12 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\ContentRegistry;
+use Drupal\dungeoncrawler_content\Service\CanonicalItemVersionStorage;
+use Drupal\dungeoncrawler_content\Service\StateValidationService;
+use Drupal\Core\Logger\LoggerChannelFactoryInterface;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Tests\UnitTestCase;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
 
 /**
  * Tests ContentRegistry normalization and packaged imports.
@@ -13,6 +18,138 @@ use Drupal\Tests\UnitTestCase;
  * @coversDefaultClass \Drupal\dungeoncrawler_content\Service\ContentRegistry
  */
 class ContentRegistryTest extends UnitTestCase {
+
+  /**
+   * Current item sources are captured in batches without creating history.
+   */
+  public function testUpdateCapturesOnlyMissingCurrentItemPublications(): void {
+    require_once dirname(__DIR__, 4) . '/dungeoncrawler_content.install';
+    [, $database] = $this->itemRegistryFixture();
+    for ($i = 0; $i < 101; $i++) {
+      $database->insert('dungeoncrawler_content_registry')->fields([
+        'content_type' => 'item',
+        'content_id' => 'item-' . $i,
+        'name' => 'Current ' . $i,
+        'version' => '2',
+        'tags' => '[]',
+        'schema_data' => '{}',
+      ])->execute();
+    }
+    $database->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'spell',
+      'content_id' => 'spell',
+      'name' => 'Spell',
+      'version' => '2',
+      'tags' => '[]',
+      'schema_data' => '{}',
+    ])->execute();
+    $database->insert('dc_canonical_item_publications')->fields([
+      'item_id' => 'item-0',
+      'version' => '1',
+      'source_data' => '{"name":"Historical"}',
+    ])->execute();
+    $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    $container = new ContainerBuilder();
+    $container->set('database', $database);
+    \Drupal::setContainer($container);
+    try {
+      $sandbox = [];
+      dungeoncrawler_content_update_10267($sandbox);
+      $this->assertLessThan(1, $sandbox['#finished']);
+      dungeoncrawler_content_update_10267($sandbox);
+      $this->assertSame(1, $sandbox['#finished']);
+      $this->assertSame(101, $sandbox['processed']);
+      $storage = new CanonicalItemVersionStorage($database);
+      $this->assertSame('Current 0', $storage->loadCurrent('item-0')['name']);
+      $this->assertSame('Historical', $storage->load('item-0', '1')['name']);
+      $this->assertSame(102, (int) $database->select('dc_canonical_item_publications', 'p')->countQuery()->execute()->fetchField());
+      $sandbox = [];
+      dungeoncrawler_content_update_10267($sandbox);
+      $this->assertSame(1, $sandbox['#finished']);
+      $this->assertSame(0, $sandbox['processed']);
+    }
+    finally {
+      $previous !== NULL ? \Drupal::setContainer($previous) : \Drupal::unsetContainer();
+    }
+  }
+
+  public function testItemImportsPreserveVersionsAndRejectSameVersionChanges(): void {
+    [$registry, $database] = $this->itemRegistryFixture();
+    $item = [
+      'content_id' => 'lantern', 'name' => 'Old lantern', 'level' => 1,
+      'rarity' => 'common', 'tags' => [], 'schema_data' => ['name' => 'Old lantern'],
+      'source_file' => 'items/lantern.json', 'version' => 'live-aon',
+    ];
+    $registry->writeRecord('item', $item);
+    $registry->writeRecord('item', $item);
+    $item['name'] = 'New lantern';
+    $item['schema_data']['name'] = 'New lantern';
+    $item['version'] = '1.0';
+    $registry->writeRecord('item', $item);
+
+    $versions = new CanonicalItemVersionStorage($database);
+    $this->assertSame('Old lantern', $versions->load('lantern', 'live-aon')['name']);
+    $this->assertSame('New lantern', $versions->load('lantern', '1.0')['name']);
+    $item['name'] = 'Changed without a version';
+    try {
+      $registry->writeRecord('item', $item);
+      $this->fail('A changed item must not reuse a version.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('canonical_item_version_conflict:lantern:1.0', $exception->getMessage());
+    }
+    $row = $database->select('dungeoncrawler_content_registry', 'r')->fields('r')
+      ->condition('content_id', 'lantern')->execute()->fetchAssoc();
+    $this->assertSame('New lantern', $row['name']);
+    $this->assertSame('1.0', $row['version']);
+  }
+
+  public function testItemUpdatesPreserveOldVersionAndRollBackConflicts(): void {
+    [$registry, $database] = $this->itemRegistryFixture();
+    $database->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item', 'content_id' => 'lantern', 'name' => 'Old',
+      'version' => 'live-aon', 'schema_data' => '{"name":"Old"}',
+    ])->execute();
+    $this->assertTrue($registry->updateContent('item', 'lantern', [
+      'content_id' => 'lantern', 'name' => 'New', 'item_type' => 'equipment', 'version' => '2.0',
+    ]));
+    $versions = new CanonicalItemVersionStorage($database);
+    $this->assertSame('Old', $versions->load('lantern', 'live-aon')['name']);
+    $this->assertSame('New', $versions->load('lantern', '2.0')['name']);
+    try {
+      $registry->updateContent('item', 'lantern', [
+        'content_id' => 'lantern', 'name' => 'Conflict', 'item_type' => 'equipment', 'version' => '2.0',
+      ]);
+      $this->fail('A changed item must not reuse a version.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('canonical_item_version_conflict:lantern:2.0', $exception->getMessage());
+    }
+    $this->assertSame('New', $database->select('dungeoncrawler_content_registry', 'r')
+      ->fields('r', ['name'])->condition('content_id', 'lantern')->execute()->fetchField());
+  }
+
+  private function itemRegistryFixture(): array {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, source_file TEXT, version TEXT, created INTEGER, updated INTEGER, UNIQUE(content_type, content_id))');
+    $database->query('CREATE TABLE {dc_canonical_item_publications} (item_id TEXT, version TEXT, source_data TEXT, PRIMARY KEY(item_id, version))');
+    $registry = new class($database, $this->createMock(LoggerChannelFactoryInterface::class)) extends ContentRegistry {
+      public function __construct($database, $logger) {
+        $this->database = $database;
+        $this->loggerFactory = $logger;
+      }
+
+      public function writeRecord(string $type, array $record): void {
+        $this->upsertRegistryRecord($type, $record);
+      }
+
+      public function validateContent(string $content_type, array $content_data): array {
+        return ['valid' => TRUE, 'errors' => []];
+      }
+    };
+    return [$registry, $database];
+  }
 
   /**
    * @covers ::normalizeContentData
@@ -90,11 +227,18 @@ class ContentRegistryTest extends UnitTestCase {
    * @covers ::prepareRegistryRecord
    */
   public function testImportContentFromJsonSupportsSpellIntermediaryPayloads(): void {
-    $registry = new class extends ContentRegistry {
+    $validator = $this->createMock(StateValidationService::class);
+    $validator->method('validateSpellDefinition')->willReturn(['valid' => TRUE, 'errors' => []]);
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT)');
+    $registry = new class($validator, $database) extends ContentRegistry {
 
       public array $upserts = [];
 
-      public function __construct() {
+      public function __construct(StateValidationService $validator, SqliteConnection $database) {
+        $this->stateValidationService = $validator;
+        $this->database = $database;
         $this->loggerFactory = new class {
           public function get(string $channel): object {
             return new class {
@@ -176,11 +320,14 @@ class ContentRegistryTest extends UnitTestCase {
    * @covers ::prepareRegistryRecord
    */
   public function testImportContentFromJsonSupportsPackagedFeatRecords(): void {
-    $registry = new class extends ContentRegistry {
+    $validator = $this->createMock(StateValidationService::class);
+    $validator->method('validateFeatDefinition')->willReturn(['valid' => TRUE, 'errors' => []]);
+    $registry = new class($validator) extends ContentRegistry {
 
       public array $upserts = [];
 
-      public function __construct() {
+      public function __construct(StateValidationService $validator) {
+        $this->stateValidationService = $validator;
         $this->loggerFactory = new class {
           public function get(string $channel): object {
             return new class {

@@ -28,6 +28,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\FindExistingIn
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\FindLibraryCharactersTool;
 use Drupal\dungeoncrawler_content\Service\InstitutionLibraryService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\LoadExistingQuestsTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\CompareObjectVersionsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\GetStorylineBranchingTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\GetStorylineSynopsisTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\LoadStorylineDraftSnapshotTool;
@@ -54,11 +55,13 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\GenerateStoryl
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\RevalidateStorylineRoomsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\StorylineWarningReviewTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\InspectStorylineSitePinsTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\RecordStorylineQuestSourceTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\InspectStorylineSharingTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\InspectStorylineQuestReferencesTool;
 use Drupal\dungeoncrawler_content\Service\ObjectImageService;
 use Drupal\dungeoncrawler_content\Service\StorylineDungeonManifestService;
 use Drupal\dungeoncrawler_content\Service\StorylineSharedObjectInspector;
+use Drupal\dungeoncrawler_content\Service\ObjectVersionComparisonService;
 use Drupal\dungeoncrawler_content\Service\StorylineRealizationService;
 use Drupal\dungeoncrawler_content\Service\QuestValidatorService;
 use Drupal\Core\Database\Connection;
@@ -109,6 +112,7 @@ final class StorylineBuilderGmSurface implements EditorGmSurfaceInterface {
       new BindLibraryCharactersTool(),
       new FindExistingInstitutionsTool(new InstitutionLibraryService(\Drupal::database())),
       new LoadExistingQuestsTool($questTemplates),
+      new CompareObjectVersionsTool(new ObjectVersionComparisonService($database)),
       new StorylineActorSheetTool($actorSheets, FALSE),
       new StorylineActorSheetTool($actorSheets, TRUE),
       new PreviewStorylineDefinitionTool(),
@@ -134,6 +138,7 @@ final class StorylineBuilderGmSurface implements EditorGmSurfaceInterface {
       new InspectStorylineSitePinsTool($database, $dungeonManifests, $realization),
       new InspectStorylineSharingTool($sharedObjects),
       new InspectStorylineQuestReferencesTool($database, $questTemplates, $realization, $questValidator),
+      new RecordStorylineQuestSourceTool(),
       new PlanStorylineDraftOperationsTool(),
       new PlanStorylineSceneRoomRemovalTool(),
       new StorylineWorkTool($work, FALSE),

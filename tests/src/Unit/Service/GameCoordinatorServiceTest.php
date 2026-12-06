@@ -23,6 +23,7 @@ use Drupal\dungeoncrawler_content\Service\GameEventLogger;
 use Drupal\dungeoncrawler_content\Service\NarrationEngine;
 use Drupal\dungeoncrawler_content\Service\RoomRuntimeStateStore;
 use Drupal\dungeoncrawler_content\Service\RoomRuntimeMutationService;
+use Drupal\dungeoncrawler_content\Service\RoomStateService;
 use Drupal\dungeoncrawler_content\Service\RuntimeBootstrapService;
 use Drupal\dungeoncrawler_content\Service\RuntimeGraphAssemblerService;
 use Drupal\dungeoncrawler_content\Service\RuntimeStateReadModelAssembler;
@@ -366,6 +367,7 @@ final class GameCoordinatorServiceTest extends UnitTestCase {
     $room_runtime_mutation_service = $this->createMock(RoomRuntimeMutationService::class);
     $connection_runtime_mutation_service = $this->createMock(ConnectionRuntimeMutationService::class);
     $encounter_state = $this->createMock(EncounterStateService::class);
+    $room_state = $this->createMock(RoomStateService::class);
     $narration_engine = $this->createMock(NarrationEngine::class);
     $text_to_speech_integration = $this->createMock(TextToSpeechIntegrationService::class);
     $file_url_generator = $this->createMock(FileUrlGeneratorInterface::class);
@@ -392,6 +394,7 @@ final class GameCoordinatorServiceTest extends UnitTestCase {
       $room_runtime_mutation_service,
       $connection_runtime_mutation_service,
       $encounter_state,
+      $room_state,
       $narration_engine,
       $text_to_speech_integration,
       $file_url_generator,
@@ -420,6 +423,7 @@ final class GameCoordinatorServiceTest extends UnitTestCase {
         RoomRuntimeMutationService $room_runtime_mutation_service,
         ConnectionRuntimeMutationService $connection_runtime_mutation_service,
         EncounterStateService $encounter_state,
+        RoomStateService $room_state,
         ?NarrationEngine $narration_engine,
         ?TextToSpeechIntegrationService $text_to_speech_integration,
         ?FileUrlGeneratorInterface $file_url_generator,
@@ -447,6 +451,7 @@ final class GameCoordinatorServiceTest extends UnitTestCase {
           $room_runtime_mutation_service,
           $connection_runtime_mutation_service,
           $encounter_state,
+          $room_state,
           $narration_engine,
           $text_to_speech_integration,
           $file_url_generator

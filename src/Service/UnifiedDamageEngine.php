@@ -74,7 +74,27 @@ class UnifiedDamageEngine {
         'Unified healing application requires HPManager.'
       );
     }
+
     return $this->hpManager->applyHealing(
+      $participant_id,
+      $amount,
+      $source,
+      $encounter_id
+    );
+  }
+
+  public function applyTemporaryHpMutation(
+    int $participant_id,
+    int $amount,
+    array|string $source,
+    int $encounter_id
+  ): array {
+    if ($this->hpManager === NULL) {
+      throw new \RuntimeException(
+        'Unified HP service cannot apply temporary Hit Points.'
+      );
+    }
+    return $this->hpManager->applyTemporaryHP(
       $participant_id,
       $amount,
       $source,

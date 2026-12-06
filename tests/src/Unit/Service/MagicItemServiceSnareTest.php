@@ -4,6 +4,9 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\MagicItemService;
 use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
+use Drupal\dungeoncrawler_content\Service\AreaEntryEffectService;
+use Drupal\dungeoncrawler_content\Service\EffectLifecycleService;
+use Drupal\dungeoncrawler_content\Service\HexUtilityService;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -141,6 +144,63 @@ class MagicItemServiceSnareTest extends UnitTestCase {
     $this->assertSame('target-1', $result['target_id']);
     $this->assertTrue($game_state['snares']['room-1'][0]['triggered']);
     $this->assertSame('snare-a', $game_state['snare_alarms'][0]['snare_id']);
+  }
+
+  public function testExistingMovementHookPublishesAreaEntryAlert(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffectsByPayloadKind')
+      ->willReturn([[
+        'id' => 44,
+        'effect_instance_id' => 'alarm-44',
+        'definition_id' => 'spell-alarm-ward',
+        'source_id' => 'caster',
+        'value_payload' => [
+          'kind' => 'area_entry_effect',
+          'anchor_hex' => ['q' => 1, 'r' => 2],
+          'radius_ft' => 20,
+          'room_id' => 'room-1',
+          'minimum_size' => 'small',
+          'requires_corporeal' => TRUE,
+          'password' => 'moonrise',
+          'notification' => 'mental',
+          'message' => 'Unauthorized entry.',
+        ],
+      ]]);
+    $roller = $this->createMock(NumberGenerationService::class);
+    $service = new MagicItemService(
+      $roller,
+      new AreaEntryEffectService(
+        $lifecycle,
+        new HexUtilityService()
+      )
+    );
+    $game_state = [
+      'entities' => [
+        'intruder' => [
+          'size' => 'medium',
+          'traits' => [],
+        ],
+      ],
+    ];
+
+    $result = $service->checkSnareAtHex(
+      'intruder',
+      'room-1',
+      ['q' => 1, 'r' => 2],
+      $game_state
+    );
+
+    $this->assertSame('area_entry_effects', $result['kind']);
+    $this->assertSame(
+      'intruder',
+      $game_state['pending_notifications']['caster'][0]
+        ['entered_actor_id']
+      ?? ''
+    );
+    $this->assertSame(
+      'Unauthorized entry.',
+      $game_state['pending_notifications']['caster'][0]['message']
+    );
   }
 
   /**

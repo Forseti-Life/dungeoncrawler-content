@@ -14,6 +14,7 @@ use Drupal\dungeoncrawler_content\Service\SchemaLoader;
 use Drupal\dungeoncrawler_content\Service\CampaignInitializationService;
 use Drupal\dungeoncrawler_content\Service\CampaignNameGeneratorService;
 use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
+use Drupal\dungeoncrawler_content\Service\StorylineRealizationService;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
@@ -22,6 +23,7 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 class CampaignCreateForm extends FormBase {
 
   private const DEFAULT_STORYLINE_TEMPLATE_ID = 'introduction-to-game-mechanics';
+  private const NORTHPOLE_STORYLINE_TEMPLATE_ID = 'storyline-d832b442-90ba-4921-8206-27557536286b';
 
   protected Connection $database;
   protected UuidInterface $uuid;
@@ -84,6 +86,8 @@ class CampaignCreateForm extends FormBase {
    */
   public function buildForm(array $form, FormStateInterface $form_state) {
     $form['#attributes']['class'][] = 'dc-character-form';
+    $northpole = $this->storylineManager->getTemplate(self::NORTHPOLE_STORYLINE_TEMPLATE_ID);
+    $has_northpole = $northpole !== NULL && !$this->storylineManager->isTemplateArchived($northpole);
     $selected_theme = (string) ($form_state->getValue('theme') ?: 'classic_dungeon');
     $suggested_name = (string) ($form_state->getValue('name') ?: $this->campaignNameGenerator->generate($selected_theme));
     $form['name'] = [
@@ -95,20 +99,23 @@ class CampaignCreateForm extends FormBase {
       '#attributes' => ['placeholder' => $this->t('Leave blank to auto-generate a campaign name.')],
     ];
 
+    $options = [
+      'classic_dungeon' => $this->t('Introduction to Game Mechanics (The Gilded Tavern)'),
+      'undead_crypt' => $this->t('The Undead Warren'),
+    ];
+    if ($has_northpole) {
+      $options['northpole'] = $this->t('NorthPole');
+    }
     $form['theme'] = [
       '#type' => 'select',
       '#title' => $this->t('Start Location'),
       '#required' => TRUE,
-      '#options' => [
-        'classic_dungeon' => $this->t('The Gilded Tavern'),
-        'undead_crypt' => $this->t('The Undead Warren'),
-      ],
+      '#options' => $options,
       '#default_value' => 'classic_dungeon',
     ];
-
     $form['storyline_template_id'] = [
       '#type' => 'hidden',
-      '#value' => self::DEFAULT_STORYLINE_TEMPLATE_ID,
+      '#value' => $this->storylineTemplateIdForTheme($selected_theme),
     ];
 
     $form['actions'] = ['#type' => 'actions'];
@@ -134,12 +141,12 @@ class CampaignCreateForm extends FormBase {
    */
   public function validateForm(array &$form, FormStateInterface $form_state) {
     $theme = (string) $form_state->getValue('theme');
-    if (!in_array($theme, ['classic_dungeon', 'undead_crypt'], TRUE)) {
+    if (!in_array($theme, ['northpole', 'classic_dungeon', 'undead_crypt'], TRUE)) {
       $form_state->setErrorByName('theme', $this->t('Select a valid start location.'));
     }
-    $storyline_template_id = self::DEFAULT_STORYLINE_TEMPLATE_ID;
+    $storyline_template_id = $this->storylineTemplateIdForTheme($theme);
     if ($this->storylineManager->getTemplate($storyline_template_id) === NULL) {
-      $form_state->setErrorByName('', $this->t('The default introductory storyline is unavailable.'));
+      $form_state->setErrorByName('', $this->t('The selected storyline is unavailable.'));
     }
     else {
       $form_state->setValue('storyline_template_id', $storyline_template_id);
@@ -160,9 +167,8 @@ class CampaignCreateForm extends FormBase {
    */
   public function submitForm(array &$form, FormStateInterface $form_state) {
     $theme = (string) $form_state->getValue('theme');
-    $source = ['kind' => 'theme', 'theme' => $theme];
-
     try {
+      $source = $this->campaignSourceForTheme($theme);
       $campaign_id = $this->campaignInitialization->initializeCampaign(
         (int) $this->currentUser->id(),
         (string) $form_state->getValue('name'),
@@ -193,7 +199,14 @@ class CampaignCreateForm extends FormBase {
       '@start_location' => $this->resolveStarterLaunchLocationLabel($theme),
     ]));
 
-    $storyline_template_id = self::DEFAULT_STORYLINE_TEMPLATE_ID;
+    if ($theme !== 'undead_crypt') {
+      $form_state->setRedirect('dungeoncrawler_content.campaign_tavernentrance', [
+        'campaign_id' => $campaign_id,
+      ]);
+      return;
+    }
+
+    $storyline_template_id = $this->storylineTemplateIdForTheme($theme);
     $form_state->setRedirect('dungeoncrawler_content.campaign_tavernentrance', [
       'campaign_id' => $campaign_id,
     ], [
@@ -204,11 +217,40 @@ class CampaignCreateForm extends FormBase {
     ]);
   }
 
+  private function storylineTemplateIdForTheme(string $theme): string {
+    return $theme === 'northpole'
+      ? self::NORTHPOLE_STORYLINE_TEMPLATE_ID
+      : self::DEFAULT_STORYLINE_TEMPLATE_ID;
+  }
+
+  private function campaignSourceForTheme(string $theme): array {
+    if ($theme === 'undead_crypt') {
+      return ['kind' => 'theme', 'theme' => $theme];
+    }
+
+    $template_id = $this->storylineTemplateIdForTheme($theme);
+    $template = $this->storylineManager->getTemplate($template_id);
+    if (!is_array($template) || $this->storylineManager->isTemplateArchived($template)) {
+      throw new \RuntimeException(sprintf('Storyline %s is unavailable.', $template_id));
+    }
+    $data = $template['template_data'] ?? NULL;
+    $dungeon_id = is_array($data) ? StorylineRealizationService::primaryEntryDungeonId($data) : '';
+    if ($dungeon_id === '') {
+      throw new \RuntimeException(sprintf('Storyline %s has no authored entry district.', $template_id));
+    }
+    return [
+      'kind' => 'published_dungeon',
+      'dungeon_id' => $dungeon_id,
+      'storyline_template_id' => $template_id,
+    ];
+  }
+
   /**
    * Resolve launch copy for the campaign starter location.
    */
   private function resolveStarterLaunchLocationLabel(string $theme): string {
     return match (strtolower(trim($theme))) {
+      'northpole' => (string) $this->t('NorthPole'),
       'undead_crypt' => (string) $this->t('The Undead Warren'),
       default => (string) $this->t('The Gilded Tavern'),
     };

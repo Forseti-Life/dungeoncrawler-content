@@ -129,6 +129,12 @@ function extractNamedFunctionSource(source, functionName) {
 const source = require('./helpers/js-source.js').readGameShellSource();
 const bindInteractionSource = extractMethodSource(source, '  _bindInteractionEvents() {')
   .replace('  _bindInteractionEvents() {', 'function _bindInteractionEvents() {');
+const toggleHexDoorSource = extractMethodSource(source, '  async toggleHexDoorObject(door) {')
+  .replace('  async toggleHexDoorObject(door) {', 'async function toggleHexDoorObject(door) {');
+const performCombatActionSource = extractMethodSource(source, '  async performCombatAction(options = {}) {')
+  .replace('  async performCombatAction(options = {}) {', 'async function performCombatAction(options = {}) {');
+const moveEntityWithinRoomSource = extractMethodSource(source, '  async moveEntityWithinRoom(entity, roomId, q, r) {')
+  .replace('  async moveEntityWithinRoom(entity, roomId, q, r) {', 'async function moveEntityWithinRoom(entity, roomId, q, r) {');
 const setSelectedHexSource = extractMethodSource(source, '  setSelectedHex(q, r, options = {}) {')
   .replace('  setSelectedHex(q, r, options = {}) {', 'function setSelectedHex(q, r, options = {}) {');
 const resolveTerrainKeySource = extractMethodSource(source, '  resolveTerrainKey(obstacleProfile, inActiveRoom) {')
@@ -173,6 +179,9 @@ ${buildRoomSubtitleSource}
 ${mergeRoomMetadataSource}
 ${getEntityDisplayNameSource}
 ${bindInteractionSource}
+${toggleHexDoorSource}
+${performCombatActionSource}
+${moveEntityWithinRoomSource}
 ${setSelectedHexSource}
 ${resolveTerrainKeySource}
 ${describePassabilitySource}
@@ -187,12 +196,45 @@ ${emitCanonicalRoomChangedSource}
 ${setActiveRoomSource}
 ${getStateValueSource}
 ${resolveActiveRoomIdSource}
-return { _bindInteractionEvents, setSelectedHex, resolveTerrainKey, describePassability, describeEntitiesAtHex, getObjectLabelAtHex, getObjectIdAtHex, describeObjectsAtHex, describeConnectionAtHex, getHexDetail, setActiveRoom, _emitCanonicalRoomChanged, _synchronizePartyOccupantsToRoom, _getStateValue, resolveActiveRoomId };
+return { _bindInteractionEvents, toggleHexDoorObject, performCombatAction, moveEntityWithinRoom, setSelectedHex, resolveTerrainKey, describePassability, describeEntitiesAtHex, getObjectLabelAtHex, getObjectIdAtHex, describeObjectsAtHex, describeConnectionAtHex, getHexDetail, setActiveRoom, _emitCanonicalRoomChanged, _synchronizePartyOccupantsToRoom, _getStateValue, resolveActiveRoomId };
 `);
 
-const { _bindInteractionEvents, setSelectedHex, resolveTerrainKey, describePassability, describeEntitiesAtHex, getObjectLabelAtHex, getObjectIdAtHex, describeObjectsAtHex, describeConnectionAtHex, getHexDetail, setActiveRoom, _emitCanonicalRoomChanged, _synchronizePartyOccupantsToRoom, _getStateValue, resolveActiveRoomId } = factory();
+const { _bindInteractionEvents, toggleHexDoorObject, performCombatAction, moveEntityWithinRoom, setSelectedHex, resolveTerrainKey, describePassability, describeEntitiesAtHex, getObjectLabelAtHex, getObjectIdAtHex, describeObjectsAtHex, describeConnectionAtHex, getHexDetail, setActiveRoom, _emitCanonicalRoomChanged, _synchronizePartyOccupantsToRoom, _getStateValue, resolveActiveRoomId } = factory();
 
 console.log('\n=== Hexmap V2 interaction state ===');
+
+{
+  const bus = new TestBus();
+  const door = { category: 'door', object_instance_id: 'door-1', passable: false };
+  let clickedDoor = null;
+  const shell = {
+    bus,
+    _busUnsubs: [],
+    _hideHexContextMenu() {},
+    getEntitiesAtHex() { return []; },
+    getActiveRoomHex() { return { objects: [door] }; },
+    toggleHexDoorObject(value) { clickedDoor = value; },
+  };
+  _bindInteractionEvents.call(shell);
+  bus.emit('hex:clicked', { q: 1, r: 2, button: 0 });
+  assert(clickedDoor === door, 'clicking a door hex toggles the placed object');
+  clickedDoor = null;
+  const neighborDoor = { category: 'door', object_instance_id: 'neighbor-door', passable: false };
+  const neighborHex = { h3_scope_passive: true, is_visible: true, objects: [neighborDoor] };
+  bus.emit('hex:door-clicked', { button: 0, roomHex: neighborHex });
+  assert(clickedDoor === neighborDoor, 'clicking a visible neighboring door uses its own object identity');
+  clickedDoor = null;
+  shell._nativeScopeRefreshPending = true;
+  bus.emit('hex:door-clicked', { button: 0, roomHex: neighborHex });
+  shell._nativeScopeRefreshPending = false;
+  shell._targetPickSession = {};
+  bus.emit('hex:door-clicked', { button: 0, roomHex: neighborHex });
+  shell._targetPickSession = null;
+  bus.emit('hex:door-clicked', { button: 0, roomHex: { ...neighborHex, is_visible: false } });
+  assert(clickedDoor === null, 'neighboring doors are ignored during refresh, target selection, or when hidden');
+  bus.emit('hex:clicked', { q: 1, r: 2, button: 0, roomHex: { objects: [neighborDoor] } });
+  assert(clickedDoor === neighborDoor, 'a visible door in an overlapping hex keeps its own placement');
+}
 
 {
   const bus = new TestBus();
@@ -208,7 +250,7 @@ console.log('\n=== Hexmap V2 interaction state ===');
       return { q, r };
     },
     tryTransitionAtHex() {
-      return false;
+      throw new Error('Clicking a hex must not transition rooms.');
     },
     getEntitiesAtHex() {
       return [];
@@ -463,9 +505,126 @@ console.log('\n=== Hexmap V2 interaction state ===');
   assert(roomId === 'visual_room', 'state manager activeRoomId lookup resolves via authoritative map_meta without recursive overflow');
 }
 
-console.log(`\nPassed: ${passed}`);
-console.log(`Failed: ${failed}`);
+async function testDoorAction() {
+  const bus = new TestBus();
+  const calls = [];
+  let rejected = false;
+  const shell = {
+    bus,
+    dungeonData: { map_id: 'map-1' },
+    gameCoordinator: {
+      phaseManager: { stateVersion: 4 },
+      api: {
+        async sendAction(...args) {
+          calls.push(args);
+          if (rejected) throw { payload: { success: false, error: 'The door is not within reach.' } };
+          return { success: true };
+        },
+      },
+      applyAuthoritativeUpdate() {},
+    },
+    findLaunchPlayerEntity: () => ({ id: 'actor-1' }),
+    resolveLaunchCharacterRuntimeContext: () => ({ instanceId: 'actor-1', characterId: 7 }),
+    resolveCampaignId: () => 42,
+    _getStateValue: () => null,
+    guardGameplayMutation: () => false,
+    canUseServerCombatApi: () => true,
+    getEntityInstanceRef: () => null,
+    loadRuntimeStateBundle: async (query) => calls.push(query),
+    performCombatAction,
+  };
+  const door = {
+    object_instance_id: 'door-1',
+    passable: false,
+    placement: { room_id: 'room-1', hex_id: 'cell-1', q: 1, r: 2 },
+  };
+  await toggleHexDoorObject.call(shell, door);
+  assert(calls[0][0] === 'interact' && calls[0][1] === 'actor-1'
+    && calls[0][2].interaction_type === 'open_door'
+    && calls[0][2].door_hex_id === 'cell-1' && calls[0][3].target === 'door-1',
+  'closed door click sends its hex and object identity to the action API');
+  assert(calls[1].display_resolution === 14 && !shell._doorInteractionPending,
+    'successful door interaction refreshes the map and releases the pending state');
 
-if (failed > 0) {
-  process.exit(1);
+  rejected = true;
+  door.passable = true;
+  await toggleHexDoorObject.call(shell, door);
+  assert(calls[2][2].interaction_type === 'close_door' && calls.length === 3,
+    'open door submits close and rejected actions do not refresh');
+  assert(bus.events.at(-1)?.payload?.text === 'The door is not within reach.' && !shell._doorInteractionPending,
+    'door rejection exposes the server reason and permits retry');
 }
+
+async function testAuthoritativeMovementPlacement() {
+  const previousFetch = global.fetch;
+  const bus = new TestBus();
+  const calls = [];
+  const entity = { id: 'hero' };
+  const shell = {
+    bus,
+    resolveCampaignId: () => 42,
+    getEntityInstanceRef: () => 'hero',
+    getEntityCharacterId: () => 7,
+    resolveLaunchCharacterStateId: () => 7,
+    findLaunchPlayerEntity: () => entity,
+    canResyncCoordinatorForSelectedEntity: () => true,
+    applyLocalEntityPlacement: (...args) => calls.push(args),
+    syncCoordinatorStateFromServer: async (room) => calls.push(room),
+  };
+  try {
+    global.fetch = async () => ({ ok: true, json: async () => ({
+      success: true,
+      data: { locationRef: 'actual', stateData: { placement: { room_id: 'actual', hex: { q: 4, r: -1 } } } },
+    }) });
+    const result = await moveEntityWithinRoom.call(shell, entity, 'requested', 1, 2);
+    assert(result && calls[0][1] === 'actual' && calls[0][2] === 4 && calls[0][3] === -1,
+      'movement applies the server-owned room and local hex');
+    assert(calls[1] === 'actual', 'coordinator synchronization uses the server-owned room');
+
+    let requestBody = null;
+    shell.mapVisualState = { map_meta: { h3_scope: {} } };
+    shell.resolveActiveRoomId = () => 'requested';
+    let renderedHex = { hex_id: '8E754E64992D6DF', is_visible: true, h3_scope_passive: true };
+    shell.canvas = { app: { findHexByCoords: () => ({ roomHexData: renderedHex }) } };
+    global.fetch = async (url, options) => {
+      requestBody = JSON.parse(options.body);
+      return { ok: true, json: async () => ({
+        success: true,
+        data: { locationRef: 'actual', stateData: { placement: { room_id: 'actual', hex: { q: 4, r: -1 } } } },
+      }) };
+    };
+    assert(await moveEntityWithinRoom.call(shell, entity, 'requested', 1, 2),
+      'visible neighboring native movement succeeds');
+    assert(JSON.stringify(requestBody) === JSON.stringify({ targetH3: '8e754e64992d6df' }),
+      'native movement sends only the visible H3 cell as destination');
+    shell.canResyncCoordinatorForSelectedEntity = () => false;
+    await moveEntityWithinRoom.call(shell, entity, 'requested', 1, 2);
+    assert(calls.at(-1) === 'requested',
+      'moving a secondary actor keeps the coordinator centered on the player room');
+    const callsBeforeHidden = calls.length;
+    requestBody = null;
+    renderedHex = { hex_id: '8e754e64992d6df', is_visible: false };
+    assert(!(await moveEntityWithinRoom.call(shell, entity, 'requested', 1, 2))
+      && requestBody === null && calls.length === callsBeforeHidden,
+    'hidden native cells cannot be submitted for movement');
+
+    shell.mapVisualState = null;
+    global.fetch = async () => ({ ok: true, json: async () => ({
+      success: true, data: { locationRef: 'actual', stateData: { placement: { room_id: 'other', hex: { q: 4, r: -1 } } } },
+    }) });
+    const rejected = await moveEntityWithinRoom.call(shell, entity, 'requested', 1, 2);
+    assert(!rejected && calls.length === callsBeforeHidden && bus.events.at(-1)?.payload?.text.includes('invalid actor placement'),
+      'invalid server placement is surfaced without applying a guessed position');
+  } finally {
+    global.fetch = previousFetch;
+  }
+}
+
+testDoorAction().then(testAuthoritativeMovementPlacement).then(() => {
+  console.log(`\nPassed: ${passed}`);
+  console.log(`Failed: ${failed}`);
+  if (failed > 0) process.exitCode = 1;
+}).catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

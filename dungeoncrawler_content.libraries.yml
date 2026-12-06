@@ -23,10 +23,11 @@ spellcatalogue:
     - core/drupal
 
 character-sheet:
-  version: 20261203-progression-steps-26
+  version: 20261204-sensory-perception-1
   css:
     theme:
       css/character-sheet.css: {}
+      css/gm-storyline-actor-graph.css: {}
   js:
     js/character-sheet.js: {}
   dependencies:
@@ -74,7 +75,7 @@ character-creation-style:
     - dungeoncrawler_content/character-step-base
 
 character-creation-gm-chat:
-  version: 20261122-scene-gm-1
+  version: 20261204-runtime-progress-gm-1
   css:
     theme:
       css/character-creation-gm-chat.css: {}
@@ -132,7 +133,7 @@ gm-storyline-scene-review:
       css/gm-storyline-scene-review.css: {}
 
 gm-storyline-builder:
-  version: 20261203-storyline-site-progress-1
+  version: 20261206-storyline-map-2
   js:
     js/gm-storyline-builder.js: { attributes: { type: module } }
   css:
@@ -145,6 +146,32 @@ gm-storyline-builder:
     - core/once
     - core/drupalSettings
     - dungeoncrawler_content/object-image-panel
+
+district-world-map:
+  version: 20261206-map-scale-1
+  js:
+    https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
+  css:
+    theme:
+      css/district-world-map.css: {}
+
+world-management:
+  version: 20261206-scope-fade-1
+  js:
+    js/world-management.js: { attributes: { type: module } }
+  css:
+    theme:
+      css/hexmap.css: {}
+      css/room-editor.css: {}
+      css/editor-page.css: {}
+      css/world-editor.css: {}
+  dependencies:
+    - dungeoncrawler_content/district-world-map
+    - dungeoncrawler_content/character-setup-tabs
+    - dungeoncrawler_content/editor-gm-chat-style
+    - core/drupal
+    - core/once
+    - core/drupalSettings
 
 # Pathbuilder-style ability score boost selector
 ability-boost-selector:
@@ -217,7 +244,7 @@ character-step-8:
 
 # Hex Map with PixiJS + ECS
 hexmap:
-  version: 20261129-pinned-state-identity-1
+  version: 20261204-scatter-scree-clear-1
   js:
     # PixiJS CDN (version locked for stability)
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
@@ -257,7 +284,7 @@ hexmap:
 # All js/v2/** modules are imported inside hexmap-v2.js (ES module imports);
 # only the entry point is listed here.
 hexmap-v2:
-  version: 20261203-level-up-indicators-1
+  version: 20261206-scope-fade-1
   js:
     # PixiJS CDN (version locked — same as hexmap library)
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
@@ -275,7 +302,7 @@ hexmap-v2:
     - core/once
 
 room-editor:
-  version: 20261203-shared-loading-1
+  version: 20261206-scope-fade-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/room-editor.js: { attributes: { type: module } }
@@ -348,7 +375,7 @@ module-explorer:
     - core/once
 
 dungeon-editor:
-  version: 20261203-shared-loading-1
+  version: 20261206-scope-fade-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/dungeon-editor.js: { attributes: { type: module } }

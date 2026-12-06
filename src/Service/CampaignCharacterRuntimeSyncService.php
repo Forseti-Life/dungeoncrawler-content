@@ -3,6 +3,7 @@
 namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Statement\FetchAs;
 
 /**
  * Re-syncs active campaign characters into the canonical dungeon payload.
@@ -45,6 +46,130 @@ class CampaignCharacterRuntimeSyncService {
   }
 
   /**
+   * Read map-only markers for campaign actors in scoped neighboring rooms.
+   *
+   * This does not synchronize, initialize, or persist actor state.
+   */
+  public function projectScopedNeighborActors(
+    array $dungeon_payload,
+    int $campaign_id,
+    array $scope,
+    EncounterStateService $encounters,
+    CanonicalProjectionService $projection,
+    CampaignRuntimeStateStore $runtime_state,
+  ): array {
+    $active_room = (string) $dungeon_payload['active_room_id'];
+    $room_ids = array_values(array_diff(array_keys($scope['cells_by_room']), [$active_room]));
+    if ($room_ids === []) {
+      return $dungeon_payload;
+    }
+
+    $neighbor_rooms = array_fill_keys($room_ids, TRUE);
+    $dungeon_payload['entities'] = array_values(array_filter(
+      $dungeon_payload['entities'] ?? [],
+      static function (array $entity) use ($neighbor_rooms): bool {
+        $type = strtolower((string) ($entity['entity_type'] ?? $entity['type'] ?? ''));
+        $room = (string) ($entity['placement']['room_id'] ?? '');
+        return !isset($neighbor_rooms[$room]) || !in_array($type, ['pc', 'player', 'player_character', 'npc'], TRUE);
+      }
+    ));
+
+    $game_state = $runtime_state->loadGameState($campaign_id);
+    $observer = (string) $scope['actor_instance_id'];
+    $visibility = $game_state['visibility'][$observer] ?? [];
+    $encounter = [];
+    if (strtolower((string) ($game_state['phase'] ?? '')) === 'encounter'
+      && ($game_state['encounter_context']['mode'] ?? '') !== 'room_scene') {
+      $encounter_id = (int) ($game_state['encounter_id'] ?? 0);
+      $encounter = $encounter_id > 0 ? $encounters->tryGetState($encounter_id) : NULL;
+      if (!is_array($encounter) || (int) ($encounter['campaign_id'] ?? 0) !== $campaign_id
+        || ($encounter['status'] ?? '') !== 'active') {
+        throw new \RuntimeException(sprintf('Campaign %d has an invalid active combat encounter.', $campaign_id));
+      }
+    }
+    $query = $this->database->select('dc_campaign_characters', 'cc')
+      ->fields('cc', ['id', 'instance_id', 'name', 'type', 'is_active', 'location_ref', 'position_q', 'position_r', 'state_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('location_type', 'room')
+      ->condition('type', ['pc', 'npc'], 'IN');
+    if ($encounter === []) {
+      $query->condition('location_ref', $room_ids, 'IN');
+    }
+    $records = $query->execute()->fetchAll(FetchAs::Associative);
+    $cells_by_coordinate = [];
+    $moved_from_active_room = [];
+
+    foreach ($records as $record) {
+      if ($record['type'] === 'pc' && !(bool) $record['is_active']) {
+        continue;
+      }
+      $instance_id = (string) $record['instance_id'];
+      $participant = $projection->findEncounterParticipantByEntityId($encounter, $instance_id);
+      $room_id = (string) ($participant !== NULL ? $encounter['room_id'] : $record['location_ref']);
+      if ($participant !== NULL && $room_id !== $active_room && $record['location_ref'] === $active_room) {
+        $moved_from_active_room[$instance_id] = TRUE;
+      }
+      if (!isset($neighbor_rooms[$room_id])) {
+        continue;
+      }
+      if (in_array($visibility[$instance_id] ?? 'observed', ['hidden', 'undetected', 'unnoticed'], TRUE)) {
+        continue;
+      }
+      $q = (int) ($participant !== NULL ? $participant['position_q'] : $record['position_q']);
+      $r = (int) ($participant !== NULL ? $participant['position_r'] : $record['position_r']);
+      if (!isset($cells_by_coordinate[$room_id])) {
+        $cells_by_coordinate[$room_id] = [];
+        foreach ($dungeon_payload['rooms'][$room_id]['hexes'] as $hex) {
+          $cells_by_coordinate[$room_id][$hex['q'] . ':' . $hex['r']] = strtolower((string) $hex['h3_index_res14']);
+        }
+      }
+      $cell = $cells_by_coordinate[$room_id][$q . ':' . $r] ?? NULL;
+      if ($cell === NULL || !isset($scope['cells_by_room'][$room_id][$cell])) {
+        continue;
+      }
+      $state = json_decode((string) ($record['state_data'] ?? '{}'), TRUE);
+      $state = is_array($state) ? $state : [];
+      $actor_state = is_array($state['state'] ?? NULL) ? $state['state'] : $state;
+      $metadata = is_array($actor_state['metadata'] ?? NULL) ? $actor_state['metadata'] : [];
+      $root_metadata = is_array($state['metadata'] ?? NULL) ? $state['metadata'] : [];
+      $entity = [
+        'h3_map_only' => TRUE,
+        'entity_type' => $record['type'] === 'pc' ? 'player_character' : 'npc',
+        'instance_id' => $instance_id,
+        'entity_instance_id' => $instance_id,
+        'entity_ref' => ['content_id' => $instance_id],
+        'placement' => [
+          'room_id' => $room_id,
+          'hex' => ['q' => $q, 'r' => $r, 'h3_index_res14' => $cell],
+          'h3_index_res14' => $cell,
+        ],
+        'state' => [
+          'hidden' => !empty($state['hidden']) || !empty($actor_state['hidden']),
+          'detected' => !empty($state['detected']) || !empty($actor_state['detected']),
+          'metadata' => [
+            'hidden' => !empty($metadata['hidden']) || !empty($root_metadata['hidden']),
+            'display_name' => (string) $record['name'],
+            'character_id' => (int) $record['id'],
+            'campaign_character_id' => (int) $record['id'],
+            'team' => $record['type'] === 'pc' ? 'player' : (string) ($metadata['team'] ?? $state['team'] ?? 'neutral'),
+          ],
+        ],
+      ];
+      if (RoomStateService::shouldShowEntity($entity)) {
+        $dungeon_payload['entities'][] = $entity;
+      }
+    }
+    if ($moved_from_active_room !== []) {
+      $dungeon_payload['entities'] = array_values(array_filter(
+        $dungeon_payload['entities'],
+        static fn(array $entity): bool => (string) ($entity['placement']['room_id'] ?? '') !== $active_room
+          || !isset($moved_from_active_room[(string) ($entity['entity_instance_id'] ?? $entity['instance_id'] ?? '')])
+      ));
+    }
+    return $dungeon_payload;
+  }
+
+  /**
    * Inject active player-character entities for the current active room.
    *
    * The authoritative campaign-character runtime rows live in
@@ -58,17 +183,20 @@ class CampaignCharacterRuntimeSyncService {
    *   The campaign ID.
    * @param string|null $preferred_actor_id
    *   Optional actor instance ID to prioritize when selecting rows.
+   * @param bool $preserve_native_actor_placement
+   *   Reject read-time relocation of actors already placed in native rooms.
    *
    * @return array
    *   The payload with synced player-character entities.
    */
-  public function syncActiveRoomPlayerEntities(array $dungeon_payload, int $campaign_id, ?string $preferred_actor_id = NULL, array $diagnostic_context = []): array {
+  public function syncActiveRoomPlayerEntities(array $dungeon_payload, int $campaign_id, ?string $preferred_actor_id = NULL, array $diagnostic_context = [], bool $preserve_native_actor_placement = FALSE): array {
     $overall_started_at = hrtime(true);
     $active_room_id = trim((string) ($dungeon_payload['active_room_id'] ?? ''));
     if ($campaign_id <= 0 || $active_room_id === '') {
       return $dungeon_payload;
     }
 
+    $dungeon_payload['campaign_id'] = $campaign_id;
     $preferred_actor_id = trim((string) $preferred_actor_id);
     $stage_started_at = hrtime(true);
     $all_records = $this->loadActivePlayerRecords($campaign_id);
@@ -76,8 +204,17 @@ class CampaignCharacterRuntimeSyncService {
     $stage_started_at = hrtime(true);
     $records = $this->filterRelevantRecords($all_records, $active_room_id, $preferred_actor_id);
     $filter_relevant_records_ms = round((hrtime(true) - $stage_started_at) / 1000000, 2);
+    if ($preserve_native_actor_placement) {
+      $targets = $records;
+      if ($targets === [] && !$this->hasPlayerEntityInRoom($dungeon_payload, $active_room_id) && $all_records !== []) {
+        $targets = [$all_records[0]];
+      }
+      foreach ($targets as $record) {
+        $this->assertNativeReadActorPlacement($campaign_id, $record, $active_room_id);
+      }
+    }
     $stage_started_at = hrtime(true);
-    $dungeon_payload = $this->syncActiveRoomNpcEntities($dungeon_payload, $campaign_id, $active_room_id, $diagnostic_context);
+    $dungeon_payload = $this->syncActiveRoomNpcEntities($dungeon_payload, $campaign_id, $active_room_id, $diagnostic_context, $preserve_native_actor_placement);
     $sync_active_room_npcs_ms = round((hrtime(true) - $stage_started_at) / 1000000, 2);
     $force_active_room_placement = FALSE;
     if ($records === []) {
@@ -184,9 +321,10 @@ class CampaignCharacterRuntimeSyncService {
       $record_identity_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
       $instance_id = trim((string) ($record['instance_id'] ?? ''));
       $is_preferred_actor = $preferred_actor_id !== '' && $instance_id === $preferred_actor_id;
+      $record_room_id = $this->resolveRecordRoomId($record);
       $room_id = $is_preferred_actor
         ? $active_room_id
-        : ($this->resolveRecordRoomId($record) ?: $active_room_id);
+        : ($record_room_id ?: $active_room_id);
       if ($force_active_room_placement) {
         $room_id = $active_room_id;
       }
@@ -236,6 +374,9 @@ class CampaignCharacterRuntimeSyncService {
         $placement,
         sprintf('pc-runtime-row-%d', (int) ($record['id'] ?? 0))
       );
+      if ($preserve_native_actor_placement) {
+        $this->assertNativeReadActorPlacement($campaign_id, $record, $placement_contract['room_id'], $placement);
+      }
       $record_placement_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
       $room_id = $placement_contract['room_id'];
       $placement['h3_index_res14'] = $placement_contract['h3_index_res14'];
@@ -351,7 +492,7 @@ class CampaignCharacterRuntimeSyncService {
 
       $room_occupied = $occupied[$room_id] ?? [];
       $stage_started_at = hrtime(true);
-      $this->injectOwnedRuntimeFollowerEntities($dungeon_payload, $campaign_id, $record, $char_data, $room_id, $placement['q'], $placement['r'], $room_occupied);
+      $this->injectOwnedRuntimeFollowerEntities($dungeon_payload, $campaign_id, $record, $char_data, $room_id, $placement['q'], $placement['r'], $room_occupied, $preserve_native_actor_placement);
       $record_inject_followers_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
       $occupied[$room_id] = $room_occupied;
     }
@@ -586,7 +727,7 @@ class CampaignCharacterRuntimeSyncService {
       ->orderBy('updated', 'DESC')
       ->orderBy('id', 'DESC')
       ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+      ->fetchAll(FetchAs::Associative) ?: [];
   }
 
   /**
@@ -659,7 +800,7 @@ class CampaignCharacterRuntimeSyncService {
   /**
    * Ensure active-room NPC runtime records are reflected in the dungeon payload.
    */
-  protected function syncActiveRoomNpcEntities(array $dungeon_payload, int $campaign_id, string $active_room_id, array $diagnostic_context = []): array {
+  protected function syncActiveRoomNpcEntities(array $dungeon_payload, int $campaign_id, string $active_room_id, array $diagnostic_context = [], bool $preserve_native_actor_placement = FALSE): array {
     $overall_started_at = hrtime(true);
     $stage_started_at = hrtime(true);
     $room_refs = $this->resolveActiveRoomReferences($dungeon_payload, $campaign_id, $active_room_id);
@@ -677,7 +818,7 @@ class CampaignCharacterRuntimeSyncService {
       ->condition('location_ref', $room_refs, 'IN')
       ->orderBy('id', 'ASC')
       ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+      ->fetchAll(FetchAs::Associative) ?: [];
     $load_npc_records_ms = round((hrtime(true) - $stage_started_at) / 1000000, 2);
     if ($records === []) {
       return $dungeon_payload;
@@ -692,6 +833,7 @@ class CampaignCharacterRuntimeSyncService {
     $matched_entity_count = 0;
     $created_entity_count = 0;
     foreach ($records as $record) {
+      $persisted_record = $record;
       $stage_started_at = hrtime(true);
       [$record, $state, $instance_id, $content_id] = $this->ensurePersistentNpcRuntimeIdentity($record, $campaign_id, $dungeon_payload);
       $identity_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
@@ -732,6 +874,9 @@ class CampaignCharacterRuntimeSyncService {
       $this->ensureRuntimeNpcGenerationPipeline($campaign_id, $record, $state, $content_id);
       $generation_pipeline_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
       $name = trim((string) ($record['name'] ?? ''));
+      $is_published_placement = isset($state['_spawn']['definition_hash']);
+      $visibility = array_intersect_key($state, ['hidden' => TRUE, 'detected' => TRUE]);
+      $authored_facing = $this->normalizeFacingDirection((int) ($state['_spawn']['orientation'] ?? 0));
       $matched = FALSE;
 
       if (!isset($dungeon_payload['entities']) || !is_array($dungeon_payload['entities'])) {
@@ -753,8 +898,8 @@ class CampaignCharacterRuntimeSyncService {
         if (
           $entity_runtime_character_id === (int) ($record['id'] ?? 0)
           || ($instance_id !== '' && $entity_instance_id === $instance_id)
-          || ($same_room_scope && $content_id !== '' && $entity_content_id === $content_id)
-          || ($same_room_scope && $record_display_name !== '' && $entity_display_name === $record_display_name)
+          || (!$is_published_placement && $same_room_scope && $content_id !== '' && $entity_content_id === $content_id)
+          || (!$is_published_placement && $same_room_scope && $record_display_name !== '' && $entity_display_name === $record_display_name)
         ) {
           $resolved_room_id = $entity_room_id !== '' ? $entity_room_id : $active_room_id;
           if ($resolved_room_id === '') {
@@ -782,6 +927,9 @@ class CampaignCharacterRuntimeSyncService {
             sprintf('npc-runtime-row-%d', (int) ($record['id'] ?? 0))
           );
           $resolved_room_id = $placement_contract['room_id'];
+          if ($preserve_native_actor_placement && trim((string) ($persisted_record['position_h3'] ?? '')) !== '') {
+            $this->assertNativeReadActorPlacement($campaign_id, $persisted_record, $resolved_room_id, $placement);
+          }
           $placement['h3_index_res14'] = $placement_contract['h3_index_res14'];
           $entity['instance_id'] = $instance_id;
           $entity['entity_instance_id'] = $instance_id;
@@ -796,7 +944,7 @@ class CampaignCharacterRuntimeSyncService {
           $entity['placement']['hex'] = $placement;
           $entity['placement']['facing'] = isset($entity['placement']['facing'])
             ? $this->normalizeFacingDirection((int) $entity['placement']['facing'])
-            : 0;
+            : $authored_facing;
           $entity['placement']['orientation'] = $this->facingToOrientationToken((int) $entity['placement']['facing']);
           $entity['placement']['h3_index_res14'] = $placement['h3_index_res14'];
           $stage_started_at = hrtime(true);
@@ -809,6 +957,12 @@ class CampaignCharacterRuntimeSyncService {
           $entity['state']['metadata']['campaign_character_id'] = (int) ($record['id'] ?? 0);
           $entity['state']['metadata']['runtime_entity_id'] = $instance_id;
           $entity['state']['metadata']['orientation'] = $entity['placement']['orientation'];
+          if ($is_published_placement) {
+            $entity['state'] = array_replace($entity['state'], $visibility);
+            if (array_key_exists('hidden', $visibility)) {
+              unset($entity['state']['metadata']['hidden']);
+            }
+          }
           if (!empty($state['role'])) {
             $entity['state']['metadata']['role'] = (string) $state['role'];
           }
@@ -864,6 +1018,9 @@ class CampaignCharacterRuntimeSyncService {
         sprintf('npc-runtime-row-%d', (int) ($record['id'] ?? 0))
       );
       $active_runtime_room_id = $placement_contract['room_id'];
+      if ($preserve_native_actor_placement && trim((string) ($persisted_record['position_h3'] ?? '')) !== '') {
+        $this->assertNativeReadActorPlacement($campaign_id, $persisted_record, $active_runtime_room_id, $placement);
+      }
       $placement['h3_index_res14'] = $placement_contract['h3_index_res14'];
       $occupied[$active_runtime_room_id][$placement['q'] . ',' . $placement['r']] = TRUE;
       $stage_started_at = hrtime(true);
@@ -881,12 +1038,12 @@ class CampaignCharacterRuntimeSyncService {
         'placement' => [
           'room_id' => $active_runtime_room_id,
           'hex' => $placement,
-          'facing' => 0,
-          'orientation' => 'n',
+          'facing' => $authored_facing,
+          'orientation' => $this->facingToOrientationToken($authored_facing),
           'h3_index_res14' => $placement['h3_index_res14'],
           'spawn_type' => 'npc',
         ],
-        'state' => [
+        'state' => $visibility + [
           'active' => TRUE,
           'character_data' => $character_data,
           'equipment' => $runtime_equipment,
@@ -905,7 +1062,7 @@ class CampaignCharacterRuntimeSyncService {
             'character_id' => (int) ($record['id'] ?? 0),
             'campaign_character_id' => (int) ($record['id'] ?? 0),
             'runtime_entity_id' => $instance_id,
-            'orientation' => 'n',
+            'orientation' => $this->facingToOrientationToken($authored_facing),
             'setting_state' => TRUE,
             'spawn_policy' => 'campaign_runtime',
             'class' => $resolved_class,
@@ -1045,6 +1202,16 @@ class CampaignCharacterRuntimeSyncService {
    * Seed NPC library generation and portrait generation for runtime-only NPCs.
    */
   protected function ensureRuntimeNpcGenerationPipeline(int $campaign_id, array $record, array $state, string $content_id): void {
+    $spawn = $state['_spawn'] ?? NULL;
+    if (is_array($spawn) && array_key_exists('definition_hash', $spawn)) {
+      if (!is_string($spawn['definition_hash']) || !preg_match('/^[a-f0-9]{64}$/', $spawn['definition_hash'])
+        || !is_string($spawn['definition_version'] ?? NULL) || trim($spawn['definition_version']) === ''
+        || !is_string($spawn['placement_instance_id'] ?? NULL) || trim($spawn['placement_instance_id']) === ''
+        || !is_string($spawn['room_id'] ?? NULL) || trim($spawn['room_id']) === '') {
+        throw new \UnexpectedValueException('campaign_room_actor_spawn_provenance_invalid:' . (string) ($record['instance_id'] ?? ''));
+      }
+      return;
+    }
     if (!$this->npcSheetGenerationService && !$this->characterPortraitGenerator) {
       return;
     }
@@ -1487,7 +1654,7 @@ class CampaignCharacterRuntimeSyncService {
       ->orderBy('cc.id', 'DESC')
       ->range(0, 10)
       ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+      ->fetchAll(FetchAs::Associative) ?: [];
 
     foreach ($rows as $row) {
       $row_id = (int) ($row['id'] ?? 0);
@@ -1787,6 +1954,27 @@ class CampaignCharacterRuntimeSyncService {
   }
 
   /**
+   * Prevent read synchronization from replacing a native actor's placement.
+   */
+  protected function assertNativeReadActorPlacement(int $campaign_id, array $record, string $target_room_id, ?array $target_hex = NULL): void {
+    $room_id = $this->resolveRecordRoomId($record);
+    if ($room_id === '' || ($room_id === $target_room_id
+      && ($target_hex === NULL || ($target_hex['q'] === (int) ($record['position_q'] ?? 0)
+        && $target_hex['r'] === (int) ($record['position_r'] ?? 0))))) {
+      return;
+    }
+    if ((new NativeRoomPositionResolver($this->database))->nativeRoomHexes($campaign_id, $room_id) !== NULL) {
+      throw new \RuntimeException(sprintf(
+        'Campaign %d native actor %s is in room %s; sync selected room %s or another hex, so runtime read cannot relocate the actor.',
+        $campaign_id,
+        (string) ($record['instance_id'] ?? ''),
+        $room_id,
+        $target_room_id
+      ));
+    }
+  }
+
+  /**
    * Ensure a runtime record has a durable persisted instance id.
    *
    * @return array<string, mixed>
@@ -2074,6 +2262,7 @@ class CampaignCharacterRuntimeSyncService {
    * instance ID and projected owner metadata must also agree before any move.
    */
   public function persistTraversingOwnerAndFollowers(array &$dungeon_payload, int $campaign_id, string $actor_id, string $room_id): array {
+    $dungeon_payload['campaign_id'] = $campaign_id;
     $owner = $this->database->select('dc_campaign_characters', 'c')
       ->fields('c', ['id', 'source_character_id'])
       ->condition('campaign_id', $campaign_id)
@@ -2124,7 +2313,7 @@ class CampaignCharacterRuntimeSyncService {
       ->condition('source_character_id', $source_id)
       ->condition('role', 'player', '<>')
       ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC);
+      ->fetchAll(FetchAs::Associative);
     $occupied = [$owner_q . ',' . $owner_r => TRUE];
     foreach ($entities as $entity) {
       if ((string) ($entity['placement']['room_id'] ?? '') === $room_id) {
@@ -2191,7 +2380,7 @@ class CampaignCharacterRuntimeSyncService {
     $query->condition($query->orConditionGroup()
       ->condition('instance_id', $actor_id)
       ->condition('role', 'player', '<>'));
-    $rows = $query->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    $rows = $query->execute()->fetchAll(FetchAs::Associative);
     foreach ($rows as $row) {
       $instance_id = trim((string) ($row['instance_id'] ?? ''));
       if ($instance_id === '') {
@@ -2283,6 +2472,9 @@ class CampaignCharacterRuntimeSyncService {
       'h3_index_res14' => (string) ($record['position_h3'] ?? ''),
     ];
     $record_room_id = $this->resolveRecordRoomId($record);
+    if ($record_room_id === $room_id && !$this->roomContainsHex($room_hexes, $preferred['q'], $preferred['r'])) {
+      $room_hexes = $this->loadNativeRoomHexes($dungeon_payload, $room_id) ?? $room_hexes;
+    }
     $has_canonical_room_placement = $record_room_id === $room_id
       && $this->canResolvePlacementH3FromPayloadOrSparse($dungeon_payload, $room_id, $preferred['q'], $preferred['r'])
       && ($room_hexes === [] || $this->roomContainsHex($room_hexes, $preferred['q'], $preferred['r']));
@@ -2393,7 +2585,7 @@ class CampaignCharacterRuntimeSyncService {
     }
 
     $entry_row = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
-      ->fields('c', ['source_q', 'source_r'])
+      ->fields('c', ['source_q', 'source_r', 'h3_index', 'metadata'])
       ->condition('c.dungeon_id', $dungeon_id)
       ->condition('c.room_id', $room_id)
       ->condition('c.h3_resolution', 14)
@@ -2403,6 +2595,16 @@ class CampaignCharacterRuntimeSyncService {
       ->execute()
       ->fetchAssoc();
     if (is_array($entry_row)) {
+      $native_hexes = $this->loadNativeRoomHexes($dungeon_payload, $room_id);
+      if ($native_hexes !== NULL) {
+        foreach ($native_hexes as $hex) {
+          if (strtolower($hex['h3_index_res14']) === strtolower((string) $entry_row['h3_index'])) {
+            return ['q' => $hex['q'], 'r' => $hex['r']];
+          }
+        }
+        throw new \RuntimeException(sprintf('Campaign native room %s entry gateway is not in its local layout.', $room_id));
+      }
+      $this->assertLegacySparseCoordinates($entry_row, $room_id);
       return [
         'q' => (int) ($entry_row['source_q'] ?? 0),
         'r' => (int) ($entry_row['source_r'] ?? 0),
@@ -2422,6 +2624,9 @@ class CampaignCharacterRuntimeSyncService {
       'h3_index_res14' => (string) ($record['position_h3'] ?? ''),
     ];
     $room_hexes = $this->getRoomHexes($dungeon_payload, $room_id);
+    if (!$this->roomContainsHex($room_hexes, $preferred['q'], $preferred['r'])) {
+      $room_hexes = $this->loadNativeRoomHexes($dungeon_payload, $room_id) ?? $room_hexes;
+    }
     if ($room_hexes === []) {
       $sparse_fallback = $this->resolveRoomHexPlacementFromSparseStorage($dungeon_payload, $room_id, $preferred, $occupied);
       if (is_array($sparse_fallback)) {
@@ -2491,16 +2696,29 @@ class CampaignCharacterRuntimeSyncService {
       return NULL;
     }
 
-    $rows = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
-      ->fields('c', ['source_q', 'source_r', 'h3_index'])
-      ->condition('c.dungeon_id', $dungeon_id)
-      ->condition('c.room_id', $room_id)
-      ->condition('c.h3_resolution', 14)
-      ->condition('c.cell_role', 'room_hex')
-      ->orderBy('c.id', 'ASC')
-      ->range(0, 256)
-      ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+    $native_hexes = $this->loadNativeRoomHexes($dungeon_payload, $room_id);
+    if ($native_hexes !== NULL) {
+      $rows = array_map(static fn(array $hex): array => [
+        'source_q' => $hex['q'],
+        'source_r' => $hex['r'],
+        'h3_index' => $hex['h3_index_res14'],
+      ], $native_hexes);
+    }
+    else {
+      $rows = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
+        ->fields('c', ['source_q', 'source_r', 'h3_index', 'metadata'])
+        ->condition('c.dungeon_id', $dungeon_id)
+        ->condition('c.room_id', $room_id)
+        ->condition('c.h3_resolution', 14)
+        ->condition('c.cell_role', 'room_hex')
+        ->orderBy('c.id', 'ASC')
+        ->range(0, 256)
+        ->execute()
+        ->fetchAll(FetchAs::Associative) ?: [];
+      foreach ($rows as $row) {
+        $this->assertLegacySparseCoordinates($row, $room_id);
+      }
+    }
 
     if ($rows === []) {
       return NULL;
@@ -2587,17 +2805,54 @@ class CampaignCharacterRuntimeSyncService {
       return [];
     }
 
-    if (is_array($dungeon_payload['rooms'][$room_id]['hexes'] ?? NULL)) {
+    if (!empty($dungeon_payload['rooms'][$room_id]['hexes']) && is_array($dungeon_payload['rooms'][$room_id]['hexes'])) {
       return $dungeon_payload['rooms'][$room_id]['hexes'];
     }
 
     foreach (($dungeon_payload['rooms'] ?? []) as $room) {
-      if (($room['room_id'] ?? '') === $room_id && is_array($room['hexes'] ?? NULL)) {
+      if (($room['room_id'] ?? '') === $room_id && !empty($room['hexes']) && is_array($room['hexes'])) {
         return $room['hexes'];
       }
     }
 
-    return [];
+    return $this->loadNativeRoomHexes($dungeon_payload, $room_id) ?? [];
+  }
+
+  /**
+   * Read the campaign-owned local layout when native room data is not present.
+   *
+   * Sparse native rows use level coordinates, not the room-local coordinates
+   * persisted on actors.
+   *
+   * @return array|null
+   *   Native room hexes, or NULL for a legacy or unavailable room.
+   */
+  protected function loadNativeRoomHexes(array $dungeon_payload, string $room_id): ?array {
+    $campaign_id = (int) ($dungeon_payload['campaign_id'] ?? 0);
+    if ($campaign_id <= 0 || $room_id === '') {
+      return NULL;
+    }
+    $hexes = (new NativeRoomPositionResolver($this->database))->nativeRoomHexes($campaign_id, $room_id);
+    if ($hexes === NULL) {
+      return NULL;
+    }
+    $dungeon_id = trim((string) ($dungeon_payload['dungeon_id'] ?? ''));
+    if ($dungeon_id !== '') {
+      $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c');
+      $query->innerJoin('dc_campaign_dungeons', 'd', 'd.dungeon_id = c.dungeon_id');
+      $indexed = $query->fields('c', ['h3_index'])
+        ->condition('d.campaign_id', $campaign_id)
+        ->condition('c.dungeon_id', $dungeon_id)
+        ->condition('c.room_id', $room_id)
+        ->condition('c.h3_resolution', 14)
+        ->condition('c.cell_role', 'room_hex')
+        ->range(0, 1)
+        ->execute()->fetchField();
+      if ($indexed === FALSE) {
+        throw new \RuntimeException(sprintf('Campaign %d native room %s is not indexed in dungeon %s.', $campaign_id, $room_id, $dungeon_id));
+      }
+    }
+    return $hexes;
   }
 
   /**
@@ -2666,8 +2921,29 @@ class CampaignCharacterRuntimeSyncService {
       return '';
     }
 
-    $h3_index = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
-      ->fields('c', ['h3_index'])
+    $native_hexes = $this->loadNativeRoomHexes($dungeon_payload, $room_id);
+    if ($native_hexes !== NULL) {
+      foreach ($native_hexes as $hex) {
+        if ($hex['q'] === $q && $hex['r'] === $r) {
+          $cell = strtolower($hex['h3_index_res14']);
+          $found = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
+            ->fields('c', ['h3_index'])
+            ->condition('c.dungeon_id', $dungeon_id)
+            ->condition('c.room_id', $room_id)
+            ->condition('c.h3_resolution', 14)
+            ->condition('c.h3_index', $cell)
+            ->condition('c.cell_role', 'room_hex')
+            ->range(0, 1)
+            ->execute()
+            ->fetchField();
+          return $found === FALSE ? '' : strtolower((string) $found);
+        }
+      }
+      return '';
+    }
+
+    $row = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
+      ->fields('c', ['h3_index', 'metadata'])
       ->condition('c.dungeon_id', $dungeon_id)
       ->condition('c.room_id', $room_id)
       ->condition('c.h3_resolution', 14)
@@ -2676,16 +2952,31 @@ class CampaignCharacterRuntimeSyncService {
       ->condition('c.cell_role', 'room_hex')
       ->range(0, 1)
       ->execute()
-      ->fetchField();
+      ->fetchAssoc();
 
-    $normalized = strtolower(trim((string) $h3_index));
+    if (!is_array($row)) {
+      return '';
+    }
+    $this->assertLegacySparseCoordinates($row, $room_id);
+    $normalized = strtolower(trim((string) ($row['h3_index'] ?? '')));
     return $normalized !== '' ? $normalized : '';
+  }
+
+  /**
+   * Never interpret native level coordinates as legacy room coordinates.
+   */
+  private function assertLegacySparseCoordinates(array $row, string $room_id): void {
+    $encoded = (string) ($row['metadata'] ?? '');
+    $metadata = $encoded === '' ? [] : json_decode($encoded, TRUE, 512, JSON_THROW_ON_ERROR);
+    if (($metadata['normalization'] ?? NULL) === 'native_h3_level_space') {
+      throw new \RuntimeException(sprintf('Campaign native room %s is missing its authoritative local layout.', $room_id));
+    }
   }
 
   /**
    * Inject owner-linked runtime followers as ally NPC entities.
    */
-  protected function injectOwnedRuntimeFollowerEntities(array &$dungeon_payload, int $campaign_id, array $record, array $char_data, string $room_id, int $owner_q, int $owner_r, array &$occupied): void {
+  protected function injectOwnedRuntimeFollowerEntities(array &$dungeon_payload, int $campaign_id, array $record, array $char_data, string $room_id, int $owner_q, int $owner_r, array &$occupied, bool $preserve_native_actor_placement = FALSE): void {
     $character_id = (string) ((int) ($record['source_character_id'] ?? 0));
     if ($character_id === '' || $character_id === '0') {
       $character_id = (string) ($record['id'] ?? '');
@@ -2721,6 +3012,29 @@ class CampaignCharacterRuntimeSyncService {
         $owner_runtime_character_id,
         $owner_source_character_id
       );
+      if ($preserve_native_actor_placement && trim((string) ($follower_runtime_record['position_h3'] ?? '')) !== '') {
+        $follower_room_id = $this->resolveRecordRoomId($follower_runtime_record);
+        if ($follower_room_id !== '' && $follower_room_id !== $room_id
+          && ($dungeon_payload['game_state']['phase'] ?? '') === 'exploration'
+          && (new NativeRoomPositionResolver($this->database))->nativeRoomHexes($campaign_id, $follower_room_id) !== NULL) {
+          if (isset($dungeon_payload['entities']) && is_array($dungeon_payload['entities'])) {
+            foreach ($dungeon_payload['entities'] as &$entity) {
+              if (($entity['instance_id'] ?? $entity['entity_instance_id'] ?? '') !== $instance_id) {
+                continue;
+              }
+              $entity['placement']['room_id'] = $follower_room_id;
+              $entity['placement']['hex'] = [
+                'q' => (int) $follower_runtime_record['position_q'],
+                'r' => (int) $follower_runtime_record['position_r'],
+              ];
+              $entity['placement']['h3_index_res14'] = $follower_runtime_record['position_h3'];
+            }
+            unset($entity);
+          }
+          continue;
+        }
+        $this->assertNativeReadActorPlacement($campaign_id, $follower_runtime_record, $room_id);
+      }
       $follower_runtime_record = $this->enforceFollowerRuntimeRecordIdentity(
         $campaign_id,
         $follower_runtime_record,
@@ -2834,6 +3148,9 @@ class CampaignCharacterRuntimeSyncService {
           sprintf('follower-runtime-row-%d', $follower_runtime_character_id)
         );
         $existing_room_id = $placement_contract['room_id'];
+        if ($preserve_native_actor_placement && trim((string) ($follower_runtime_record['position_h3'] ?? '')) !== '') {
+          $this->assertNativeReadActorPlacement($campaign_id, $follower_runtime_record, $existing_room_id, $resolved_placement);
+        }
         $existing_entity['placement']['room_id'] = $existing_room_id;
         $existing_entity['placement']['h3_index_res14'] = $placement_contract['h3_index_res14'];
         $occupied[$existing_room_id][$resolved_placement['q'] . ',' . $resolved_placement['r']] = TRUE;
@@ -2878,6 +3195,9 @@ class CampaignCharacterRuntimeSyncService {
         sprintf('follower-runtime-row-%d', $follower_runtime_character_id)
       );
       $placement_room_id = (string) ($placement_contract['room_id'] ?? $placement_room_id);
+      if ($preserve_native_actor_placement && trim((string) ($follower_runtime_record['position_h3'] ?? '')) !== '') {
+        $this->assertNativeReadActorPlacement($campaign_id, $follower_runtime_record, $placement_room_id, $placement);
+      }
       $placement['h3_index_res14'] = $placement_contract['h3_index_res14'];
       $occupied[$placement['q'] . ',' . $placement['r']] = TRUE;
       $this->persistRuntimePlacement($follower_runtime_character_id, $campaign_id, $placement_room_id, $placement);
@@ -2994,7 +3314,7 @@ class CampaignCharacterRuntimeSyncService {
    */
   protected function queryFollowerRuntimeRecord(int $campaign_id, array $role_candidates, array $criteria = []): array {
     $query = $this->database->select('dc_campaign_characters', 'cc')
-      ->fields('cc', ['id', 'source_character_id', 'instance_id', 'name', 'role', 'portrait', 'character_data', 'position_q', 'position_r', 'last_room_id', 'state_data'])
+      ->fields('cc', ['id', 'source_character_id', 'instance_id', 'name', 'role', 'portrait', 'character_data', 'position_q', 'position_r', 'position_h3', 'location_type', 'location_ref', 'last_room_id', 'state_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('type', 'npc')
       ->condition('role', $role_candidates, 'IN');
@@ -3044,7 +3364,7 @@ class CampaignCharacterRuntimeSyncService {
       ));
     }
 
-    $persisted_room_id = trim((string) ($follower_runtime_record['last_room_id'] ?? ''));
+    $persisted_room_id = $this->resolveRecordRoomId($follower_runtime_record);
     if ($persisted_room_id === '' || $persisted_room_id !== $owner_room_id) {
       return NULL;
     }
@@ -3053,12 +3373,12 @@ class CampaignCharacterRuntimeSyncService {
     $q = isset($follower_runtime_record['position_q']) ? (int) $follower_runtime_record['position_q'] : 0;
     $r = isset($follower_runtime_record['position_r']) ? (int) $follower_runtime_record['position_r'] : 0;
     $position_h3 = strtolower(trim((string) ($follower_runtime_record['position_h3'] ?? '')));
-    $has_runtime_room = trim((string) ($follower_runtime_record['last_room_id'] ?? '')) !== '';
+    $has_runtime_room = $persisted_room_id !== '';
     $has_runtime_h3 = $position_h3 !== '';
     $has_runtime_hex = !($q === 0 && $r === 0);
     $has_canonical_runtime_placement = $has_runtime_room && ($has_runtime_h3 || $has_runtime_hex);
     $state_placement_present = FALSE;
-    if (($q === 0 && $r === 0) && isset($follower_runtime_record['state_data'])) {
+    if (!$has_runtime_h3 && $q === 0 && $r === 0 && isset($follower_runtime_record['state_data'])) {
       $state_data = json_decode((string) $follower_runtime_record['state_data'], TRUE);
       if (is_array($state_data)) {
         $placement = is_array($state_data['placement'] ?? NULL) ? $state_data['placement'] : [];

@@ -427,12 +427,25 @@ class CharacterCreationGmService {
    */
   public function buildSummary(array $character_data): array {
     $draft = $this->resolveDraftState($character_data);
+    $basic = is_array($draft['basicInfo'] ?? NULL)
+      ? $draft['basicInfo']
+      : [];
     return [
-      'name' => (string) ($draft['name'] ?? ''),
-      'ancestry' => (string) ($draft['ancestry'] ?? ''),
-      'class' => (string) ($draft['class'] ?? ''),
-      'background' => (string) ($draft['background'] ?? ''),
+      'name' => (string) ($draft['name'] ?? $basic['name'] ?? ''),
+      'ancestry' => (string) (
+        $draft['ancestry'] ?? $basic['ancestry'] ?? ''
+      ),
+      'class' => (string) ($draft['class'] ?? $basic['class'] ?? ''),
+      'background' => (string) (
+        $draft['background'] ?? $basic['background'] ?? ''
+      ),
       'step' => (int) ($draft['step'] ?? 1),
+      'level' => (int) ($basic['level'] ?? $draft['level'] ?? 1),
+      'experience_points' => (int) (
+        $basic['experiencePoints']
+        ?? $draft['experience_points']
+        ?? 0
+      ),
     ];
   }
 

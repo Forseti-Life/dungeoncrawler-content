@@ -19,8 +19,17 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
         $encounter_id,
         $actor_id,
         'trip'
+      )
+      + $this->resolveSharedSkillCheckBonus(
+        $actor_id,
+        'athletics'
       );
-    $dc = (int) ($params['reflex_dc'] ?? 15);
+    $dc = (int) ($params['reflex_dc'] ?? 15)
+      + $this->resolveSharedSkillDcBonus(
+        $target_id,
+        'athletics',
+        $actor_id
+      );
     $attacks_this_turn = $game_state['turn']['attacks_this_turn'] ?? 0;
     $forced_degree = strtolower(trim((string) ($params['forced_degree'] ?? '')));
     $map = 0;
@@ -253,8 +262,17 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
         $encounter_id,
         $actor_id,
         'disarm'
+      )
+      + $this->resolveSharedSkillCheckBonus(
+        $actor_id,
+        'athletics'
       );
-    $dc = (int) ($params['reflex_dc'] ?? 15);
+    $dc = (int) ($params['reflex_dc'] ?? 15)
+      + $this->resolveSharedSkillDcBonus(
+        $target_id,
+        'athletics',
+        $actor_id
+      );
     $attacks_this_turn = $game_state['turn']['attacks_this_turn'] ?? 0;
     $forced_degree = strtolower(trim((string) ($params['forced_degree'] ?? '')));
     $map = 0;
@@ -414,7 +432,19 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
         ],
       ];
     }
-    if (empty($params['has_healers_tools'])) {
+    $healing_plaster = NULL;
+    if (empty($params['has_healers_tools'])
+      && $this->transientCampaignItems !== NULL
+      && $actor_id !== NULL
+      && $campaign_id > 0) {
+      $healing_plaster = $this->transientCampaignItems->findUsable(
+        (string) $actor_id,
+        'spell:healing_plaster',
+        $campaign_id,
+        'administer_first_aid'
+      );
+    }
+    if (empty($params['has_healers_tools']) && $healing_plaster === NULL) {
       return [
         'abort_response' => [
           'success' => FALSE,
@@ -457,6 +487,17 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
     }
 
     $medicine_bonus = (int) ($params['medicine_bonus'] ?? 0);
+    if ($healing_plaster !== NULL) {
+      $used_plaster = $this->transientCampaignItems->use(
+        (string) $healing_plaster['item_instance_id'],
+        (string) $actor_id,
+        $campaign_id,
+        'administer_first_aid'
+      );
+      $medicine_bonus += (int) (
+        $used_plaster['benefits']['medicine_item_bonus'] ?? 0
+      );
+    }
     $d20 = $this->numberGenerationService->rollPathfinderDie(20);
     $total = $d20 + $medicine_bonus + $tools_penalty;
 
@@ -890,7 +931,19 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
         $skill_bonus += 2;
       }
     }
-    $d20 = $this->numberGenerationService->rollPathfinderDie(20);
+    $rolls = [$this->numberGenerationService->rollPathfinderDie(20)];
+    if ($actor_id !== NULL
+      && !empty(
+        $game_state['pending_roll_fortune'][$actor_id]
+          ['recall_knowledge']
+      )) {
+      $rolls[] = $this->numberGenerationService->rollPathfinderDie(20);
+      unset(
+        $game_state['pending_roll_fortune'][$actor_id]
+          ['recall_knowledge']
+      );
+    }
+    $d20 = max($rolls);
     $total = $d20 + $skill_bonus;
     $degree = $this->combatCalculator->calculateDegreeOfSuccess($total, $dc, $d20);
 
@@ -962,6 +1015,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
       'skill_used' => $skill_used,
       'dc' => $dc,
       'd20' => $d20,
+      'natural_rolls' => $rolls,
       'total' => $total,
       'player_facing_message' => $player_msg,
       'info' => $info,
@@ -1108,18 +1162,57 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
   protected function routeSneakIntentExecution(
     ?string $actor_id,
     array $params,
-    array &$game_state
+    array &$game_state,
+    array &$dungeon_data = [],
+    int $campaign_id = 0
   ): array {
-    $is_hidden_to_any = FALSE;
+    if (!is_array($params['to_hex'] ?? NULL)) {
+      return [
+        'abort_response' => [
+          'success' => FALSE,
+          'result' => ['error' => 'Sneak requires a destination hex.'],
+          'mutations' => [],
+          'events' => [],
+          'phase_transition' => NULL,
+          'narration' => NULL,
+        ],
+      ];
+    }
+
     $observer_ids = $params['observer_ids'] ?? [];
+    $encounter = !empty($game_state['encounter_id'])
+      ? $this->encounterStore->loadEncounter(
+        (int) $game_state['encounter_id']
+      )
+      : NULL;
+    $participants = (array) ($encounter['participants'] ?? []);
+    $participant_map = [];
+    foreach ($participants as $participant) {
+      if (!is_array($participant)) {
+        continue;
+      }
+      $participant_ref = (string) (
+        $participant['entity_id'] ?? $participant['id'] ?? ''
+      );
+      if ($participant_ref !== '') {
+        $participant_map[$participant_ref] = $participant;
+      }
+    }
+    $actor = $participant_map[(string) $actor_id] ?? [];
+    if ($observer_ids !== [] && $actor === []) {
+      throw new \RuntimeException(
+        'Sneak requires the canonical moving actor participant.'
+      );
+    }
+
+    $hidden_observers = [];
     foreach ($observer_ids as $obs_id) {
       $visibility = $game_state['visibility'][$obs_id][$actor_id] ?? 'observed';
       if (in_array($visibility, ['hidden', 'undetected', 'unnoticed'], TRUE)) {
-        $is_hidden_to_any = TRUE;
-        break;
+        $hidden_observers[(string) $obs_id] = TRUE;
       }
     }
-    if (!$is_hidden_to_any && !empty($observer_ids)) {
+    if ($hidden_observers === [] && !empty($observer_ids)) {
       return [
         'abort_response' => [
           'success' => FALSE,
@@ -1133,44 +1226,26 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
     }
 
     $speed = (int) ($params['speed'] ?? 25);
-    $half_speed = (int) (floor($speed / 2 / 5) * 5);
-    if (empty($params['ends_in_cover']) && empty($params['ends_in_concealment'])) {
+    $sneak_bonus_distance = max(
+      0,
+      (int) ($params['sneak_distance_bonus'] ?? 0)
+    );
+    $sneak_distance = max(
+      0,
+      min(
+        $speed,
+        ((int) floor(
+          max(0, $speed - 10 + $sneak_bonus_distance)
+          / 5
+        )) * 5
+      )
+    );
+    $ends_obscured = !empty($params['ends_in_cover'])
+      || !empty($params['ends_in_concealment']);
+    if (!$ends_obscured) {
       foreach ($observer_ids as $obs_id) {
         $game_state['visibility'][$obs_id][$actor_id] = 'observed';
       }
-      $game_state['turn']['actions_remaining'] = max(0, ($game_state['turn']['actions_remaining'] ?? 0) - 1);
-      $execution_request = $this->combatResolutionContractService->buildCombatExecutionRequest(
-        'sneak',
-        (string) $actor_id,
-        NULL,
-        $params
-      );
-      $open_result = [
-        'sneak_results' => [],
-        'became_observed' => TRUE,
-        'half_speed' => $half_speed,
-        'reason' => 'Ended in open terrain.',
-      ];
-      $resolution_envelope = $this->combatResolutionContractService->buildResolutionEnvelope(
-        $execution_request,
-        [],
-        $open_result
-      );
-      return [
-        'result' => array_merge($open_result, [
-          'execution_request' => $execution_request,
-          'resolution_envelope' => $resolution_envelope,
-        ]),
-        'mutations' => [],
-        'events' => [
-          GameEventLogger::buildEvent('sneak', 'encounter', $actor_id, [
-            'execution_request' => $execution_request,
-            'resolution_envelope' => $resolution_envelope,
-            'became_observed' => TRUE,
-            'round' => $game_state['round'] ?? NULL,
-          ]),
-        ],
-      ];
     }
 
     $stealth_bonus = (int) ($params['stealth_bonus'] ?? 0);
@@ -1185,12 +1260,56 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
       }
     }
     $perception_dcs = $params['perception_dcs'] ?? [];
+    $sensory_perception = $this->sensoryPerception
+      ?? new SensoryPerceptionService($this->combatEffectModifier);
 
     $sneak_results = [];
     foreach ($observer_ids as $obs_id) {
       $current_vis = $game_state['visibility'][$obs_id][$actor_id] ?? 'observed';
       if (!in_array($current_vis, ['hidden', 'undetected', 'unnoticed'], TRUE)) {
         $sneak_results[$obs_id] = ['degree' => NULL, 'visibility' => 'observed'];
+        continue;
+      }
+      $observer = $participant_map[(string) $obs_id] ?? [];
+      if ($observer === []) {
+        throw new \RuntimeException(
+          "Sneak requires observer '{$obs_id}' participant state."
+        );
+      }
+      $observer_context = is_array(
+        $params['observer_contexts'][$obs_id] ?? NULL
+      ) ? $params['observer_contexts'][$obs_id] : [];
+      $line_of_sight = array_key_exists(
+        'line_of_sight',
+        $observer_context
+      ) ? !empty($observer_context['line_of_sight']) : TRUE;
+      $vision = $sensory_perception->resolveCheckContext(
+        $observer,
+        $actor,
+        [
+          'sense' => 'vision',
+          'light_level' => (string) (
+            $game_state['environment']['light_level'] ?? 'bright'
+          ),
+          'barrier_between' => !$line_of_sight,
+        ]
+      );
+      $hearing = $sensory_perception->resolveCheckContext(
+        $observer,
+        $actor,
+        [
+          'sense' => 'hearing',
+          'sound_volume' => 'movement',
+        ]
+      );
+      $perception_triggered = !empty($vision['available'])
+        || !empty($hearing['available']);
+      if (!$perception_triggered) {
+        $sneak_results[$obs_id] = [
+          'degree' => NULL,
+          'visibility' => $current_vis,
+          'reason' => 'no_perception_trigger',
+        ];
         continue;
       }
       $perc_dc = (int) ($perception_dcs[$obs_id] ?? 15);
@@ -1203,6 +1322,34 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
       $sneak_results[$obs_id] = ['degree' => $degree, 'visibility' => $game_state['visibility'][$obs_id][$actor_id]];
     }
 
+    $movement_result = $this->encounterActionExecutor->processStride(
+      (int) ($game_state['encounter_id'] ?? 0),
+      (string) $actor_id,
+      $params + [
+        'max_distance_ft_override' => $sneak_distance,
+      ],
+      $game_state,
+      $dungeon_data,
+      $campaign_id
+    );
+    if (!empty($movement_result['error'])) {
+      return [
+        'abort_response' => [
+          'success' => FALSE,
+          'result' => $movement_result,
+          'mutations' => [],
+          'events' => [],
+          'phase_transition' => NULL,
+          'narration' => NULL,
+        ],
+      ];
+    }
+    if (!$ends_obscured) {
+      foreach ($observer_ids as $obs_id) {
+        $game_state['visibility'][$obs_id][$actor_id] = 'observed';
+      }
+    }
+
     $game_state['turn']['actions_remaining'] = max(0, ($game_state['turn']['actions_remaining'] ?? 0) - 1);
     $execution_request = $this->combatResolutionContractService->buildCombatExecutionRequest(
       'sneak',
@@ -1212,7 +1359,9 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
     );
     $result = [
       'sneak_results' => $sneak_results,
-      'half_speed' => $half_speed,
+      'movement_allowance_ft' => $sneak_distance,
+      'movement_penalty_ft' => max(0, $speed - $sneak_distance),
+      'movement_result' => $movement_result,
       'secret' => TRUE,
       'chameleon_bonus_applied' => $chameleon_bonus > 0 ? $chameleon_bonus : NULL,
     ];
@@ -1229,7 +1378,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
         'execution_request' => $execution_request,
         'resolution_envelope' => $resolution_envelope,
       ]),
-      'mutations' => [],
+      'mutations' => (array) ($movement_result['mutations'] ?? []),
       'events' => [
         GameEventLogger::buildEvent('sneak', 'encounter', $actor_id, [
           'execution_request' => $execution_request,
@@ -2095,7 +2244,10 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
   protected function routeSustainSpellIntentExecution(
     ?string $actor_id,
     array $params,
-    array &$game_state
+    array &$game_state,
+    int $encounter_id = 0,
+    int $campaign_id = 0,
+    array $dungeon_data = []
   ): array {
     $spell_id = $params['spell_id'] ?? NULL;
     if (!$spell_id) {
@@ -2126,7 +2278,27 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
     }
 
     $rounds_sustained = $current_round - (int) ($sustained['start_round'] ?? $current_round);
+    $maximum_rounds = $sustained['max_rounds'] ?? NULL;
+    if (is_numeric($maximum_rounds)
+      && $rounds_sustained >= (int) $maximum_rounds) {
+      $expired_effects = $this->encounterActionExecutor
+        ->dismissCanonicalSpellEffects($sustained);
+      unset($game_state['spells']['sustained'][$actor_id][$spell_id]);
+      return [
+        'result' => [
+          'sustained' => FALSE,
+          'ended' => TRUE,
+          'reason' => 'maximum_duration',
+          'spell_id' => $spell_id,
+          'expired_effects' => $expired_effects,
+        ],
+        'mutations' => [],
+        'events' => [],
+      ];
+    }
     if ($rounds_sustained >= MagicItemService::SUSTAIN_FATIGUE_ROUNDS) {
+      $expired_effects = $this->encounterActionExecutor
+        ->dismissCanonicalSpellEffects($sustained);
       unset($game_state['spells']['sustained'][$actor_id][$spell_id]);
       $game_state['turn']['actions_remaining'] = max(0, ($game_state['turn']['actions_remaining'] ?? 0) - 1);
       $execution_request = $this->combatResolutionContractService->buildCombatExecutionRequest(
@@ -2161,6 +2333,24 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
     }
 
     $game_state['spells']['sustained'][$actor_id][$spell_id]['last_sustained_round'] = $current_round;
+    $sustained_mutation = [];
+    if (!empty($sustained['sustain_repeat'])) {
+      $sustained_result = $this->encounterActionExecutor
+        ->sustainCanonicalSpellEffects(
+          $encounter_id,
+          (string) $actor_id,
+          $sustained,
+          $params + ['spell_id' => $spell_id],
+          $dungeon_data,
+          $campaign_id
+        );
+      if (!empty($sustained_result['error'])) {
+        throw new \RuntimeException((string) $sustained_result['error']);
+      }
+      $sustained_mutation = (array) (
+        $sustained_result['mutations'] ?? []
+      );
+    }
     $game_state['turn']['actions_remaining'] = max(0, ($game_state['turn']['actions_remaining'] ?? 0) - 1);
     $execution_request = $this->combatResolutionContractService->buildCombatExecutionRequest(
       'sustain_spell',
@@ -2169,6 +2359,9 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
       $params
     );
     $result = ['sustained' => TRUE, 'rounds_sustained' => $rounds_sustained + 1];
+    if (!empty($sustained_result['summary'])) {
+      $result['summary'] = (string) $sustained_result['summary'];
+    }
     $resolution_envelope = $this->combatResolutionContractService->buildResolutionEnvelope(
       $execution_request,
       [],
@@ -2179,7 +2372,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
         'execution_request' => $execution_request,
         'resolution_envelope' => $resolution_envelope,
       ]),
-      'mutations' => [],
+      'mutations' => $sustained_mutation,
       'events' => [
         GameEventLogger::buildEvent('sustain_spell', 'encounter', $actor_id, [
           'execution_request' => $execution_request,
@@ -2198,7 +2391,10 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
   protected function routeDismissSpellIntentExecution(
     ?string $actor_id,
     array $params,
-    array &$game_state
+    array &$game_state,
+    int $encounter_id = 0,
+    int $campaign_id = 0,
+    array $dungeon_data = []
   ): array {
     $spell_id = $params['spell_id'] ?? NULL;
     if (!$spell_id) {
@@ -2213,6 +2409,11 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
         ],
       ];
     }
+    $sustained = $game_state['spells']['sustained'][$actor_id][$spell_id] ?? NULL;
+    $expired_effects = is_array($sustained)
+      ? $this->encounterActionExecutor
+        ->dismissCanonicalSpellEffects($sustained)
+      : [];
     unset($game_state['spells']['sustained'][$actor_id][$spell_id]);
     unset($game_state['spells']['durations'][$actor_id][$spell_id]);
     $game_state['turn']['actions_remaining'] = max(0, ($game_state['turn']['actions_remaining'] ?? 0) - 1);
@@ -2222,7 +2423,11 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
       (string) $spell_id,
       $params
     );
-    $result = ['dismissed' => TRUE, 'spell_id' => $spell_id];
+    $result = [
+      'dismissed' => TRUE,
+      'spell_id' => $spell_id,
+      'expired_effects' => $expired_effects,
+    ];
     $resolution_envelope = $this->combatResolutionContractService->buildResolutionEnvelope(
       $execution_request,
       [],
@@ -3635,6 +3840,30 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
     }
     elseif (isset($params['skill_modifier'])) {
       $skill_bonus = (int) $params['skill_modifier'];
+    }
+    $skill_slug = strtolower(trim((string) preg_replace(
+      '/[^a-z0-9]+/',
+      '_',
+      $skill_name
+    )));
+    if ($this->combatEffectModifier !== NULL
+      && $actor_id !== NULL
+      && $actor_id !== '') {
+      $skill_bonus = (int) ($skill_bonus ?? 0)
+        + (int) ($this->combatEffectModifier->resolve(
+          $actor_id,
+          'skill:' . $skill_slug,
+          [
+            'against_entity_ref' => (string) (
+              $params['target_id']
+              ?? $params['selected_targets'][0]
+              ?? ''
+            ),
+            'subject_observed_cast' => !empty(
+              $params['subject_observed_cast']
+            ),
+          ]
+        )['value'] ?? 0);
     }
 
     $action_cost = $this->getActionCost('skill', $params);
@@ -7857,6 +8086,11 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
             'target_entity_id' => (string) $target_id,
             'degree' => (string) ($result['degree'] ?? ''),
             'damage' => (int) $result['damage'],
+            'damage_type' => (string) ($result['damage_type'] ?? ''),
+            'damage_types' => array_values(array_unique(array_filter([
+              (string) ($result['damage_type'] ?? ''),
+              (string) ($result['damage_packet']['damage_type'] ?? ''),
+            ]))),
             'resume' => NULL,
           ],
           $campaign_id

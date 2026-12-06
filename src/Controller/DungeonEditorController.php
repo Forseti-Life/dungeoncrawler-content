@@ -9,6 +9,7 @@ use Drupal\Core\Cache\CacheBackendInterface;
 use Drupal\Core\Url;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorFindingsInterface;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -65,6 +66,17 @@ class DungeonEditorController extends ControllerBase {
         $back_label = 'Back to Storyline Editor';
       }
     }
+    if ($request->query->get('return_to') === 'world') {
+      $back_url = Url::fromRoute('dungeoncrawler_content.world_management', [], [
+        'query' => [
+          'cell' => (string) $request->query->get('world_cell', ''),
+          'context' => (string) $request->query->get('world_context', ''),
+          'storyline_draft_id' => (string) $request->query->get('storyline_draft_id', ''),
+          'storyline_template_id' => (string) $request->query->get('storyline_template_id', ''),
+        ],
+      ])->toString();
+      $back_label = 'Back to World Editor';
+    }
     return [
       '#theme' => 'dungeon_editor',
       // Carries a session-bound CSRF token, so it must never be cached.
@@ -114,6 +126,35 @@ class DungeonEditorController extends ControllerBase {
   }
 
   /**
+   * Renders the shared geographic district management surface.
+   */
+  public function worldManagement(): array {
+    return [
+      '#theme' => 'world_editor',
+      '#cache' => ['max-age' => 0],
+      '#attached' => [
+        'library' => ['dungeoncrawler_content/world-management'],
+        'drupalSettings' => [
+          'dungeoncrawlerWorldManagement' => [
+            'locationsUrl' => Url::fromRoute('dungeoncrawler_content.district_locations')->toString(),
+            'relocationPreviewUrl' => Url::fromRoute('dungeoncrawler_content.district_relocation_preview')->toString(),
+            'createUrl' => Url::fromRoute('dungeoncrawler_content.dungeon_editor_draft_create')->toString(),
+            'editorUrl' => str_replace('placeholder-dungeon', '{dungeon_id}', Url::fromRoute('dungeoncrawler_content.dungeon_editor_edit', ['dungeon_id' => 'placeholder-dungeon'])->toString()),
+            'storyline' => $this->currentUser()->hasPermission('edit canonical dungeoncrawler storylines') ? [
+              'listUrl' => Url::fromRoute('dungeoncrawler_content.api.storyline_builder_draft_list')->toString(),
+              'createUrl' => Url::fromRoute('dungeoncrawler_content.api.storyline_builder_draft_create')->toString(),
+              'loadUrl' => $this->draftUrl('dungeoncrawler_content.api.storyline_builder_draft_get'),
+              'saveUrl' => $this->draftUrl('dungeoncrawler_content.api.storyline_builder_draft_save'),
+              'editorUrl' => Url::fromRoute('dungeoncrawler_content.gm_storyline_builder')->toString(),
+            ] : NULL,
+            'csrfToken' => $this->csrfToken->get(CsrfRequestHeaderAccessCheck::TOKEN_KEY),
+          ],
+        ],
+      ],
+    ];
+  }
+
+  /**
    * Creates a draft from a published dungeon or a blank level.
    */
   public function createDraft(Request $request): JsonResponse {
@@ -127,7 +168,229 @@ class DungeonEditorController extends ControllerBase {
       $dungeon_id = array_key_exists('dungeon_id', $body) && $body['dungeon_id'] !== NULL
         ? (string) $body['dungeon_id']
         : NULL;
+      if (array_key_exists('kind', $body)) {
+        if ($body['kind'] !== 'district' || $dungeon_id !== NULL) {
+          throw new \InvalidArgumentException('new_district_request_invalid');
+        }
+        if (array_key_exists('h3_cell', $body)) {
+          if (!is_string($body['h3_cell']) || !is_string($body['map_context_id'] ?? NULL) || !is_string($body['name'] ?? NULL)) {
+            throw new \InvalidArgumentException('district_location_invalid');
+          }
+          return new JsonResponse(['data' => $this->dungeonEditor->createLocatedDistrictDraft(
+            $body['h3_cell'], $body['map_context_id'], $body['name'],
+          )], 201);
+        }
+        return new JsonResponse(['data' => $this->dungeonEditor->createDistrictDraft()], 201);
+      }
       return new JsonResponse(['data' => $this->dungeonEditor->createDraft($dungeon_id)], 201);
+    }
+    catch (\Throwable $exception) {
+      return $this->errorResponse($exception);
+    }
+  }
+
+  /**
+   * Lists districts and native geometry around a cell at the selected resolution.
+   */
+  public function districtLocations(Request $request): JsonResponse {
+    try {
+      $cell = trim((string) $request->query->get('cell', ''));
+      $latitude = $request->query->get('latitude');
+      $longitude = $request->query->get('longitude');
+      $resolution_input = $request->query->get('resolution', (string) H3SpatialHelper::DISTRICT_RESOLUTION);
+      if (!is_string($resolution_input) || !preg_match('/^(?:[0-9]|10|14)$/', $resolution_input)) {
+        throw new \InvalidArgumentException('h3_resolution_invalid');
+      }
+      $resolution = (int) $resolution_input;
+      $tactical_parent = NULL;
+      if ($latitude !== NULL || $longitude !== NULL) {
+        if ($cell !== '' || !is_string($latitude) || !is_string($longitude) || !is_numeric($latitude) || !is_numeric($longitude)) {
+          throw new \InvalidArgumentException('district_location_invalid');
+        }
+
+        $anchor = H3SpatialHelper::latLngToH3Index((float) $latitude, (float) $longitude, H3SpatialHelper::TACTICAL_RESOLUTION);
+        $tactical_parent = H3SpatialHelper::h3CellParent($anchor, H3SpatialHelper::DISTRICT_RESOLUTION);
+        $cell = H3SpatialHelper::latLngToH3Index((float) $latitude, (float) $longitude, $resolution);
+      }
+      $neighbors = [];
+      $geometry = [];
+      $districts = $this->dungeonEditor->districtLocationCatalog();
+      if ($request->query->get('explore', '0') === '1') {
+        if ($resolution !== H3SpatialHelper::DISTRICT_RESOLUTION || $latitude === NULL || $longitude === NULL) {
+          throw new \InvalidArgumentException('district_exploration_invalid');
+        }
+        return $this->districtExploration($cell, $districts);
+      }
+      $district_groups = [];
+      if ($resolution <= H3SpatialHelper::DISTRICT_RESOLUTION) {
+        foreach ($districts as $district) {
+          $district_groups[] = [
+            'h3_cell' => H3SpatialHelper::h3CellParent($district['h3_cell'], $resolution),
+            'district_h3_cell' => $district['h3_cell'],
+            'dungeon_id' => $district['dungeon_id'],
+            'name' => $district['name'],
+            'map_context_id' => $district['map_context_id'],
+          ];
+        }
+      }
+      $details = [];
+      if ($cell !== '') {
+        $cell = strtolower($cell);
+        if (!preg_match('/^[0-9a-f]{1,16}$/', $cell)
+          || H3SpatialHelper::h3CellResolution($cell) !== $resolution) {
+          throw new \InvalidArgumentException('district_cell_invalid');
+        }
+        $neighbors = array_values(array_filter(H3SpatialHelper::h3GridDisk($cell, 1), static fn(string $neighbor): bool => $neighbor !== $cell));
+        $indexes = [$cell => TRUE];
+        foreach ($neighbors as $neighbor) {
+          $indexes[$neighbor] = TRUE;
+        }
+        $overview = $request->query->get('overview', '');
+        if (!is_string($overview)) {
+          throw new \InvalidArgumentException('district_overview_invalid');
+        }
+        $overview_ids = $overview === '' ? [] : array_unique(explode(',', $overview));
+        if (count($overview_ids) > 500) {
+          throw new \InvalidArgumentException('district_overview_too_large');
+        }
+        $overview_all = $request->query->get('overview_all', '0');
+        if (!is_string($overview_all) || !in_array($overview_all, ['0', '1'], TRUE)) {
+          throw new \InvalidArgumentException('district_overview_invalid');
+        }
+        if ($overview_all === '1' && $resolution === H3SpatialHelper::DISTRICT_RESOLUTION) {
+          foreach (H3SpatialHelper::h3GridDisk($cell, 8) as $index) {
+            $indexes[$index] = TRUE;
+          }
+        }
+        $context = $request->query->get('context', '');
+        if (!is_string($context)) {
+          throw new \InvalidArgumentException('district_context_invalid');
+        }
+        if ($resolution <= H3SpatialHelper::DISTRICT_RESOLUTION && ($overview_all === '1' || $overview_ids !== [])) {
+          $seen = [];
+          foreach ($districts as $district) {
+            $id = $district['dungeon_id'];
+            $key = $overview_all === '1'
+              ? $id . ':' . $district['map_context_id'] . ':' . $district['h3_cell']
+              : $id;
+            if (($overview_all !== '1' && (!in_array($id, $overview_ids, TRUE)
+              || $district['map_context_id'] !== trim($context))) || isset($seen[$key])) {
+              continue;
+            }
+            $seen[$key] = TRUE;
+            $parent = H3SpatialHelper::h3CellParent($district['h3_cell'], $resolution);
+            if ($resolution < H3SpatialHelper::DISTRICT_RESOLUTION || $overview_all !== '1') {
+              foreach (H3SpatialHelper::h3GridDisk($parent, 1) as $index) {
+                $indexes[$index] = TRUE;
+              }
+            }
+          }
+          if ($overview_all === '1') {
+            $published = [];
+            foreach ($districts as $district) {
+              if ($district['status'] === 'published') {
+                $published[$district['dungeon_id']] = $district;
+              }
+            }
+            foreach ($this->dungeonEditor->districtSpatialCoverage($districts) as $coverage) {
+              $district = $published[$coverage['dungeon_id']];
+              $parent = H3SpatialHelper::h3CellParent($coverage['h3_cell'], $resolution);
+              $district_groups[] = [
+                'h3_cell' => $parent,
+                'district_h3_cell' => $coverage['h3_cell'],
+                'dungeon_id' => $district['dungeon_id'],
+                'name' => $district['name'],
+                'map_context_id' => $district['map_context_id'],
+              ];
+              if ($resolution < H3SpatialHelper::DISTRICT_RESOLUTION) {
+                foreach (H3SpatialHelper::h3GridDisk($parent, 1) as $index) {
+                  $indexes[$index] = TRUE;
+                }
+              }
+
+            }
+          }
+        }
+        foreach (array_keys($indexes) as $index) {
+          $geometry[] = [
+            'h3_cell' => $index,
+            'center' => H3SpatialHelper::h3CellCenter($index),
+            'boundary' => H3SpatialHelper::h3CellBoundary($index),
+          ];
+        }
+        if ($resolution === H3SpatialHelper::TACTICAL_RESOLUTION && trim($context) !== '') {
+          $details = $this->dungeonEditor->districtTacticalDetails(trim($context), [$cell, ...$neighbors], $districts);
+        }
+      }
+      $response = new JsonResponse([
+        'data' => [
+          'districts' => $districts,
+          'district_groups' => $district_groups,
+          'resolution' => $resolution,
+          'tactical_details' => $details,
+          'cell' => $cell,
+          'neighbors' => $neighbors,
+          'geometry' => $geometry,
+          'tactical_parent' => $tactical_parent,
+        ],
+      ]);
+      $response->headers->set('Cache-Control', 'private, no-store');
+      return $response;
+    }
+    catch (\Throwable $exception) {
+      return $this->errorResponse($exception);
+    }
+  }
+
+  /**
+   * Loads a small R10 patch within 300 miles of a visible district center.
+   */
+  private function districtExploration(string $cell, array $districts): JsonResponse {
+    $centers = [];
+    foreach ($districts as $district) {
+      $centers[$district['h3_cell']] = H3SpatialHelper::h3CellCenter($district['h3_cell']);
+    }
+    $geometry = [];
+    foreach (H3SpatialHelper::h3GridDisk($cell, 4) as $index) {
+      $center = H3SpatialHelper::h3CellCenter($index);
+      foreach ($centers as $district_center) {
+        $lat1 = deg2rad($center['latitude']);
+        $lat2 = deg2rad($district_center['latitude']);
+        $delta_lat = $lat2 - $lat1;
+        $delta_lon = deg2rad($district_center['longitude'] - $center['longitude']);
+        $a = sin($delta_lat / 2) ** 2 + cos($lat1) * cos($lat2) * sin($delta_lon / 2) ** 2;
+        $distance = 2 * 6371008.8 * asin(min(1, sqrt($a)));
+        if ($distance <= 482803.2) {
+          $geometry[] = ['h3_cell' => $index, 'center' => $center, 'boundary' => H3SpatialHelper::h3CellBoundary($index)];
+          break;
+        }
+      }
+    }
+    $response = new JsonResponse(['data' => [
+      'cell' => $cell,
+      'eligible' => in_array($cell, array_column($geometry, 'h3_cell'), TRUE),
+      'geometry' => $geometry,
+    ]]);
+    $response->headers->set('Cache-Control', 'private, no-store');
+    return $response;
+  }
+
+  /**
+   * Checks destination occupancy and geometry without changing content.
+   */
+  public function districtRelocationPreview(Request $request): JsonResponse {
+    try {
+      $values = [];
+      foreach (['dungeon_id', 'source_cell', 'map_context_id', 'target_cell'] as $name) {
+        $value = $request->query->get($name);
+        if (!is_string($value)) {
+          throw new \InvalidArgumentException('district_relocation_request_invalid');
+        }
+        $values[] = $value;
+      }
+      $response = new JsonResponse(['data' => $this->dungeonEditor->districtRelocationPreview(...$values)]);
+      $response->headers->set('Cache-Control', 'private, no-store');
+      return $response;
     }
     catch (\Throwable $exception) {
       return $this->errorResponse($exception);

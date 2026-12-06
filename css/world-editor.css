@@ -1,0 +1,120 @@
+.world-editor__notice {
+  padding: 1rem;
+}
+
+[data-world-management] .character-setup-page__layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.world-editor__map {
+  min-width: 0;
+}
+
+.world-editor__district {
+  display: grid;
+  gap: 0.4rem;
+  margin-bottom: 0.75rem;
+}
+
+.world-editor__district span {
+  overflow-wrap: anywhere;
+}
+
+.world-editor select,
+.world-editor select option,
+.world-editor select optgroup {
+  background-color: #1e293b;
+  color: #f1f5f9;
+}
+
+.world-editor [data-world-storyline-districts] {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.world-editor [data-world-all-districts] {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.world-editor__storylines summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.world-editor__storylines {
+  margin-top: 1rem;
+}
+
+.world-editor__storylines[open] summary {
+  margin-bottom: 0.75rem;
+}
+
+.world-editor__storyline-group h4,
+.world-editor__storyline-group p {
+  margin: 0;
+}
+
+.world-editor__storyline-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 6px;
+}
+
+.world-editor__storyline-group h4 {
+  grid-column: 1 / -1;
+}
+
+.world-editor__storyline-select {
+  font-weight: 700;
+  text-align: left;
+}
+
+.world-editor__storyline-district {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.world-editor__storyline-district a {
+  text-decoration: none;
+}
+
+.world-editor .district-world-map {
+  width: 100%;
+  height: min(65vh, 42rem);
+}
+
+.world-editor .district-world-map__cells {
+  max-width: none;
+}
+
+.world-editor .district-world-map__cell-list summary {
+  cursor: pointer;
+  margin-bottom: 0.75rem;
+}
+
+.world-editor .district-world-map__cell {
+  border: 1px solid #94a3b8;
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.world-editor .district-world-map__controls button {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 6px;
+  color: #e2e8f0;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.world-editor__cell {
+  margin-top: 1rem;
+}

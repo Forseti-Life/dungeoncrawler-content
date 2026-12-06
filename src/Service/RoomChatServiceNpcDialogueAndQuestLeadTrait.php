@@ -855,16 +855,24 @@ trait RoomChatServiceNpcDialogueAndQuestLeadTrait {
       ? $this->resolveQuestActivationCharacterId($campaign_id, (int) $character_id)
       : NULL;
 
-    $quest_template_id = $this->resolveBrokeredStorylinePrimaryQuestTemplateId($storyline_template_id, $selected_contact);
+    $storyline_data = $this->loadBrokeredContactStorylineData($campaign_id, $selected_contact);
+    $quest_template_id = $this->resolveBrokeredStorylinePrimaryQuestTemplateId($storyline_template_id, $selected_contact, $storyline_data);
     if ($quest_template_id === '') {
       return;
     }
-    $this->assertCanonicalQuestTemplateReferenceExists(
-      $campaign_id,
-      $quest_template_id,
-      $room_id,
-      'brokered_storyline_lead'
-    );
+    $version = $storyline_data === NULL ? NULL : StorylineManagerService::capturedQuestVersion($storyline_data, $quest_template_id);
+    $quest_storyline_id = $version !== NULL ? trim((string) ($selected_contact['storyline_id'] ?? '')) : NULL;
+    if ($quest_storyline_id === '') {
+      $quest_storyline_id = NULL;
+    }
+    if ($version === NULL) {
+      $this->assertCanonicalQuestTemplateReferenceExists(
+        $campaign_id,
+        $quest_template_id,
+        $room_id,
+        'brokered_storyline_lead'
+      );
+    }
 
     $this->requireStorylineQuestLifecycleService()
       ->ensureOfferedQuestFromTemplate($campaign_id, $quest_template_id, function () use (
@@ -874,7 +882,9 @@ trait RoomChatServiceNpcDialogueAndQuestLeadTrait {
       $display_name,
       $room_id,
       $dungeon_data,
-      $selected_contact
+      $selected_contact,
+      $version,
+      $quest_storyline_id
     ): array {
 
       /** @var \Drupal\dungeoncrawler_content\Service\QuestGeneratorService $quest_generator */
@@ -896,21 +906,68 @@ trait RoomChatServiceNpcDialogueAndQuestLeadTrait {
         'initial_status' => 'offered',
         'dungeon_data' => $dungeon_data,
       ];
+      if ($version !== NULL) {
+        $generation_context['quest_template_version'] = $version;
+        if ($quest_storyline_id !== NULL) {
+          $generation_context['storyline_id'] = $quest_storyline_id;
+        }
+      }
       if ($giver_npc_id !== NULL) {
         $generation_context['giver_npc_id'] = $giver_npc_id;
       }
 
       return $quest_generator->generateQuestFromTemplate($quest_template_id, $campaign_id, $generation_context);
-    }, $activation_character_id);
+    }, $activation_character_id, NULL, $version, $quest_storyline_id);
+  }
+
+  /**
+   * Loads the campaign storyline snapshot associated with a contact.
+   */
+  protected function loadBrokeredContactStorylineData(int $campaign_id, array $contact): ?array {
+    $storyline_id = trim((string) ($contact['storyline_id'] ?? ''));
+    if ($storyline_id === '') {
+      return NULL;
+    }
+    $storyline_json = $this->database->select('dc_campaign_storylines', 's')
+      ->fields('s', ['storyline_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('storyline_id', $storyline_id)
+      ->execute()->fetchField();
+    if ($storyline_json === FALSE) {
+      return NULL;
+    }
+    $storyline_data = json_decode((string) $storyline_json, TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($storyline_data)) {
+      throw new \UnexpectedValueException('storyline_runtime_data_invalid:' . $storyline_id);
+    }
+    return $storyline_data;
   }
 
   /**
    * Resolve the quest template to materialize for one brokered storyline lead.
    */
-  protected function resolveBrokeredStorylinePrimaryQuestTemplateId(string $storyline_template_id, array $selected_contact): string {
+  protected function resolveBrokeredStorylinePrimaryQuestTemplateId(string $storyline_template_id, array $selected_contact, ?array $storyline_data = NULL): string {
     $storyline_template_id = trim($storyline_template_id);
     if ($storyline_template_id === '') {
       return '';
+    }
+
+    $preferred_scene_id = trim((string) (
+      $selected_contact['quest_giver']['relationship_state']['scene_id']
+      ?? $selected_contact['broker']['relationship_state']['scene_id']
+      ?? ''
+    ));
+    if (in_array($storyline_data['metadata']['quest_capture_contract'] ?? NULL, ['published-v1', 'draft-v1'], TRUE)) {
+      if ($preferred_scene_id !== '') {
+        foreach ((array) ($storyline_data['linked_quests'] ?? []) as $quest_id => $link) {
+          if (is_array($link) && ($link['scene_id'] ?? NULL) === $preferred_scene_id) {
+            return (string) $quest_id;
+          }
+        }
+      }
+      return trim((string) ($storyline_data['questline']['primary_quest_id']
+        ?? $storyline_data['questline']['ordered_quest_ids'][0]
+        ?? ''));
     }
 
     $schema = $this->database->schema();
@@ -933,11 +990,6 @@ trait RoomChatServiceNpcDialogueAndQuestLeadTrait {
       return '';
     }
 
-    $preferred_scene_id = trim((string) (
-      $selected_contact['quest_giver']['relationship_state']['scene_id']
-      ?? $selected_contact['broker']['relationship_state']['scene_id']
-      ?? ''
-    ));
     if ($preferred_scene_id !== '') {
       $scene_quest = $this->database->select('dc_canonical_storyline_quests', 'sq')
         ->fields('sq', ['quest_template_id'])
@@ -2057,11 +2109,14 @@ trait RoomChatServiceNpcDialogueAndQuestLeadTrait {
       if ($storyline_template_id === '') {
         continue;
       }
-      $quest_template_id = $this->resolveBrokeredStorylinePrimaryQuestTemplateId($storyline_template_id, $contact);
+      $storyline_data = $this->loadBrokeredContactStorylineData($campaign_id, $contact);
+      $quest_template_id = $this->resolveBrokeredStorylinePrimaryQuestTemplateId($storyline_template_id, $contact, $storyline_data);
       if ($quest_template_id === '') {
         continue;
       }
-      if ($this->requireStorylineQuestLifecycleService()->hasCompletedQuestForTemplate($campaign_id, $quest_template_id)) {
+      $version = $storyline_data === NULL ? NULL : StorylineManagerService::capturedQuestVersion($storyline_data, $quest_template_id);
+      $quest_storyline_id = $version !== NULL ? trim((string) ($contact['storyline_id'] ?? '')) : '';
+      if ($this->requireStorylineQuestLifecycleService()->hasCompletedQuestForTemplate($campaign_id, $quest_template_id, $version, $quest_storyline_id !== '' ? $quest_storyline_id : NULL)) {
         continue;
       }
       $filtered[] = $contact;

@@ -2088,6 +2088,15 @@ assert(source.includes('await self.uiManager?.executeDirectSearch(this);'), 'Sta
   assert(entries.length === 0, 'Merchant in different room excluded from merchant panel');
 }
 
+{
+  const context = { parseVisualHexId: methods.parseVisualHexId };
+  const hex = methods.getConnectionHex.call(context, {
+    from_hex_id: '8e754e64992d6df',
+    from: { room_id: 'room-a', q: 2, r: -1 },
+  }, 'from');
+  assert(hex?.q === 2 && hex?.r === -1, 'connection coordinates do not depend on parsing H3 cell IDs');
+}
+
 console.log('\n============================================');
 console.log(`Passed: ${passed}`);
 console.log(`Failed: ${failed}`);

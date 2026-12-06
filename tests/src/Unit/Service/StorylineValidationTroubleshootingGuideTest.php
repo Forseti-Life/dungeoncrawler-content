@@ -84,6 +84,82 @@ class StorylineValidationTroubleshootingGuideTest extends UnitTestCase {
     $this->assertStringContainsString('Do not alter storyline data', $packet['coding_handoff']['scope']);
   }
 
+  /**
+   * Invalid reward guidance targets only the authored choice.
+   */
+  public function testInvalidChoiceRewardUsesNativeDraftTool(): void {
+    $message = 'The choice has an invalid replacement reward.';
+    $approach = ['visibility' => 'known', 'outcome_label' => 'Resolved', 'rewards' => ['gold' => 3, 'items' => []]];
+    $finding = [
+      'severity' => 'error',
+      'code' => 'choice_approach_rewards_invalid',
+      'entity_type' => 'storyline_choice',
+      'choice_id' => 'negotiate',
+      'decision_id' => 'decision',
+      'task_id' => 'task',
+      'message' => $message,
+    ];
+    $packet = StorylineValidationTroubleshootingGuide::packet([
+      'process_flow' => ['branch_choices' => [
+        ['decision_id' => 'decision', 'choice_id' => 'negotiate', 'approach' => $approach],
+        ['decision_id' => 'other', 'choice_id' => 'other', 'approach' => ['visibility' => 'secret']],
+      ]],
+    ], [
+      'stages' => [[
+        'stage' => 'questline_progression',
+        'errors' => [$message],
+        'findings' => [$finding],
+      ]],
+    ], []);
+    $this->assertFalse($packet['code_change_required']);
+    $this->assertSame('plan_storyline_draft_operations', $packet['editable']['tool']);
+    $this->assertSame(['fields' => ['decision_id' => 'decision', 'choice_id' => 'negotiate']], $packet['editable']['match']);
+    $this->assertSame($approach, $packet['object']['current_approach']);
+    $this->assertSame(['choice_approach_rewards_invalid'], $packet['verification_codes']);
+    $this->assertStringContainsString('Preserve the rest of the approach', $packet['user_action']);
+  }
+
+  /**
+   * Ambiguous choice identities must not select a repair target.
+   */
+  public function testInvalidChoiceRewardRejectsAmbiguousIdentity(): void {
+    $choice = ['decision_id' => 'decision', 'choice_id' => 'choice', 'approach' => []];
+    $finding = [
+      'code' => 'choice_approach_rewards_invalid',
+      'decision_id' => 'decision',
+      'choice_id' => 'choice',
+      'message' => 'Invalid reward.',
+    ];
+    $this->expectExceptionMessage('storyline_choice_reward_finding_identity_invalid');
+    StorylineValidationTroubleshootingGuide::packet([
+      'process_flow' => ['branch_choices' => [$choice, $choice]],
+    ], [
+      'stages' => [['stage' => 'questline_progression', 'errors' => ['Invalid reward.'], 'findings' => [$finding]]],
+    ], []);
+  }
+
+  /**
+   * An unavailable dependency is a development blocker, not an author repair.
+   */
+  public function testDependencyCompositionBlockerDoesNotSuggestBypass(): void {
+    $message = 'Pinned object composition is not available.';
+    $packet = StorylineValidationTroubleshootingGuide::packet([], [
+      'stages' => [[
+        'stage' => 'storyline_dependencies',
+        'errors' => [$message],
+        'findings' => [[
+          'code' => 'storyline_dependency_composition_unavailable',
+          'message' => $message,
+        ]],
+      ]],
+    ], []);
+    $this->assertTrue($packet['code_change_required']);
+    $this->assertSame('submit_backlog_suggestion', $packet['coding_handoff']['defect_tool']);
+    $this->assertStringContainsString('do not remove or rewrite the dependency', $packet['coding_handoff']['scope']);
+    $this->assertStringContainsString('cannot yet be published or used', $packet['user_action']);
+    $this->assertArrayNotHasKey('editable', $packet);
+  }
+
   public function testRuntimeMaterializationUsesActorProjectionWithoutPatchingDerivedFields(): void {
     $warning = "quest.whispers: DCV_ACTOR_RUNTIME_MATERIALIZATION_REQUIRED_FLAG contact 'gribbles' must set required_before_activation=true.";
     $packet = StorylineValidationTroubleshootingGuide::packet([

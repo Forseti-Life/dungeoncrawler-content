@@ -66,7 +66,22 @@ class ContainerManagementService {
     string $container_type,
     string $container_name,
     array $metadata = [],
-    ?int $campaign_id = NULL
+    ?int $campaign_id = NULL,
+  ): array {
+    return $this->withInventoryMutationGuard(
+      fn(): array => $this->createGuardedContainer($container_id, $container_type, $container_name, $metadata, $campaign_id)
+    );
+  }
+
+  /**
+   * Creates the container while holding the inventory mutation guard.
+   */
+  private function createGuardedContainer(
+    string $container_id,
+    string $container_type,
+    string $container_name,
+    array $metadata,
+    ?int $campaign_id,
   ): array {
     if (!isset(self::CONTAINER_TYPES[$container_type])) {
       throw new \InvalidArgumentException("Invalid container type: {$container_type}");
@@ -138,6 +153,7 @@ class ContainerManagementService {
    *   If container not found.
    */
   public function getContainer(string $container_id, ?int $campaign_id = NULL): array {
+    $this->assertInventoryCompositionReady();
     $row = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i')
       ->condition('item_instance_id', $container_id)
@@ -176,6 +192,7 @@ class ContainerManagementService {
    *   Items in container.
    */
   public function getContainerContents(string $container_id, ?int $campaign_id = NULL): array {
+    $this->assertInventoryCompositionReady();
     $items = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i')
       ->condition('location_ref', $container_id)
@@ -208,6 +225,13 @@ class ContainerManagementService {
    *   If container not found.
    */
   public function lockContainer(string $container_id, int $lock_dc = 15): array {
+    return $this->withInventoryMutationGuard(fn(): array => $this->lockGuardedContainer($container_id, $lock_dc));
+  }
+
+  /**
+   * Locks a container while holding the inventory mutation guard.
+   */
+  private function lockGuardedContainer(string $container_id, int $lock_dc): array {
     $row = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i')
       ->condition('item_instance_id', $container_id)
@@ -252,6 +276,13 @@ class ContainerManagementService {
    *   If container not found.
    */
   public function unlockContainer(string $container_id): array {
+    return $this->withInventoryMutationGuard(fn(): array => $this->unlockGuardedContainer($container_id));
+  }
+
+  /**
+   * Unlocks a container while holding the inventory mutation guard.
+   */
+  private function unlockGuardedContainer(string $container_id): array {
     $row = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i')
       ->condition('item_instance_id', $container_id)
@@ -295,6 +326,7 @@ class ContainerManagementService {
    *   If container not found.
    */
   public function isLocked(string $container_id): bool {
+    $this->assertInventoryCompositionReady();
     $state_data = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i', ['state_data'])
       ->condition('item_instance_id', $container_id)
@@ -332,43 +364,47 @@ class ContainerManagementService {
     string $container_id,
     string $destination_location_type = 'room',
     string $destination_location_ref = '',
-    ?int $campaign_id = NULL
+    ?int $campaign_id = NULL,
   ): array {
-    try {
-      $this->database->startTransaction();
+    return $this->withInventoryMutationGuard(
+      fn(): array => $this->destroyGuardedContainer($container_id, $destination_location_type, $destination_location_ref, $campaign_id)
+    );
+  }
 
-      // Get contents
-      $items = $this->getContainerContents($container_id, $campaign_id);
+  /**
+   * Destroys a container while holding the inventory mutation guard.
+   */
+  private function destroyGuardedContainer(
+    string $container_id,
+    string $destination_location_type,
+    string $destination_location_ref,
+    ?int $campaign_id,
+  ): array {
+    // Get contents.
+    $items = $this->getContainerContents($container_id, $campaign_id);
 
-      // Move all items to destination
-      foreach ($items as $item) {
-        $this->database->update('dc_campaign_item_instances')
-          ->fields([
-            'location_type' => $destination_location_type,
-            'location_ref' => $destination_location_ref,
-            'updated' => time(),
-          ])
-          ->condition('item_instance_id', $item['item_instance_id'])
-          ->execute();
-      }
-
-      // Delete container
-      $this->database->delete('dc_campaign_item_instances')
-        ->condition('item_instance_id', $container_id)
+    // Move all items to destination.
+    foreach ($items as $item) {
+      $this->database->update('dc_campaign_item_instances')
+        ->fields([
+          'location_type' => $destination_location_type,
+          'location_ref' => $destination_location_ref,
+          'updated' => time(),
+        ])
+        ->condition('item_instance_id', $item['item_instance_id'])
         ->execute();
-
-      $this->database->commit();
-
-      return [
-        'success' => TRUE,
-        'items_moved' => count($items),
-        'message' => "Container destroyed; {count($items)} items moved to {$destination_location_type}",
-      ];
     }
-    catch (\Exception $e) {
-      $this->database->rollBack();
-      throw $e;
-    }
+
+    // Delete container.
+    $this->database->delete('dc_campaign_item_instances')
+      ->condition('item_instance_id', $container_id)
+      ->execute();
+
+    return [
+      'success' => TRUE,
+      'items_moved' => count($items),
+      'message' => "Container destroyed; " . count($items) . " items moved to {$destination_location_type}",
+    ];
   }
 
   /**
@@ -383,6 +419,7 @@ class ContainerManagementService {
    *   Total bulk of contents.
    */
   public function calculateContainerBulk(string $container_id, ?int $campaign_id = NULL): float {
+    $this->assertInventoryCompositionReady();
     $items = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i', ['state_data', 'quantity'])
       ->condition('location_ref', $container_id)
@@ -448,6 +485,30 @@ class ContainerManagementService {
    */
   public function getContainerTypes(): array {
     return self::CONTAINER_TYPES;
+  }
+
+  /**
+   * Legacy container queries are unscoped even when given a campaign ID.
+   */
+  private function assertInventoryCompositionReady(): void {
+    (new StorylineActorSourceBindingStorage($this->database))
+      ->assertCampaignInventoryCompositionReady(NULL);
+  }
+
+  /**
+   * Holds unscoped actor guards for legacy container mutations.
+   */
+  private function withInventoryMutationGuard(callable $operation): array {
+    $transaction = $this->database->startTransaction();
+    try {
+      (new StorylineActorSourceBindingStorage($this->database))
+        ->assertCampaignInventoryCompositionReady(NULL, TRUE);
+      return $operation();
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
   }
 
 }

@@ -202,7 +202,7 @@ class CanonicalDungeonLayoutPlanService {
       'required_output_shape' => $shape,
       'requirements' => [
         'Return one JSON object only. No prose.',
-        'Generate one continuous navigable site only. If locations are separated by a street, road, wilderness, or shared travel hub, they require separate dungeon plans and must not be linked directly here.',
+        'Generate one internally connected dungeon plan using the available published rooms. A street or road alone does not determine dungeon boundaries. Cross-district walking is not implemented by this planner.',
         'Return exactly ' . $input['room_count'] . ' room references and use only exact room_id values from allowed_room_ids.',
         $input['required_room_ids'] !== [] ? 'Include every required_room_ids value exactly once: ' . implode(', ', $input['required_room_ids']) . '.' : 'Room templates may be reused.',
         $publication_ready ? 'Use nonterminal_room_ids for every room except the final room; use terminal_room_ids for the final goal room so no exit port is left dangling at publication.' : 'Use nonterminal_room_ids for every generated room.',

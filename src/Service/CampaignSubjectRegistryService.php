@@ -27,15 +27,20 @@ class CampaignSubjectRegistryService {
   /**
    * Resolve or create a campaign institution subject.
    *
+   * Additive storyline updates also add a stated parent when none exists.
+   *
    * @return array<string, mixed>
    *   Canonical registry row fields plus normalized helper fields.
    */
-  public function resolveOrCreateInstitutionSubject(int $campaign_id, array $input, bool $preserve_existing = FALSE): array {
+  public function resolveOrCreateInstitutionSubject(int $campaign_id, array $input, bool $preserve_existing = FALSE, bool $additive_metadata = FALSE): array {
     if ($campaign_id <= 0) {
       throw new \InvalidArgumentException('Campaign id must be greater than zero.');
     }
     if (!$this->isSubjectRegistryReady()) {
       throw new \RuntimeException('Campaign subject registry storage is not installed.');
+    }
+    if ($additive_metadata && (!$preserve_existing || !$this->database->inTransaction())) {
+      throw new \LogicException('Additive institution metadata requires preservation and an active transaction.');
     }
 
     $normalized = $this->institutionNormalization->normalizeInstitutionInput($input);
@@ -45,10 +50,78 @@ class CampaignSubjectRegistryService {
     $existing = $this->loadExistingInstitutionRegistryRow(
       $campaign_id,
       (string) $normalized['domain'],
-      (string) $normalized['normalized_label']
+      (string) $normalized['normalized_label'],
+      $additive_metadata
     );
 
     if ($existing && $preserve_existing) {
+      if ($additive_metadata) {
+        if (array_key_exists('metadata', $input) && !is_array($input['metadata'])) {
+          throw new \InvalidArgumentException('Invalid storyline institution metadata: ' . $existing['subject_id']);
+        }
+        $incoming = array_filter(
+          $input['metadata'] ?? [],
+          static fn(mixed $value): bool => $value !== NULL && $value !== ''
+        );
+        if (is_array($incoming['leader'] ?? NULL)) {
+          try {
+            $encoded_metadata = $existing['metadata_json'] ?? '';
+            $metadata = $encoded_metadata === ''
+              ? (object) []
+              : json_decode($encoded_metadata, FALSE, 512, JSON_THROW_ON_ERROR);
+          }
+          catch (\JsonException $exception) {
+            throw new \UnexpectedValueException('Invalid campaign institution metadata: ' . $existing['subject_id'], 0, $exception);
+          }
+          $leader = $metadata instanceof \stdClass ? ($metadata->leader ?? NULL) : NULL;
+          if ($leader instanceof \stdClass
+            && (property_exists($leader, 'entity_id') || property_exists($leader, 'runtime_entity_id'))) {
+            $matching_identity = FALSE;
+            $conflicting_identity = FALSE;
+            foreach (['entity_id', 'runtime_entity_id'] as $identity_key) {
+              if (!property_exists($leader, $identity_key)) {
+                continue;
+              }
+              $current = $leader->{$identity_key};
+              if (!is_string($current) || $current === '') {
+                $conflicting_identity = TRUE;
+              }
+              elseif (array_key_exists($identity_key, $incoming['leader'])) {
+                if ($current === $incoming['leader'][$identity_key]) {
+                  $matching_identity = TRUE;
+                }
+                else {
+                  $conflicting_identity = TRUE;
+                }
+              }
+            }
+            if (!$matching_identity || $conflicting_identity) {
+              unset($incoming['leader']);
+            }
+          }
+        }
+        $overlay = new StorylineAdditiveOverlayService();
+        $updated = $overlay->addToJsonObject(
+          $existing['metadata_json'] ?? NULL,
+          $incoming,
+          'campaign institution metadata: ' . $existing['subject_id']
+        );
+        if ($updated !== NULL) {
+          $existing['metadata_json'] = $updated;
+          $existing['changed'] = $now;
+          $this->database->update('dc_campaign_subject_registry')
+            ->fields(['metadata_json' => $existing['metadata_json'], 'changed' => $now])
+            ->condition('id', (int) $existing['id'])
+            ->execute();
+        }
+        $parent_id = (string) $normalized['parent_subject_id'];
+        if ($parent_id !== '') {
+          if (!$this->relationshipManager->isRelationshipStorageReady()) {
+            throw new \RuntimeException('Campaign relationship storage is not installed.');
+          }
+          $this->syncInstitutionParentRelationship($campaign_id, (string) $existing['subject_id'], $parent_id, TRUE);
+        }
+      }
       $ancestors = $this->loadInstitutionAncestorIds($campaign_id, (string) $existing['subject_id']);
       return $existing + ['parent_subject_id' => $ancestors[0] ?? ''];
     }
@@ -211,20 +284,41 @@ class CampaignSubjectRegistryService {
   /**
    * Reconciles the single active parent edge for a campaign institution subject.
    */
-  protected function syncInstitutionParentRelationship(int $campaign_id, string $subject_id, string $parent_subject_id): void {
+  protected function syncInstitutionParentRelationship(int $campaign_id, string $subject_id, string $parent_subject_id, bool $preserve_existing = FALSE): void {
     $subject_id = trim($subject_id);
     $parent_subject_id = trim($parent_subject_id);
     if ($subject_id === '' || !$this->relationshipManager->isRelationshipStorageReady()) {
       return;
     }
 
-    $this->database->delete('dc_campaign_relationships')
-      ->condition('campaign_id', $campaign_id)
-      ->condition('source_type', 'institution')
-      ->condition('source_id', $subject_id)
-      ->condition('target_type', 'institution')
-      ->condition('relationship_type', 'institution_parent')
-      ->execute();
+    if ($preserve_existing) {
+      $existing = $this->database->select('dc_campaign_relationships', 'r')
+        ->fields('r', ['id'])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('source_type', 'institution')
+        ->condition('source_id', $subject_id)
+        ->condition('target_type', 'institution')
+        ->condition('relationship_type', 'institution_parent')
+        ->range(0, 1)
+        ->forUpdate()
+        ->execute()
+        ->fetchField();
+      if ($existing !== FALSE) {
+        return;
+      }
+      if ($parent_subject_id === $subject_id || in_array($subject_id, $this->loadInstitutionAncestorIds($campaign_id, $parent_subject_id), TRUE)) {
+        throw new \DomainException('storyline_institution_parent_cycle:' . $subject_id . ':' . $parent_subject_id);
+      }
+    }
+    else {
+      $this->database->delete('dc_campaign_relationships')
+        ->condition('campaign_id', $campaign_id)
+        ->condition('source_type', 'institution')
+        ->condition('source_id', $subject_id)
+        ->condition('target_type', 'institution')
+        ->condition('relationship_type', 'institution_parent')
+        ->execute();
+    }
 
     if ($parent_subject_id === '') {
       return;
@@ -255,16 +349,18 @@ class CampaignSubjectRegistryService {
    * @return array<string, mixed>|null
    *   Matching registry row or NULL when none exists.
    */
-  protected function loadExistingInstitutionRegistryRow(int $campaign_id, string $subject_domain, string $normalized_label): ?array {
-    $existing = $this->database->select('dc_campaign_subject_registry', 'r')
+  protected function loadExistingInstitutionRegistryRow(int $campaign_id, string $subject_domain, string $normalized_label, bool $for_update = FALSE): ?array {
+    $query = $this->database->select('dc_campaign_subject_registry', 'r')
       ->fields('r')
       ->condition('campaign_id', $campaign_id)
       ->condition('subject_kind', 'institution')
       ->condition('subject_domain', $subject_domain)
       ->condition('normalized_label', $normalized_label)
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
+      ->range(0, 1);
+    if ($for_update) {
+      $query->forUpdate();
+    }
+    $existing = $query->execute()->fetchAssoc();
 
     return is_array($existing) && $existing !== [] ? $existing : NULL;
   }

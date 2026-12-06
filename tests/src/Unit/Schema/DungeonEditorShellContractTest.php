@@ -310,7 +310,9 @@ class DungeonEditorShellContractTest extends TestCase {
     $inner_version = self::uuid(2);
     $service = $this->service([
       $outer_version => $this->room('outer', [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]]),
-      $inner_version => $this->room('inner', [['q' => 0, 'r' => 0]]),
+      $inner_version => array_merge($this->room('inner', [['q' => 0, 'r' => 0]]), [
+        'entry_ports' => [['port_id' => 'in', 'hex' => ['q' => 0, 'r' => 0], 'edge' => 0]],
+      ]),
     ]);
     $dungeon = $this->aggregate([
       $this->placement(1, 'outer', $outer_version, ['q' => 0, 'r' => 0], 0, TRUE),
@@ -319,6 +321,26 @@ class DungeonEditorShellContractTest extends TestCase {
 
     $result = $service->validateAggregate($this->draft($dungeon));
     $this->assertNotContains('placement_overlap', array_column($result['findings'], 'code'));
+  }
+
+  public function testStreetlessDistrictConnectsNestedRooms(): void {
+    $outer_version = self::uuid(1);
+    $inner_version = self::uuid(2);
+    $service = $this->service([
+      $outer_version => $this->room('outer', [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]]),
+      $inner_version => array_merge($this->room('inner', [['q' => 0, 'r' => 0]]), [
+        'entry_ports' => [['port_id' => 'in', 'hex' => ['q' => 0, 'r' => 0], 'edge' => 0]],
+      ]),
+    ]);
+    $dungeon = $this->aggregate([
+      $this->placement(1, 'outer', $outer_version, ['q' => 0, 'r' => 0], 0, TRUE),
+      $this->placement(2, 'inner', $inner_version, ['q' => 0, 'r' => 0], 0),
+    ]);
+    $dungeon['kind'] = 'district';
+    $codes = array_column($service->validateAggregate($this->draft($dungeon), 'publication')['findings'], 'code');
+    $this->assertNotContains('placement_overlap', $codes);
+    $this->assertNotContains('placement_unreachable', $codes);
+    $this->assertNotContains('district_street_missing', $codes);
   }
 
   /**
@@ -400,15 +422,37 @@ class DungeonEditorShellContractTest extends TestCase {
     $this->assertFalse($publication['is_valid']);
   }
 
-  public function testDistrictWithoutContainerGroundIsInvalid(): void {
+  public function testDistrictWithoutStreetAllowsPlacementAndRemoval(): void {
+    $version = self::uuid(1);
+    $street_version = self::uuid(2);
+    $street = $this->room('street', [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]]);
+    $street['room_type'] = 'street';
+    $service = $this->service([
+      $version => $this->room('one', [['q' => 0, 'r' => 0]]),
+      $street_version => $street,
+    ]);
+    $dungeon = $this->aggregate([]);
+    $dungeon['kind'] = 'district';
+    $dungeon = $this->transition($service, $dungeon, 'place_room', [
+      'room_id' => 'one', 'version_id' => $version, 'placement_id' => self::uuid(1),
+      'origin' => ['q' => 0, 'r' => 0], 'rotation_steps' => 0,
+    ]);
+    $this->assertCount(1, $dungeon['room_placements']);
+    $dungeon['room_placements'][] = $this->placement(2, 'street', $street_version, ['q' => 0, 'r' => 0], 0);
+    $dungeon = $this->transition($service, $dungeon, 'remove_room_placement', ['placement_id' => self::uuid(2)]);
+    $this->assertCount(1, $dungeon['room_placements']);
+    $this->assertNotContains('district_street_missing', array_column($service->validateAggregate($this->draft($dungeon))['findings'], 'code'));
+  }
+
+  public function testEmptyDistrictIsEditableWithoutStreet(): void {
     $service = $this->service([]);
     $dungeon = $this->aggregate([]);
     $dungeon['kind'] = 'district';
 
     $result = $service->validateAggregate($this->draft($dungeon));
 
-    $this->assertContains('district_street_missing', array_column($result['findings'], 'code'));
-    $this->assertFalse($result['is_valid']);
+    $this->assertSame([], $result['findings']);
+    $this->assertTrue($result['is_valid']);
   }
 
   /**
@@ -471,6 +515,27 @@ class DungeonEditorShellContractTest extends TestCase {
     $this->assertStringContainsString('Object.hasOwn(objectLabels[kind]', $storyline_links);
     $module = $this->source('dungeoncrawler_content.module');
     $this->assertMatchesRegularExpression("/'dungeon_editor'\\s*=>\\s*\\[.*?'back_url'\\s*=>\\s*NULL.*?'back_label'\\s*=>\\s*NULL/s", $module);
+  }
+
+  public function testWorldEditorUsesSharedShellAndKeepsMapControls(): void {
+    $loader = new \Twig\Loader\FilesystemLoader();
+    $loader->addPath($this->root() . '/templates', 'dungeoncrawler_content');
+    $twig = new \Twig\Environment($loader, ['autoescape' => 'html']);
+    $twig->addFilter(new \Twig\TwigFilter('t', static fn($text, $args = []) => strtr($text, $args)));
+    $twig->addFunction(new \Twig\TwigFunction('path', static fn($route) => '/' . $route));
+    $html = $twig->render('@dungeoncrawler_content/world-editor.html.twig');
+
+    $this->assertStringContainsString('character-setup-page__layout', $html);
+    $this->assertStringContainsString('data-world-management', $html);
+    foreach (['map', 'context', 'district', 'open', 'latitude', 'longitude', 'locate', 'parent', 'index', 'find', 'selection', 'explore', 'name', 'create', 'source', 'source-label', 'preview', 'preview-result', 'status'] as $control) {
+      $this->assertMatchesRegularExpression('/\bdata-world-' . preg_quote($control, '/') . '(?:[\\s=>])/', $html, $control);
+    }
+    $this->assertStringContainsString('World-level Game Master Agent commands are not available yet.', $html);
+
+    $routes = \Symfony\Component\Yaml\Yaml::parse($this->source('dungeoncrawler_content.routing.yml'));
+    $this->assertSame('/dungeoncrawler/world-editor', $routes['dungeoncrawler_content.world_management']['path']);
+    $this->assertSame('/dungeoncrawler/world-management', $routes['dungeoncrawler_content.world_management_legacy']['path']);
+    $this->assertSame($routes['dungeoncrawler_content.world_management']['defaults']['_controller'], $routes['dungeoncrawler_content.world_management_legacy']['defaults']['_controller']);
   }
 
   /**
@@ -656,6 +721,9 @@ class DungeonEditorShellContractTest extends TestCase {
     $after = $this->transition($service, $base, 'set_dungeon_metadata', ['changes' => ['name' => 'Renamed', 'depth' => 3]]);
     $this->assertSame('Renamed', $after['name']);
     $this->assertSame(3, $after['depth']);
+    $after = $this->transition($service, $after, 'set_dungeon_metadata', ['changes' => ['metadata' => ['map_context_id' => 'world-a']]]);
+    $this->assertSame('world-a', $after['metadata']['map_context_id']);
+    $this->assertSame($base['metadata']['provenance'], $after['metadata']['provenance']);
 
     try {
       $this->transition($service, $base, 'set_dungeon_metadata', ['changes' => ['dungeon_id' => 'other']]);

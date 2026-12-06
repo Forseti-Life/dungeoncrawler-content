@@ -688,13 +688,18 @@ class CraftingService {
    */
   private function deductCurrency(string $character_id, int $amount_cp): array {
     $record = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['character_data'])
+      ->fields('c', ['id', 'character_data', 'state_data'])
       ->condition('id', $character_id)
+      ->forUpdate()
       ->execute()
       ->fetchAssoc();
 
     if (!$record) {
       return ['success' => FALSE, 'error' => 'character_not_found', 'message' => "Character not found: {$character_id}"];
+    }
+
+    if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked((int) $record['id'], $record['state_data'], TRUE)) {
+      throw new \DomainException('storyline_actor_crafting_currency_forbidden:' . $record['id']);
     }
 
     $char_data = json_decode($record['character_data'] ?? '{}', TRUE) ?: [];

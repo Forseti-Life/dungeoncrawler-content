@@ -14,3 +14,13 @@ export function levelUpLabel(name = '') {
     ? `${actor}: level up available`
     : 'Level up available';
 }
+
+export function levelUpSheetHref(characterId, campaignId = 0) {
+  const normalizedCharacterId = Number(characterId || 0) || 0;
+  if (normalizedCharacterId <= 0) return '';
+  const normalizedCampaignId = Number(campaignId || 0) || 0;
+  const basePath = `/characters/${normalizedCharacterId}`;
+  return normalizedCampaignId > 0
+    ? `${basePath}?campaign_id=${normalizedCampaignId}`
+    : basePath;
+}

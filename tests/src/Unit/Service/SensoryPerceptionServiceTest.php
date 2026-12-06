@@ -1,0 +1,413 @@
+<?php
+
+namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
+
+use Drupal\dungeoncrawler_content\Service\CombatEffectModifierService;
+use Drupal\dungeoncrawler_content\Service\EffectLifecycleService;
+use Drupal\dungeoncrawler_content\Service\EffectRollModifierService;
+use Drupal\dungeoncrawler_content\Service\CombatCalculator;
+use Drupal\dungeoncrawler_content\Service\SensoryPerceptionService;
+use Drupal\Tests\UnitTestCase;
+use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
+
+/**
+ * @group dungeoncrawler_content
+ * @group sensory_perception
+ */
+class SensoryPerceptionServiceTest extends UnitTestCase {
+
+  public function testActorDefaultsAndZonesUseFiveFootHexIncrements(): void {
+    $service = new SensoryPerceptionService();
+    $profile = $service->normalizeActorProfile([]);
+
+    $this->assertSame(
+      [
+        'whisper' => 5,
+        'relaxed' => 10,
+        'projected' => 25,
+      ],
+      $profile['speaking_ranges_ft']
+    );
+    $this->assertSame(
+      ['min_ft' => 5, 'max_ft' => 5],
+      $profile['interaction_zones']['personal']
+    );
+    $this->assertSame(5, $profile['touch']['range_ft']);
+    $this->assertSame(0, $profile['magic']['range_ft']);
+    $this->assertSame(
+      15,
+      $profile['emissions']['movement_sound_radius_ft']
+    );
+    $this->assertSame(
+      5,
+      $profile['emissions']['body_scent_radius_ft']
+    );
+  }
+
+  public function testHearingAndMovementSoundUseOverlappingFiveFootRadii(): void {
+    $service = new SensoryPerceptionService();
+    $observer = [
+      'position_q' => 0,
+      'position_r' => 0,
+    ];
+    $target = [
+      'position_q' => 8,
+      'position_r' => 0,
+      'armor_category' => 'no_armor',
+    ];
+
+    $heard = $service->resolveCheckContext(
+      $observer,
+      $target,
+      [
+        'sense' => 'hearing',
+        'sound_volume' => 'movement',
+      ]
+    );
+    $target['position_q'] = 9;
+    $too_far = $service->resolveCheckContext(
+      $observer,
+      $target,
+      [
+        'sense' => 'hearing',
+        'sound_volume' => 'movement',
+      ]
+    );
+
+    $this->assertSame(40, $heard['effective_range_ft']);
+    $this->assertTrue($heard['available']);
+    $this->assertSame(45, $too_far['distance_ft']);
+    $this->assertFalse($too_far['available']);
+  }
+
+  public function testBullhornRangeRequiresExplicitUseAndIsQuantized(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'id' => 9,
+      'definition_id' => 'spell-bullhorn-reach',
+      'value_payload' => [
+        'kind' => 'sensory_reach',
+        'sense' => 'hearing',
+        'max_ft' => 50,
+        'requires_explicit_use' => TRUE,
+      ],
+    ]]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $effects = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+    $service = new SensoryPerceptionService($effects);
+    $actor = [
+      'entity_instance_id' => 'caster',
+      'sensory' => [
+        'speaking_ranges_ft' => [
+          'whisper' => 5,
+          'relaxed' => 10,
+          'projected' => 25,
+        ],
+      ],
+    ];
+
+    $normal = $service->resolveSpeaking(
+      'caster',
+      $actor,
+      ['speech_volume' => 'projected']
+    );
+    $amplified = $service->resolveSpeaking(
+      'caster',
+      $actor,
+      [
+        'speech_volume' => 'projected',
+        'utterance' => 'I am using Bullhorn to address the courtyard.',
+      ]
+    );
+
+    $this->assertSame(25, $normal['effective_range_ft']);
+    $this->assertTrue($normal['augmentation_active']);
+    $this->assertFalse($normal['augmentation_used']);
+    $this->assertSame(50, $amplified['effective_range_ft']);
+    $this->assertTrue($amplified['augmentation_used']);
+    $profile = $service->actorProfile('caster', $actor);
+    $this->assertSame(
+      50,
+      $profile['active_augmentations'][0]['max_ft']
+    );
+    $this->assertTrue(
+      $profile['active_augmentations'][0]['requires_explicit_use']
+    );
+  }
+
+  public function testCheckProjectionUsesHexDistanceBarrierAndSenseRange(): void {
+    $service = new SensoryPerceptionService();
+    $observer = [
+      'sensory' => [
+        'vision' => ['precision' => 'precise'],
+      ],
+    ];
+    $target = [
+      'position_q' => 2,
+      'position_r' => 0,
+    ];
+    $observer['position_q'] = 0;
+    $observer['position_r'] = 0;
+
+    $visible = $service->resolveCheckContext(
+      $observer,
+      $target,
+      ['sense' => 'vision', 'light_level' => 'bright']
+    );
+    $blocked = $service->resolveCheckContext(
+      $observer,
+      $target,
+      [
+        'sense' => 'vision',
+        'light_level' => 'bright',
+        'barrier_between' => TRUE,
+      ]
+    );
+    $heard = $service->resolveCheckContext(
+      $observer,
+      $target,
+      [
+        'sense' => 'hearing',
+        'speech_volume' => 'relaxed',
+      ]
+    );
+
+    $this->assertSame(10, $visible['distance_ft']);
+    $this->assertSame('social', $visible['interaction_zone']);
+    $this->assertTrue($visible['available']);
+    $this->assertFalse($blocked['available']);
+    $this->assertTrue($heard['available']);
+  }
+
+  public function testSearchProjectionIncludesOnlyPositionedActors(): void {
+    $service = new SensoryPerceptionService();
+    $projection = $service->projectRoom(
+      'actor-1',
+      [
+        'entity_instance_id' => 'actor-1',
+        'position_q' => 0,
+        'position_r' => 0,
+      ],
+      [
+        'entities' => [[
+          'entity_instance_id' => 'actor-2',
+          'name' => 'Listener',
+          'position_q' => 1,
+          'position_r' => 0,
+        ], [
+          'entity_instance_id' => 'unplaced',
+          'name' => 'Unknown Location',
+        ]],
+      ],
+      ['speech_volume' => 'relaxed']
+    );
+
+    $this->assertCount(1, $projection['targets']);
+    $this->assertSame(5, $projection['targets'][0]['distance_ft']);
+    $this->assertSame(
+      'personal',
+      $projection['targets'][0]['interaction_zone']
+    );
+    $this->assertTrue($projection['targets'][0]['audible']);
+  }
+
+  public function testMovementSoundCreatesDetectionAlertAtRadiusOverlap(): void {
+    $service = new SensoryPerceptionService();
+    $observer = [
+      'position_q' => 0,
+      'position_r' => 0,
+    ];
+    $target = [
+      'position_q' => 8,
+      'position_r' => 0,
+      'is_invisible' => TRUE,
+      'armor_category' => 'no_armor',
+    ];
+
+    $state = $service->resolveDetectionState(
+      $observer,
+      $target,
+      [
+        'distance_ft' => 40,
+        'light_level' => 'dark',
+        'same_surface' => TRUE,
+      ]
+    );
+    $target['position_q'] = 9;
+    $state_too_far = $service->resolveDetectionState(
+      $observer,
+      $target,
+      [
+        'distance_ft' => 45,
+        'light_level' => 'dark',
+        'same_surface' => TRUE,
+      ]
+    );
+
+    $this->assertSame('hidden', $state);
+    $this->assertSame('undetected', $state_too_far);
+  }
+
+  public function testMagicDetectionDefaultsToZeroAndUsesTemporaryPulseRange(): void {
+    $service = new SensoryPerceptionService();
+    $observer = [
+      'position_q' => 0,
+      'position_r' => 0,
+    ];
+    $target = [
+      'position_q' => 6,
+      'position_r' => 0,
+      'is_magical' => TRUE,
+    ];
+
+    $permanent = $service->resolveCheckContext(
+      $observer,
+      $target,
+      ['sense' => 'magic']
+    );
+    $pulse = $service->resolveCheckContext(
+      $observer,
+      $target,
+      [
+        'sense' => 'magic',
+        'temporary_sense_range_ft' => 30,
+      ]
+    );
+
+    $this->assertSame(0, $permanent['effective_range_ft']);
+    $this->assertFalse($permanent['available']);
+    $this->assertSame(30, $pulse['effective_range_ft']);
+    $this->assertTrue($pulse['available']);
+  }
+
+  public function testSearchCanDisbelieveAuditoryIllusionWithinOverlapRange(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')
+      ->willReturnCallback(
+        static fn(string $scope, string $id): array =>
+          $scope === 'hex' && $id === '4:0'
+            ? [[
+              'effect_instance_id' => 'illusion-1',
+              'definition_id' => 'spell-ghost-sound',
+              'value_payload' => [
+                'kind' => 'sensory_illusion',
+                'sense' => 'hearing',
+                'sound_radius_ft' => 25,
+                'sound_description' => 'a heavy door creaking',
+                'disbelief_dc' => 16,
+              ],
+            ]]
+            : []
+      );
+    $service = new SensoryPerceptionService(NULL, $lifecycle);
+    $dungeon = [
+      'rooms' => [[
+        'room_id' => 'room-1',
+        'hexes' => [[
+          'q' => 4,
+          'r' => 0,
+        ]],
+      ]],
+    ];
+
+    $results = $service->resolveIllusionDisbelief(
+      [
+        'entity_instance_id' => 'listener',
+        'position_q' => 0,
+        'position_r' => 0,
+      ],
+      $dungeon,
+      17
+    );
+
+    $this->assertCount(1, $results);
+    $this->assertSame(50, $results[0]['effective_range_ft']);
+    $this->assertSame('believed', $results[0]['illusion_state_before']);
+    $this->assertSame('disbelieved', $results[0]['illusion_state']);
+    $this->assertTrue($results[0]['state_changed']);
+    $this->assertTrue($results[0]['disbelieved']);
+  }
+
+  public function testPerceptionTransitionsShareOneStateMachine(): void {
+    $service = new SensoryPerceptionService();
+
+    $detected = $service->resolvePerceptionTransition(
+      'hidden_target',
+      'undetected',
+      'success'
+    );
+    $observed = $service->resolvePerceptionTransition(
+      'hidden_target',
+      'hidden',
+      'critical_success'
+    );
+    $imprecise = $service->resolvePerceptionTransition(
+      'hidden_target',
+      'hidden',
+      'critical_success',
+      'imprecise'
+    );
+    $disbelieved = $service->resolvePerceptionTransition(
+      'illusory_subject',
+      'believed',
+      'success'
+    );
+    $failed_disbelief = $service->resolvePerceptionTransition(
+      'illusory_subject',
+      'believed',
+      'failure'
+    );
+
+    $this->assertSame('hidden', $detected['state']);
+    $this->assertSame('observed', $observed['state']);
+    $this->assertSame('hidden', $imprecise['state']);
+    $this->assertSame('disbelieved', $disbelieved['state']);
+    $this->assertSame('believed', $failed_disbelief['state']);
+    $this->assertFalse($failed_disbelief['changed']);
+  }
+
+  public function testPreviouslyDisbelievedIllusionRemainsDestroyedForActor(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'effect_instance_id' => 'illusion-1',
+      'definition_id' => 'spell-ghost-sound',
+      'value_payload' => [
+        'kind' => 'sensory_illusion',
+        'sense' => 'hearing',
+        'sound_radius_ft' => 25,
+        'sound_description' => 'a heavy door creaking',
+        'disbelief_dc' => 16,
+      ],
+    ]]);
+    $service = new SensoryPerceptionService(NULL, $lifecycle);
+
+    $results = $service->resolveIllusionDisbelief(
+      [
+        'entity_instance_id' => 'listener',
+        'position_q' => 0,
+        'position_r' => 0,
+      ],
+      [
+        'game_state' => [
+          'disbelieved_illusions' => [
+            'listener' => ['illusion-1' => ['round' => 2]],
+          ],
+        ],
+        'rooms' => [[
+          'room_id' => 'room-1',
+          'hexes' => [['q' => 0, 'r' => 0]],
+        ]],
+      ],
+      1
+    );
+
+    $this->assertCount(1, $results);
+    $this->assertSame('disbelieved', $results[0]['illusion_state_before']);
+    $this->assertSame('disbelieved', $results[0]['illusion_state']);
+    $this->assertFalse($results[0]['state_changed']);
+  }
+
+}

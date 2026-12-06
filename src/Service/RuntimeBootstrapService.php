@@ -95,6 +95,7 @@ class RuntimeBootstrapService {
         $campaign_id
       ));
     }
+    unset($dungeon['dungeon_data']);
     $dungeon_id = trim((string) ($dungeon['dungeon_id'] ?? $dungeon_data['dungeon_id'] ?? ''));
     if ($dungeon_id === '') {
       throw new \RuntimeException(sprintf(
@@ -132,6 +133,7 @@ class RuntimeBootstrapService {
       }
       $dungeon_data['rooms'] = array_values($persisted_room_states + $indexed_existing_rooms);
     }
+    unset($persisted_room_states, $existing_rooms, $indexed_existing_rooms);
     $dungeon_data = $this->runtimeGraphAssembler->buildRuntimeGraph(
       $campaign_id,
       $dungeon_id,
@@ -144,6 +146,7 @@ class RuntimeBootstrapService {
     if ($runtime_entities !== []) {
       $dungeon_data['entities'] = $runtime_entities;
     }
+    unset($runtime_entities);
 
     $active_room_id = trim((string) ($dungeon_data['active_room_id'] ?? ''));
     if ($active_room_id === '') {
@@ -185,7 +188,13 @@ class RuntimeBootstrapService {
     }
 
     $dungeon_data['campaign_id'] = $campaign_id;
-    $dungeon_data = $this->campaignCharacterRuntimeSync->syncActiveRoomPlayerEntities($dungeon_data, $campaign_id, $instance_id);
+    $dungeon_data = $this->campaignCharacterRuntimeSync->syncActiveRoomPlayerEntities(
+      $dungeon_data,
+      $campaign_id,
+      $instance_id,
+      [],
+      $phase === self::INIT_PHASE_RUNTIME_READY
+    );
     $this->assertActivePlayerParticipant($dungeon_data, $active_room_id, $instance_id, $campaign_id, $runtime_character_id);
     $dungeon_data['game_state'] = $this->normalizeGameState($dungeon_data, $active_room_id);
 
@@ -465,8 +474,10 @@ class RuntimeBootstrapService {
 
   protected function normalizeGameState(array $dungeon_data, string $active_room_id): array {
     $state = is_array($dungeon_data['game_state'] ?? NULL) ? $dungeon_data['game_state'] : [];
+    $new_phase = FALSE;
     if (!is_string($state['phase'] ?? NULL) || trim((string) $state['phase']) === '') {
       $state['phase'] = 'encounter';
+      $new_phase = TRUE;
     }
     if (!is_string($state['session_id'] ?? NULL) || trim((string) $state['session_id']) === '') {
       $state['session_id'] = 'runtime_bootstrap_' . gmdate('Ymd_His');
@@ -482,6 +493,9 @@ class RuntimeBootstrapService {
     }
     if (!isset($state['encounter_context']) || !is_array($state['encounter_context'])) {
       $state['encounter_context'] = [];
+    }
+    if ($new_phase && !array_key_exists('mode', $state['encounter_context'])) {
+      $state['encounter_context']['mode'] = 'room_scene';
     }
     if (trim((string) ($state['encounter_context']['room_id'] ?? '')) === '' && $active_room_id !== '') {
       $state['encounter_context']['room_id'] = $active_room_id;

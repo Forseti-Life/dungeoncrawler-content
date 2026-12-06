@@ -98,8 +98,10 @@ class CombatEngine {
   protected ?EffectRollModifierService $effectRollModifier;
   protected ?EffectLifecycleService $effectLifecycle;
   protected ?CombatEffectModifierService $combatEffectModifier;
+  protected ?TransientCampaignItemService $transientCampaignItems;
+  protected SensoryPerceptionService $sensoryPerception;
 
-  public function __construct(Connection $database, CombatEncounterStore $store, HPManager $hp_manager, NumberGenerationService $number_generation, CombatCalculator $combat_calculator = NULL, Calculator $calculator = NULL, ConditionManager $condition_manager = NULL, MovementResolverService $movement_resolver = NULL, AfflictionManager $affliction_manager = NULL, ?RelationshipAttitudeService $relationship_attitude_service = NULL, ?InstitutionMembershipService $institution_membership_service = NULL, ?RelationshipsActorIdentityResolverService $relationships_actor_identity_resolver = NULL, ?AttackModifierResolverService $attack_modifier_resolver = NULL, protected ?StorylineManagerService $storylineManager = NULL, ?EffectApplicationService $effectApplication = NULL, ?EffectRollModifierService $effectRollModifier = NULL, ?EffectLifecycleService $effectLifecycle = NULL, ?CombatEffectModifierService $combatEffectModifier = NULL) {
+  public function __construct(Connection $database, CombatEncounterStore $store, HPManager $hp_manager, NumberGenerationService $number_generation, CombatCalculator $combat_calculator = NULL, Calculator $calculator = NULL, ConditionManager $condition_manager = NULL, MovementResolverService $movement_resolver = NULL, AfflictionManager $affliction_manager = NULL, ?RelationshipAttitudeService $relationship_attitude_service = NULL, ?InstitutionMembershipService $institution_membership_service = NULL, ?RelationshipsActorIdentityResolverService $relationships_actor_identity_resolver = NULL, ?AttackModifierResolverService $attack_modifier_resolver = NULL, protected ?StorylineManagerService $storylineManager = NULL, ?EffectApplicationService $effectApplication = NULL, ?EffectRollModifierService $effectRollModifier = NULL, ?EffectLifecycleService $effectLifecycle = NULL, ?CombatEffectModifierService $combatEffectModifier = NULL, ?TransientCampaignItemService $transientCampaignItems = NULL, ?SensoryPerceptionService $sensoryPerception = NULL) {
     $this->database = $database;
     $this->store = $store;
     $this->hpManager = $hp_manager;
@@ -117,6 +119,9 @@ class CombatEngine {
     $this->effectRollModifier = $effectRollModifier;
     $this->effectLifecycle = $effectLifecycle;
     $this->combatEffectModifier = $combatEffectModifier;
+    $this->transientCampaignItems = $transientCampaignItems;
+    $this->sensoryPerception = $sensoryPerception
+      ?? new SensoryPerceptionService($combatEffectModifier);
   }
 
   /**
@@ -285,10 +290,20 @@ class CombatEngine {
     $pid = (int) $participant_id;
     $eid = (int) $encounter_id;
     $turn_target_id = (string) ($current['entity_id'] ?? $pid);
+    if ($this->transientCampaignItems !== NULL) {
+      $campaign_id = (int) ($encounter['campaign_id'] ?? 0);
+      $this->transientCampaignItems->expireElapsed(
+        $campaign_id > 0 ? $campaign_id : NULL
+      );
+    }
     if ($this->effectLifecycle !== NULL) {
       $this->effectLifecycle->expireElapsedTargetEffects();
       $this->effectLifecycle->expireTargetEffectsForTrigger(
         'participant',
+        $turn_target_id,
+        'start_of_turn'
+      );
+      $this->effectLifecycle->expireSourceEffectsForTrigger(
         $turn_target_id,
         'start_of_turn'
       );
@@ -402,6 +417,108 @@ class CombatEngine {
     // REQ 2177: Fast Healing — restore fast_healing HP at start of each turn.
     // REQ 2178: Regeneration — same, but prevents permanent death unless bypassed.
     if ($participant_row) {
+      if ($this->combatEffectModifier !== NULL) {
+        foreach ($this->combatEffectModifier
+          ->resolveStartTurnDamageAuras(
+            $participant_row,
+            (array) ($encounter['participants'] ?? [])
+          ) as $aura) {
+          $payload = is_array($aura['payload'] ?? NULL)
+            ? $aura['payload']
+            : [];
+          $formula = trim((string) (
+            $payload['damage_formula'] ?? ''
+          ));
+          if ($formula === '') {
+            throw new \UnexpectedValueException(
+              'Start-turn damage aura requires a damage formula.'
+            );
+          }
+          $rolled = $this->numberGeneration->rollNotation($formula);
+          $base_damage = max(0, (int) ($rolled['total'] ?? 0));
+          $will_bonus = (int) (
+            $entity_data['saves']['will']
+            ?? $participant_row['will_save']
+            ?? 0
+          );
+          $natural = $this->numberGeneration->rollPathfinderDie(20);
+          $degree = $this->combatCalculator
+            ->calculateDegreeOfSuccess(
+              $natural + $will_bonus,
+              max(1, (int) ($payload['spell_dc'] ?? 10)),
+              $natural
+            );
+          $amount = match ($degree) {
+            'critical_success' => 0,
+            'success' => (int) floor($base_damage / 2),
+            'critical_failure' => $base_damage * 2,
+            default => $base_damage,
+          };
+          $mutations = [];
+          if ($amount > 0) {
+            $mutations[] = [
+              'kind' => 'damage',
+              'delivery' => 'spell',
+              'source' => [
+                'action_id' => (string) (
+                  $aura['definition_id'] ?? 'damage_aura'
+                ),
+              ],
+              'components' => [[
+                'amount' => $amount,
+                'damage_type' => strtolower(trim((string) (
+                  $payload['damage_type'] ?? 'mental'
+                ))),
+              ]],
+            ];
+          }
+          $penalty = $degree === 'critical_failure'
+            ? ($payload['critical_failure_penalty'] ?? NULL)
+            : ($degree === 'failure'
+              ? ($payload['failure_penalty'] ?? NULL)
+              : NULL);
+          if (is_array($penalty)) {
+            $mutations[] = [
+              'kind' => 'modifier_effect',
+              'definition_id' => (string) (
+                $aura['definition_id'] ?? 'damage-aura-penalty'
+              ) . '-penalty',
+              'duration' => is_array(
+                $penalty['duration'] ?? NULL
+              ) ? $penalty['duration'] : [
+                'type' => 'rounds',
+                'remaining' => 1,
+              ],
+              'value_payload' => [
+                'kind' => 'modifier_effect',
+                'stats' => array_map(
+                  'strval',
+                  (array) ($penalty['stats'] ?? [])
+                ),
+                'value' => (int) ($penalty['value'] ?? -1),
+                'modifier_type' => (string) (
+                  $penalty['modifier_type'] ?? 'status'
+                ),
+                'required_context_traits' => array_map(
+                  'strval',
+                  (array) (
+                    $penalty['required_context_traits'] ?? []
+                  )
+                ),
+              ],
+            ];
+          }
+          if ($mutations !== []) {
+            $this->applyCanonicalTargetMutationBatch(
+              $pid,
+              $pid,
+              $eid,
+              $mutations,
+              (string) ($aura['definition_id'] ?? 'damage_aura')
+            );
+          }
+        }
+      }
       $fast_healing = (int) ($entity_data['fast_healing'] ?? 0);
       $regeneration = (int) ($entity_data['regeneration'] ?? 0);
       $regen_bypassed = !empty($entity_data['regeneration_bypassed']);
@@ -447,7 +564,30 @@ class CombatEngine {
       // REQ 2265-2266: Held breath / suffocation tracking.
       // Decrement air counter if participant is underwater.
       $is_underwater = !empty($entity_data['is_underwater']);
-      if ($is_underwater) {
+      $breathing_lifecycle = [
+        'supported' => FALSE,
+        'naturally_breathable' => !$is_underwater,
+        'expired_definition_ids' => [],
+      ];
+      if ($this->combatEffectModifier !== NULL) {
+        $breathing_lifecycle = $this->combatEffectModifier
+          ->resolveBreathingSupportLifecycle(
+            $turn_target_id,
+            !$is_underwater
+          );
+      }
+      if ($breathing_lifecycle['expired_definition_ids'] !== []) {
+        $result['expired_breathing_support'] =
+          $breathing_lifecycle['expired_definition_ids'];
+      }
+      if ($is_underwater && $breathing_lifecycle['supported']) {
+        $result['breathing_supported'] = TRUE;
+        $result['air_remaining'] = (int) (
+          $entity_data['air_remaining']
+          ?? (5 + (int) ($entity_data['con_mod'] ?? 0))
+        );
+      }
+      elseif ($is_underwater) {
         $air_remaining = (int) ($entity_data['air_remaining'] ?? -1);
         if ($air_remaining < 0) {
           // Initialize: 5 + Con mod rounds.
@@ -522,6 +662,46 @@ class CombatEngine {
       $turn_target_id = (string) (
         $current['entity_id'] ?? $participant_id
       );
+      if ($this->combatEffectModifier !== NULL) {
+        $entity = json_decode(
+          (string) ($current['entity_ref'] ?? '{}'),
+          TRUE
+        );
+        $entity = is_array($entity) ? $entity : [];
+        $will = (int) (
+          $entity['saves']['will']
+          ?? $current['will_save']
+          ?? 0
+        );
+        foreach ($this->combatEffectModifier
+          ->inventoryGiftCompulsions($turn_target_id)
+          as $compulsion) {
+          $roll = $this->numberGeneration->rollPathfinderDie(20);
+          $degree = $this->combatCalculator
+            ->calculateDegreeOfSuccess(
+              $roll + $will,
+              max(1, (int) ($compulsion['spell_dc'] ?? 10)),
+              $roll
+            );
+          if ($degree === 'critical_success') {
+            $this->effectLifecycle->expireTargetEffectDefinition(
+              'participant',
+              $turn_target_id,
+              (string) (
+                $compulsion['definition_id']
+                ?? 'spell-charitable-urge'
+              )
+            );
+          }
+          elseif ($degree === 'success') {
+            $this->effectLifecycle->advanceTargetDurations(
+              'participant',
+              $turn_target_id,
+              'end_of_turn'
+            );
+          }
+        }
+      }
       $this->effectLifecycle->expireTargetEffectsForTrigger(
         'participant',
         $turn_target_id,
@@ -605,21 +785,29 @@ class CombatEngine {
    * End combat encounter and return summary.
    */
   public function endEncounter($encounter_id, $outcome, $victory_condition) {
-    $this->store->updateEncounter((int) $encounter_id, [
-      'status' => 'ended',
-      'updated' => time(),
-    ]);
+    $transaction = $this->database->startTransaction();
+    try {
+      $this->store->updateEncounter((int) $encounter_id, [
+        'status' => 'ended',
+        'updated' => time(),
+      ]);
 
-    $encounter = $this->store->loadEncounter((int) $encounter_id);
-    if (is_array($encounter)) {
-      $this->reconcileInstitutionHostilityPersistence($encounter);
-      $this->applyEncounterRelationshipResolution($encounter);
-      $this->recordEncounterFates($encounter);
-      // Who died or fled may be the state a storyline choice waits for.
-      if ($this->storylineManager !== NULL && (int) ($encounter['campaign_id'] ?? 0) > 0) {
-        $this->storylineManager->evaluateStoryStateTriggers((int) $encounter['campaign_id']);
+      $encounter = $this->store->loadEncounter((int) $encounter_id);
+      if (is_array($encounter)) {
+        $this->reconcileInstitutionHostilityPersistence($encounter);
+        $this->applyEncounterRelationshipResolution($encounter);
+        $this->recordEncounterFates($encounter);
+        // Who died or fled may be the state a storyline choice waits for.
+        if ($this->storylineManager !== NULL && (int) ($encounter['campaign_id'] ?? 0) > 0) {
+          $this->storylineManager->evaluateStoryStateTriggers((int) $encounter['campaign_id']);
+        }
       }
     }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+    unset($transaction);
     $summary = [
       'encounter_id' => $encounter_id,
       'outcome' => $outcome,
@@ -656,6 +844,7 @@ class CombatEngine {
         ->condition('campaign_id', $campaign_id)
         ->condition('instance_id', $instance_id)
         ->range(0, 1)
+        ->forUpdate()
         ->execute()
         ->fetchAssoc();
       if (!is_array($actor) || in_array(strtolower((string) $actor['type']), ['pc', 'player', 'character'], TRUE)) {
@@ -682,6 +871,9 @@ class CombatEngine {
       }
       if ($fate === $before) {
         continue;
+      }
+      if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked((int) $actor['id'], $actor['state_data'], TRUE)) {
+        throw new \DomainException('storyline_actor_encounter_fate_unavailable:' . $actor['id']);
       }
       if ($fate === '') {
         unset($state['fate']);
@@ -1247,9 +1439,45 @@ class CombatEngine {
       }
     }
 
-    $natural_roll = is_numeric($weapon['forced_attack_roll'] ?? NULL)
+    $forced_attack_roll = is_numeric($weapon['forced_attack_roll'] ?? NULL)
       ? max(1, min(20, (int) $weapon['forced_attack_roll']))
-      : $this->numberGeneration->rollPathfinderDie(20);
+      : NULL;
+    $roll_options = ['fortune' => FALSE, 'misfortune' => FALSE];
+    if ($this->conditionManager !== NULL) {
+      $roll_options = $this->conditionManager->getFortuneFlags(
+        (int) $participant_id,
+        (int) ($encounter_id ?? 0)
+      );
+      $roll_options = [
+        'fortune' => !empty($roll_options['has_fortune']),
+        'misfortune' => !empty($roll_options['has_misfortune']),
+        'check_kind' => 'attack',
+      ];
+    }
+    $roll_options['check_kind'] = 'attack';
+    if (array_key_exists('fortune', $weapon)) {
+      $roll_options['fortune'] = !empty($weapon['fortune']);
+    }
+    if (array_key_exists('misfortune', $weapon)) {
+      $roll_options['misfortune'] = !empty($weapon['misfortune']);
+    }
+    if ($this->combatEffectModifier !== NULL) {
+      $roll_options = $this->combatEffectModifier->resolveRollOptions(
+        (string) ($attacker['entity_id'] ?? $participant_id),
+        $roll_options
+      );
+    }
+    if ($this->effectRollModifier !== NULL) {
+      $dice = $this->effectRollModifier->resolveD20(
+        $roll_options,
+        $forced_attack_roll
+      );
+      $natural_roll = (int) $dice['natural_roll'];
+    }
+    else {
+      $natural_roll = $forced_attack_roll
+        ?? $this->numberGeneration->rollPathfinderDie(20);
+    }
     if ($previous_attacks === 0) {
       $natural_roll = max(
         $natural_roll,
@@ -1260,6 +1488,10 @@ class CombatEngine {
       + $temporary_attack_bonus
       + $this->resolveRageTurnStartAttackBonus($attacker_entity_data);
     $target_ac = (int) ($target['ac'] ?? 10);
+    $target_ac += $this->resolveActiveTargetArmorClassModifier(
+      $attacker,
+      $target
+    );
     if (strtolower((string) ($weapon['action_id'] ?? '')) === 'cover-fire') {
       if (!empty($weapon['cover_fire_target_ducks'])) {
         $target_ac += 2;
@@ -1402,7 +1634,15 @@ class CombatEngine {
         $this->combatEffectModifier->resolve(
           $attacker_ref,
           'damage',
-          ['against_entity_ref' => '']
+          [
+            'against_entity_ref' => '',
+            'weapon_type' => (string) $weapon_type,
+            'weapon_category' => (string) (
+              $weapon['category']
+              ?? $weapon['weapon_category']
+              ?? ''
+            ),
+          ]
         )['value'] ?? 0
       );
     }
@@ -1438,7 +1678,15 @@ class CombatEngine {
     $stored_state = $this->getDetectionState($target, $attacker_entity_id);
 
     // REQ 2267-2273: Also resolve sense-based detection cap from light/invisible flags.
-    $sense_state = $this->resolveSensePrecision($attacker_entity_data, $target_entity_data, $detection_info['light_level']);
+    $sense_state = $this->resolveSensePrecision(
+      $attacker_entity_data,
+      $target_entity_data,
+      $detection_info['light_level'],
+      $this->hexDistance(
+        $attacker_hex ?? ['q' => 0, 'r' => 0],
+        $target_hex ?? ['q' => 0, 'r' => 0]
+      ) * SensoryPerceptionService::HEX_FEET
+    );
 
     // Use the stricter (worse) of stored state and sense-derived state.
     $state_order = [self::DETECTION_STATE_OBSERVED => 0, self::DETECTION_STATE_HIDDEN => 1, self::DETECTION_STATE_UNDETECTED => 2, self::DETECTION_STATE_UNNOTICED => 3];
@@ -1466,6 +1714,10 @@ class CombatEngine {
     if ($effective_state === self::DETECTION_STATE_UNDETECTED || $effective_state === self::DETECTION_STATE_UNNOTICED) {
       return [
         'roll'          => $natural_roll,
+        'roll_policy'   => [
+          ...($roll_options ?? []),
+          'natural_rolls' => $dice['natural_rolls'] ?? [$natural_roll],
+        ],
         'attack_bonus'  => $attack_bonus,
         'map_penalty'   => $map_penalty,
         'total'         => $total,
@@ -1505,8 +1757,22 @@ class CombatEngine {
 
     // REQ 2274/2277: Concealed condition or dim light → DC 5 flat check.
     // (concealed by condition is handled in RulesEngine.validateAttack; here we handle light-based concealment).
+    $vision_impairment_active = FALSE;
+    if ($this->combatEffectModifier !== NULL) {
+      $vision_impairment = $this->combatEffectModifier
+        ->resolveVisionImpairment(
+          (string) ($attacker['entity_id'] ?? $participant_id),
+          !empty($attacker_entity_data['darkvision'])
+            || !empty($attacker_entity_data['greater_darkvision'])
+        );
+      $vision_impairment_active = !empty(
+        $vision_impairment['impaired']
+      ) && !empty($vision_impairment['others_concealed']);
+    }
+    $vision_impaired = $vision_impairment_active;
     if (empty($weapon['ignore_concealed'])
-      && $detection_info['light_level'] === self::LIGHT_DIM
+      && ($detection_info['light_level'] === self::LIGHT_DIM
+        || $vision_impaired)
       && $effective_state === self::DETECTION_STATE_OBSERVED
       && empty($attacker_entity_data['low_light_vision'])
       && empty($attacker_entity_data['darkvision'])
@@ -1527,7 +1793,7 @@ class CombatEngine {
           'flanking'      => $flanking,
           'cover'         => $cover['tier'] ?? 'none',
           'detection'     => $detection_info,
-          'error'         => 'Attack misses: DC 5 flat check failed (dim light concealment).',
+          'error'         => 'Attack misses: DC 5 flat check failed (concealment).',
         ];
       }
     }
@@ -2282,6 +2548,56 @@ class CombatEngine {
   }
 
   /**
+   * Project canonical active target-defense effects into attack resolution.
+   */
+  protected function resolveActiveTargetArmorClassModifier(
+    array $attacker,
+    array $target
+  ): int {
+    if ($this->combatEffectModifier === NULL) {
+      return 0;
+    }
+    return (int) (
+      $this->combatEffectModifier->resolve(
+        (string) ($target['entity_id'] ?? $target['id'] ?? ''),
+        'armor_class',
+        [
+          'against_entity_ref' => (string) (
+            $attacker['entity_id'] ?? $attacker['id'] ?? ''
+          ),
+          'ancestries' => $this->participantEntityAncestries($attacker),
+        ]
+      )['value'] ?? 0
+    );
+  }
+
+  /**
+   * @return string[]
+   */
+  private function participantEntityAncestries(array $participant): array {
+    $entity = json_decode(
+      (string) ($participant['entity_ref'] ?? '{}'),
+      TRUE
+    );
+    if (!is_array($entity)) {
+      return [];
+    }
+    $ancestries = array_filter([
+      $entity['ancestry'] ?? NULL,
+      $entity['species'] ?? NULL,
+      $entity['state']['metadata']['ancestry'] ?? NULL,
+      $entity['state']['character_data']['ancestry'] ?? NULL,
+      $entity['state']['character_data']['species'] ?? NULL,
+    ], static fn(mixed $value): bool => is_scalar($value));
+    return array_values(array_unique(array_filter(array_map(
+      static fn(mixed $ancestry): string => strtolower(trim(
+        (string) $ancestry
+      )),
+      $ancestries
+    ))));
+  }
+
+  /**
    * Resolve rule-defined Strike damage on a normal failure.
    */
   protected function resolveStrikeFailureDamage(string $notation, string $mode): int {
@@ -2931,78 +3247,25 @@ class CombatEngine {
    * @param string $light_level     One of LIGHT_BRIGHT, LIGHT_DIM, LIGHT_DARK.
    * @return string  Best detection state the attacker can achieve: observed|hidden|undetected|unnoticed.
    */
-  public function resolveSensePrecision(array $attacker_entity, array $target_entity, string $light_level): string {
-    // REQ 2278: Invisible → automatically undetected to sight-only perceivers.
-    $target_invisible = !empty($target_entity['is_invisible']);
-
-    // Determine best visual precision based on light level and special senses.
-    if (!$target_invisible) {
-      if ($light_level === self::LIGHT_BRIGHT) {
-        $visual_state = self::DETECTION_STATE_OBSERVED;
-      }
-      elseif ($light_level === self::LIGHT_DIM) {
-        // REQ 2271: Low-light vision treats dim as bright.
-        if (!empty($attacker_entity['low_light_vision']) || !empty($attacker_entity['darkvision']) || !empty($attacker_entity['greater_darkvision'])) {
-          $visual_state = self::DETECTION_STATE_OBSERVED;
-        }
-        else {
-          // REQ 2274: Dim light → concealed (vision is imprecise in dim, best is hidden).
-          $visual_state = self::DETECTION_STATE_HIDDEN;
-        }
-      }
-      else {
-        // Darkness.
-        if (!empty($attacker_entity['greater_darkvision'])) {
-          // REQ 2270: Greater darkvision sees through all magical darkness.
-          $visual_state = self::DETECTION_STATE_OBSERVED;
-        }
-        elseif (!empty($attacker_entity['darkvision'])) {
-          // REQ 2269: Darkvision sees normally in darkness.
-          $visual_state = self::DETECTION_STATE_OBSERVED;
-        }
-        else {
-          // No darkvision in complete darkness → cannot see (undetected via vision).
-          $visual_state = self::DETECTION_STATE_UNDETECTED;
-        }
-      }
-    }
-    else {
-      // Target invisible — vision yields undetected.
-      $visual_state = self::DETECTION_STATE_UNDETECTED;
-    }
-
-    // REQ 2272: Tremorsense (imprecise) — detect via vibrations on same surface.
-    // If attacker has tremorsense, best state from tremorsense is hidden.
-    $tremorsense_range = (int) ($attacker_entity['tremorsense_ft'] ?? 0);
-    if ($tremorsense_range > 0) {
-      // Tremorsense = imprecise → best is hidden (not observed).
-      if ($visual_state === self::DETECTION_STATE_UNDETECTED || $visual_state === self::DETECTION_STATE_UNNOTICED) {
-        $visual_state = self::DETECTION_STATE_HIDDEN;
-      }
-    }
-
-    // REQ 2278: Hearing (imprecise sense) — when target is invisible/undetected
-    // via sight, hearing provides imprecise detection → best state is hidden.
-    // All creatures have hearing by default (no special sense flag needed).
-    if ($visual_state === self::DETECTION_STATE_UNDETECTED || $visual_state === self::DETECTION_STATE_UNNOTICED) {
-      // Hearing is blocked by deafened condition or if target is silenced.
-      $attacker_deafened = !empty($attacker_entity['deafened']);
-      $target_silenced   = !empty($target_entity['silenced']);
-      if (!$attacker_deafened && !$target_silenced) {
-        // Hearing = imprecise → best cap is hidden.
-        $visual_state = self::DETECTION_STATE_HIDDEN;
-      }
-    }
-
-    // REQ 2273: Scent (vague) — detect by smell, best state is undetected.
-    $scent_range = (int) ($attacker_entity['scent_ft'] ?? 0);
-    if ($scent_range > 0) {
-      if ($visual_state === self::DETECTION_STATE_UNNOTICED) {
-        $visual_state = self::DETECTION_STATE_UNDETECTED;
-      }
-    }
-
-    return $visual_state;
+  public function resolveSensePrecision(
+    array $attacker_entity,
+    array $target_entity,
+    string $light_level,
+    ?int $distance_ft = NULL
+  ): string {
+    return $this->sensoryPerception->resolveDetectionState(
+      $attacker_entity,
+      $target_entity,
+      [
+        'light_level' => $light_level,
+        'distance_ft' => max(0, (int) ($distance_ft ?? 0)),
+        'same_surface' => TRUE,
+        'wind_direction' => (string) (
+          $attacker_entity['wind_direction'] ?? 'neutral'
+        ),
+        'sound_volume' => 'movement',
+      ]
+    );
   }
 
   /**

@@ -60,4 +60,20 @@ class ItemInstanceStore {
     return is_array($row) ? $row : NULL;
   }
 
+  /**
+   * Load item-instance rows currently located in a campaign room.
+   *
+   * @return array<int, array<string, mixed>>
+   *   Raw room item rows for the item-state owner.
+   */
+  public function loadRoomRows(int $campaign_id, string $room_id): array {
+    return $this->database->select('dc_campaign_item_instances', 'i')
+      ->fields('i')
+      ->condition('campaign_id', $campaign_id)
+      ->condition('location_type', 'room')
+      ->condition('location_ref', $room_id)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+  }
+
 }

@@ -6,17 +6,24 @@ use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\Query\SelectInterface;
+use Drupal\Core\Lock\LockBackendInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\CampaignStateService;
 use Drupal\dungeoncrawler_content\Service\ContentRegistry;
 use Drupal\dungeoncrawler_content\Service\ObjectiveTypeService;
+use Drupal\dungeoncrawler_content\Service\QuestGeneratorService;
+use Drupal\dungeoncrawler_content\Service\QuestTrackerService;
 use Drupal\dungeoncrawler_content\Service\StateValidationService;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
+use Drupal\dungeoncrawler_content\Service\StorylinePublicationStorage;
 use Drupal\dungeoncrawler_content\Service\StorylineQuestLifecycleService;
+use Drupal\dungeoncrawler_content\Service\StorylineRealizationService;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Tests\UnitTestCase;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
 
 /**
  * Tests storyline normalization and deterministic progression logic.
@@ -26,6 +33,859 @@ use Drupal\Tests\UnitTestCase;
  * @coversDefaultClass \Drupal\dungeoncrawler_content\Service\StorylineManagerService
  */
 class StorylineManagerServiceTest extends UnitTestCase {
+
+  /**
+   * A site-only storyline has no invented quest progression.
+   */
+  public function testSiteOnlyStorylineDoesNotInventQuestGiverOrHandoff(): void {
+    $service = $this->buildService();
+    $definition = $service->prepareStorylineDefinition([
+      'name' => 'Polar site',
+      'source' => 'user_authored',
+      'metadata' => [
+        'generated_outline' => [
+          'entry_point' => [
+            'primary_dungeon_id' => 'district',
+            'primary_location_id' => 'arrival',
+          ],
+        ],
+      ],
+      'chapters' => [
+        [
+          'chapter_id' => 'chapter',
+          'name' => 'Arrival',
+          'scenes' => [
+            ['scene_id' => 'scene', 'name' => 'Arrival'],
+          ],
+        ],
+      ],
+      'asset_references' => [
+        ['asset_type' => 'dungeon', 'asset_id' => 'district', 'chapter_id' => 'chapter', 'scene_id' => 'scene'],
+        ['asset_type' => 'room', 'asset_id' => 'arrival', 'chapter_id' => 'chapter', 'scene_id' => 'scene'],
+      ],
+    ]);
+    $outline = $definition['metadata']['generated_outline'];
+    self::assertSame([], $definition['contacts']);
+    self::assertSame([], $definition['questline']['quest_nodes']);
+    self::assertArrayNotHasKey('bootstrap_handoff', $outline);
+    self::assertArrayNotHasKey('progression_connectors', $outline);
+    self::assertArrayNotHasKey('entry_dungeon', $outline);
+    self::assertSame('', $outline['entry_point']['detail_summary']);
+
+    $complete = new \ReflectionMethod(StorylineManagerService::class, 'validateStorylineDefinitionCompleteness');
+    $progression = new \ReflectionMethod(StorylineManagerService::class, 'validateQuestlineProgressionFlow');
+    self::assertSame([], $complete->invoke($service, $definition, 'definition'));
+    self::assertSame([], $progression->invoke($service, $definition, 'definition'));
+    (new \ReflectionProperty(StorylineManagerService::class, 'canonicalLocationTemplateIndex'))->setValue($service, [
+      'dungeon_ids' => ['district' => TRUE],
+      'room_ids' => ['arrival' => TRUE],
+      'dungeon_room_ids' => ['district' => ['arrival' => TRUE]],
+      'errors' => [],
+    ]);
+    $cross_references = new \ReflectionMethod(StorylineManagerService::class, 'validateStorylineCrossReferences');
+    self::assertSame([], $cross_references->invoke($service, $definition));
+    $runtime_normalize = new \ReflectionMethod(StorylineManagerService::class, 'normalizeBootstrapRuntimeOutline');
+    self::assertSame($definition, $runtime_normalize->invoke($service, $definition));
+
+    $definition['questline']['primary_quest_id'] = 'missing-task';
+    self::assertStringContainsString('requires at least one quest/task node', implode(' ', $progression->invoke($service, $definition, 'definition')));
+    self::assertStringContainsString('Storyline synopsis is required', implode(' ', $complete->invoke($service, $definition, 'definition')));
+    self::assertStringContainsString('primary_quest_giver_id is required', implode(' ', $cross_references->invoke($service, $definition)));
+  }
+
+  /**
+   * Quest-driven bootstrap retains its existing handoff.
+   */
+  public function testQuestDrivenBootstrapStillBuildsItsHandoff(): void {
+    $service = $this->buildService();
+    $definition = $service->prepareStorylineDefinition([
+      'name' => 'Quest story',
+      'source' => 'npc-storyline-bootstrap',
+      'metadata' => [
+        'generated_outline' => [
+          'entry_point' => [
+            'primary_dungeon_id' => 'district',
+            'primary_location_id' => 'arrival',
+          ],
+        ],
+      ],
+      'contacts' => [
+        [
+          'entity_type' => 'campaign_npc',
+          'entity_id' => 'guide',
+          'role' => 'quest_giver',
+          'display_name' => 'Guide',
+        ],
+      ],
+      'chapters' => [
+        [
+          'chapter_id' => 'chapter',
+          'name' => 'Chapter',
+          'scenes' => [
+            ['scene_id' => 'scene', 'name' => 'Scene', 'quest_ids' => ['task']],
+          ],
+        ],
+      ],
+    ]);
+    $outline = $definition['metadata']['generated_outline'];
+    self::assertSame('guide', $outline['bootstrap_handoff']['speaker_npc_id']);
+    self::assertSame('district', $outline['progression_connectors'][0]['target_dungeon_id']);
+  }
+
+  public function testRoomMaterializationUsesCurrentPrincipalAndRespectsTransactions(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_storylines} (campaign_id INTEGER, storyline_id TEXT, storyline_data TEXT)');
+    $database->query('CREATE TABLE {materialization_test_writes} (id INTEGER)');
+    $data = ['contacts' => [[
+      'relationship_state' => ['runtime_materialization' => [
+        'required_before_activation' => TRUE, 'canonical_location_id' => 'source-room',
+      ]],
+    ]], 'metadata' => ['campaign_attachment' => ['room_mappings' => ['source-room' => 'room-1']]]];
+    $database->insert('dc_campaign_storylines')->fields([
+      'campaign_id' => 4, 'storyline_id' => 'story', 'storyline_data' => json_encode($data, JSON_THROW_ON_ERROR),
+    ])->execute();
+    $principal = $this->createMock(AccountProxyInterface::class);
+    $principal->method('id')->willReturn(9);
+    $realization = $this->createMock(StorylineRealizationService::class);
+    $fail = FALSE;
+    $realization->expects($this->exactly(2))->method('realizeStorylineNpcs')
+      ->willReturnCallback(function ($campaign, $storyline, $actors, $rooms, $pins, $account) use ($database, $principal, &$fail): array {
+        $this->assertTrue($database->inTransaction());
+        $this->assertSame(4, $campaign);
+        $this->assertSame($principal, $account);
+        $this->assertSame(['source-room' => 'room-1'], $rooms);
+        $database->insert('materialization_test_writes')->fields(['id' => 1])->execute();
+        if ($fail) {
+          throw new \RuntimeException('actor_not_found');
+        }
+        return ['guide'];
+      });
+    $service = new StorylineManagerService(
+      $database, $this->buildLoggerFactory(), $this->createMock(UuidInterface::class),
+      $this->createMock(CampaignStateService::class), $this->buildStateValidationServiceMock(), $realization
+    );
+    $container = new ContainerBuilder();
+    $container->set('current_user', $principal);
+    $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    \Drupal::setContainer($container);
+    try {
+      $outer = $database->startTransaction();
+      $this->assertSame(['guide'], $service->ensureRoomRuntimeMaterializationContractsResolved(4, 'room-1'));
+      $outer->rollBack();
+      unset($outer);
+      $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {materialization_test_writes}')->fetchField());
+
+      $fail = TRUE;
+      try {
+        $service->ensureRoomRuntimeMaterializationContractsResolved(4, 'room-1');
+        $this->fail('Materialization errors must propagate.');
+      }
+      catch (\RuntimeException $exception) {
+        $this->assertSame('actor_not_found', $exception->getMessage());
+      }
+      $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {materialization_test_writes}')->fetchField());
+    }
+    finally {
+      $previous ? \Drupal::setContainer($previous) : \Drupal::unsetContainer();
+    }
+  }
+
+  public function testRoomMaterializationResolvesOnlyVerifiedLegacyIdentityMapping(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_storylines} (campaign_id INTEGER, storyline_id TEXT, storyline_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, source_room_id TEXT)');
+    $database->query('CREATE TABLE {dc_campaigns} (id INTEGER PRIMARY KEY)');
+    $database->insert('dc_campaigns')->fields(['id' => 4])->execute();
+    $data = ['contacts' => [[
+      'relationship_state' => ['runtime_materialization' => [
+        'required_before_activation' => TRUE, 'canonical_location_id' => 'room-1',
+      ]],
+    ]]];
+    $database->insert('dc_campaign_storylines')->fields([
+      'campaign_id' => 4, 'storyline_id' => 'story', 'storyline_data' => json_encode($data, JSON_THROW_ON_ERROR),
+    ])->execute();
+    $principal = $this->createMock(AccountProxyInterface::class);
+    $realization = $this->createMock(StorylineRealizationService::class);
+    $realization->expects($this->exactly(2))->method('realizeStorylineNpcs')
+      ->with(4, $this->anything(), [], ['room-1' => 'room-1'], NULL, $principal)
+      ->willReturn(['guide']);
+    $service = new StorylineManagerService(
+      $database, $this->buildLoggerFactory(), $this->createMock(UuidInterface::class),
+      $this->createMock(CampaignStateService::class), $this->buildStateValidationServiceMock(), $realization
+    );
+    $container = new ContainerBuilder();
+    $container->set('current_user', $principal);
+    $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    \Drupal::setContainer($container);
+    try {
+      foreach ([NULL, 'room-1'] as $source) {
+        $database->delete('dc_campaign_rooms')->execute();
+        $database->insert('dc_campaign_rooms')->fields([
+          'campaign_id' => 4, 'room_id' => 'room-1', 'source_room_id' => $source,
+        ])->execute();
+        $this->assertSame(['guide'], $service->ensureRoomRuntimeMaterializationContractsResolved(4, 'room-1'));
+      }
+      foreach (['other-room', NULL] as $wrong_source) {
+        $database->delete('dc_campaign_rooms')->execute();
+        if ($wrong_source !== NULL) {
+          $database->insert('dc_campaign_rooms')->fields([
+            'campaign_id' => 4, 'room_id' => 'room-1', 'source_room_id' => $wrong_source,
+          ])->execute();
+        }
+        try {
+          $service->ensureRoomRuntimeMaterializationContractsResolved(4, 'room-1');
+          $this->fail('Missing or conflicting room identity must not be used as a mapping.');
+        }
+        catch (\DomainException $exception) {
+          $this->assertSame('storyline_actor_location_mapping_missing:room-1', $exception->getMessage());
+        }
+      }
+    }
+    finally {
+      $previous ? \Drupal::setContainer($previous) : \Drupal::unsetContainer();
+    }
+  }
+
+  /**
+   * New instances pin their source without changing earlier campaigns.
+   */
+  public function testCampaignAttachmentCapturesLatestSavedStoryline(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    require_once dirname(__DIR__, 4) . '/dungeoncrawler_content.install';
+    $schema = dungeoncrawler_content_schema();
+    foreach ([
+      'dc_canonical_storylines',
+      'dc_canonical_storyline_versions',
+      'dc_canonical_quests',
+      'dc_campaign_storylines',
+      'dc_campaign_storyline_log',
+      'dc_campaign_storyline_links',
+    ] as $table) {
+      $database->schema()->createTable($table, $schema[$table]);
+    }
+    $service = new class(
+      $database, $this->buildLoggerFactory(), $this->createMock(UuidInterface::class),
+      $this->createMock(CampaignStateService::class), $this->buildStateValidationServiceMock()
+    ) extends StorylineManagerService {
+
+      /**
+       * The fixture omits unrelated quest and spatial tables.
+       */
+      protected function assertStorylineStorageReady(): void {}
+
+      /**
+       * Normalization is real; definition validation is tested separately.
+       */
+      public function normalizeStorylineDefinition(array $definition): array {
+        return $this->normalizeTemplateDefinition($definition);
+      }
+
+      /**
+       * Runtime schema validation is tested separately.
+       */
+      public function validateRuntimeStorylineContract(array $storyline_data): array {
+        return ['valid' => TRUE, 'errors' => []];
+      }
+
+      /**
+       * This fixture has no quest instances to link.
+       */
+      protected function attachQuestReferences(int $campaign_id, string $storyline_id, array $linked_quests, bool $preserve_existing = FALSE): void {}
+
+      /**
+       * Spatial asset indexes are outside this source-version test.
+       */
+      protected function syncCampaignStorylineAssetLinks(int $campaign_id, string $storyline_id, array $asset_references): void {}
+
+      /**
+       * Spatial validation indexes are outside this source-version test.
+       */
+      public function synchronizeCampaignValidationIndexes(int $campaign_id, string $storyline_id): void {}
+
+      /**
+       * Return the actual stored instance without spatial realization.
+       */
+      protected function finalizePersistedCampaignStoryline(int $campaign_id, string $storyline_id, array $options = []): ?array {
+        return $this->hydrateCampaignStorylineRow(
+          $this->database->select('dc_campaign_storylines', 's')->fields('s')
+            ->condition('campaign_id', $campaign_id)->condition('storyline_id', $storyline_id)
+            ->execute()->fetchAssoc()
+        );
+      }
+
+    };
+    $first = $service->saveTemplate(['template_id' => 'story', 'name' => 'Original']);
+    $original = $service->instantiateStorylineTemplate(1, 'story');
+    $this->assertSame('1.0.0', $original['template_version']);
+    $this->assertSame(1, (int) $original['revision']);
+    $this->assertSame([
+      'template_id' => 'story',
+      'snapshot_id' => $first['publication_id'],
+      'version' => '1.0.0',
+      'is_publication' => TRUE,
+    ], $original['storyline_data']['metadata']['source_template']);
+    $second = $service->saveTemplate(['template_id' => 'story', 'name' => 'Updated']);
+    $this->assertSame('1.0.1', $second['version']);
+    $this->assertSame('1.0.1', $second['template_data']['metadata']['version']);
+    $updated = $service->instantiateStorylineTemplate(2, 'story');
+    $this->assertSame('Updated', $updated['name']);
+    $this->assertSame('1.0.1', $updated['template_version']);
+    $this->assertSame($second['publication_id'], $updated['storyline_data']['metadata']['source_template']['snapshot_id']);
+    $stored_original = $database->select('dc_campaign_storylines', 's')->fields('s')
+      ->condition('campaign_id', 1)->execute()->fetchAssoc();
+    $this->assertSame($original['storyline_data'], json_decode($stored_original['storyline_data'], TRUE, 512, JSON_THROW_ON_ERROR));
+    $storage = new StorylinePublicationStorage($database);
+    $this->assertSame('Original', $storage->load('story', $first['publication_id'])['template_data']['name']);
+    $this->assertSame('Original', $storage->loadVersion('story', '1.0.0')['template_data']['name']);
+    $this->assertSame('Updated', $storage->loadVersion('story', '1.0.1')['template_data']['name']);
+    $legacy = ['template_id' => 'legacy', 'name' => 'Saved legacy source'];
+    $database->insert('dc_canonical_storylines')->fields([
+      'template_id' => 'legacy',
+      'name' => $legacy['name'],
+      'template_data' => json_encode($legacy, JSON_THROW_ON_ERROR),
+    ])->execute();
+    $legacy_instance = $service->instantiateStorylineTemplate(1, 'legacy');
+    $reference = $legacy_instance['storyline_data']['metadata']['source_template'];
+    $this->assertFalse($reference['is_publication']);
+    $this->assertSame($legacy, $storage->load('legacy', $reference['snapshot_id'])['template_data']);
+    $this->assertFalse($storage->load('legacy', $reference['snapshot_id'])['is_publication']);
+    $active = $service->activateCampaignStoryline(1, 'story', TRUE);
+    $this->assertSame(2, (int) $active['revision']);
+    $this->assertSame($original['storyline_data']['metadata']['source_template'], $active['storyline_data']['metadata']['source_template']);
+    $this->assertSame(2, (int) $service->activateCampaignStoryline(1, 'story', TRUE)['revision']);
+    $service->activateCampaignStoryline(1, 'legacy', TRUE);
+    $demoted = $service->getCampaignStoryline(1, 'story');
+    $this->assertSame(3, (int) $demoted['revision']);
+    $this->assertFalse($demoted['is_primary']);
+    $attached = $service->recordCampaignAttachment(1, 'story', ['plan_id' => 'attachment-plan']);
+    $this->assertSame(4, (int) $attached['revision']);
+    $this->assertSame($original['storyline_data']['metadata']['source_template'], $attached['storyline_data']['metadata']['source_template']);
+    $this->assertSame(4, (int) $service->recordCampaignAttachment(1, 'story', ['plan_id' => 'attachment-plan'])['revision']);
+  }
+
+  public function testPublishedQuestCaptureSurvivesStorylineInstantiation(): void {
+    $service = new class(
+      $this->createMock(Connection::class), $this->buildLoggerFactory(), $this->createMock(UuidInterface::class),
+      $this->createMock(CampaignStateService::class), $this->buildStateValidationServiceMock()
+    ) extends StorylineManagerService {
+      public function validateRuntimeStorylineContract(array $storyline_data): array {
+        return ['valid' => TRUE, 'errors' => []];
+      }
+      public function instantiate(array $definition): array {
+        return $this->buildInitialStorylineState($this->normalizeTemplateDefinition($definition), []);
+      }
+    };
+    $state = $service->instantiate([
+      'template_id' => 'story', 'name' => 'Story',
+      'metadata' => [
+        'quest_capture_contract' => 'published-v1',
+        'quest_source_captures' => [['quest_id' => 'quest', 'version' => '1.0.2', 'source_hash' => str_repeat('a', 64)]],
+      ],
+      'chapters' => [['chapter_id' => 'chapter', 'quest_ids' => ['quest']]],
+    ]);
+    $this->assertSame('1.0.2', StorylineManagerService::capturedQuestVersion($state['storyline_data'], 'quest'));
+  }
+
+  public function testStoryStateTaskUsesCapturedVersion(): void {
+    $lifecycle = $this->createMock(StorylineQuestLifecycleService::class);
+    $lifecycle->expects($this->once())->method('loadQuestByTemplate')
+      ->with(1, 'quest', '1.0.2', 'instance')
+      ->willReturn(['quest_id' => 'instance', 'status' => 'superseded']);
+    $service = new class(
+      $this->createMock(Connection::class), $this->buildLoggerFactory(), $this->createMock(UuidInterface::class),
+      $this->createMock(CampaignStateService::class), $this->buildStateValidationServiceMock(), $lifecycle
+    ) extends StorylineManagerService {
+      public function taskSuperseded(array $data): bool {
+        return $this->storyStateHolds(1, $data, [
+          'subject_type' => 'task', 'subject_id' => 'quest', 'measure' => 'superseded',
+        ], 'instance');
+      }
+    };
+    $this->assertTrue($service->taskSuperseded(['metadata' => [
+      'quest_capture_contract' => 'published-v1',
+      'quest_source_captures' => [['quest_id' => 'quest', 'version' => '1.0.2']],
+    ]]));
+  }
+
+  public function testProgressionMaterializesTheCapturedQuestVersion(): void {
+    $generator = $this->createMock(QuestGeneratorService::class);
+    $generator->expects($this->once())->method('generateQuestFromTemplate')
+      ->with('quest', 1, $this->callback(static fn(array $context): bool => ($context['quest_template_version'] ?? NULL) === '1.0.2'))
+      ->willReturn(['quest_id' => 'quest-instance']);
+    $lifecycle = $this->createMock(StorylineQuestLifecycleService::class);
+    $lifecycle->expects($this->exactly(2))->method('loadQuestByTemplate')
+      ->with(1, 'quest', '1.0.2', 'instance')->willReturnOnConsecutiveCalls(NULL, ['quest_id' => 'quest-instance']);
+    $lifecycle->expects($this->once())->method('ensureOfferedQuestFromTemplate')
+      ->with(1, 'quest', $this->isType('callable'), NULL, NULL, '1.0.2', 'instance')
+      ->willReturnCallback(static function (int $campaign_id, string $template_id, callable $factory): bool {
+        $factory();
+        return TRUE;
+      });
+    $lifecycle->expects($this->once())->method('attachStorylineReferenceToQuestRow')
+      ->with(1, 'quest-instance', 'instance', 'chapter', 'scene');
+    $service = new class(
+      $this->createMock(Connection::class), $this->buildLoggerFactory(), $this->createMock(UuidInterface::class),
+      $this->createMock(CampaignStateService::class), $this->buildStateValidationServiceMock(), $lifecycle
+    ) extends StorylineManagerService {
+      public QuestGeneratorService $generator;
+      protected function resolveQuestGeneratorService(): QuestGeneratorService {
+        return $this->generator;
+      }
+      protected function loadStorylineQuestStatusMap(int $campaign_id, string $storyline_id, array $storyline_data): array {
+        return [];
+      }
+      public function progress(array $data): bool {
+        return $this->materializeCurrentStorylineQuestTemplates(1, 'instance', 'quest_completed', NULL, [], [
+          'storyline_data' => json_encode($data, JSON_THROW_ON_ERROR),
+          'current_chapter_id' => 'chapter',
+          'current_scene_id' => 'scene',
+        ]);
+      }
+    };
+    $service->generator = $generator;
+    $this->assertTrue($service->progress([
+      'metadata' => [
+        'quest_capture_contract' => 'published-v1',
+        'quest_source_captures' => [['quest_id' => 'quest', 'version' => '1.0.2']],
+      ],
+      'chapters' => [['chapter_id' => 'chapter', 'scenes' => [['scene_id' => 'scene', 'quest_ids' => ['quest']]]]],
+    ]));
+  }
+
+  /**
+   * Only a storyline's captured version is used for its published task.
+   */
+  public function testCapturedQuestVersionSelection(): void {
+    $data = ['metadata' => ['quest_capture_contract' => 'published-v1', 'quest_source_captures' => [
+      ['quest_id' => 'first', 'version' => '1.0.1'],
+      ['quest_id' => 'second', 'version' => '1.0.2'],
+    ]]];
+    $this->assertSame('1.0.2', StorylineManagerService::capturedQuestVersion($data, 'second'));
+    $this->assertNull(StorylineManagerService::capturedQuestVersion($data, 'other'));
+    $this->assertNull(StorylineManagerService::capturedQuestVersion([], 'first'));
+    unset($data['metadata']['quest_capture_contract']);
+    $this->assertNull(StorylineManagerService::capturedQuestVersion($data, 'first'));
+  }
+
+  /**
+   * Quest status for a captured task excludes other published versions.
+   */
+  public function testStorylineQuestStatusUsesCapturedVersion(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, storyline_id TEXT, quest_id TEXT, source_template_id TEXT, template_version TEXT, status TEXT)');
+    foreach ([
+      ['story', 'quest-a', 'quest', '1.0.1', 'active'],
+      ['story', 'quest-b', 'quest', '1.0.2', 'completed'],
+      ['other-story', 'quest-other', 'quest', '1.0.1', 'completed'],
+      ['story', 'independent', 'other', '1.0.1', 'offered'],
+    ] as [$storyline, $quest, $template, $version, $status]) {
+      $database->insert('dc_campaign_quests')->fields([
+        'campaign_id' => 1,
+        'storyline_id' => $storyline,
+        'quest_id' => $quest,
+        'source_template_id' => $template,
+        'template_version' => $version,
+        'status' => $status,
+      ])->execute();
+    }
+    $service = new class(
+      $database, $this->buildLoggerFactory(), $this->createMock(UuidInterface::class),
+      $this->createMock(CampaignStateService::class), $this->buildStateValidationServiceMock()
+    ) extends StorylineManagerService {
+
+      /**
+       * Exposes storyline quest status selection for this test.
+       */
+      public function statuses(array $storyline_data): array {
+        return $this->loadStorylineQuestStatusMap(1, 'story', $storyline_data);
+      }
+
+    };
+    $data = [
+      'metadata' => [
+        'quest_capture_contract' => 'published-v1',
+        'quest_source_captures' => [['quest_id' => 'quest', 'version' => '1.0.1']],
+      ],
+    ];
+    $this->assertSame([
+      'quest-a' => 'active',
+      'quest' => 'active',
+      'independent' => 'offered',
+      'other' => 'offered',
+    ], $service->statuses($data));
+    $legacy = $service->statuses([]);
+    $this->assertSame('completed', $legacy['quest']);
+    $this->assertSame('completed', $legacy['quest-b']);
+  }
+
+  /**
+   * A different quest version cannot write storyline progress.
+   */
+  public function testQuestStateChangeRejectsWrongCapturedVersion(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, quest_id TEXT, status TEXT, source_template_id TEXT, template_version TEXT, location_id TEXT, giver_npc_id TEXT, storyline_id TEXT, storyline_chapter_id TEXT, storyline_scene_id TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_storylines} (campaign_id INTEGER, storyline_id TEXT, storyline_data TEXT)');
+    $data = json_encode([
+      'metadata' => [
+        'quest_capture_contract' => 'published-v1',
+        'quest_source_captures' => [['quest_id' => 'quest', 'version' => '1.0.1']],
+      ],
+    ], JSON_THROW_ON_ERROR);
+    $database->insert('dc_campaign_storylines')->fields([
+      'campaign_id' => 1,
+      'storyline_id' => 'story',
+      'storyline_data' => $data,
+    ])->execute();
+    $database->insert('dc_campaign_quests')->fields([
+      'campaign_id' => 1,
+      'storyline_id' => 'story',
+      'quest_id' => 'quest-b',
+      'source_template_id' => 'quest',
+      'template_version' => '1.0.2',
+      'status' => 'completed',
+    ])->execute();
+    $service = new class(
+      $database, $this->buildLoggerFactory(), $this->createMock(UuidInterface::class),
+      $this->createMock(CampaignStateService::class), $this->buildStateValidationServiceMock()
+    ) extends StorylineManagerService {
+
+      /**
+       * Allows exercising the event without unrelated runtime tables.
+       */
+      protected function isRuntimeStorylineStorageReady(): bool {
+        return TRUE;
+      }
+
+    };
+    try {
+      $service->recordQuestStateChange(1, 'quest-b', 'quest_completed');
+      $this->fail('A different quest version must not update the storyline.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertStringContainsString('storyline_quest_version_mismatch:', $exception->getMessage());
+    }
+    $this->assertSame($data, $database->query('SELECT storyline_data FROM {dc_campaign_storylines}')->fetchField());
+  }
+
+  /**
+   * Persisted progression follows captured quest completion through two scenes.
+   */
+  public function testCapturedQuestProgressionPersistsSceneAndCompletion(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_quests} (id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INTEGER, storyline_id TEXT, storyline_chapter_id TEXT, storyline_scene_id TEXT, quest_id TEXT, source_template_id TEXT, template_version TEXT, status TEXT, quest_data TEXT, created_at INTEGER, revision INTEGER NOT NULL DEFAULT 1)');
+    $database->query('CREATE TABLE {dc_campaign_storylines} (campaign_id INTEGER, storyline_id TEXT, storyline_data TEXT, variables TEXT, status TEXT, current_chapter_id TEXT, current_scene_id TEXT, updated_at INTEGER, activated_at INTEGER, completed_at INTEGER, revision INTEGER DEFAULT 1)');
+    $database->query('CREATE TABLE {dc_campaign_storyline_log} (campaign_id INTEGER, storyline_id TEXT, event_type TEXT, event_data TEXT, narrative_text TEXT, created_at INTEGER)');
+    foreach ([
+      ['first-a', 'first', '1.0.1', 'active'],
+      ['first-b', 'first', '1.0.2', 'completed'],
+      ['last-b', 'last', '1.0.2', 'completed'],
+    ] as [$quest, $template, $version, $status]) {
+      $database->insert('dc_campaign_quests')->fields([
+        'campaign_id' => 1,
+        'storyline_id' => 'story',
+        'quest_id' => $quest,
+        'source_template_id' => $template,
+        'template_version' => $version,
+        'status' => $status,
+      ])->execute();
+    }
+    $database->insert('dc_campaign_storylines')->fields([
+      'campaign_id' => 1,
+      'storyline_id' => 'story',
+      'current_chapter_id' => 'chapter',
+      'current_scene_id' => 'entry',
+      'status' => 'active',
+      'activated_at' => 1,
+      'storyline_data' => json_encode([
+        'status' => 'active',
+        'metadata' => [
+          'quest_capture_contract' => 'published-v1',
+          'quest_source_captures' => [
+            ['quest_id' => 'first', 'version' => '1.0.1'],
+            ['quest_id' => 'last', 'version' => '1.0.1'],
+          ],
+        ],
+        'chapters' => [
+          [
+            'chapter_id' => 'chapter',
+            'scenes' => [
+              ['scene_id' => 'entry', 'quest_ids' => ['first']],
+              ['scene_id' => 'ending', 'quest_ids' => ['last']],
+            ],
+          ],
+        ],
+        'linked_quests' => [
+          'first' => ['quest_id' => 'first', 'status' => 'active'],
+          'last' => ['quest_id' => 'last', 'status' => 'available'],
+        ],
+        'questline' => [
+          'primary_quest_id' => 'first',
+          'ordered_quest_ids' => ['first', 'last'],
+          'quest_nodes' => [
+            ['quest_id' => 'first', 'chapter_id' => 'chapter', 'scene_id' => 'entry', 'unlocks_to' => ['last']],
+            ['quest_id' => 'last', 'chapter_id' => 'chapter', 'scene_id' => 'ending', 'unlocks_after' => ['first']],
+          ],
+        ],
+      ], JSON_THROW_ON_ERROR),
+    ])->execute();
+    $generator = $this->createMock(QuestGeneratorService::class);
+    $generator->expects($this->once())->method('generateQuestFromTemplate')
+      ->with('last', 1, $this->callback(static fn(array $context): bool => ($context['quest_template_version'] ?? NULL) === '1.0.1'))
+      ->willReturn([
+        'campaign_id' => 1,
+        'quest_id' => 'last-a',
+        'source_template_id' => 'last',
+        'template_version' => '1.0.1',
+        'status' => 'offered',
+        'quest_data' => '{}',
+        'created_at' => 1,
+      ]);
+    $lock = $this->createMock(LockBackendInterface::class);
+    $lock->method('acquire')->willReturn(TRUE);
+    $lifecycle = new class(
+      $database, $lock, $this->createMock(QuestTrackerService::class), $this->buildLoggerFactory()
+    ) extends StorylineQuestLifecycleService {
+
+      /**
+       * Room placement is outside this quest progression test.
+       */
+      protected function ensureObjectiveDestinationRoomsMaterializedForQuestRow(int $campaign_id, ?array $quest_row): void {}
+
+    };
+    $service = new class(
+      $database, $this->buildLoggerFactory(), $this->createMock(UuidInterface::class),
+      $this->createMock(CampaignStateService::class), $this->buildStateValidationServiceMock(), $lifecycle
+    ) extends StorylineManagerService {
+
+      /**
+       * The isolated quest generator.
+       */
+      public QuestGeneratorService $generator;
+
+      /**
+       * Resolves the isolated generator at the production lifecycle boundary.
+       */
+      protected function resolveQuestGeneratorService(): QuestGeneratorService {
+        return $this->generator;
+      }
+
+      /**
+       * Refreshes the persisted story through the production progression path.
+       */
+      public function refresh(bool $materialize = FALSE): array {
+        $row = $this->synchronizeStorylineProgress(
+          $this->database->select('dc_campaign_storylines', 's')->fields('s')->execute()->fetchAssoc()
+        );
+        if ($materialize) {
+          $this->materializeCurrentStorylineQuestTemplates(1, 'story', 'quest_completed', NULL, [], $row);
+        }
+        return $row;
+      }
+
+      /**
+       * Spatial asset indexes are outside this quest progression test.
+       */
+      protected function syncCampaignStorylineAssetLinks(int $campaign_id, string $storyline_id, array $asset_references): void {}
+
+      /**
+       * Spatial validation indexes are outside this quest progression test.
+       */
+      public function synchronizeCampaignValidationIndexes(int $campaign_id, string $storyline_id): void {}
+
+      /**
+       * Schema validation is covered separately from progression.
+       */
+      public function validateRuntimeStorylineContract(array $storyline_data): array {
+        return ['valid' => TRUE, 'errors' => []];
+      }
+
+    };
+    $service->generator = $generator;
+    $this->assertSame('entry', $service->refresh()['current_scene_id']);
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_campaign_storyline_log}')->fetchField());
+    $database->update('dc_campaign_quests')->fields(['status' => 'completed'])
+      ->condition('quest_id', 'first-a')->execute();
+    $advanced = $service->refresh(TRUE);
+    $this->assertSame('ending', $advanced['current_scene_id']);
+    $this->assertSame('active', $advanced['status']);
+    $this->assertEmpty($advanced['completed_at']);
+    $last = $lifecycle->loadQuestByTemplate(1, 'last', '1.0.1', 'story');
+    $this->assertSame('story', $last['storyline_id']);
+    $this->assertSame('ending', $last['storyline_scene_id']);
+    $this->assertSame('offered', $last['status']);
+    $service->refresh(TRUE);
+    $this->assertSame(1, (int) $database->query("SELECT COUNT(*) FROM {dc_campaign_quests} WHERE quest_id = 'last-a'")->fetchField());
+    $database->update('dc_campaign_quests')->fields(['status' => 'completed'])
+      ->condition('quest_id', 'last-a')->execute();
+    $completed = $service->refresh();
+    $this->assertSame('completed', $completed['status']);
+    $this->assertGreaterThan(0, $completed['completed_at']);
+    $this->assertSame('completed', $database->query('SELECT status FROM {dc_campaign_storylines}')->fetchField());
+    $this->assertSame([
+      'storyline_progressed', 'storyline_completed',
+    ], $database->select('dc_campaign_storyline_log', 'l')->fields('l', ['event_type'])->execute()->fetchCol());
+    $service->refresh();
+    $this->assertSame(2, (int) $database->query('SELECT COUNT(*) FROM {dc_campaign_storyline_log}')->fetchField());
+    $this->assertSame((int) $completed['revision'], (int) $database->query('SELECT revision FROM {dc_campaign_storylines}')->fetchField());
+  }
+
+  /**
+   * Branch redirects close only the captured versions, preserving legacy scope.
+   */
+  public function testBranchRedirectUsesCapturedQuestVersion(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, storyline_id TEXT, quest_id TEXT, source_template_id TEXT, template_version TEXT, status TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_storylines} (campaign_id INTEGER, storyline_id TEXT, storyline_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_storyline_log} (campaign_id INTEGER, storyline_id TEXT, event_type TEXT, event_data TEXT, narrative_text TEXT, created_at INTEGER)');
+    foreach ([
+      ['first-a', 'first', '1.0.1'],
+      ['first-b', 'first', '1.0.2'],
+      ['target-a', 'target', '1.0.1'],
+    ] as [$quest, $template, $version]) {
+      $database->insert('dc_campaign_quests')->fields([
+        'campaign_id' => 1,
+        'storyline_id' => 'story',
+        'quest_id' => $quest,
+        'source_template_id' => $template,
+        'template_version' => $version,
+        'status' => 'offered',
+      ])->execute();
+    }
+    $database->insert('dc_campaign_storylines')->fields([
+      'campaign_id' => 1,
+      'storyline_id' => 'story',
+      'storyline_data' => json_encode([
+        'metadata' => [
+          'quest_capture_contract' => 'published-v1',
+          'quest_source_captures' => [['quest_id' => 'first', 'version' => '1.0.1']],
+        ],
+      ], JSON_THROW_ON_ERROR),
+    ])->execute();
+    $closed = [];
+    $lifecycle = $this->createMock(StorylineQuestLifecycleService::class);
+    $lifecycle->expects($this->exactly(3))->method('supersedeOpenQuest')
+      ->willReturnCallback(static function (int $campaign_id, string $quest_id) use (&$closed): bool {
+        $closed[] = $quest_id;
+        return TRUE;
+      });
+    $service = new class(
+      $database, $this->buildLoggerFactory(), $this->createMock(UuidInterface::class),
+      $this->createMock(CampaignStateService::class), $this->buildStateValidationServiceMock(), $lifecycle
+    ) extends StorylineManagerService {
+
+      /**
+       * Applies the branch's lifecycle effects.
+       */
+      public function redirect(): void {
+        $this->applyBranchChoiceToQuests(1, 'story', [
+          'decision_id' => 'route',
+          'choice_id' => 'chosen',
+          'target_quest_id' => 'target',
+          'effects' => ['storyline' => [['target_type' => 'storyline', 'operation' => 'redirect']]],
+        ]);
+      }
+
+    };
+    $service->redirect();
+    $this->assertSame(['first-a'], $closed);
+    $closed = [];
+    $database->update('dc_campaign_storylines')->fields(['storyline_data' => '{}'])->execute();
+    $service->redirect();
+    $this->assertSame(['first-a', 'first-b'], $closed);
+  }
+
+  /**
+   * A branch closes only its own instance of a shared published quest.
+   */
+  public function testBranchTaskClosesOnlyItsStorylineQuestInstance(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_quests} (id INTEGER PRIMARY KEY, campaign_id INTEGER, storyline_id TEXT, quest_id TEXT, source_template_id TEXT, template_version TEXT, status TEXT, quest_data TEXT, created_at INTEGER, revision INTEGER DEFAULT 1)');
+    $database->query('CREATE TABLE {dc_campaign_quest_progress} (id INTEGER PRIMARY KEY, campaign_id INTEGER, quest_id TEXT, completed_at INTEGER, outcome TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_storylines} (campaign_id INTEGER, storyline_id TEXT, storyline_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_storyline_log} (campaign_id INTEGER, storyline_id TEXT, event_type TEXT, event_data TEXT, narrative_text TEXT, created_at INTEGER)');
+    foreach (['story', 'other'] as $index => $storyline_id) {
+      $database->insert('dc_campaign_quests')->fields([
+        'id' => $index + 1,
+        'campaign_id' => 1,
+        'storyline_id' => $storyline_id,
+        'quest_id' => $storyline_id . '-quest',
+        'source_template_id' => 'quest',
+        'template_version' => '1.0.1',
+        'status' => 'offered',
+        'quest_data' => '{}',
+        'created_at' => $index,
+      ])->execute();
+    }
+    $database->insert('dc_campaign_storylines')->fields([
+      'campaign_id' => 1,
+      'storyline_id' => 'story',
+      'storyline_data' => json_encode(['metadata' => [
+        'quest_capture_contract' => 'published-v1',
+        'quest_source_captures' => [['quest_id' => 'quest', 'version' => '1.0.1']],
+      ]], JSON_THROW_ON_ERROR),
+    ])->execute();
+    $lifecycle = new StorylineQuestLifecycleService(
+      $database, $this->createMock(LockBackendInterface::class),
+      $this->createMock(QuestTrackerService::class), $this->buildLoggerFactory()
+    );
+    $service = new class(
+      $database, $this->buildLoggerFactory(), $this->createMock(UuidInterface::class),
+      $this->createMock(CampaignStateService::class), $this->buildStateValidationServiceMock(), $lifecycle
+    ) extends StorylineManagerService {
+
+      /**
+       * Applies a task-lock branch.
+       */
+      public function lockTask(): void {
+        $this->applyBranchChoiceToQuests(1, 'story', [
+          'decision_id' => 'choice',
+          'choice_id' => 'lock',
+          'target_quest_id' => '',
+          'effects' => ['storyline' => [['target_type' => 'task', 'target_id' => 'quest', 'operation' => 'lock']]],
+        ]);
+      }
+
+    };
+    $service->lockTask();
+    $this->assertSame('superseded', $lifecycle->loadQuestById(1, 'story-quest')['status']);
+    $this->assertSame('offered', $lifecycle->loadQuestById(1, 'other-quest')['status']);
+  }
+
+  public function testPublishedDraftRequestSkipsExistingDraftsAcrossRedirect(): void {
+    $database = $this->createMock(Connection::class);
+    $database->expects($this->never())->method('select');
+    $account = $this->createMock(AccountProxyInterface::class);
+    $account->method('id')->willReturn(1);
+    $account->method('hasPermission')->willReturn(TRUE);
+    $manager = $this->createMock(StorylineManagerService::class);
+    $target_reads = 0;
+    $manager->expects($this->exactly(3))->method('getTemplate')
+      ->willReturnCallback(static function (string $id) use (&$target_reads): ?array {
+        if ($id === 'old-story') {
+          return ['template_data' => ['metadata' => ['storyline_consolidation' => ['merged_into_template_id' => 'current-story']]]];
+        }
+        return ++$target_reads === 1 ? ['template_data' => []] : NULL;
+      });
+    $service = new StorylineAuthoringDraftService(
+      $database,
+      $manager,
+      $account,
+      $this->createMock(UuidInterface::class),
+      $this->createMock(TimeInterface::class),
+    );
+
+    $this->expectException(\OutOfBoundsException::class);
+    $this->expectExceptionMessage('storyline_template_not_found');
+    $service->createDraft('old-story', TRUE);
+  }
 
   /**
    * Tests that usage ignores superseded versions and keeps distinct identities.
@@ -1073,9 +1933,14 @@ class StorylineManagerServiceTest extends UnitTestCase {
         return 'test-storyline-65';
       }
 
-      protected function attachQuestReferences(int $campaign_id, string $storyline_id, array $linked_quests): void {}
+      protected function attachQuestReferences(int $campaign_id, string $storyline_id, array $linked_quests, bool $preserve_existing = FALSE): void {}
 
       protected function syncCampaignStorylineAssetLinks(int $campaign_id, string $storyline_id, array $asset_references): void {}
+
+      /**
+       * This lifecycle fixture omits validation index tables.
+       */
+      public function synchronizeCampaignValidationIndexes(int $campaign_id, string $storyline_id): void {}
 
       protected function logStorylineEvent(int $campaign_id, string $storyline_id, string $event_type, array $event_data, ?string $narrative_text = NULL): void {}
 
@@ -1103,63 +1968,19 @@ class StorylineManagerServiceTest extends UnitTestCase {
    * @covers ::replaceCampaignStorylineDefinition
    */
   public function testReplaceCampaignStorylineDefinitionFinalizesPersistedStorylineLifecycle(): void {
-    $statement = $this->createMock(\Drupal\Core\Database\StatementInterface::class);
-    $statement->expects($this->once())
-      ->method('fetchAssoc')
-      ->willReturn([
-        'status' => 'available',
-        'storyline_data' => json_encode([
-          'metadata' => [
-            'generated_outline' => [
-              'generation_phase' => 'bootstrap',
-            ],
-          ],
-        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        'variables' => json_encode([], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        'activated_at' => 0,
-      ]);
-
-    $select = $this->createMock(\Drupal\Core\Database\Query\SelectInterface::class);
-    $select->expects($this->once())
-      ->method('fields')
-      ->with('s')
-      ->willReturnSelf();
-    $select->expects($this->exactly(2))
-      ->method('condition')
-      ->willReturnSelf();
-    $select->expects($this->once())
-      ->method('range')
-      ->with(0, 1)
-      ->willReturnSelf();
-    $select->expects($this->once())
-      ->method('execute')
-      ->willReturn($statement);
-
-    $update = $this->createMock(\Drupal\Core\Database\Query\Update::class);
-    $update->expects($this->once())
-      ->method('fields')
-      ->with($this->callback(static function (array $fields): bool {
-        return $fields['template_id'] === 'replacement-template'
-          && $fields['name'] === 'Replacement Storyline'
-          && $fields['status'] === 'available';
-      }))
-      ->willReturnSelf();
-    $update->expects($this->exactly(2))
-      ->method('condition')
-      ->willReturnSelf();
-    $update->expects($this->once())
-      ->method('execute')
-      ->willReturn(1);
-
-    $database = $this->createMock(Connection::class);
-    $database->expects($this->once())
-      ->method('select')
-      ->with('dc_campaign_storylines', 's')
-      ->willReturn($select);
-    $database->expects($this->once())
-      ->method('update')
-      ->with('dc_campaign_storylines')
-      ->willReturn($update);
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    require_once dirname(__DIR__, 4) . '/dungeoncrawler_content.install';
+    $schema = dungeoncrawler_content_schema();
+    $database->schema()->createTable('dc_campaign_storylines', $schema['dc_campaign_storylines']);
+    $database->insert('dc_campaign_storylines')->fields([
+      'campaign_id' => 65,
+      'storyline_id' => 'existing-storyline',
+      'name' => 'Original Storyline',
+      'status' => 'available',
+      'storyline_data' => json_encode(['metadata' => ['generated_outline' => ['generation_phase' => 'bootstrap']]], JSON_THROW_ON_ERROR),
+      'variables' => '[]',
+    ])->execute();
 
     $uuid = $this->createMock(UuidInterface::class);
     $service = new class($database, $this->buildLoggerFactory(), $uuid, $this->createMock(CampaignStateService::class), $this->buildStateValidationServiceMock()) extends StorylineManagerService {
@@ -1198,9 +2019,14 @@ class StorylineManagerServiceTest extends UnitTestCase {
         ];
       }
 
-      protected function attachQuestReferences(int $campaign_id, string $storyline_id, array $linked_quests): void {}
+      protected function attachQuestReferences(int $campaign_id, string $storyline_id, array $linked_quests, bool $preserve_existing = FALSE): void {}
 
       protected function syncCampaignStorylineAssetLinks(int $campaign_id, string $storyline_id, array $asset_references): void {}
+
+      /**
+       * This lifecycle fixture omits validation index tables.
+       */
+      public function synchronizeCampaignValidationIndexes(int $campaign_id, string $storyline_id): void {}
 
       protected function logStorylineEvent(int $campaign_id, string $storyline_id, string $event_type, array $event_data, ?string $narrative_text = NULL): void {}
 
@@ -1215,6 +2041,13 @@ class StorylineManagerServiceTest extends UnitTestCase {
 
     $result = $service->replaceCampaignStorylineDefinition(65, 'existing-storyline', ['name' => 'Ignored']);
 
+    $row = $database->select('dc_campaign_storylines', 's')->fields('s')
+      ->condition('campaign_id', 65)->condition('storyline_id', 'existing-storyline')
+      ->execute()->fetchAssoc();
+    $this->assertSame('replacement-template', $row['template_id']);
+    $this->assertSame('Replacement Storyline', $row['name']);
+    $this->assertSame('available', $row['status']);
+    $this->assertSame(2, (int) $row['revision']);
     $this->assertSame([['65', 'existing-storyline']], array_map(
       static fn(array $call): array => [(string) $call[0], (string) $call[1]],
       $service->finalizedStorylines

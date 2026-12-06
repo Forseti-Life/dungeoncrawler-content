@@ -177,6 +177,9 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
   protected UnifiedReactionEngine $unifiedReactionEngine;
   protected UnifiedDamageEngine $unifiedDamageEngine;
   protected ActionTargetingService $actionTargetingService;
+  protected ?CombatEffectModifierService $combatEffectModifier;
+  protected ?TransientCampaignItemService $transientCampaignItems;
+  protected ?SensoryPerceptionService $sensoryPerception = NULL;
 
   /**
    * Canonical client-facing encounter action definitions.
@@ -348,7 +351,10 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
     ?ActionTargetingService $action_targeting_service = NULL,
     ?CombatResolutionContractService $combat_resolution_contract_service = NULL,
     ?ReactionWindowService $reaction_window = NULL,
-    ?RageRuntimeService $rage_runtime = NULL
+    ?RageRuntimeService $rage_runtime = NULL,
+    ?CombatEffectModifierService $combat_effect_modifier = NULL,
+    ?TransientCampaignItemService $transient_campaign_items = NULL,
+    ?SensoryPerceptionService $sensory_perception = NULL
   ) {
     $this->database = $database;
     $this->logger = $logger_factory->get('dungeoncrawler');
@@ -486,6 +492,10 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
       $this->hpManager
     );
     $this->actionTargetingService = $action_targeting_service ?? new ActionTargetingService();
+    $this->combatEffectModifier = $combat_effect_modifier;
+    $this->transientCampaignItems = $transient_campaign_items;
+    $this->sensoryPerception = $sensory_perception
+      ?? new SensoryPerceptionService($combat_effect_modifier);
   }
 
   /**
@@ -504,6 +514,7 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
       'stride',
       'cast_spell',
       'interact',
+      'gift_item',
       'search',
       'talk',
       'skill',
@@ -627,6 +638,7 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
       'refocus',
       'repair',
       'daily_preparations',
+      'share_infectious_enthusiasm',
     ];
   }
 
@@ -635,6 +647,18 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
    */
   public function validateIntent(array $intent, array $game_state, array $dungeon_data): array {
     $type = $intent['type'] ?? '';
+    $actor_id = trim((string) ($intent['actor'] ?? ''));
+    if ($actor_id !== ''
+      && $this->combatEffectModifier !== NULL
+      && $this->combatEffectModifier->inventoryGiftCompulsions(
+        $actor_id
+      ) !== []
+      && $type !== 'gift_item') {
+      return [
+        'valid' => FALSE,
+        'reason' => 'Charitable Urge must resolve before any other action.',
+      ];
+    }
 
     if (!in_array($type, $this->getLegalIntents(), TRUE)) {
       return [

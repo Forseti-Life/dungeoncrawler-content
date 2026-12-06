@@ -44,13 +44,19 @@ class H3ProjectionQueueService {
   /**
    * Ensure launch-slice hydration readiness without doing request-thread writes.
    *
+   * @param int $campaign_id
+   *   Campaign identifier.
+   * @param string $dungeon_id
+   *   Campaign dungeon identifier.
    * @param array<int, string> $room_ids
    *   Launch-critical room scope.
+   * @param array<string, mixed>|null $snapshot
+   *   Already loaded dungeon snapshot metadata, when available.
    *
    * @return array<string, mixed>
    *   Readiness metadata (`ready`, `status`, `reason`, versions, optional job/error).
    */
-  public function ensureLaunchSliceReadiness(int $campaign_id, string $dungeon_id, array $room_ids): array {
+  public function ensureLaunchSliceReadiness(int $campaign_id, string $dungeon_id, array $room_ids, ?array $snapshot = NULL): array {
     $campaign_id = (int) $campaign_id;
     $dungeon_id = trim($dungeon_id);
     $room_ids = $this->normalizeRoomIds($room_ids);
@@ -58,7 +64,7 @@ class H3ProjectionQueueService {
       throw new \InvalidArgumentException('H3 projection launch-slice readiness requires campaign_id, dungeon_id, and non-empty room_ids.');
     }
 
-    $versions = $this->resolveProjectionVersions($campaign_id, $dungeon_id);
+    $versions = $this->resolveProjectionVersions($campaign_id, $dungeon_id, $snapshot);
     $canonical_graph_version = $versions['canonical_graph_version'];
     $campaign_graph_version = $versions['campaign_graph_version'];
     if ($this->ledger->areRoomsReady($campaign_id, $dungeon_id, $room_ids, $canonical_graph_version, $campaign_graph_version, H3ProjectionLedgerService::SCOPE_LAUNCH_SLICE)) {
@@ -323,20 +329,10 @@ class H3ProjectionQueueService {
       ->execute()
       ->fetchAssoc();
     if (!is_array($source_anchor)) {
-      $source_anchor = $this->database->select('dungeoncrawler_content_h3_room_anchors', 'a')
-        ->fields('a', ['dungeon_id', 'room_id', 'h3_resolution', 'h3_index', 'center_latitude', 'center_longitude', 'reference_q', 'reference_r', 'hex_size_meters', 'metadata'])
-        ->condition('a.room_id', $room_id)
-        ->condition('a.dungeon_id', $dungeon_id, '<>')
-        ->orderBy('a.h3_resolution', 'DESC')
-        ->orderBy('a.id', 'ASC')
-        ->range(0, 1)
-        ->execute()
-        ->fetchAssoc();
-    }
-    if (!is_array($source_anchor)) {
       throw new \RuntimeException(sprintf(
-        'H3 projection hydration contract violation: no canonical sparse room-anchor rows found for room %s.',
-        $room_id
+        'H3 projection hydration contract violation: no sparse room-anchor row found for dungeon %s room %s.',
+        $dungeon_id,
+        $room_id,
       ));
     }
     $source_dungeon_id = trim((string) ($source_anchor['dungeon_id'] ?? ''));
@@ -372,7 +368,7 @@ class H3ProjectionQueueService {
         'center_longitude' => isset($source_anchor['center_longitude']) && is_numeric($source_anchor['center_longitude']) ? (float) $source_anchor['center_longitude'] : NULL,
         'reference_q' => (int) ($source_anchor['reference_q'] ?? 0),
         'reference_r' => (int) ($source_anchor['reference_r'] ?? 0),
-        'hex_size_meters' => isset($source_anchor['hex_size_meters']) && is_numeric($source_anchor['hex_size_meters']) ? (float) $source_anchor['hex_size_meters'] : 1.524,
+        'hex_size_meters' => isset($source_anchor['hex_size_meters']) && is_numeric($source_anchor['hex_size_meters']) ? (float) $source_anchor['hex_size_meters'] : NULL,
         'metadata' => (string) ($source_anchor['metadata'] ?? ''),
         'created' => $now,
         'updated' => $now,
@@ -437,8 +433,8 @@ class H3ProjectionQueueService {
    * @return array{canonical_graph_version:string,campaign_graph_version:string}
    *   Stable campaign-dungeon graph version tokens.
    */
-  protected function resolveProjectionVersions(int $campaign_id, string $dungeon_id): array {
-    $version_metadata = $this->graphVersionService->buildVersionMetadata($campaign_id, $dungeon_id);
+  protected function resolveProjectionVersions(int $campaign_id, string $dungeon_id, ?array $snapshot = NULL): array {
+    $version_metadata = $this->graphVersionService->buildVersionMetadata($campaign_id, $dungeon_id, $snapshot);
     $canonical_graph_version = trim((string) ($version_metadata['canonical_graph_version'] ?? ''));
     $campaign_graph_version = trim((string) ($version_metadata['campaign_graph_version'] ?? ''));
     if ($canonical_graph_version === '' || $campaign_graph_version === '') {

@@ -1387,7 +1387,27 @@
 .hexmap-container.fullscreen .game-shell__workspace {
   flex: 1;
   align-items: stretch;
+  grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
+}
+
+.hexmap-container.fullscreen .game-shell__map-panel {
+  height: auto;
+}
+
+.hexmap-container.fullscreen .game-shell__map-panel,
+.hexmap-container.fullscreen .game-shell__chat-panel,
+.hexmap-container.fullscreen .game-shell__view-panel,
+.hexmap-container.fullscreen .game-shell__character-panel {
+  max-width: none;
+}
+
+.chat-line__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  width: 100%;
 }
 
 .hexmap-container.fullscreen .game-shell__action-rail {
@@ -1638,7 +1658,8 @@
 }
 
 .hexmap-hud__zoom,
-.hexmap-hud__hex-info {
+.hexmap-hud__hex-info,
+.hexmap-hud__refocus {
   padding: 6px var(--space-3);
   border-radius: var(--radius-lg);
   background: var(--overlay-panel-95);
@@ -1650,6 +1671,11 @@
   backdrop-filter: blur(10px);
   box-shadow: var(--shadow-md);
   white-space: pre-line;
+}
+
+.hexmap-hud__refocus {
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 .hexmap-hud__target-pick {

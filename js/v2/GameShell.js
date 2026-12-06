@@ -25,22 +25,22 @@
  * @see systems/EncounterSystem
  */
 import { GameEventBus } from './GameEventBus.js';
-import { HexCanvas } from './canvas/HexCanvas.js?v=20261202-building-footprints-2';
-import { HexTokenRenderer } from './canvas/HexTokenRenderer.js';
+import { HexCanvas } from './canvas/HexCanvas.js?v=20261206-scope-fade-1';
+import { HexTokenRenderer } from './canvas/HexTokenRenderer.js?v=20261206-actor-glide-1';
 import { HexFogOfWar } from './canvas/HexFogOfWar.js';
-import { HexInputHandler } from './canvas/HexInputHandler.js';
-import { EncounterSystem } from './systems/EncounterSystem.js?v=20261203-ui-workflows-1';
-import { NavigationSystem } from './systems/NavigationSystem.js?v=20261109-navigation-sync-1';
+import { HexInputHandler } from './canvas/HexInputHandler.js?v=20261206-explore-controls-1';
+import { EncounterSystem } from './systems/EncounterSystem.js?v=20261205-protect-companion-1';
+import { NavigationSystem } from './systems/NavigationSystem.js?v=20261204-h3-actor-context-1';
 import { PlayerAutomation } from './systems/PlayerAutomation.js?v=20260608-v2-chat-persistence-dev-1';
 import { QuestSystem } from './systems/QuestSystem.js?v=20260608-v2-quest-summary-merge-2';
 import { MerchantPanel } from './panels/MerchantPanel.js?v=20260909-tab-runtime-consistency-1';
 import { CombatPanel } from './panels/CombatPanel.js?v=20260827-v2-bootstrap-status-12';
-import { ActionRailPanel } from './panels/ActionRailPanel.js?v=20261203-level-up-indicators-1';
-import { ChatPanel } from './panels/ChatPanel.js?v=20261203-level-up-indicators-1';
+import { ActionRailPanel } from './panels/ActionRailPanel.js?v=20261205-protect-companion-1';
+import { ChatPanel } from './panels/ChatPanel.js?v=20261206-choice-prompt-1';
 import { QuestPanel } from './panels/QuestPanel.js?v=20261115-quest-goals-4';
 import { InventoryPanel } from './panels/InventoryPanel.js?v=20260909-tab-runtime-consistency-1';
-import { CharacterPanel } from './panels/CharacterPanel.js?v=20261203-level-up-indicators-1';
-import { RoomViewPanel } from './panels/RoomViewPanel.js?v=20261203-level-up-indicators-1';
+import { CharacterPanel } from './panels/CharacterPanel.js?v=20261204-sensory-perception-1';
+import { RoomViewPanel } from './panels/RoomViewPanel.js?v=20261204-level-up-instance-links-1';
 import { StatusPanel } from './panels/StatusPanel.js?v=20261109-visible-runtime-sync-1';
 import { normalizeInventoryState } from './utils/inventory-utils.js';
 import { normalizeQuestSummaryPayload } from './utils/quest-utils.js?v=20261115-quest-goals-4';
@@ -48,7 +48,7 @@ import { normalizeAuthoritativeStateActorRef } from './utils/authoritative-state
 import { GameShellFetchBridge } from './shell/GameShellFetchBridge.js?v=20261008-chat-history-bus-guard-1';
 import { GameShellCampaignSettingsCoordinator } from './shell/GameShellCampaignSettingsCoordinator.js?v=20261115-storyline-filter-1';
 import { GameShellTargetPickController } from './shell/GameShellTargetPickController.js';
-import { GameShellQuestCoordinator } from './shell/GameShellQuestCoordinator.js?v=20261115-quest-goals-4';
+import { GameShellQuestCoordinator } from './shell/GameShellQuestCoordinator.js?v=20261204-h3-item-projection-1';
 import { GameShellRoomGenerationCoordinator } from './shell/GameShellRoomGenerationCoordinator.js';
 import { SpriteService } from '../SpriteService.js?v=20260828-v5-map-actor-portraits-1';
 import { GameCoordinator } from '../game-coordinator/GameCoordinator.js?v=20261129-pinned-state-identity-1';
@@ -103,7 +103,7 @@ import {
   _buildRenderableProjectionKey,
   _buildLogicalActorIdentityKey,
   _buildRuntimeBundleQueryForRoom,
-} from './shell/GameShellProjectionHelpers.js?v=20261024-campaign-storylines-1';
+} from './shell/GameShellProjectionHelpers.js?v=20261204-h3-item-projection-1';
 /** Canvas config defaults — matches old hexmap behavior.config */
 const DEFAULT_CANVAS_CONFIG = {
   hexSize: 30,
@@ -115,7 +115,7 @@ const DEFAULT_CANVAS_CONFIG = {
   backgroundColor: 0x1a1a2e,
   serverStateSyncIntervalMs: 3000,
 };
-const HEXMAP_UI_BUILD_VERSION = '20260827-v2-bootstrap-status-1';
+const HEXMAP_UI_BUILD_VERSION = '20261204-h3-simple-scope-1';
 export class GameShell {
   /**
    * @param {HTMLElement} container - Root DOM container for hexmap-v2
@@ -153,6 +153,9 @@ export class GameShell {
     this._busUnsubs = [];
     this._inventoryRefreshSequence = 0;
     this._characterRefreshSequence = 0;
+    this._nativeScopeRefreshPending = false;
+    this._followPlayer = true;
+    this._explorationMovePending = false;
     this._lastRosterRuntimeRefreshAt = 0;
     this.reset();
 
@@ -574,6 +577,8 @@ export class GameShell {
       room: resolvedRoom,
       sceneImageUrl: resolvedRoom?.image_url ?? null,
       connections: _buildRoomConnections(normalizedRoomId, this.mapVisualState),
+      mapVisualState: this.mapVisualState,
+      displayResolution: Number(this.mapVisualState?.map_meta?.h3_scope?.display_resolution || 14),
       responders: [],
       transition,
       _source: 'shell',
@@ -905,6 +910,7 @@ export class GameShell {
 
     const applyResize = () => {
       canvas.resizeToContainer();
+      if (this._followPlayer) this._focusPlayer();
     };
 
     if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
@@ -1315,6 +1321,11 @@ export class GameShell {
       this.bus.emit('room:entities-changed', { roomId: null, entities: [] });
       return;
     }
+    if (Number(this.mapVisualState?.map_meta?.h3_scope?.display_resolution || 14) === 9) {
+      this.entityManager.clear();
+      this.bus.emit('room:entities-changed', { roomId: activeRoomId, entities: [] });
+      return;
+    }
 
     const blueprints = _buildRenderableEntityBlueprints(
       this.dungeonData,
@@ -1423,7 +1434,11 @@ export class GameShell {
    */
   _initCanvas() {
     const canvasContainer = this.container.querySelector('[data-hexmap-canvas]') ?? this.container;
-    const hexCanvas = new HexCanvas(canvasContainer, this.bus, DEFAULT_CANVAS_CONFIG);
+    const hexCanvas = new HexCanvas(canvasContainer, this.bus, {
+      ...DEFAULT_CANVAS_CONFIG,
+      interactivePassiveScope: true,
+      stagePanEnabled: false,
+    });
     hexCanvas.init();
 
     // Update RenderSystem with real PIXI containers now that canvas is initialized
@@ -1436,6 +1451,7 @@ export class GameShell {
     }
 
     const tokens = new HexTokenRenderer(hexCanvas, this.bus, {
+      isActor: (entity) => this.isActorEntity(entity) || this.isFollowerLikeEntity(entity),
       canDragEntity: (entity) => this.canDragEntityOnMap(entity),
       onDragStart: (entity) => {
         this.selectEntity(entity, { suppressCoordinatorResync: true });
@@ -1471,6 +1487,175 @@ export class GameShell {
     this.canvas = { app: hexCanvas, tokens, fog, input };
   }
 
+  _focusPlayer() {
+    const canvas = this.canvas?.app;
+    if (!canvas?.app?.screen || this._nativeScopeRefreshPending) return false;
+
+    let hex;
+    let position;
+    const scope = this.mapVisualState?.map_meta?.h3_scope;
+    if (scope && Number(scope.display_resolution || 14) === 9) {
+      const room = this.mapVisualState?.topology?.rooms?.[this.resolveActiveRoomId()];
+      const actorCell = room?.hexes?.find((cell) => cell.hex_id === scope.h3_index_res14);
+      if (!actorCell?.h3_index_res9) return false;
+      hex = canvas.hexContainer?.children.find((child) =>
+        child.roomHexData?.h3_index_res9 === actorCell.h3_index_res9);
+    } else {
+      const player = this.findLaunchPlayerEntity();
+      const actorPosition = player?.getComponent?.('PositionComponent');
+      if (!actorPosition || !Number.isInteger(actorPosition.q) || !Number.isInteger(actorPosition.r)) return false;
+      position = this.canvas?.tokens?.getRenderedPosition(player);
+      hex = canvas.findHexByCoords(actorPosition.q, actorPosition.r);
+    }
+    if (!position && !hex) return false;
+    position = position || { x: hex.x, y: hex.y };
+    const scale = canvas.getWorldScale();
+    canvas.setWorldPosition(
+      canvas.app.screen.width / 2 - position.x * scale,
+      canvas.app.screen.height / 2 - position.y * scale,
+    );
+    return true;
+  }
+
+  _bindCanvasResizeObserver() {
+    const wrapper = this.canvas?.app?.container;
+    if (!wrapper || this._canvasResizeObserver) return;
+    let frame = 0;
+    this._canvasResizeObserver = new ResizeObserver(() => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        this.canvas.app.resizeToContainer();
+        if (this._followPlayer) this._focusPlayer();
+      });
+    });
+    this._canvasResizeObserver.observe(wrapper);
+  }
+
+  _bindRightDragPan() {
+    const canvas = this.canvas?.app;
+    const view = canvas?.app?.view;
+    if (!view) return;
+    let drag = null;
+    const onDown = (event) => {
+      if (event.button !== 2 || drag) return;
+      const rect = view.getBoundingClientRect();
+      const x = (event.clientX - rect.left) * canvas.app.screen.width / rect.width;
+      const y = (event.clientY - rect.top) * canvas.app.screen.height / rect.height;
+      const coords = canvas.globalToAxial(x, y);
+      drag = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        lastX: event.clientX,
+        lastY: event.clientY,
+        moved: false,
+        hex: coords ? canvas.findHexByCoords(coords.q, coords.r) : null,
+        clientX: event.clientX,
+        clientY: event.clientY,
+      };
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      view.setPointerCapture(event.pointerId);
+    };
+    const onMove = (event) => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >= 5) {
+        drag.moved = true;
+        this.bus.emit('canvas:pan-started');
+      }
+      if (drag.moved) {
+        const rect = view.getBoundingClientRect();
+        canvas.panBy(
+          (event.clientX - drag.lastX) * canvas.app.screen.width / rect.width,
+          (event.clientY - drag.lastY) * canvas.app.screen.height / rect.height,
+        );
+        drag.lastX = event.clientX;
+        drag.lastY = event.clientY;
+      }
+    };
+    const finish = (event) => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const completed = drag;
+      drag = null;
+      if (view.hasPointerCapture(event.pointerId)) view.releasePointerCapture(event.pointerId);
+      if (event.type === 'pointerup' && !completed.moved && this.isLiveCombatEncounterActive()
+        && canvas.currentDisplayResolution !== 9 && completed.hex?.hexData
+        && !completed.hex.roomHexData?.h3_scope_passive) {
+        this.bus.emit('canvas:hex-clicked', {
+          ...completed.hex.hexData,
+          roomHex: completed.hex.roomHexData,
+          button: 2,
+          clientX: completed.clientX,
+          clientY: completed.clientY,
+        });
+      }
+    };
+    const cancel = () => { drag = null; };
+    view.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', finish, true);
+    window.addEventListener('pointercancel', finish, true);
+    view.addEventListener('lostpointercapture', cancel);
+    window.addEventListener('blur', cancel);
+    this._domUnsubs.push(() => {
+      view.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', finish, true);
+      window.removeEventListener('pointercancel', finish, true);
+      view.removeEventListener('lostpointercapture', cancel);
+      window.removeEventListener('blur', cancel);
+    });
+  }
+
+  _promptUndefinedDistrict() {
+    if (this._undefinedDistrictPromptOpen) return;
+    this._undefinedDistrictPromptOpen = true;
+    this.bus.emit('chat:choice-prompt', {
+      speaker: 'System',
+      text: 'This area is outside every district defined in this storyline. Generate a new district here?',
+      choices: [
+        { id: 'generate', label: 'Generate district' },
+        { id: 'decline', label: 'Not now' },
+      ],
+      onChoice: (choice) => {
+        this._undefinedDistrictPromptOpen = false;
+        this.bus.emit('chat:system-message', {
+          speaker: 'System',
+          kind: 'system',
+          view: 'room',
+          channel: 'room',
+          text: choice === 'generate'
+            ? 'District generation is planned but not built yet. This area cannot be entered for now.'
+            : 'This area is outside the storyline districts and cannot be entered.',
+        });
+      },
+    });
+  }
+
+  _movePlayerToHex(q, r) {
+    const actor = this.findLaunchPlayerEntity();
+    if (this._explorationMovePending || this._nativeScopeRefreshPending || !this.canDragEntityOnMap(actor)) {
+      this.bus.emit('chat:system-message', {
+        speaker: 'System',
+        kind: 'error',
+        text: this._nativeScopeRefreshPending
+          ? 'Waiting for the server to refresh the map before moving.'
+          : (this._explorationMovePending
+            ? 'Waiting for the server to finish the previous move.'
+            : 'The player actor is unavailable or cannot be moved.'),
+      });
+      return;
+    }
+    this._explorationMovePending = true;
+    void this.moveEntityWithinRoom(actor, String(this.resolveActiveRoomId() || ''), q, r)
+      .finally(() => { this._explorationMovePending = false; });
+  }
+
   _bindMapControls() {
     this._domUnsubs.forEach((fn) => fn());
     this._domUnsubs = [];
@@ -1504,15 +1689,83 @@ export class GameShell {
 
     bindClick('reset-view', () => {
       this.bus?.emit('canvas:reset-view');
+      if (this._followPlayer) this._focusPlayer();
     });
 
+    bindClick('refocus-player', () => {
+      this._followPlayer = true;
+      if (!this._focusPlayer()) {
+        this.bus?.emit('chat:system-message', {
+          speaker: 'System',
+          kind: 'error',
+          text: 'Unable to focus the map: the player position is unavailable.',
+        });
+      }
+    });
+
+    this._bindRightDragPan();
+    this._bindCanvasResizeObserver();
+
     const onKeydown = (event) => {
-      if (event.key !== 'Escape') {
+      if (event.key === 'Escape') {
+        if (this._targetPickSession) {
+          this._clearTargetPickSession('escape');
+        }
         return;
       }
-      if (this._targetPickSession) {
-        this._clearTargetPickSession('escape');
+      const directions = {
+        q: [-1, 0],
+        w: [0, -1],
+        e: [1, -1],
+        a: [-1, 1],
+        s: [0, 1],
+        d: [1, 0],
+      };
+      const direction = directions[String(event.key).toLowerCase()];
+      const mapPanel = this.container.querySelector('#game-panel-map');
+      const target = event.target;
+      if (!direction || event.defaultPrevented || event.repeat || event.isComposing
+        || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+        || target?.isContentEditable || target?.closest?.('input, textarea, select, [contenteditable="true"], [role="textbox"]')
+        || !mapPanel || mapPanel.hidden || this._targetPickSession || this.isLiveCombatEncounterActive()) {
+        return;
       }
+      event.preventDefault();
+      if (this._nativeScopeRefreshPending) {
+        this.bus.emit('chat:system-message', {
+          speaker: 'System', kind: 'error', text: 'Waiting for the server to refresh the map before moving.',
+        });
+        return;
+      }
+      if (this.canvas?.app?.currentDisplayResolution !== 14) {
+        this.bus.emit('chat:system-message', {
+          speaker: 'System', kind: 'error', text: 'Switch to Tactical (r14) to move the player.',
+        });
+        return;
+      }
+      const position = this.findLaunchPlayerEntity()?.getComponent?.('PositionComponent');
+      if (!position || !Number.isInteger(position.q) || !Number.isInteger(position.r)) {
+        this.bus.emit('chat:system-message', {
+          speaker: 'System', kind: 'error', text: 'The player position is unavailable.',
+        });
+        return;
+      }
+      const q = position.q + direction[0];
+      const r = position.r + direction[1];
+      const hex = this.canvas?.app?.findHexByCoords(q, r);
+      if (!hex) {
+        // The player's r11 scope always covers adjacent hexes, so a missing
+        // neighbor lies outside every district defined for this storyline.
+        this._promptUndefinedDistrict();
+        return;
+      }
+      if (hex.roomHexData?.is_visible === false) {
+        this.bus.emit('chat:system-message', {
+          speaker: 'System', kind: 'error', text: 'The adjacent hex is not visible in the current map.',
+        });
+        return;
+      }
+      this._movePlayerToHex(q, r);
     };
     window.addEventListener('keydown', onKeydown);
     this._domUnsubs.push(() => window.removeEventListener('keydown', onKeydown));
@@ -1523,6 +1776,87 @@ export class GameShell {
     this._busUnsubs = [];
 
     this._busUnsubs.push(
+      this.bus.on('canvas:pan-started', () => {
+        this._followPlayer = false;
+        this._hideHexContextMenu();
+      }),
+      this.bus.on('entity:moved', ({ entity } = {}) => {
+        const player = this.findLaunchPlayerEntity();
+        if (this._followPlayer && player && entity?.id === player.id) this._focusPlayer();
+      }),
+      this.bus.on('canvas:actor-motion', ({ entity } = {}) => {
+        const player = this.findLaunchPlayerEntity();
+        if (this._followPlayer && player && entity?.id === player.id) this._focusPlayer();
+      }),
+      this.bus.on('room:entities-changed', () => {
+        if (this._followPlayer) this._focusPlayer();
+      }),
+      this.bus.on('map:scope-refresh-pending', ({ pending } = {}) => {
+        if (!pending && this._followPlayer) this._focusPlayer();
+      }),
+      this.bus.on('map:resolution-requested', ({ resolution } = {}) => {
+        const requestedResolution = Number(resolution);
+        const acceptedResolution = Number(this.mapVisualState?.map_meta?.h3_scope?.display_resolution || 14);
+        if (![9, 14].includes(requestedResolution)) {
+          this.bus.emit('map:resolution-rejected', {
+            acceptedResolution,
+            message: 'Only r14 Tactical and r9 District views are supported.',
+          });
+          return;
+        }
+        if (!this.mapVisualState?.map_meta?.h3_scope) {
+          this.bus.emit('map:resolution-rejected', {
+            acceptedResolution,
+            message: 'This map does not provide an authorized H3 resolution view.',
+          });
+          return;
+        }
+        if (this._targetPickSession) {
+          this.bus.emit('map:resolution-rejected', {
+            acceptedResolution,
+            message: 'Finish or cancel target selection before changing map resolution.',
+          });
+          return;
+        }
+        const requestSequence = (this._h3ResolutionRequestSequence || 0) + 1;
+        this._h3ResolutionRequestSequence = requestSequence;
+        const request = this.loadRuntimeStateBundle({
+          map_id: this.dungeonData?.map_id || this.launchContext?.map_id,
+          display_resolution: requestedResolution,
+        });
+        void request.then(() => {
+          if (requestSequence !== this._h3ResolutionRequestSequence) {
+            return;
+          }
+          const status = this.container.querySelector('[data-status="map-resolution"]');
+          if (status) {
+            status.textContent = requestedResolution === 9
+              ? 'Showing District view (r9).'
+              : 'Showing Tactical view (r14); neighboring cells are shaded.';
+          }
+        }).catch((error) => {
+          if (requestSequence !== this._h3ResolutionRequestSequence) {
+            return;
+          }
+          const currentAcceptedResolution = Number(
+            this.mapVisualState?.map_meta?.h3_scope?.display_resolution || acceptedResolution,
+          );
+          const message = this._nativeScopeRefreshPending
+            ? 'Unable to load the requested resolution; map actions remain paused. Change resolution to retry.'
+            : `Unable to load requested map resolution; still showing r${currentAcceptedResolution}.`;
+          this.bus.emit('map:resolution-rejected', {
+            acceptedResolution: currentAcceptedResolution,
+            message,
+          });
+          this.bus.emit('chat:system-message', { speaker: 'System', kind: 'error', text: message });
+          const status = this.container.querySelector('[data-status="map-resolution"]');
+          if (status) {
+            status.textContent = message;
+          }
+          console.error('[GameShell] H3 display resolution request failed:', error);
+        });
+      }),
+
       this.bus.on('runtime:state-committed', ({ snapshot, syncHealth } = {}) => {
         this._syncEncounterPlacementsFromRuntimeSnapshot(snapshot);
         this._applyRuntimeSyncHealth(
@@ -1530,6 +1864,13 @@ export class GameShell {
           { snapshot },
         );
         this._reportPanelRendersForCommittedSnapshot(snapshot?.snapshotId || null);
+      }),
+
+      this.bus.on('canvas:district-selected', () => {
+        const status = this.container.querySelector('[data-status="map-resolution"]');
+        if (status) {
+          status.textContent = 'District view is for overview. Switch to Tactical (r14) to move or pick a tactical target.';
+        }
       }),
 
       this.bus.on('runtime:sync-health-changed', ({ syncHealth, reason } = {}) => {
@@ -1545,8 +1886,25 @@ export class GameShell {
         this._setStateValue('hoveredHex', null);
       }),
 
-      this.bus.on('hex:clicked', ({ q, r, button = 0, clientX = null, clientY = null, entities = [] } = {}) => {
+      this.bus.on('hex:door-clicked', ({ button = 0, roomHex = null } = {}) => {
+        if (Number(button) !== 0 || this._targetPickSession || this._nativeScopeRefreshPending
+          || roomHex?.is_visible === false) {
+          return;
+        }
+        const doors = Array.isArray(roomHex?.objects)
+          ? roomHex.objects.filter((object) => object?.category === 'door')
+          : [];
+        if (doors.length === 1) {
+          void this.toggleHexDoorObject(doors[0]);
+        }
+      }),
+
+      this.bus.on('hex:clicked', ({ q, r, button = 0, clientX = null, clientY = null, entities = [], roomHex = null } = {}) => {
         if (!Number.isFinite(Number(q)) || !Number.isFinite(Number(r))) {
+          return;
+        }
+
+        if (roomHex?.h3_scope_passive && (this._targetPickSession || this.isLiveCombatEncounterActive())) {
           return;
         }
 
@@ -1557,7 +1915,9 @@ export class GameShell {
           }
         }
 
-        const hexEntities = Array.isArray(entities) && entities.length ? entities : this.getEntitiesAtHex(q, r);
+        const hexEntities = roomHex?.h3_scope_passive
+          ? []
+          : (Array.isArray(entities) && entities.length ? entities : this.getEntitiesAtHex(q, r));
         if (Number(button) === 2) {
           this.setSelectedHex(q, r, { emitDetails: false });
           this._showHexContextMenuForHex(Number(q), Number(r), {
@@ -1569,11 +1929,22 @@ export class GameShell {
         }
         this._hideHexContextMenu();
 
-        this.setSelectedHex(q, r, { emitDetails: false });
-        if (this.tryTransitionAtHex(q, r)) {
+        const hex = roomHex || this.getActiveRoomHex?.(q, r);
+        const doors = Array.isArray(hex?.objects)
+          ? hex.objects.filter((object) => object?.category === 'door')
+          : [];
+        if (doors.length === 1) {
+          void this.toggleHexDoorObject(doors[0]);
           return;
         }
 
+        if (Number(button) === 0 && !this._targetPickSession && !this.isLiveCombatEncounterActive()
+          && hexEntities.length === 0 && hex?.is_visible !== false) {
+          this._movePlayerToHex(Number(q), Number(r));
+          return;
+        }
+
+        this.setSelectedHex(q, r, { emitDetails: false });
         if (hexEntities.length === 1) {
           this.selectEntity(hexEntities[0]);
         } else if (hexEntities.length > 1) {
@@ -1635,6 +2006,24 @@ export class GameShell {
   }
 
   _beginTargetPickSession({ actionKey = '', button = null, promptLabel = '' } = {}) {
+    if (this._nativeScopeRefreshPending) {
+      const message = 'Waiting for the server to refresh the map around your position.';
+      const status = this.container.querySelector('[data-status="map-resolution"]');
+      if (status) {
+        status.textContent = message;
+      }
+      this.bus?.emit('chat:system-message', { speaker: 'System', kind: 'info', text: message });
+      return;
+    }
+    if (Number(this.mapVisualState?.map_meta?.h3_scope?.display_resolution || 14) === 9) {
+      const message = 'District view is for overview. Switch to Tactical (r14) to pick a target.';
+      const status = this.container.querySelector('[data-status="map-resolution"]');
+      if (status) {
+        status.textContent = message;
+      }
+      this.bus?.emit('chat:system-message', { speaker: 'System', kind: 'info', text: message });
+      return;
+    }
     this.targetPickController?.beginTargetPickSession({ actionKey, button, promptLabel });
   }
 
@@ -1896,6 +2285,8 @@ export class GameShell {
    * Called from Drupal.behaviors.hexMapV2.detach.
    */
   destroy() {
+    this._nativeScopeDestroyed = true;
+    this._runtimeStateRequestSequence = (this._runtimeStateRequestSequence || 0) + 1;
     this._clearTargetPickSession('destroy');
     if (this._tabChangedHandler) {
       window.removeEventListener('dungeoncrawler:game-shell-tab-changed', this._tabChangedHandler);
@@ -2040,6 +2431,9 @@ export class GameShell {
   }
 
   async _executeHexMovementAction(actionType, q, r) {
+    if (this._nativeScopeRefreshPending) {
+      return;
+    }
     const encounterSystem = this.systems?.encounter || null;
     if (this.isLiveCombatEncounterActive()) {
       if (!encounterSystem || typeof encounterSystem.executeDirectMovementAction !== 'function') {
@@ -2282,11 +2676,20 @@ export class GameShell {
     const mapId = String(query.map_id || query.mapId || '').trim();
     const dungeonLevelId = String(query.dungeon_level_id || query.dungeonLevelId || '').trim();
     const nextRoomId = String(query.next_room_id || query.nextRoomId || '').trim();
-    const startQ = Number.isFinite(Number(query.start_q ?? query.startQ)) ? Number(query.start_q ?? query.startQ) : 0;
-    const startR = Number.isFinite(Number(query.start_r ?? query.startR)) ? Number(query.start_r ?? query.startR) : 0;
+    const startQ = query.start_q ?? query.startQ;
+    const startR = query.start_r ?? query.startR;
+    const displayResolution = Number(
+      query.display_resolution
+      ?? this.mapVisualState?.map_meta?.h3_scope?.display_resolution
+      ?? this.launchContext?.display_resolution
+      ?? 14,
+    );
 
     if (!numericCampaignId) {
       throw new Error('Campaign id is required to load runtime state.');
+    }
+    if (![9, 14].includes(displayResolution)) {
+      throw new Error('Runtime state requires a designated H3 display resolution (9 or 14).');
     }
 
     params.set('campaign_id', String(numericCampaignId));
@@ -2299,16 +2702,27 @@ export class GameShell {
     if (mapId) {
       params.set('map_id', mapId);
     }
+    params.set('display_resolution', String(displayResolution));
     if (dungeonLevelId) {
       params.set('dungeon_level_id', dungeonLevelId);
     }
     if (nextRoomId) {
       params.set('next_room_id', nextRoomId);
     }
-    params.set('start_q', String(startQ));
-    params.set('start_r', String(startR));
+    if (startQ != null || startR != null) {
+      if (startQ == null || startR == null || !Number.isInteger(Number(startQ)) || !Number.isInteger(Number(startR))) {
+        throw new Error('Runtime state requires both integer start coordinates.');
+      }
+      params.set('start_q', String(Number(startQ)));
+      params.set('start_r', String(Number(startR)));
+    }
 
-    const requestId = `runtime-state-${numericCampaignId}:${roomId || this.activeRoomId || 'current'}:${Date.now()}`;
+    const requestSequence = (this._runtimeStateRequestSequence || 0) + 1;
+    this._runtimeStateRequestSequence = requestSequence;
+    const h3MovementSequence = this.mapVisualState?.map_meta?.h3_scope
+      ? (this._h3MovementSequence || 0)
+      : null;
+    const requestId = `runtime-state-${numericCampaignId}:${roomId || this.activeRoomId || 'current'}:${requestSequence}`;
     this.bus?.emit?.('game:backend-request-start', {
       requestId,
       label: 'Hydrating runtime state...',
@@ -2324,6 +2738,16 @@ export class GameShell {
         credentials: 'include',
       });
       const payload = await response.json().catch(() => ({}));
+      if (requestSequence !== this._runtimeStateRequestSequence) {
+        const error = new Error('Runtime state request was superseded by a newer request.');
+        error.code = 'runtime_state_superseded';
+        throw error;
+      }
+      if (h3MovementSequence != null && h3MovementSequence !== (this._h3MovementSequence || 0)) {
+        const error = new Error('The actor moved while the H3 map was loading.');
+        error.code = 'h3_actor_moved_during_hydration';
+        throw error;
+      }
       if (!response.ok || !payload?.success) {
         const error = new Error(payload?.error || 'Unable to load runtime state.');
         error.status = Number(response.status || 0);
@@ -2332,7 +2756,6 @@ export class GameShell {
         error.payload = payload;
         throw error;
       }
-
       this.applyRuntimeStateBundle(payload);
       return payload;
     } finally {
@@ -2404,6 +2827,9 @@ export class GameShell {
       this.panels?.actionRail?.refreshActionRail?.();
     }
     void this.syncCoordinatorStateFromServer(this.resolveActiveRoomId?.() || this.activeRoomId || '');
+    if (this._nativeScopeRefreshPending && visualState?.map_meta?.h3_scope) {
+      this._setNativeScopeRefreshPending(false);
+    }
   }
 
   async syncCoordinatorStateFromServer(expectedRoomId = '', runtimeContext = {}) {
@@ -3090,6 +3516,7 @@ export class GameShell {
       || 0
     ) || 0;
     const phase = String(snapshot?.phase || '').trim().toLowerCase();
+    const mode = String(snapshot?.encounterContext?.mode || '').trim().toLowerCase();
     // Encounter liveness is read only from the authoritative coordinator
     // snapshot. There is no second client encounter-state surface to consult;
     // the legacy ECS TurnManagementSystem default ('idle') is never fed server
@@ -3099,7 +3526,7 @@ export class GameShell {
       ?? ''
     ).trim().toLowerCase();
 
-    if (phase && phase !== 'encounter') {
+    if ((phase && phase !== 'encounter') || mode === 'room_scene') {
       return false;
     }
     if (presentationStatus && !['active', 'in_progress', 'setup', 'rolling_initiative', 'paused'].includes(presentationStatus)) {
@@ -3163,6 +3590,14 @@ export class GameShell {
     const r = Number(targetR);
     if (!Number.isFinite(q) || !Number.isFinite(r)) {
       return { valid: false, reason: 'Drop target is not a valid hex.' };
+    }
+
+    if (this.mapVisualState?.map_meta?.h3_scope && !this.isLiveCombatEncounterActive()) {
+      const roomHex = this.canvas?.app?.findHexByCoords(q, r)?.roomHexData;
+      if (!roomHex?.hex_id || roomHex.is_visible === false) {
+        return { valid: false, reason: 'The destination hex is not visible in the current map.' };
+      }
+      return { valid: true, reason: '' };
     }
 
     const roomHex = this.getActiveRoomHex(q, r);
@@ -3229,6 +3664,121 @@ export class GameShell {
     this.setSelectedHex(Number(q), Number(r), { emitDetails: false });
     if (this.getEntityCharacterId(entity) === this.resolveLaunchCharacterStateId()) {
       this.updateLaunchLocationContext(roomId, Number(q), Number(r));
+    }
+    this._onNativeActorMovement(entity, roomId, Number(q), Number(r));
+  }
+
+  _onNativeActorMovement(entity, roomId, q, r) {
+    if (!this.mapVisualState?.map_meta?.h3_scope || this._nativeScopeDestroyed) {
+      return;
+    }
+    const characterId = Number(this.getEntityCharacterId(entity) || 0);
+    const selectedId = Number(this.resolveLaunchCharacterStateId() || 0);
+    const instanceId = String(this.getEntityInstanceRef(entity) || '').trim();
+    const selectedInstance = String(this.launchCharacter?.instance_id || this.launchCharacter?.instanceId || '').trim();
+    if (!(characterId > 0 && characterId === selectedId)
+      && !(instanceId && selectedInstance && instanceId === selectedInstance)) {
+      if (String(roomId) !== String(this.resolveActiveRoomId() || '')) {
+        const player = this.findLaunchPlayerEntity();
+        const position = player?.getComponent?.('PositionComponent');
+        if (!position || !Number.isInteger(position.q) || !Number.isInteger(position.r)) {
+          this._setNativeScopeRefreshPending(true, 'Map refresh required: player position is unavailable.');
+          this.bus?.emit?.('chat:system-message', {
+            speaker: 'System', kind: 'error', text: 'Unable to refresh the map: player position is unavailable.',
+          });
+          return;
+        }
+        this._h3MovementSequence = (this._h3MovementSequence || 0) + 1;
+        this._h3LatestActorPosition = { roomId: this.resolveActiveRoomId(), q: position.q, r: position.r };
+        this._h3ForceRefresh = true;
+        void this._refreshNativeScopeAfterMovement();
+      }
+      return;
+    }
+    this._h3MovementSequence = (this._h3MovementSequence || 0) + 1;
+    this._h3LatestActorPosition = { roomId, q, r };
+    void this._refreshNativeScopeAfterMovement();
+  }
+
+  _setNativeScopeRefreshPending(pending, message = '') {
+    const nextPending = Boolean(pending);
+    const changed = nextPending !== this._nativeScopeRefreshPending;
+    this._nativeScopeRefreshPending = nextPending;
+
+    if (changed) {
+      this.bus?.emit('map:scope-refresh-pending', { pending: nextPending });
+    }
+    // Scope refreshes stream in the background: the current map, tokens and
+    // selection stay on screen until the new scope arrives.
+    if (nextPending && changed) {
+      this._hideHexContextMenu();
+      this._clearTargetPickSession('native_scope_refresh');
+    }
+    if (message) {
+      const status = this.container.querySelector('[data-status="map-resolution"]');
+      if (status) {
+        status.textContent = String(message);
+      }
+    }
+  }
+
+  async _refreshNativeScopeAfterMovement() {
+    if (this._h3ScopeRefreshRunning || this._nativeScopeDestroyed) {
+      return;
+    }
+    this._h3ScopeRefreshRunning = true;
+    try {
+      while (!this._nativeScopeDestroyed) {
+        const position = this._h3LatestActorPosition;
+        const scope = this.mapVisualState?.map_meta?.h3_scope;
+        if (!position || !scope) {
+          return;
+        }
+        const target = String(position.roomId) === String(this.resolveActiveRoomId() || '')
+          ? this.getActiveRoomHex(position.q, position.r)
+          : null;
+        if (!this._h3ForceRefresh && target?.h3_chunk_res11 && target.h3_chunk_res11 === scope.h3_chunk_res11) {
+          return;
+        }
+        const movementSequence = this._h3MovementSequence;
+        await this.canvas?.tokens?.waitForMotion(this.findLaunchPlayerEntity());
+        if (movementSequence !== this._h3MovementSequence) continue;
+        if (this._nativeScopeDestroyed) return;
+        this._h3ForceRefresh = false;
+        this._setNativeScopeRefreshPending(true);
+        try {
+          await this.loadRuntimeStateBundle({
+            map_id: this.dungeonData?.map_id || this.launchContext?.map_id,
+          });
+        } catch (error) {
+          if (movementSequence !== this._h3MovementSequence) {
+            continue;
+          }
+          if (error?.code === 'h3_actor_moved_during_hydration') {
+            continue;
+          }
+          if (error?.code === 'runtime_state_superseded') {
+            console.warn('[GameShell] H3 scope refresh superseded by newer runtime state.');
+            return;
+          }
+          console.error('[GameShell] H3 scope refresh failed:', error);
+          this._setNativeScopeRefreshPending(
+            true,
+            'Map refresh failed; map actions are paused. Change resolution to retry.',
+          );
+          this.bus?.emit?.('chat:system-message', {
+            speaker: 'System',
+            kind: 'error',
+            text: 'Unable to refresh the nearby map after movement.',
+          });
+          return;
+        }
+        if (movementSequence === this._h3MovementSequence) {
+          return;
+        }
+      }
+    } finally {
+      this._h3ScopeRefreshRunning = false;
     }
   }
 
@@ -3527,22 +4077,17 @@ export class GameShell {
     if (!campaignId || !roomId || !instanceId) {
       return false;
     }
-    const fromHex = entity?.placement?.hex && typeof entity.placement.hex === 'object'
-      ? {
-          q: Number(entity.placement.hex.q),
-          r: Number(entity.placement.hex.r),
-        }
-      : null;
-
     try {
-      const response = await fetch(`/api/campaign/${campaignId}/entity/${encodeURIComponent(instanceId)}/move`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-        },
-        credentials: 'same-origin',
-        body: JSON.stringify({
+      let requestBody;
+      if (this.mapVisualState?.map_meta?.h3_scope) {
+        const hex = this.canvas?.app?.findHexByCoords(Number(q), Number(r))?.roomHexData;
+        const targetH3 = String(hex?.hex_id || '').trim().toLowerCase();
+        if (!targetH3 || hex?.is_visible === false) {
+          throw new Error('The destination hex is not visible in the current map.');
+        }
+        requestBody = { targetH3 };
+      } else {
+        requestBody = {
           locationType: 'room',
           locationRef: roomId,
           stateData: {
@@ -3554,7 +4099,16 @@ export class GameShell {
               },
             },
           },
-        }),
+        };
+      }
+      const response = await fetch(`/api/campaign/${campaignId}/entity/${encodeURIComponent(instanceId)}/move`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        credentials: 'same-origin',
+        body: JSON.stringify(requestBody),
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok || !payload?.success) {
@@ -3566,80 +4120,26 @@ export class GameShell {
         });
         return false;
       }
+      const placement = payload?.data?.stateData?.placement;
+      const serverRoomId = String(payload?.data?.locationRef || '').trim();
+      if (!serverRoomId || !Number.isInteger(placement?.hex?.q) || !Number.isInteger(placement?.hex?.r)
+        || placement?.room_id !== serverRoomId) {
+        throw new Error('Movement succeeded, but the server returned an invalid actor placement. Refresh the map.');
+      }
+      roomId = serverRoomId;
+      q = placement.hex.q;
+      r = placement.hex.r;
       this.applyLocalEntityPlacement(entity, roomId, q, r);
       const launchActor = this.findLaunchPlayerEntity?.() || null;
       const fallbackActorRef = this.getEntityInstanceRef(launchActor);
       const fallbackCharacterId = this.getEntityCharacterId(launchActor) || this.resolveLaunchCharacterStateId() || null;
       const canResyncAsEntity = this.canResyncCoordinatorForSelectedEntity(entity);
-      await this.syncCoordinatorStateFromServer(roomId, {
+      await this.syncCoordinatorStateFromServer(canResyncAsEntity ? roomId : this.resolveActiveRoomId(), {
         actor: canResyncAsEntity ? instanceId : fallbackActorRef,
         characterId: canResyncAsEntity ? (this.getEntityCharacterId(entity) || null) : fallbackCharacterId,
       });
       const actorLabel = _getEntityDisplayName(entity);
-      const movementPacket = {
-        contract_version: 'combat.movement_packet.v1',
-        kind: 'movement_resolution',
-        actor_entity_ref: String(instanceId),
-        movement_mode: 'room_move',
-        from_hex: fromHex,
-        to_hex: { q: Number(q), r: Number(r) },
-        distance_ft: 0,
-        action_cost: 0,
-        metadata: {
-          room_id: String(roomId),
-          source: 'in_room_move',
-        },
-      };
-      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof window.CustomEvent === 'function') {
-        window.dispatchEvent(new window.CustomEvent('dungeoncrawler:game-events', {
-          detail: {
-            events: [{
-              type: 'stride',
-              actor: String(instanceId),
-              target: null,
-              narration: '',
-              data: {
-                actor_name: actorLabel,
-                from: fromHex,
-                to: { q: Number(q), r: Number(r) },
-                movement_packet: movementPacket,
-                is_forced: false,
-                action_cost: 0,
-              },
-            }],
-          },
-        }));
-      }
       const hazardEvents = Array.isArray(payload?.data?.hazardEvents) ? payload.data.hazardEvents : [];
-      if (
-        hazardEvents.length > 0 &&
-        typeof window !== 'undefined' &&
-        typeof window.dispatchEvent === 'function' &&
-        typeof window.CustomEvent === 'function'
-      ) {
-        window.dispatchEvent(new window.CustomEvent('dungeoncrawler:game-events', {
-          detail: {
-            events: hazardEvents.map((hazardEvent = {}) => ({
-              type: 'hazard_triggered',
-              source: 'room-move',
-              timestamp: new Date().toISOString(),
-              actor_id: actorId,
-              actor_name: actorLabel,
-              room_id: String(hazardEvent?.room_id || roomId),
-              q: Number(q),
-              r: Number(r),
-              data: {
-                actor_name: actorLabel,
-                room_id: String(hazardEvent?.room_id || roomId),
-                q: Number(q),
-                r: Number(r),
-                hazard: hazardEvent,
-              },
-              hazard: hazardEvent,
-            })),
-          },
-        }));
-      }
       hazardEvents.forEach((hazardEvent = {}) => {
         const hazardName = String(hazardEvent?.name || 'Hazard').trim() || 'Hazard';
         const effect = hazardEvent?.effect && typeof hazardEvent.effect === 'object' ? hazardEvent.effect : {};
@@ -3671,6 +4171,11 @@ export class GameShell {
       return true;
     } catch (error) {
       console.warn('[GameShell] room move failed', error);
+      this.bus?.emit?.('chat:system-message', {
+        speaker: 'System',
+        kind: 'error',
+        text: error?.message || 'Unable to move the actor.',
+      });
       return false;
     }
   }
@@ -3685,6 +4190,10 @@ export class GameShell {
       });
       return false;
     };
+
+    if (this._nativeScopeRefreshPending) {
+      return rejectDrop('Map movement is paused while the server refreshes the current H3 scope.');
+    }
 
     if (!this.canDragEntityOnMap(entity)) {
       return rejectDrop(
@@ -3726,6 +4235,59 @@ export class GameShell {
     }
 
     return this.moveEntityWithinRoom(entity, String(this.resolveActiveRoomId() || ''), Number(targetQ), Number(targetR));
+  }
+
+  // --- ported from hexmap.js ---
+  async toggleHexDoorObject(door) {
+    if (this._doorInteractionPending) return;
+    const actor = this.findLaunchPlayerEntity();
+    const context = this.resolveLaunchCharacterRuntimeContext();
+    const actorId = actor?.id || context.instanceId;
+    const placement = door?.placement;
+    if (!actorId || !placement?.room_id || !placement?.hex_id
+      || !Number.isSafeInteger(placement.q) || !Number.isSafeInteger(placement.r)
+      || !door?.object_instance_id || typeof door.passable !== 'boolean') {
+      this.bus.emit('chat:system-message', {
+        speaker: 'System', kind: 'error', text: 'Door or player hex data is unavailable.',
+      });
+      return;
+    }
+    this._doorInteractionPending = true;
+    try {
+      const result = await this.performCombatAction({
+        actionType: 'interact',
+        actorId,
+        characterId: context.characterId,
+        targetId: door.object_instance_id,
+        interactionType: door.passable ? 'close_door' : 'open_door',
+        actionCost: 1,
+        door: placement,
+      });
+      if (!result?.success) {
+        this.bus.emit('chat:system-message', {
+          speaker: 'System', kind: 'error', text: result?.error || 'The door interaction was rejected.',
+        });
+        return;
+      }
+      try {
+        await this.loadRuntimeStateBundle({
+          map_id: this.dungeonData?.map_id || this.launchContext?.map_id,
+          display_resolution: 14,
+        });
+      } catch (error) {
+        console.error('[GameShell] Door refresh failed', error);
+        this.bus.emit('chat:system-message', {
+          speaker: 'System', kind: 'error', text: 'The door changed, but the map could not be refreshed.',
+        });
+      }
+    } catch (error) {
+      console.error('[GameShell] Door interaction failed', error);
+      this.bus.emit('chat:system-message', {
+        speaker: 'System', kind: 'error', text: 'The door interaction failed.',
+      });
+    } finally {
+      this._doorInteractionPending = false;
+    }
   }
 
   // --- ported from hexmap.js ---
@@ -3790,28 +4352,6 @@ export class GameShell {
       objectCount: Array.isArray(activeRoomHex?.objects) ? activeRoomHex.objects.length : 0,
       connection: this.describeConnectionAtHex(q, r),
     };
-  }
-
-  // --- ported from hexmap.js ---
-  tryTransitionAtHex(q, r) {
-    const capability = this.resolveNavigationCapabilityAtHex(q, r);
-    if (!capability?.available || !capability?.target_room_id) {
-      return false;
-    }
-
-    const button = typeof document !== 'undefined' && typeof document.createElement === 'function'
-      ? document.createElement('button')
-      : { dataset: {} };
-    button.dataset.roomId = String(capability.target_room_id || '').trim();
-    button.dataset.roomName = String(capability.target_room_name || capability.target_room_id || '').trim();
-    button.dataset.connectionId = String(capability.connection_id || '').trim();
-    button.dataset.originQ = String(q);
-    button.dataset.originR = String(r);
-    if (capability.dungeon_switch?.map_id) {
-      button.dataset.mapId = String(capability.dungeon_switch.map_id).trim();
-    }
-    this.bus?.emit('user:navigate', { button });
-    return true;
   }
 
   // --- ported from hexmap.js ---
@@ -3928,13 +4468,30 @@ export class GameShell {
       || this.launchCharacter?.instanceId
       || this.launchCharacter?.instance_id
       || null;
+    const launchEntityRef = this.launchCharacter?.instanceId
+      || this.launchCharacter?.instance_id
+      || null;
+    const isLaunchActor = Boolean(resolvedEntityRef && launchEntityRef
+      && String(resolvedEntityRef) === String(launchEntityRef));
 
-    this.updateLaunchLocationContext(roomId, q, r);
     if (!campaignId || !nextRoomId || !resolvedEntityRef) {
-      return;
+      this.bus?.emit?.('chat:system-message', {
+        speaker: 'System',
+        kind: 'error',
+        text: 'Cannot save an actor position without campaign, room, and actor identities.',
+      });
+      return Promise.resolve(false);
+    }
+    if (q == null || r == null || !Number.isInteger(Number(q)) || !Number.isInteger(Number(r))) {
+      this.bus?.emit?.('chat:system-message', {
+        speaker: 'System',
+        kind: 'error',
+        text: 'Cannot save an actor position without integer hex coordinates.',
+      });
+      return Promise.resolve(false);
     }
 
-    fetch(`/api/campaign/${campaignId}/entity/${resolvedEntityRef}/move`, {
+    return fetch(`/api/campaign/${campaignId}/entity/${encodeURIComponent(resolvedEntityRef)}/move`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
       credentials: 'same-origin',
@@ -3945,8 +4502,8 @@ export class GameShell {
           placement: {
             room_id: nextRoomId,
             hex: {
-              q: Number.isFinite(Number(q)) ? Number(q) : 0,
-              r: Number.isFinite(Number(r)) ? Number(r) : 0,
+              q: Number(q),
+              r: Number(r),
             },
           },
         },
@@ -3956,24 +4513,20 @@ export class GameShell {
         if (!response.ok) {
           throw new Error(`Entity move persist failed (${response.status}).`);
         }
-        if (String(this.resolveActiveRoomId() || '').trim() !== String(nextRoomId).trim()) {
-          return;
+        if (isLaunchActor && String(this.resolveActiveRoomId() || '').trim() === String(nextRoomId).trim()) {
+          this.updateLaunchLocationContext(nextRoomId, q, r);
         }
-        await this.loadRuntimeStateBundle(this.buildRuntimeBundleQueryForRoom(nextRoomId, {
-          startQ: q,
-          startR: r,
-        }));
+        return true;
       })
-      .catch((err) => console.warn('[Location] Entity move persist failed:', err));
-
-    if (entityRef) {
-      this.launchCharacter = {
-        ...this.launchCharacter,
-        instanceId: entityRef,
-        instance_id: entityRef,
-      };
-      this.characterData = this.launchCharacter;
-    }
+      .catch((err) => {
+        console.warn('[Location] Entity move persist failed:', err);
+        this.bus?.emit?.('chat:system-message', {
+          speaker: 'System',
+          kind: 'error',
+          text: 'Unable to save the actor room position.',
+        });
+        return false;
+      });
   }
 
   /**
@@ -4205,7 +4758,9 @@ export class GameShell {
       console.error('[GameShell] performCombatAction unavailable: combat API disabled', { actionType });
       return null;
     }
-    if (!encounterId) {
+    const isDoorAction = actionType === 'interact'
+      && ['open_door', 'close_door'].includes(options?.interactionType);
+    if (!encounterId && !isDoorAction) {
       console.error('[GameShell] performCombatAction missing encounterId', { actionType, options });
       this.bus?.emit?.('chat:system-message', {
         speaker: 'System',
@@ -4237,6 +4792,10 @@ export class GameShell {
       to_hex: options?.targetHex ?? null,
       destination_hex: options?.destinationHex ?? null,
       interaction_type: options?.interactionType ?? null,
+      door_room_id: options?.door?.room_id ?? null,
+      door_hex_id: options?.door?.hex_id ?? null,
+      door_q: options?.door?.q ?? null,
+      door_r: options?.door?.r ?? null,
       message: options?.message ?? null,
       skill_name: options?.skillName ?? null,
       skill_bonus: Number.isFinite(Number(options?.skillModifier)) ? Number(options.skillModifier) : null,
@@ -4305,7 +4864,7 @@ export class GameShell {
               error: retryPayload?.error,
               result: retryPayload?.result,
             });
-            return null;
+            return isDoorAction ? retryPayload : null;
           }
           console.error('[GameShell] performCombatAction coordinator retry failed', retryErr);
           return null;
@@ -4317,7 +4876,7 @@ export class GameShell {
           error: payload?.error,
           result: payload?.result,
         });
-        return null;
+        return isDoorAction ? payload : null;
       } else {
         console.error('[GameShell] performCombatAction coordinator call failed', err);
         this.notifyServerUnavailable();
@@ -4327,7 +4886,7 @@ export class GameShell {
 
     if (!data?.success) {
       console.warn('[GameShell] performCombatAction rejected', { actionType, error: data?.error, result: data?.result });
-      return null;
+      return isDoorAction ? data : null;
     }
 
     coordinator.applyAuthoritativeUpdate?.(data);
@@ -4355,7 +4914,7 @@ export class GameShell {
     if (data?.game_state?.encounter_id) {
       this._setStateValue('encounterId', data.game_state.encounter_id);
     }
-    this._setStateValue('serverCombatMode', true);
+    if (encounterId) this._setStateValue('serverCombatMode', true);
     return data;
   }
 

@@ -112,6 +112,15 @@ function makeEntity(id, components = {}, extras = {}) {
 console.log('\n=== Hexmap V2 legacy service parity helpers ===');
 
 {
+  const connection = {
+    from_hex_id: '8e754e64992d6df',
+    from: { room_id: 'room-a', q: 2, r: -1 },
+  };
+  const hex = helpers._getConnectionHex(connection, 'from');
+  assert(hex?.q === 2 && hex?.r === -1, 'uses endpoint coordinates when connection identity is an H3 cell');
+}
+
+{
   const room = {
     hexes: [
       { q: 0, r: 0, objects: [] },

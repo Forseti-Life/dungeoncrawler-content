@@ -4,13 +4,27 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeGenerationException;
+use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
+use Drupal\dungeoncrawler_content\Service\DungeonPayloadStatePersistenceService;
 use Drupal\Core\Database\Connection;
 use Drupal\dungeoncrawler_content\Service\GraphVersionService;
 use Drupal\dungeoncrawler_content\Service\HexUtilityService;
+use Drupal\dungeoncrawler_content\Service\H3ProjectionQueueService;
+use Drupal\dungeoncrawler_content\Service\InventoryManagementService;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
 use Drupal\dungeoncrawler_content\Service\MapVisualStateProjector;
 use Drupal\dungeoncrawler_content\Service\MovementResolverService;
 use Drupal\dungeoncrawler_content\Service\RuntimeGraphAssemblerService;
+use Drupal\dungeoncrawler_content\Service\RoomRuntimeStateStore;
+use Drupal\dungeoncrawler_content\Service\RoomStateService;
+use Drupal\dungeoncrawler_content\Service\StateValidationService;
+use Drupal\Core\Logger\LoggerChannelFactoryInterface;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
+use Drupal\Core\Session\AccountProxyInterface;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
 /**
  * Published room projection consumes embedded definition snapshots only.
@@ -18,6 +32,412 @@ use PHPUnit\Framework\TestCase;
  * @group dungeoncrawler_content
  */
 class CanonicalRoomProjectionSnapshotTest extends TestCase {
+
+  /**
+   * A published door is owned by the runtime hex, not obstacle contents.
+   */
+  public function testPublishedDoorMaterializesAsHexObject(): void {
+    $definition = [
+      'object_id' => 'oak_door',
+      'label' => 'Oak door',
+      'category' => 'door',
+      'movable' => FALSE,
+      'movement' => ['passable' => FALSE, 'blocks_movement' => TRUE, 'cost_multiplier' => 1],
+    ];
+    $snapshot = $this->snapshot($definition);
+    $snapshot['family'] = $snapshot['placeable']['family'] = 'obstacle';
+    $snapshot['definition_id'] = $snapshot['placeable']['definition_id'] = 'oak_door';
+    $door = $this->entity($snapshot);
+    $door['definition_ref'] = ['family' => 'obstacle', 'definition_id' => 'oak_door', 'version' => '1.0.0'];
+    $room = [
+      'room_id' => 'tavern',
+      'hexes' => [['q' => 0, 'r' => 0, 'terrain_type' => 'stone_floor', 'h3_index_res14' => '8e754e64992d6df']],
+      'placements' => [$door],
+    ];
+    $projection = new CanonicalRoomProjectionService();
+    $resolved = ['room_id' => 'tavern', 'room_version_id' => 'version', 'room_payload' => $room];
+    $runtime = $projection->buildRuntimeRoom($resolved);
+    $hex = $runtime['_layout_data']['hexes'][0];
+    $this->assertSame($door['instance_id'], $hex['objects'][0]['object_instance_id']);
+    $this->assertFalse($hex['objects'][0]['passable']);
+    $this->assertTrue($hex['objects'][0]['blocks_movement']);
+    $this->assertSame([], $runtime['_contents_data']['obstacles']);
+    $this->assertSame([], $runtime['_contents_data']['entities']);
+    $scope = ['active_room_id' => 'tavern', 'rooms' => ['tavern' => $runtime]];
+    $this->assertFalse((new MovementResolverService(new HexUtilityService()))->isPassable(['q' => 0, 'r' => 0], $scope));
+    $visual = (new MapVisualStateProjector())->project($scope);
+    $this->assertSame($door['instance_id'], $visual['topology']['rooms']['tavern']['hexes'][0]['objects'][0]['object_instance_id']);
+
+    $resolved['room_payload']['placements'][0]['state_defaults']['passable'] = TRUE;
+    $open = $projection->buildRuntimeRoom($resolved)['_layout_data']['hexes'][0]['objects'][0];
+    $this->assertTrue($open['passable']);
+    $this->assertFalse($open['blocks_movement']);
+
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $db->query('CREATE TABLE {dc_campaign_room_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $db->query('CREATE TABLE {dc_campaign_dungeons} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, instance_id TEXT, location_type TEXT, location_ref TEXT, position_q INTEGER, position_r INTEGER, position_h3 TEXT, is_active INTEGER)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, cell_role TEXT, h3_resolution INTEGER, source_q INTEGER, source_r INTEGER)');
+    $db->insert('dc_campaign_dungeons')->fields(['campaign_id' => 1, 'dungeon_id' => 'district', 'dungeon_data' => '{}'])->execute();
+    $db->insert('dungeoncrawler_content_h3_room_cells')->fields([
+      'dungeon_id' => 'district', 'room_id' => 'tavern', 'h3_index' => '8e754e64992d6df',
+      'cell_role' => 'room_hex', 'h3_resolution' => 14, 'source_q' => 0, 'source_r' => 0,
+    ])->execute();
+    $db->insert('dc_campaign_characters')->fields([
+      'campaign_id' => 1, 'instance_id' => 'hero', 'location_type' => 'room', 'location_ref' => 'tavern',
+      'position_q' => 0, 'position_r' => 0, 'position_h3' => '8e754e64992d6df', 'is_active' => 1,
+    ])->execute();
+    $runtime['_layout_data']['metadata']['campaign_source']['h3_normalization'] = 'native_h3_level_space';
+    $store = new CanonicalRoomProjectionService($db);
+    $store->persistProjectedRoom(1, $runtime);
+    $logger = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger->method('get')->willReturn($this->createMock(LoggerInterface::class));
+    $queue = $this->createMock(H3ProjectionQueueService::class);
+    $queue->expects($this->once())->method('provisionLaunchSliceNow')
+      ->with(1, 'district', ['tavern'])->willReturn(['ready' => TRUE]);
+    $room_state = $this->getMockBuilder(RoomStateService::class)
+      ->setConstructorArgs([
+        $db,
+        $logger,
+        $this->createMock(EventDispatcherInterface::class),
+        new StateValidationService($logger),
+      ])
+      ->onlyMethods(['doorProjectionQueue'])
+      ->getMock();
+    $room_state->method('doorProjectionQueue')->willReturn($queue);
+    $transaction = $db->startTransaction();
+    $this->assertTrue($room_state->toggleHexDoor(1, 'hero', 'tavern', ['q' => 0, 'r' => 0], '8e754e64992d6df', $door['instance_id'], FALSE));
+    unset($transaction);
+    $repeat = $store->persistProjectedRoom(1, $runtime);
+    $this->assertTrue($repeat['room']['hexes'][0]['objects'][0]['passable']);
+    $stored = json_decode((string) $db->select('dc_campaign_rooms', 'r')->fields('r', ['layout_data'])
+      ->condition('campaign_id', 1)->condition('room_id', 'tavern')->execute()->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertTrue($stored['hexes'][0]['objects'][0]['passable']);
+  }
+
+  public function testPublishedDoorOutsideHexFailsProjection(): void {
+    $definition = ['object_id' => 'oak_door', 'category' => 'door', 'movement' => ['passable' => FALSE]];
+    $snapshot = $this->snapshot($definition);
+    $snapshot['family'] = $snapshot['placeable']['family'] = 'obstacle';
+    $snapshot['definition_id'] = $snapshot['placeable']['definition_id'] = 'oak_door';
+    $door = $this->entity($snapshot);
+    $door['definition_ref'] = ['family' => 'obstacle', 'definition_id' => 'oak_door', 'version' => '1.0.0'];
+    $door['anchor_hex'] = ['q' => 1, 'r' => 0];
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('one matching hex');
+    (new CanonicalRoomProjectionService())->buildRuntimeRoom([
+      'room_id' => 'tavern',
+      'room_version_id' => 'version',
+      'room_payload' => ['room_id' => 'tavern', 'hexes' => [['q' => 0, 'r' => 0]], 'placements' => [$door]],
+    ]);
+  }
+
+  public function testPublishedActorPlacementUsesAuthorityOnceAndPreservesLocalPosition(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $db->query('CREATE TABLE {dc_campaign_room_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $authority = $this->createMock(ActorCommandProcessor::class);
+    $principal = $this->createMock(AccountProxyInterface::class);
+    $authority->expects($this->once())->method('createPrepared')
+      ->with('actor.campaign.instantiate', $this->callback(function (array $fields): bool {
+        $state = json_decode($fields['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('keeper', $state['content_id']);
+        $this->assertSame('actor-placement', $state['_spawn']['placement_instance_id']);
+        $this->assertSame('1.0.0', $state['_spawn']['definition_version']);
+        $this->assertSame(-3, $fields['position_q']);
+        $this->assertSame(2, $fields['position_r']);
+        $this->assertSame('8e754e64b8ae8df', $fields['position_h3']);
+        $this->assertSame('room-placement', $fields['location_ref']);
+        $this->assertSame(12, $fields['hp_current']);
+        $this->assertSame(12, $state['hp_current']);
+        $this->assertTrue($state['hidden']);
+        $this->assertSame(3, $state['_spawn']['orientation']);
+        return TRUE;
+      }), $principal)->willReturn(['actor_row_id' => 42]);
+    $container = new ContainerBuilder();
+    $container->set('dungeoncrawler_content.actor_command_processor', $authority);
+    $container->set('current_user', $principal);
+    $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    \Drupal::setContainer($container);
+    try {
+      $source = ['placement_id' => 'room-placement', 'source_room_id' => 'room', 'room_version_id' => 'version'];
+      $room = [
+        'room_id' => 'room-placement',
+        '_layout_data' => [
+          'hexes' => [['q' => -3, 'r' => 2, 'h3_index_res14' => '8e754e64b8ae8df']],
+          'metadata' => ['campaign_source' => $source],
+        ],
+        '_contents_data' => [
+          '_source' => $source,
+          'npcs' => [[
+            'instance_id' => 'actor-placement',
+            'content_id' => 'keeper',
+            'version' => '1.0.0',
+            'position' => ['q' => -3, 'r' => 2],
+            'orientation' => 3,
+            'state_defaults' => ['hp_current' => 12, 'hidden' => FALSE],
+            'overrides' => ['hidden' => TRUE],
+            'definition_snapshot' => [
+              'payload_hash' => 'pinned-hash',
+              'payload' => [
+                'actor_type' => 'npc', 'display_name' => 'Keeper',
+                'state_data' => ['name' => 'Keeper', 'level' => 1, 'hp_current' => 16, 'max_hp' => 16, 'ac' => 12],
+              ],
+            ],
+          ]],
+        ],
+      ];
+      $projection = new CanonicalRoomProjectionService($db);
+      $projection->persistProjectedRoom(1, $room, 100);
+      $projection->persistProjectedRoom(1, $room, 101);
+    }
+    finally {
+      if ($previous === NULL) {
+        \Drupal::unsetContainer();
+      }
+      else {
+        \Drupal::setContainer($previous);
+      }
+    }
+  }
+
+  public function testInvalidPublishedActorPositionRollsBackRoom(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $db->query('CREATE TABLE {dc_campaign_room_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $authority = $this->createMock(ActorCommandProcessor::class);
+    $authority->expects($this->never())->method('createPrepared');
+    $container = new ContainerBuilder();
+    $container->set('dungeoncrawler_content.actor_command_processor', $authority);
+    $container->set('current_user', $this->createMock(AccountProxyInterface::class));
+    $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    \Drupal::setContainer($container);
+    try {
+      $source = ['placement_id' => 'room-placement', 'source_room_id' => 'room', 'room_version_id' => 'version'];
+      (new CanonicalRoomProjectionService($db))->persistProjectedRoom(1, [
+        'room_id' => 'room-placement',
+        '_layout_data' => ['hexes' => [['q' => 0, 'r' => 0]], 'metadata' => ['campaign_source' => $source]],
+        '_contents_data' => ['_source' => $source, 'npcs' => [[
+          'instance_id' => 'actor-placement', 'content_id' => 'keeper',
+          'position' => ['q' => 1, 'r' => 1],
+          'definition_snapshot' => ['payload' => [
+            'actor_type' => 'npc', 'display_name' => 'Keeper',
+            'state_data' => ['level' => 1, 'hp_current' => 16, 'max_hp' => 16, 'ac' => 12],
+          ]],
+        ]]],
+      ]);
+      $this->fail('Invalid actor position must fail.');
+    }
+    catch (\UnexpectedValueException $e) {
+      $this->assertStringContainsString('campaign_room_actor_position_invalid', $e->getMessage());
+    }
+    finally {
+      if ($previous === NULL) {
+        \Drupal::unsetContainer();
+      }
+      else {
+        \Drupal::setContainer($previous);
+      }
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_rooms}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_room_states}')->fetchField());
+  }
+
+  /**
+   * Runtime state keeps the configured chat limit and numeric types.
+   */
+  public function testRoomRuntimeStatePreservesChatAndNumericTypes(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_room_runtime_state} (campaign_id INTEGER, room_id TEXT, room_state TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $store = new RoomRuntimeStateStore($db);
+    $chat = array_map(static fn(int $i): array => ['message' => (string) $i], range(1, 502));
+    $store->syncFromRooms(1, [
+      [
+        'room_id' => 'room',
+        'gameplay_state' => ['ratio' => 1.0, 'count' => 1],
+        'chat' => $chat,
+      ],
+    ]);
+    $room = $store->loadRoomStates(1)['room'];
+    $this->assertCount(500, $room['chat']);
+    $this->assertSame('3', $room['chat'][0]['message']);
+    $this->assertSame('502', $room['chat'][499]['message']);
+    $this->assertSame(1.0, $room['gameplay_state']['ratio']);
+    $this->assertSame(1, $room['gameplay_state']['count']);
+  }
+
+  /**
+   * Invalid stored room state cannot masquerade as empty state.
+   *
+   * @dataProvider invalidRoomStates
+   */
+  public function testRoomRuntimeStateRejectsInvalidStoredData(string $encoded): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_room_runtime_state} (campaign_id INTEGER, room_id TEXT, room_state TEXT)');
+    $db->insert('dc_campaign_room_runtime_state')->fields([
+      'campaign_id' => 1,
+      'room_id' => 'room',
+      'room_state' => $encoded,
+    ])->execute();
+    $this->expectExceptionMessage('room_runtime_state_invalid:1:room');
+    (new RoomRuntimeStateStore($db))->loadRoomStates(1);
+  }
+
+  /**
+   * Invalid room-state encodings.
+   */
+  public static function invalidRoomStates(): array {
+    return [['{'], ['null'], ['"scalar"']];
+  }
+
+  /**
+   * Corrupt dungeon state is never passed to a mutator.
+   *
+   * @dataProvider invalidDungeonPayloads
+   */
+  public function testDungeonStatePersistenceRejectsCorruptStoredPayload(string $stored): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_dungeons} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
+    $db->insert('dc_campaign_dungeons')->fields([
+      'id' => 1,
+      'campaign_id' => 1,
+      'dungeon_id' => 'dungeon',
+      'dungeon_data' => $stored,
+    ])->execute();
+    $service = new DungeonPayloadStatePersistenceService($db, $this->createMock(RuntimeGraphAssemblerService::class));
+    $mutated = FALSE;
+    try {
+      $service->mutateStateByRowId(1, 1, static function (array $payload) use (&$mutated): array {
+        $mutated = TRUE;
+        return $payload;
+      });
+      $this->fail('Invalid stored data must not be overwritten.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('dungeon_payload_state_invalid:1:1', $exception->getMessage());
+    }
+    $this->assertFalse($mutated);
+    $this->assertSame($stored, $db->query('SELECT dungeon_data FROM {dc_campaign_dungeons}')->fetchField());
+  }
+
+  /**
+   * Invalid dungeon-state encodings.
+   */
+  public static function invalidDungeonPayloads(): array {
+    return [['{'], ['null'], ['[]'], [" \n []"], ['"scalar"'], ['']];
+  }
+
+  /**
+   * A whitespace-prefixed empty JSON object is valid stored state.
+   */
+  public function testDungeonStatePersistenceAcceptsEmptyObject(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_dungeons} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
+    $db->insert('dc_campaign_dungeons')->fields([
+      'id' => 1, 'campaign_id' => 1, 'dungeon_id' => 'dungeon',
+      'dungeon_data' => " \n {}",
+    ])->execute();
+    $service = new DungeonPayloadStatePersistenceService($db, $this->createMock(RuntimeGraphAssemblerService::class));
+    $this->assertTrue($service->mutateStateByRowId(1, 1, static function (array $current): array {
+      $current['room_ids'] = ['room'];
+      $current['flag'] = TRUE;
+      return $current;
+    }));
+    $saved = json_decode($db->query('SELECT dungeon_data FROM {dc_campaign_dungeons}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertTrue($saved['flag']);
+  }
+
+  /**
+   * Dungeon state changes retain numeric types in embedded room references.
+   */
+  public function testDungeonStatePersistencePreservesSnapshotNumberTypes(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_dungeons} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
+    $payload = [
+      'room_ids' => ['room'],
+      'hex_map' => ['rooms' => [[
+        'room_id' => 'room',
+        'definition_snapshot' => ['payload' => ['ratio' => 1.0, 'count' => 1]],
+      ]]],
+    ];
+    $db->insert('dc_campaign_dungeons')->fields([
+      'id' => 1, 'campaign_id' => 1, 'dungeon_id' => 'dungeon',
+      'dungeon_data' => json_encode($payload, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR),
+    ])->execute();
+    $service = new DungeonPayloadStatePersistenceService($db, $this->createMock(RuntimeGraphAssemblerService::class));
+    $this->assertTrue($service->mutateStateByRowId(1, 1, static function (array $current): array {
+      $current['flag'] = TRUE;
+      return $current;
+    }));
+    $saved = json_decode($db->query('SELECT dungeon_data FROM {dc_campaign_dungeons}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertSame(1.0, $saved['hex_map']['rooms'][0]['definition_snapshot']['payload']['ratio']);
+    $this->assertSame(1, $saved['hex_map']['rooms'][0]['definition_snapshot']['payload']['count']);
+    $this->assertTrue($saved['flag']);
+  }
+
+  /**
+   * Projected room persistence keeps captured numeric types intact.
+   */
+  public function testProjectedRoomPersistencePreservesSnapshotNumberTypes(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $db->query('CREATE TABLE {dc_campaign_room_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $source = ['placement_id' => 'placement', 'source_room_id' => 'room', 'room_version_id' => 'version'];
+    $snapshot = $this->snapshot(['ratio' => 1.0, 'count' => 1]);
+    $inventory = $this->createMock(InventoryManagementService::class);
+    $inventory->expects($this->once())->method('initializeRoomItems')
+      ->with(1, 'placement', $this->anything(), TRUE);
+    $projection = new CanonicalRoomProjectionService($db, NULL, $inventory);
+    $projection->persistProjectedRoom(1, [
+      'room_id' => 'placement',
+      '_layout_data' => ['hexes' => [['q' => 0, 'r' => 0]], 'metadata' => ['campaign_source' => $source]],
+      '_contents_data' => [
+        '_source' => $source,
+        'items' => [['definition_snapshot' => $snapshot]],
+      ],
+    ], 100);
+    $contents = json_decode($db->query('SELECT contents_data FROM {dc_campaign_rooms}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $payload = $contents['items'][0]['definition_snapshot']['payload'];
+    $this->assertSame(1.0, $payload['ratio']);
+    $this->assertSame(1, $payload['count']);
+    $this->assertTrue(CanonicalDefinitionService::placementSnapshotMatches(
+      $contents['items'][0]['definition_snapshot'], 'item', 'ledger', '1.0.0',
+    ));
+  }
+
+  public function testRoomItemInitializationFailureRollsBackNewRoom(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $db->query('CREATE TABLE {dc_campaign_room_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $inventory = $this->createMock(InventoryManagementService::class);
+    $inventory->method('initializeRoomItems')->willThrowException(new \RuntimeException('seed failed'));
+    $projection = new CanonicalRoomProjectionService($db, NULL, $inventory);
+    $source = ['placement_id' => 'placement', 'source_room_id' => 'room', 'room_version_id' => 'version'];
+    try {
+      $projection->persistProjectedRoom(1, [
+        'room_id' => 'placement',
+        '_layout_data' => ['hexes' => [['q' => 0, 'r' => 0]], 'metadata' => ['campaign_source' => $source]],
+        '_contents_data' => ['_source' => $source, 'items' => [['content_id' => 'item']]],
+      ]);
+      $this->fail('A failed item initialization must roll back room creation.');
+    }
+    catch (\RuntimeException $exception) {
+      $this->assertSame('seed failed', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_rooms}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_room_states}')->fetchField());
+  }
 
   public function testPublishedBuildingReachesRuntimeMovementAndVisualState(): void {
     $payload = ['movable' => FALSE, 'movement' => ['blocks_movement' => TRUE]];

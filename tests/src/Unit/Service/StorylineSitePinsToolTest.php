@@ -10,12 +10,16 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\StorylineBuilderGmToolContext
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\InspectStorylineSitePinsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\InspectStorylineSharingTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\InspectStorylineQuestReferencesTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\RecordStorylineQuestSourceTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\LoadExistingQuestsTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\CompareObjectVersionsTool;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeCanonicalContentResolver;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\dungeoncrawler_content\Service\StorylineDungeonManifestService;
 use Drupal\dungeoncrawler_content\Service\StorylineRealizationService;
 use Drupal\dungeoncrawler_content\Service\StorylineSharedObjectInspector;
+use Drupal\dungeoncrawler_content\Service\ObjectVersionComparisonService;
+use Drupal\dungeoncrawler_content\Service\StorylinePublicationStorage;
 use Drupal\sqlite\Driver\Database\sqlite\Connection;
 use Drupal\Tests\UnitTestCase;
 
@@ -23,6 +27,63 @@ use Drupal\Tests\UnitTestCase;
  * @group dungeoncrawler_content
  */
 final class StorylineSitePinsToolTest extends UnitTestCase {
+
+  public function testObjectVersionComparisonToolIsReadOnlyAndChecksDraftAccess(): void {
+    $options = ['database' => ':memory:'];
+    $db = new Connection(Connection::open($options), $options);
+    $db->query('CREATE TABLE {dc_canonical_item_publications} (item_id TEXT, version TEXT, source_data TEXT)');
+    foreach (['1' => 'First', '2' => 'Second'] as $version => $name) {
+      $db->insert('dc_canonical_item_publications')->fields([
+        'item_id' => 'bell', 'version' => $version, 'source_data' => json_encode(['name' => $name], JSON_THROW_ON_ERROR),
+      ])->execute();
+    }
+    $db->query('CREATE TABLE {dungeoncrawler_content_room_versions} (version_id TEXT, room_id TEXT, published_at INTEGER, room_payload TEXT, payload_hash TEXT)');
+    foreach (['r1' => 'stone', 'r2' => 'grass'] as $version => $terrain) {
+      $payload = json_encode([
+        'room_id' => 'hall', 'hexes' => [['q' => 0, 'r' => 0, 'terrain' => $terrain]],
+        'placements' => [['instance_id' => 'gate', 'state_defaults' => ['terrain' => $terrain]]],
+      ], JSON_THROW_ON_ERROR);
+      $db->insert('dungeoncrawler_content_room_versions')->fields([
+        'version_id' => $version, 'room_id' => 'hall', 'published_at' => 100,
+        'room_payload' => $payload, 'payload_hash' => hash('sha256', $payload),
+      ])->execute();
+    }
+    $db->query('CREATE TABLE {dc_canonical_storyline_versions} (publication_id TEXT PRIMARY KEY, template_id TEXT NOT NULL, template_data TEXT NOT NULL, created_at INTEGER NOT NULL, is_publication INTEGER NOT NULL DEFAULT 0)');
+    $publications = new StorylinePublicationStorage($db);
+    foreach (['1' => 'First', '2' => 'Second'] as $version => $name) {
+      $publications->recordPublished('story', [
+        'template_id' => 'story', 'version' => (string) $version,
+        'questline' => ['quest_nodes' => [['quest_id' => 'bell-task', 'goal' => $name]]],
+        'metadata' => ['storyline_builder' => ['institutions' => [['institution_id' => 'guard', 'purpose' => $name]]]],
+      ]);
+    }
+    $drafts = $this->createMock(StorylineAuthoringDraftService::class);
+    $drafts->expects($this->once())->method('getDraft')->willReturn(['payload' => []]);
+    $context = new StorylineBuilderGmToolContext('draft-1', 'editing', $drafts, $this->createMock(CanonicalDefinitionService::class));
+    $tool = new CompareObjectVersionsTool(new ObjectVersionComparisonService($db));
+    $before = (int) $db->query('SELECT total_changes()')->fetchField();
+    $result = $tool->execute(['type' => 'item', 'id' => 'bell', 'before_version' => '1', 'after_version' => '2'], $context);
+    $this->assertSame([['type' => 'changed', 'path' => '/name', 'before' => 'First', 'after' => 'Second']], $result['changes']);
+    $room = $tool->execute(['type' => 'room', 'id' => 'hall', 'before_version' => 'r1', 'after_version' => 'r2'], $context);
+    $this->assertSame(['/hexes/0/terrain', '/placements/0/state_defaults/terrain'], array_column($room['changes'], 'path'));
+    $hex = $tool->execute(['type' => 'hex', 'id' => 'hall', 'before_version' => 'r1', 'after_version' => 'r2', 'q' => 0, 'r' => 0], $context);
+    $this->assertSame(['/terrain'], array_column($hex['changes'], 'path'));
+    $this->assertSame(['q' => 0, 'r' => 0], $hex['coordinates']);
+    $placement = $tool->execute(['type' => 'placement', 'id' => 'hall', 'placement_id' => 'gate', 'before_version' => 'r1', 'after_version' => 'r2'], $context);
+    $this->assertSame(['/state_defaults/terrain'], array_column($placement['changes'], 'path'));
+    $task = $tool->execute(['type' => 'task', 'id' => 'story', 'task_id' => 'bell-task', 'before_version' => '1', 'after_version' => '2'], $context);
+    $this->assertSame(['/task/goal'], array_column($task['changes'], 'path'));
+    $institution = $tool->execute(['type' => 'storyline_institution', 'id' => 'story', 'institution_id' => 'guard', 'before_version' => '1', 'after_version' => '2'], $context);
+    $this->assertSame(['/purpose'], array_column($institution['changes'], 'path'));
+    $this->assertFalse($tool->definition()->mutating);
+    $selectable = (new AgentHarnessManagementService())->filterToolsForNaturalLanguage([
+      'families' => ['context' => [$tool->definition()->toArray()]],
+    ], 'Storyline Builder');
+    $this->assertContains('compare_object_versions', array_column($selectable, 'name'));
+    $this->assertSame($before, (int) $db->query('SELECT total_changes()')->fetchField());
+    $this->expectExceptionMessage('object_version_type_unsupported:institution');
+    $tool->execute(['type' => 'institution', 'id' => 'bell', 'before_version' => '1', 'after_version' => '2'], $context);
+  }
 
   public function testExistingQuestInspectionReportsAmbiguousVersionsWithoutChoosingOne(): void {
     $options = ['database' => ':memory:'];
@@ -302,6 +363,9 @@ final class StorylineSitePinsToolTest extends UnitTestCase {
     $result = $tool->execute([], $context);
     $by_id = array_column($result['quests'], NULL, 'quest_id');
     $this->assertSame('1.0', $by_id['quest']['version']);
+    $current = (new CanonicalQuestTemplateService($db))->describeStorylineQuestSource('quest', '1.0');
+    $this->assertSame($current['snapshot_hash'], $by_id['quest']['observed_source_hash']);
+    $this->assertSame(['status' => 'matched', 'source_owner' => 'story', 'authority_owner' => 'story'], $by_id['quest']['ownership_evidence']);
     $this->assertSame([
       ['kind' => 'unresolved_prerequisites', 'path' => 'prerequisites', 'value' => '{"completed_quests":["campaign-quest"],"reputation":[{"institution":"guild","minimum":10}],"items":{"key":2}}'],
       ['kind' => 'unclassified_target', 'path' => 'objectives_schema[0].objectives[0].target', 'value' => 'unknown'],
@@ -318,6 +382,7 @@ final class StorylineSitePinsToolTest extends UnitTestCase {
     $this->assertStringContainsString('quarantined', $by_id['quarantined']['issue']);
     $this->assertFalse($result['complete']);
     $this->assertStringContainsString('not pins or ownership', $result['note']);
+    $this->assertStringContainsString('not proof of publication', $result['note']);
     $this->assertSame($changes, (int) $db->query('SELECT total_changes()')->fetchField());
     $tools = (new AgentHarnessManagementService())->filterToolsForNaturalLanguage([
       'families' => ['context' => [$tool->definition()->toArray()]],
@@ -339,6 +404,42 @@ final class StorylineSitePinsToolTest extends UnitTestCase {
     $tool->execute([], $context);
   }
 
+  public function testQuestReferenceInspectionReportsSourceChangesAtTheSameVersion(): void {
+    [$tool, $context, $db] = $this->questReferenceFixture();
+    $before = array_column($tool->execute([], $context)['quests'], NULL, 'quest_id')['quest']['observed_source_hash'];
+    $db->update('dc_canonical_quests')->fields(['name' => 'Changed quest'])->condition('template_id', 'quest')->execute();
+    $after = array_column($tool->execute([], $context)['quests'], NULL, 'quest_id')['quest']['observed_source_hash'];
+    $this->assertNotSame($before, $after);
+  }
+
+  public function testQuestReferenceInspectionRequiresQuarantineStorage(): void {
+    [$tool, $context, $db] = $this->questReferenceFixture();
+    $db->schema()->dropTable('dungeoncrawler_content_definition_quarantine');
+    $this->expectExceptionMessage('quest_quarantine_storage_unavailable:quest');
+    $tool->execute([], $context);
+  }
+
+  public function testQuestSourceRecordingToolUsesInspectedRevisionAndPlainLanguage(): void {
+    $drafts = $this->createMock(StorylineAuthoringDraftService::class);
+    $hash = str_repeat('a', 64);
+    $receipt = ['quest_id' => 'quest', 'version' => '1.0', 'source_hash' => $hash];
+    $drafts->expects($this->once())->method('recordDraftQuestSource')
+      ->with('draft-1', 3, 'quest', '1.0', $hash)->willReturn($receipt);
+    $context = new StorylineBuilderGmToolContext('draft-1', 'editing', $drafts, $this->createMock(CanonicalDefinitionService::class));
+    $tool = new RecordStorylineQuestSourceTool();
+    $result = $tool->execute([
+      'expected_revision' => 3, 'quest_id' => 'quest', 'version' => '1.0', 'observed_source_hash' => $hash,
+    ], $context);
+    $this->assertSame($receipt, $result['quest_source_capture']);
+    $this->assertTrue($tool->definition()->toArray()['mutating']);
+    $harness = new AgentHarnessManagementService();
+    $tools = $harness->filterToolsForNaturalLanguage(['families' => ['execution' => [$tool->definition()->toArray()]]], 'Storyline Builder');
+    $this->assertSame('record_storyline_quest_source', $tools[0]['name']);
+    $summary = $harness->synthesizeDeterministicMutationResponse('record_storyline_quest_source', $result, [], 'Storyline Builder');
+    $this->assertStringContainsString('did not publish', $summary['answer']);
+    $this->assertStringNotContainsString($hash, $summary['answer']);
+  }
+
   public function testQuestReferenceInspectionRejectsMalformedPrerequisites(): void {
     [$tool, $context, $db] = $this->questReferenceFixture();
     $db->update('dc_canonical_quests')->fields([
@@ -351,7 +452,8 @@ final class StorylineSitePinsToolTest extends UnitTestCase {
   private function questReferenceFixture(): array {
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
-    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, quest_type TEXT, prerequisites TEXT, objectives_schema TEXT, rewards_schema TEXT)');
+    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, quest_type TEXT, storyline_template_id TEXT, prerequisites TEXT, objectives_schema TEXT, rewards_schema TEXT)');
+    $db->query('CREATE TABLE {dc_canonical_quest_owners} (template_id TEXT PRIMARY KEY, lock_marker INTEGER NOT NULL DEFAULT 0, initialized INTEGER NOT NULL DEFAULT 0, storyline_template_id TEXT)');
     $db->query('CREATE TABLE {dungeoncrawler_content_definition_quarantine} (id INTEGER, family TEXT, definition_id TEXT)');
     foreach ([
       ['quest', '1.0'],
@@ -361,11 +463,15 @@ final class StorylineSitePinsToolTest extends UnitTestCase {
     ] as [$id, $version]) {
       $db->insert('dc_canonical_quests')->fields([
         'template_id' => $id, 'version' => $version, 'name' => $id, 'quest_type' => 'story',
+        'storyline_template_id' => $id === 'quest' ? 'story' : NULL,
         'prerequisites' => '{"completed_quests":["campaign-quest"],"reputation":[{"institution":"guild","minimum":10}],"items":{"key":2}}',
         'objectives_schema' => '[{"phase":1,"objectives":[{"type":"interact","target":"unknown"}]}]',
         'rewards_schema' => '{"items":{"loot_table":"loot"}}',
       ])->execute();
     }
+    $db->insert('dc_canonical_quest_owners')->fields([
+      'template_id' => 'quest', 'initialized' => 1, 'storyline_template_id' => 'story',
+    ])->execute();
     $db->insert('dungeoncrawler_content_definition_quarantine')->fields([
       'id' => 1, 'family' => 'quest', 'definition_id' => 'quarantined',
     ])->execute();

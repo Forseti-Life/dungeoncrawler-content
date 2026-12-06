@@ -3,9 +3,8 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Core\Database\Connection;
-use Drupal\Core\Database\Query\Select;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Core\Database\Query\Update;
-use Drupal\Core\Database\StatementInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\dungeoncrawler_content\Service\AiGmService;
 use Drupal\dungeoncrawler_content\Service\CharacterStateService;
@@ -92,7 +91,7 @@ class ExplorationPhaseHandlerRoomPerceptionTest extends UnitTestCase {
     $clue['revealed'] = FALSE;
     $this->assertStringNotContainsString($clue['search_narration'], $handler->processSearch('pc-1', $explicit, $state, $dungeon, 42)['narration']);
     $clue['revealed'] = TRUE;
-    $this->assertSame($clue['search_narration'], $handler->processIntent([
+    $this->assertStringContainsString($clue['search_narration'], $handler->processIntent([
       'type' => 'search',
       'actor' => 'pc-1',
       'params' => $explicit,
@@ -125,8 +124,8 @@ class ExplorationPhaseHandlerRoomPerceptionTest extends UnitTestCase {
     $this->assertTrue($response['success']);
     $this->assertSame(['searched' => TRUE], $response['result']);
     $this->assertSearchMechanicsHidden($response);
-    $this->assertSame('You search the area carefully but do not uncover anything new.', $response['narration']);
-    $this->assertArrayNotHasKey('revealed_sensory_details', $dungeon_data['rooms'][0]['gameplay_state']);
+    $this->assertSame('A sour mildew smell rises from the soaked flagstones.', $response['narration']);
+    $this->assertArrayHasKey('smell', $dungeon_data['rooms'][0]['gameplay_state']['revealed_sensory_details']);
   }
 
   /**
@@ -158,7 +157,8 @@ class ExplorationPhaseHandlerRoomPerceptionTest extends UnitTestCase {
       $this->createMock(CharacterStateService::class),
       $roller,
       $this->createMock(AiGmService::class),
-      $this->createMock(StorylineQuestLifecycleService::class)
+      $this->createMock(StorylineQuestLifecycleService::class),
+      $this->createMock(DungeonPayloadStatePersistenceService::class)
     ) extends ExplorationPhaseHandler {
       protected function hasPendingQuestSearchDiscovery(int $campaign_id, string $actor_id, array $params, array $dungeon_data): bool {
         return TRUE;
@@ -243,7 +243,7 @@ class ExplorationPhaseHandlerRoomPerceptionTest extends UnitTestCase {
   /**
    * @covers ::processIntent
    */
-  public function testRepeatedSearchDoesNotRevealSensoryDetails(): void {
+  public function testRepeatedSearchAdvancesCanonicalSensoryDetails(): void {
     $roller = $this->createMock(NumberGenerationService::class);
     $roller->expects($this->exactly(2))
       ->method('rollPathfinderDie')
@@ -272,15 +272,17 @@ class ExplorationPhaseHandlerRoomPerceptionTest extends UnitTestCase {
 
     $this->assertSearchMechanicsHidden($first);
     $this->assertSearchMechanicsHidden($second);
-    $this->assertArrayNotHasKey('revealed_sensory_details', $dungeon_data['rooms'][0]['gameplay_state']);
-    $this->assertSame('You search the area carefully but do not uncover anything new.', $first['narration']);
-    $this->assertSame('You search the area carefully but do not uncover anything new.', $second['narration']);
+    $revealed = $dungeon_data['rooms'][0]['gameplay_state']['revealed_sensory_details'];
+    $this->assertArrayHasKey('smell', $revealed);
+    $this->assertArrayHasKey('sound', $revealed);
+    $this->assertSame('A sour mildew smell rises from the soaked flagstones.', $first['narration']);
+    $this->assertSame('Soft dripping water and distant runoff echo through the room.', $second['narration']);
   }
 
   /**
    * @covers ::processIntent
    */
-  public function testSearchIgnoresRequestedSenseAndStillOnlyChecksQuestItems(): void {
+  public function testSearchHonorsRequestedSensoryTier(): void {
     $roller = $this->createMock(NumberGenerationService::class);
     $roller->expects($this->once())
       ->method('rollPathfinderDie')
@@ -302,8 +304,14 @@ class ExplorationPhaseHandlerRoomPerceptionTest extends UnitTestCase {
 
     $this->assertTrue($response['success']);
     $this->assertSearchMechanicsHidden($response);
-    $this->assertArrayNotHasKey('revealed_sensory_details', $dungeon_data['rooms'][0]['gameplay_state']);
-    $this->assertSame('You search the area carefully but do not uncover anything new.', $response['narration']);
+    $this->assertArrayHasKey(
+      'sound',
+      $dungeon_data['rooms'][0]['gameplay_state']['revealed_sensory_details']
+    );
+    $this->assertSame(
+      'Soft dripping water and distant runoff echo through the room.',
+      $response['narration']
+    );
   }
 
   /**
@@ -341,7 +349,7 @@ class ExplorationPhaseHandlerRoomPerceptionTest extends UnitTestCase {
   /**
    * @covers ::processIntent
    */
-  public function testSearchUsesActorPerceptionModifierButDoesNotRevealRoomDetails(): void {
+  public function testSearchUsesActorPerceptionModifierToRevealRoomDetails(): void {
     $roller = $this->createMock(NumberGenerationService::class);
     $roller->expects($this->once())
       ->method('rollPathfinderDie')
@@ -363,8 +371,11 @@ class ExplorationPhaseHandlerRoomPerceptionTest extends UnitTestCase {
 
     $this->assertTrue($response['success']);
     $this->assertSearchMechanicsHidden($response);
-    $this->assertSame('You search the area carefully but do not uncover anything new.', $response['narration']);
-    $this->assertArrayNotHasKey('revealed_sensory_details', $dungeon_data['rooms'][0]['gameplay_state']);
+    $this->assertSame('A sour mildew smell rises from the soaked flagstones.', $response['narration']);
+    $this->assertArrayHasKey(
+      'smell',
+      $dungeon_data['rooms'][0]['gameplay_state']['revealed_sensory_details']
+    );
   }
 
   /**
@@ -396,7 +407,8 @@ class ExplorationPhaseHandlerRoomPerceptionTest extends UnitTestCase {
       $this->createMock(CharacterStateService::class),
       $roller,
       $this->createMock(AiGmService::class),
-      $this->createMock(StorylineQuestLifecycleService::class)
+      $this->createMock(StorylineQuestLifecycleService::class),
+      $this->createMock(DungeonPayloadStatePersistenceService::class)
     ) extends ExplorationPhaseHandler {
       protected function resolveAllQuestSearchCollectibleDiscoveries(int $campaign_id, string $actor_id, array $params, array &$dungeon_data): array {
         return [
@@ -464,7 +476,8 @@ class ExplorationPhaseHandlerRoomPerceptionTest extends UnitTestCase {
       $this->createMock(CharacterStateService::class),
       $roller,
       $this->createMock(AiGmService::class),
-      $this->createMock(StorylineQuestLifecycleService::class)
+      $this->createMock(StorylineQuestLifecycleService::class),
+      $this->createMock(DungeonPayloadStatePersistenceService::class)
     ) extends ExplorationPhaseHandler {
       protected function resolveAllQuestSearchCollectibleDiscoveries(int $campaign_id, string $actor_id, array $params, array &$dungeon_data): array {
         return [
@@ -787,63 +800,22 @@ class ExplorationPhaseHandlerRoomPerceptionTest extends UnitTestCase {
    * @covers ::countCharacterQuestCollectiblesForObjective
    */
   public function testCollectibleCountUsesObjectiveItemWhenQuestTagsAreAbsent(): void {
-    $statement = $this->createMock(StatementInterface::class);
-    $statement->method('fetchAll')
-      ->with(\PDO::FETCH_ASSOC)
-      ->willReturn([
-        [
-          'state_data' => json_encode([
-            'name' => 'Ledger Entry',
-          ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-          'quantity' => 2,
-          'item_id' => 'ledger-entry',
-        ],
-      ]);
-
-    $select = $this->createMock(Select::class);
-    $select->method('fields')->willReturnSelf();
-    $select->method('condition')->willReturnSelf();
-    $select->method('execute')->willReturn($statement);
-
-    $database = $this->createMock(Connection::class);
-    $database->expects($this->once())
-      ->method('select')
-      ->with('dc_campaign_item_instances', 'i')
-      ->willReturn($select);
-
-    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
-    $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
-
-    $handler = new class(
-      $database,
-      $logger_factory,
-      $this->createMock(RoomChatService::class),
-      $this->createMock(DungeonStateService::class),
-      $this->createMock(CharacterStateService::class),
-      $this->createMock(NumberGenerationService::class),
-      $this->createMock(AiGmService::class),
-      $this->createMock(StorylineQuestLifecycleService::class)
-    ) extends ExplorationPhaseHandler {
-      public function countCollectibles(
-        int $campaign_id,
-        int $character_id,
-        string $quest_id,
-        string $objective_id,
-        string $quest_source = '',
-        string $objective_item = ''
-      ): int {
-        return $this->countCharacterQuestCollectiblesForObjective(
-          $campaign_id,
-          $character_id,
-          $quest_id,
-          $objective_id,
-          $quest_source,
-          $objective_item
-        );
-      }
-    };
-
-    $count = $handler->countCollectibles(42, 17, 'tavern_storyline_leads', 'collect_ledger', '', 'Ledger Entry');
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, state_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, location_type TEXT, location_ref TEXT, state_data TEXT, quantity INTEGER, item_id TEXT)');
+    $database->insert('dc_campaign_item_instances')->fields([
+      'campaign_id' => 42,
+      'location_type' => 'carried',
+      'location_ref' => '17',
+      'state_data' => '{"name":"Ledger Entry"}',
+      'quantity' => 2,
+      'item_id' => 'ledger-entry',
+    ])->execute();
+    $handler = (new \ReflectionClass(ExplorationPhaseHandler::class))->newInstanceWithoutConstructor();
+    (new \ReflectionProperty(ExplorationPhaseHandler::class, 'database'))->setValue($handler, $database);
+    $count = (new \ReflectionMethod($handler, 'countCharacterQuestCollectiblesForObjective'))
+      ->invoke($handler, 42, 17, 'tavern_storyline_leads', 'collect_ledger', '', 'Ledger Entry');
 
     $this->assertSame(2, $count);
   }
@@ -864,17 +836,25 @@ class ExplorationPhaseHandlerRoomPerceptionTest extends UnitTestCase {
     $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
     $storyline_quest_lifecycle_service = $this->createMock(StorylineQuestLifecycleService::class);
 
-    return new ExplorationPhaseHandler(
-      $database,
-      $logger_factory,
-      $this->createMock(RoomChatService::class),
-      $this->createMock(DungeonStateService::class),
-      $this->createMock(CharacterStateService::class),
-      $roller,
-      $this->createMock(AiGmService::class),
-      $storyline_quest_lifecycle_service,
-      $narration_engine
-    );
+    $persistence = $this->createMock(DungeonPayloadStatePersistenceService::class);
+    $persistence->method('mutateStateByDungeonId')->willReturn(TRUE);
+    $handler = $this->getMockBuilder(ExplorationPhaseHandler::class)
+      ->setConstructorArgs([
+        $database,
+        $logger_factory,
+        $this->createMock(RoomChatService::class),
+        $this->createMock(DungeonStateService::class),
+        $this->createMock(CharacterStateService::class),
+        $roller,
+        $this->createMock(AiGmService::class),
+        $storyline_quest_lifecycle_service,
+        $persistence,
+        $narration_engine,
+      ])
+      ->onlyMethods(['shouldSplitRoomEntryWarmup'])
+      ->getMock();
+    $handler->method('shouldSplitRoomEntryWarmup')->willReturn(FALSE);
+    return $handler;
   }
 
   /**
@@ -905,6 +885,7 @@ class ExplorationPhaseHandlerRoomPerceptionTest extends UnitTestCase {
    */
   private function buildDungeonData(): array {
     return [
+      'dungeon_id' => 'test-dungeon',
       'active_room_id' => 'room-1',
       'rooms' => [
         [

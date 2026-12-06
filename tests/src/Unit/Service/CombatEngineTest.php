@@ -3,8 +3,15 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\CombatEngine;
+use Drupal\dungeoncrawler_content\Service\CombatCalculator;
+use Drupal\dungeoncrawler_content\Service\CombatEffectModifierService;
+use Drupal\dungeoncrawler_content\Service\CombatEncounterStore;
+use Drupal\dungeoncrawler_content\Service\EffectLifecycleService;
+use Drupal\dungeoncrawler_content\Service\EffectRollModifierService;
 use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
 use Drupal\dungeoncrawler_content\Service\ConditionManager;
+use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -13,6 +20,168 @@ use Drupal\Tests\UnitTestCase;
  * @coversDefaultClass \Drupal\dungeoncrawler_content\Service\CombatEngine
  */
 class CombatEngineTest extends UnitTestCase {
+
+  public function testActiveArmorClassEffectIsConsumedByAttackResolution(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'definition_id' => 'spell-inspire-defense-ac',
+      'value_payload' => [
+        'kind' => 'modifier_effect',
+        'stats' => ['armor_class'],
+        'value' => 1,
+        'modifier_type' => 'status',
+        'against_entity_ref' => 'caster',
+      ],
+    ]]);
+    $engine = (new \ReflectionClass(CombatEngine::class))
+      ->newInstanceWithoutConstructor();
+    (new \ReflectionProperty(
+      CombatEngine::class,
+      'combatEffectModifier'
+    ))->setValue($engine, new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    ));
+    $resolve = new \ReflectionMethod(
+      $engine,
+      'resolveActiveTargetArmorClassModifier'
+    );
+    $resolve->setAccessible(TRUE);
+
+    $this->assertSame(
+      1,
+      $resolve->invoke(
+        $engine,
+        ['entity_id' => 'caster'],
+        ['entity_id' => 'defender']
+      )
+    );
+  }
+
+  /**
+   * Actor bindings prevent partial encounter-end writes.
+   */
+  public function testEncounterEndRollsBackWhenActorIsBoundOrMarked(): void {
+    foreach (['bound', 'marked'] as $kind) {
+      [$service, $db] = $this->encounterFateFixture($kind);
+      try {
+        $service->endEncounter(9, 'victory', 'defeated');
+        $this->fail('A bound or marked actor fate must not be rewritten.');
+      }
+      catch (\DomainException $exception) {
+        $this->assertSame('storyline_actor_encounter_fate_unavailable:43', $exception->getMessage());
+      }
+      $this->assertSame('active', $db->query('SELECT status FROM {encounters} WHERE id = 9')->fetchField());
+      $this->assertSame('{}', $db->query('SELECT state_data FROM {dc_campaign_characters} WHERE id = 42')->fetchField());
+      $this->assertSame(1, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_relationships}')->fetchField());
+    }
+  }
+
+  /**
+   * Legacy unbound actors retain encounter fate behavior.
+   */
+  public function testEncounterEndRecordsUnboundActorFates(): void {
+    [$service, $db] = $this->encounterFateFixture('unbound');
+    $result = $service->endEncounter(9, 'victory', 'defeated');
+    $this->assertSame('victory', $result['outcome']);
+    $this->assertSame('ended', $db->query('SELECT status FROM {encounters} WHERE id = 9')->fetchField());
+    foreach ([42, 43] as $id) {
+      $state = json_decode($db->query('SELECT state_data FROM {dc_campaign_characters} WHERE id = :id', [':id' => $id])->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+      $this->assertSame('dead', $state['fate']['state']);
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_relationships}')->fetchField());
+  }
+
+  /**
+   * Trigger failures cannot leave the encounter partially ended.
+   */
+  public function testEncounterEndRollsBackWhenStorylineTriggersFail(): void {
+    [$service, $db] = $this->encounterFateFixture('unbound');
+    $storylines = $this->createMock(StorylineManagerService::class);
+    $storylines->method('evaluateStoryStateTriggers')->willThrowException(new \RuntimeException('trigger failed'));
+    (new \ReflectionProperty(CombatEngine::class, 'storylineManager'))->setValue($service, $storylines);
+    try {
+      $service->endEncounter(9, 'victory', 'defeated');
+      $this->fail('Trigger failure must propagate.');
+    }
+    catch (\RuntimeException $exception) {
+      $this->assertSame('trigger failed', $exception->getMessage());
+    }
+    $this->assertSame('active', $db->query('SELECT status FROM {encounters} WHERE id = 9')->fetchField());
+    $this->assertSame('{}', $db->query('SELECT state_data FROM {dc_campaign_characters} WHERE id = 42')->fetchField());
+    $this->assertSame(1, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_relationships}')->fetchField());
+  }
+
+  /**
+   * Sets up a two-actor encounter with a transactional relationship cleanup.
+   */
+  private function encounterFateFixture(string $kind): array {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {encounters} (id INTEGER PRIMARY KEY, status TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, uuid TEXT, campaign_id INTEGER, instance_id TEXT, source_character_id INTEGER, type TEXT, state_data TEXT)');
+    $db->query('CREATE TABLE {dc_storyline_actor_source_bindings} (campaign_character_id INTEGER PRIMARY KEY, actor_uuid TEXT, campaign_id INTEGER, instance_id TEXT, actor_id TEXT, source_character_id INTEGER, source_hash TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_relationships} (relationship_id TEXT, campaign_id INTEGER, relationship_type TEXT, relationship_state TEXT)');
+    $db->insert('encounters')->fields(['id' => 9, 'status' => 'active'])->execute();
+    foreach ([42, 43] as $id) {
+      $db->insert('dc_campaign_characters')->fields([
+        'id' => $id,
+        'uuid' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        'campaign_id' => 1,
+        'instance_id' => 'npc-' . $id,
+        'source_character_id' => 10,
+        'type' => 'npc',
+        'state_data' => $id === 43 && $kind === 'marked' ? '{"storyline_actor_source_hash":"unverified"}' : '{}',
+      ])->execute();
+    }
+    if ($kind === 'bound') {
+      $db->insert('dc_storyline_actor_source_bindings')->fields([
+        'campaign_character_id' => 43,
+        'actor_uuid' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        'campaign_id' => 1,
+        'instance_id' => 'npc-43',
+        'actor_id' => 'source-actor',
+        'source_character_id' => 10,
+        'source_hash' => str_repeat('a', 64),
+      ])->execute();
+    }
+    $db->insert('dc_campaign_relationships')->fields([
+      'relationship_id' => 'combat-relationship',
+      'campaign_id' => 1,
+      'relationship_type' => 'combat',
+      'relationship_state' => '{"trigger":"damage_application","encounter_id":9,"witness_institution_subject_id":"guild"}',
+    ])->execute();
+    $encounter = [
+      'id' => 9,
+      'campaign_id' => 1,
+      'room_id' => 'room',
+      'participants' => [
+        ['entity_id' => 'npc-42', 'is_defeated' => TRUE],
+        ['entity_id' => 'npc-43', 'is_defeated' => TRUE],
+      ],
+    ];
+    $store = $this->createMock(CombatEncounterStore::class);
+    $store->method('updateEncounter')->willReturnCallback(static function (int $id, array $fields) use ($db): bool {
+      $db->update('encounters')->fields(['status' => $fields['status']])->condition('id', $id)->execute();
+      return TRUE;
+    });
+    $store->method('loadEncounter')->willReturn($encounter);
+    $service = (new \ReflectionClass(CombatEngine::class))->newInstanceWithoutConstructor();
+    foreach ([
+      'database' => $db,
+      'store' => $store,
+      'relationshipAttitudeService' => NULL,
+      'institutionMembershipService' => NULL,
+      'relationshipsActorIdentityResolver' => NULL,
+      'storylineManager' => NULL,
+    ] as $property => $value) {
+      (new \ReflectionProperty(CombatEngine::class, $property))->setValue($service, $value);
+    }
+    return [$service, $db];
+  }
 
   /**
    * @covers ::decodeParticipantEntityRef

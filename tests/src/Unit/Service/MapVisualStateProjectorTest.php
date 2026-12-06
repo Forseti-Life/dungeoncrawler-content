@@ -15,6 +15,414 @@ use Drupal\Tests\UnitTestCase;
 class MapVisualStateProjectorTest extends UnitTestCase {
 
   /**
+   * Native cells identify every projected reference in their owner room.
+   */
+  public function testNativeH3IdentitiesAreSharedByMapReferences(): void {
+    $a = '8e754e64992d6df';
+    $b = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellAtOffset($a, 1, 0);
+    $marker = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
+    $result = (new MapVisualStateProjector())->project([
+      'active_room_id' => 'a',
+      'rooms' => [
+        'a' => [
+          'room_id' => 'a',
+          'metadata' => $marker,
+          'gameplay_state' => ['visible_hex_ids' => [' A:0:0 ']],
+          'hexes' => [[
+            'q' => 0, 'r' => 0, 'h3_index_res14' => $a,
+            'objects' => [['object_id' => 'table']],
+          ]],
+        ],
+        'b' => [
+          'room_id' => 'b',
+          'metadata' => $marker,
+          'hexes' => [['q' => 1, 'r' => 0, 'h3_index_res14' => $b]],
+        ],
+      ],
+      'connections' => [[
+        'connection_id' => 'door',
+        'from' => ['room_id' => 'a', 'q' => 5, 'r' => -2],
+        'to' => ['room_id' => 'b', 'q' => 6, 'r' => -2],
+        'from_h3_index_res14' => $a,
+        'to_h3_index_res14' => $b,
+      ]],
+      'entities' => [
+        [
+          'entity_type' => 'npc', 'instance_id' => 'actor',
+          'placement' => ['room_id' => 'a', 'hex' => ['q' => 0, 'r' => 0]],
+          'state' => ['metadata' => ['team' => 'player']],
+        ],
+        [
+          'entity_type' => 'item', 'instance_id' => 'prop',
+          'placement' => ['room_id' => 'a', 'hex' => ['q' => 0, 'r' => 0]],
+        ],
+      ],
+    ]);
+
+    $hex = $result['topology']['rooms']['a']['hexes'][0];
+    $this->assertSame($a, $hex['hex_id']);
+    $this->assertTrue($hex['is_visible']);
+    $this->assertSame([$a], $result['visibility']['visible_hex_ids_by_room']['a']);
+    foreach ($hex['objects'] as $object) {
+      $this->assertSame($a, $object['placement']['hex_id']);
+    }
+    $this->assertCount(2, $hex['objects']);
+    $this->assertSame($a, $result['occupants']['party'][0]['hex_id']);
+    $this->assertTrue($result['occupants']['party'][0]['visible']);
+    $this->assertSame($a, $result['topology']['connections'][0]['from_hex_id']);
+    $this->assertSame($b, $result['topology']['connections'][0]['to_hex_id']);
+    $this->assertSame(0, $result['topology']['connections'][0]['from']['q']);
+    $this->assertSame(1, $result['topology']['connections'][0]['to']['q']);
+    $this->assertSame($a, $result['topology']['rooms']['a']['exits'][0]['origin_hex']['hex_id']);
+    $this->assertSame($b, $result['topology']['rooms']['a']['exits'][0]['target_hex']['hex_id']);
+  }
+
+  public function testRoomOnlyEntitiesAreNotPlacedAtAxialOrigin(): void {
+    $result = (new MapVisualStateProjector())->project([
+      'active_room_id' => 'a',
+      'rooms' => [
+        'a' => [
+          'room_id' => 'a',
+          'metadata' => ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']],
+          'hexes' => [['q' => 0, 'r' => 0, 'h3_index_res14' => '8e754e64992d6df']],
+        ],
+      ],
+      'entities' => [
+        [
+          'entity_type' => 'item',
+          'instance_id' => 'room-only',
+          'placement' => ['room_id' => 'a'],
+        ],
+        [
+          'entity_type' => 'item',
+          'instance_id' => 'empty-anchor',
+          'placement' => ['room_id' => 'a', 'hex' => []],
+        ],
+        [
+          'entity_type' => 'item',
+          'instance_id' => 'null-anchor',
+          'placement' => ['room_id' => 'a', 'hex' => NULL],
+        ],
+      ],
+    ]);
+
+    $this->assertSame([], $result['topology']['rooms']['a']['hexes'][0]['objects']);
+    $this->assertSame([], $result['occupants']['entities']);
+  }
+
+  public function testRoomOnlyInteractablesAreNotPlacedAtAxialOrigin(): void {
+    $result = (new MapVisualStateProjector())->project([
+      'active_room_id' => 'room',
+      'rooms' => [
+        'room' => [
+          'room_id' => 'room',
+          'hexes' => [['q' => 0, 'r' => 0]],
+          'interactables' => [
+            ['id' => 'room-feature'],
+            ['id' => 'empty-anchor', 'hex' => []],
+            ['id' => 'null-anchor', 'hex' => NULL],
+          ],
+        ],
+      ],
+    ]);
+
+    $interactables = $result['topology']['rooms']['room']['interactables'];
+    $this->assertCount(3, $interactables);
+    foreach ($interactables as $interactable) {
+      $this->assertNull($interactable['position']);
+    }
+  }
+
+  /**
+   * Native visual delivery filters cells and occupants but keeps scoped exits.
+   */
+  public function testNativeH3VisualProjectionFiltersScopeAndKeepsBoundaryExit(): void {
+    $a = '8e754e64992d6df';
+    $outside = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellAtOffset($a, 1, 0);
+    $b = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellAtOffset($a, 2, 0);
+    $marker = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
+    $result = (new MapVisualStateProjector())->project([
+      'active_room_id' => 'a',
+      'rooms' => [
+        'a' => [
+          'room_id' => 'a',
+          'metadata' => $marker,
+          'gameplay_state' => ['visible_hex_ids' => ['a:0:0', 'a:1:0']],
+          'hexes' => [
+            ['q' => 0, 'r' => 0, 'h3_index_res14' => $a, 'objects' => [['object_id' => 'in-scope']]],
+            ['q' => 1, 'r' => 0, 'h3_index_res14' => $outside, 'objects' => [['object_id' => 'out-of-scope']]],
+          ],
+        ],
+        'b' => [
+          'room_id' => 'b',
+          'metadata' => $marker,
+          'hexes' => [['q' => 4, 'r' => 0, 'h3_index_res14' => $b]],
+        ],
+      ],
+      'connections' => [[
+        'connection_id' => 'boundary-exit',
+        'from' => ['room_id' => 'a', 'q' => 0, 'r' => 0],
+        'to' => ['room_id' => 'b', 'q' => 4, 'r' => 0],
+        'from_h3_index_res14' => $a,
+        'to_h3_index_res14' => $b,
+      ]],
+      'entities' => [
+        [
+          'entity_type' => 'npc', 'instance_id' => 'in-scope-actor',
+          'placement' => ['room_id' => 'a', 'hex' => ['q' => 0, 'r' => 0]],
+          'state' => ['metadata' => ['team' => 'player']],
+        ],
+        [
+          'entity_type' => 'npc', 'instance_id' => 'out-of-scope-actor',
+          'placement' => ['room_id' => 'a', 'hex' => ['q' => 1, 'r' => 0]],
+        ],
+      ],
+    ], [], [], [
+      'cells_by_room' => ['a' => [$a => ['h3_chunk_res11' => 'chunk']]],
+    ]);
+
+    $this->assertSame([$a], array_column($result['topology']['rooms']['a']['hexes'], 'hex_id'));
+    $this->assertSame([$a], $result['visibility']['visible_hex_ids_by_room']['a']);
+    $this->assertSame([
+      'has_hexes' => TRUE,
+      'hex_count' => 1,
+      'min_q' => 0,
+      'max_q' => 0,
+      'min_r' => 0,
+      'max_r' => 0,
+    ], $result['topology']['rooms']['a']['hex_bounds']);
+    $this->assertSame([], $result['topology']['rooms']['b']['hexes']);
+    $this->assertFalse($result['topology']['rooms']['b']['hex_bounds']['has_hexes']);
+    $this->assertSame(0, $result['topology']['rooms']['b']['hex_bounds']['min_q']);
+    $this->assertSame(['in-scope-actor'], array_column($result['occupants']['party'], 'occupant_id'));
+    $this->assertSame(['in-scope-actor'], array_column($result['actor_roster']['entries'], 'runtime_instance_id'));
+    $this->assertSame('boundary-exit', $result['topology']['connections'][0]['connection_id']);
+    $this->assertSame($b, $result['topology']['rooms']['a']['exits'][0]['target_hex']['hex_id']);
+  }
+
+  public function testNativeScopeAllowsAnEntryOutsideTheLoadedRoomCells(): void {
+    $cell = '8e754e64992d6df';
+    $marker = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
+    $result = (new MapVisualStateProjector())->project([
+      'active_room_id' => 'room',
+      'rooms' => [
+        'room' => [
+          'room_id' => 'room',
+          'metadata' => $marker,
+          'entry_points' => [['q' => 0, 'r' => 0, 'is_default' => TRUE]],
+          'hexes' => [['q' => 1, 'r' => 0, 'h3_index_res14' => $cell]],
+        ],
+        'boundary' => [
+          'room_id' => 'boundary',
+          'metadata' => $marker,
+          'entry_points' => [['q' => 0, 'r' => 0, 'is_default' => TRUE]],
+          'hexes' => [],
+        ],
+      ],
+    ], [], [], ['cells_by_room' => ['room' => [$cell => []]]]);
+
+    $this->assertSame([$cell], array_column($result['topology']['rooms']['room']['hexes'], 'hex_id'));
+    $this->assertFalse($result['topology']['rooms']['room']['hexes'][0]['is_entry']);
+    $this->assertSame([], $result['topology']['rooms']['boundary']['hexes']);
+  }
+
+  public function testNativeScopeKeepsConnectionToClippedBoundaryRoom(): void {
+    $a = '8e754e64992d6df';
+    $b = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellAtOffset($a, 1, 0);
+    $marker = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
+    $result = (new MapVisualStateProjector())->project([
+      'active_room_id' => 'a',
+      'rooms' => [
+        'a' => [
+          'room_id' => 'a',
+          'metadata' => $marker,
+          'hexes' => [['q' => 0, 'r' => 0, 'h3_index_res14' => $a]],
+        ],
+        'b' => [
+          'room_id' => 'b',
+          'metadata' => $marker,
+          'hexes' => [],
+        ],
+      ],
+      'connections' => [[
+        'connection_id' => 'boundary',
+        'from' => ['room_id' => 'a', 'q' => 0, 'r' => 0],
+        'to' => ['room_id' => 'b', 'q' => 1, 'r' => 0],
+        'from_h3_index_res14' => $a,
+        'to_h3_index_res14' => $b,
+      ]],
+    ], [], [], ['cells_by_room' => ['a' => [$a => []]]]);
+
+    $this->assertSame($b, $result['topology']['connections'][0]['to_hex_id']);
+    $this->assertSame($b, $result['topology']['rooms']['a']['exits'][0]['target_hex']['hex_id']);
+    $this->assertSame([], $result['topology']['rooms']['b']['hexes']);
+  }
+
+  public function testNativeScopeDoesNotExposeUnseenNeighborContents(): void {
+    $a = '8e754e64992d6df';
+    $b = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellAtOffset($a, 1, 0);
+    $marker = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
+    $result = (new MapVisualStateProjector())->project([
+      'active_room_id' => 'a',
+      'rooms' => [
+        'a' => [
+          'room_id' => 'a', 'metadata' => $marker,
+          'hexes' => [['q' => 0, 'r' => 0, 'h3_index_res14' => $a]],
+        ],
+        'b' => [
+          'room_id' => 'b', 'metadata' => $marker,
+          'gameplay_state' => ['visible_hex_ids' => []],
+          'hexes' => [['q' => 0, 'r' => 0, 'h3_index_res14' => $b, 'objects' => [['object_id' => 'hidden-item']]]],
+          'interactables' => [['id' => 'hidden-lever', 'hex' => ['q' => 0, 'r' => 0]]],
+        ],
+      ],
+      'entities' => [[
+        'entity_type' => 'npc', 'instance_id' => 'hidden-actor',
+        'placement' => ['room_id' => 'b', 'hex' => ['q' => 0, 'r' => 0]],
+      ]],
+    ], [], [], ['cells_by_room' => ['a' => [$a => []], 'b' => [$b => []]]]);
+
+    $this->assertSame([], $result['topology']['rooms']['b']['hexes']);
+    $this->assertSame([], $result['topology']['rooms']['b']['interactables']);
+    $this->assertSame([], $result['occupants']['entities']);
+    $this->assertSame([], $result['actor_roster']['entries']);
+  }
+
+  public function testNeighborMapOnlyMarkersRespectFogAndStayOutOfRoster(): void {
+    $a = '8e754e64992d6df';
+    $b = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellAtOffset($a, 1, 0);
+    $c = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellAtOffset($a, 2, 0);
+    $marker = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
+    $payload = [
+      'active_room_id' => 'a',
+      'rooms' => [
+        'a' => ['room_id' => 'a', 'metadata' => $marker, 'hexes' => [
+          ['q' => 0, 'r' => 0, 'h3_index_res14' => $a],
+        ]],
+        'b' => [
+          'room_id' => 'b', 'metadata' => $marker,
+          'gameplay_state' => ['visible_hex_ids' => [$b]],
+          'hexes' => [
+            ['q' => 0, 'r' => 0, 'h3_index_res14' => $b],
+            ['q' => 1, 'r' => 0, 'h3_index_res14' => $c],
+          ],
+        ],
+      ],
+      'entities' => [
+        ['entity_type' => 'npc', 'instance_id' => 'visible', 'h3_map_only' => TRUE,
+          'placement' => ['room_id' => 'b', 'hex' => ['q' => 0, 'r' => 0]]],
+        ['entity_type' => 'npc', 'instance_id' => 'fogged', 'h3_map_only' => TRUE,
+          'placement' => ['room_id' => 'b', 'hex' => ['q' => 1, 'r' => 0]]],
+      ],
+    ];
+    $scope = ['cells_by_room' => ['a' => [$a => []], 'b' => [$b => [], $c => []]]];
+    $result = (new MapVisualStateProjector())->project($payload, [], [], $scope);
+    $this->assertSame(['visible'], array_column($result['occupants']['entities'], 'occupant_id'));
+    $this->assertSame([], $result['actor_roster']['entries']);
+  }
+
+  /**
+   * Native interactables retain real anchors without inventing an origin.
+   */
+  public function testNativeInteractablesUseAuthoritativeHexAnchors(): void {
+    $hidden_cell = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellAtOffset('8e754e64992d6df', 1, 0);
+    $room = [
+      'room_id' => 'room',
+      'metadata' => ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']],
+      'gameplay_state' => ['visible_hex_ids' => ['room:0:0']],
+      'hexes' => [
+        ['q' => 0, 'r' => 0, 'h3_index_res14' => '8e754e64992d6df'],
+        ['q' => 1, 'r' => 0, 'h3_index_res14' => $hidden_cell],
+      ],
+      'interactables' => [
+        ['id' => 'lever', 'hex' => ['q' => 0, 'r' => 0]],
+        ['id' => 'room-feature'],
+        ['id' => 'empty-anchor', 'hex' => []],
+        'room description',
+        ['id' => 'hidden', 'hex' => ['q' => 1, 'r' => 0]],
+      ],
+    ];
+    $projector = new MapVisualStateProjector();
+    $interactables = $projector->project([
+      'active_room_id' => 'room',
+      'rooms' => ['room' => $room],
+    ])['topology']['rooms']['room']['interactables'];
+    $this->assertSame(['q' => 0, 'r' => 0, 'hex_id' => '8e754e64992d6df'], $interactables[0]['position']);
+    $this->assertNull($interactables[1]['position']);
+    $this->assertNull($interactables[2]['position']);
+    $this->assertSame('room description', $interactables[3]);
+    $this->assertCount(4, $interactables);
+  }
+
+  /**
+   * Quest waypoint references use the same native cells as room topology.
+   */
+  public function testNativeQuestWaypointReferencesUseH3(): void {
+    $a = '8e754e64992d6df';
+    $b = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellAtOffset($a, 1, 0);
+    $navigation = $this->createMock(NavigationService::class);
+    $navigation->method('buildNavigationCapabilitiesWithQuestTargets')->willReturn([[
+      'target_room_id' => 'b',
+      'quest_reference' => TRUE,
+      'origin_hex' => ['hex_id' => 'a:0:0', 'q' => 0, 'r' => 0],
+      'target_hex' => ['hex_id' => 'b:1:0', 'q' => 1, 'r' => 0],
+    ]]);
+    $marker = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
+    $payload = [
+      'active_room_id' => 'a',
+      'rooms' => [
+        ['room_id' => 'a', 'metadata' => $marker, 'hexes' => [['q' => 0, 'r' => 0, 'h3_index_res14' => $a]]],
+        ['room_id' => 'b', 'metadata' => $marker, 'hexes' => [['q' => 1, 'r' => 0, 'h3_index_res14' => $b]]],
+      ],
+      'quest_summary' => ['active' => [['quest_id' => 'quest-1']]],
+    ];
+    $projector = new MapVisualStateProjector($navigation);
+    foreach ([NULL, ['cells_by_room' => ['a' => [$a => []], 'b' => [$b => []]]]] as $scope) {
+      $result = $projector->project($payload, [], [], $scope);
+      $exit = $result['topology']['rooms']['a']['exits'][0];
+      $this->assertSame($a, $exit['origin_hex']['hex_id']);
+      $this->assertSame($b, $exit['target_hex']['hex_id']);
+    }
+  }
+
+  /**
+   * Visibility and quest waypoints can reference custom authored hex IDs.
+   */
+  public function testNativeCustomHexReferencesUseH3(): void {
+    $a = '8e754e64992d6df';
+    $b = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellAtOffset($a, 1, 0);
+    $navigation = $this->createMock(NavigationService::class);
+    $navigation->method('buildNavigationCapabilitiesWithQuestTargets')->willReturn([[
+      'target_room_id' => 'b',
+      'quest_reference' => TRUE,
+      'origin_hex' => ['hex_id' => 'origin-alias', 'q' => 0, 'r' => 0],
+      'target_hex' => ['hex_id' => 'destination-alias', 'q' => 1, 'r' => 0],
+    ]]);
+    $marker = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
+    $result = (new MapVisualStateProjector($navigation))->project([
+      'active_room_id' => 'a',
+      'rooms' => [
+        [
+          'room_id' => 'a',
+          'metadata' => $marker,
+          'gameplay_state' => ['visible_hex_ids' => ['ORIGIN-ALIAS']],
+          'hexes' => [['q' => 0, 'r' => 0, 'hex_id' => 'origin-alias', 'h3_index_res14' => $a]],
+        ],
+        [
+          'room_id' => 'b',
+          'metadata' => $marker,
+          'hexes' => [['q' => 1, 'r' => 0, 'hex_id' => 'destination-alias', 'h3_index_res14' => $b]],
+        ],
+      ],
+      'quest_summary' => ['active' => [['quest_id' => 'quest-1']]],
+    ]);
+    $this->assertSame([$a], $result['visibility']['visible_hex_ids_by_room']['a']);
+    $exit = $result['topology']['rooms']['a']['exits'][0];
+    $this->assertSame($a, $exit['origin_hex']['hex_id']);
+    $this->assertSame($b, $exit['target_hex']['hex_id']);
+  }
+
+  /**
    * Projects every rotated building cell into the map's hexes.
    */
   public function testBuildingFootprintAppearsOnEveryOccupiedHex(): void {

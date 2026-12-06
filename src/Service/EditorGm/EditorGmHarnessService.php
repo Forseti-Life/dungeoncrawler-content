@@ -34,6 +34,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
   private const STORYLINE_DIRECT_MUTATIONS = [
     'publish_storyline_draft',
     'publish_storyline_quest_templates',
+    'record_storyline_quest_source',
     'repair_storyline_item_definitions',
     'create_canonical_definition',
     'update_canonical_definition',
@@ -2088,7 +2089,9 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         $task_tool_name = 'plan_character_draft_updates';
         $task_arguments = ['updates' => $task_arguments['updates']];
       }
-      if ($surface->id() === StorylineBuilderGmSurface::ID && array_key_exists('expected_revision', $task_arguments)) {
+      if ($surface->id() === StorylineBuilderGmSurface::ID
+        && $task_tool_name !== 'record_storyline_quest_source'
+        && array_key_exists('expected_revision', $task_arguments)) {
         $live_context = $this->createContext($surface, $draft_id, $profile, $scope);
         $task_arguments['expected_revision'] = (int) ($live_context->draft()['revision'] ?? $task_arguments['expected_revision']);
       }
@@ -2749,6 +2752,12 @@ class EditorGmHarnessService implements AgentHarnessInterface {
 
     $tool = $surface->registry()->get($tool_name);
     $definition = $tool->definition();
+    if ($surface->id() === StorylineBuilderGmSurface::ID
+      && $tool_name === 'record_storyline_quest_source'
+      && array_key_exists('storyline_request_mode', $scope)
+      && $scope['storyline_request_mode'] !== 'mutation') {
+      $dry_run = TRUE;
+    }
     if ($tool_name === 'generate_storyline_room_image' && $utterance !== '' && !self::isExplicitImageRequest($utterance)) {
       throw new \DomainException('room_image_explicit_request_required');
     }
@@ -3341,7 +3350,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     $text = $this->normalizeStorylineDraftApproval($utterance);
     $polite = "(?:please |let'?s |(?:can|could|would|will) you (?:please )?)*";
     if (preg_match("/^{$polite}(?:preview|propose|suggest|explain|show me)\\b/u", $text) === 1
-      || preg_match("/\\b(?:do not|don't|dont|without)\\s+(?:actually\\s+)?(?:fix|apply|save|edit|change|update|write|publish|execute|modify|remove|strip)\\b/u", $text) === 1
+      || preg_match("/\\b(?:do not|don't|dont|without)\\s+(?:actually\\s+)?(?:fix|apply|save|edit|change|update|write|publish|execute|modify|remove|strip|record)\\b/u", $text) === 1
       || preg_match('/\b(?:dry run|preview only|for review only)\b/u', $text) === 1) {
       return FALSE;
     }

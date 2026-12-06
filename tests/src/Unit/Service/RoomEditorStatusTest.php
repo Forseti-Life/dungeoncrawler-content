@@ -7,6 +7,7 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\RoomEditorService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use PHPUnit\Framework\TestCase;
 
@@ -16,6 +17,84 @@ use PHPUnit\Framework\TestCase;
  * @group dungeoncrawler_content
  */
 class RoomEditorStatusTest extends TestCase {
+
+  /**
+   * Snow is valid both as room terrain and as terrain on individual hexes.
+   */
+  public function testSnowTerrainPassesRoomValidation(): void {
+    $room = $this->draft([])['room'];
+    $room['description'] = 'An empty snow-covered clearing with no structures or occupants.';
+    $room['terrain']['type'] = 'snow';
+    foreach ($room['hexes'] as &$hex) {
+      $hex['terrain_type'] = 'snow';
+    }
+    unset($hex);
+
+    $validation = $this->service()->validateAggregate($room, 'publication');
+    $this->assertTrue($validation['is_valid'], json_encode($validation['findings']));
+  }
+
+  public function testDistrictFootprintKeepsExistingContentAndUsesR10(): void {
+    $room = $this->draft([])['room'];
+    $room['description'] = 'An empty snow-covered clearing with no structures or occupants.';
+    $room['hexes'][0]['elevation_ft'] = 5;
+    $result = (new \ReflectionMethod(RoomEditorService::class, 'mutate'))->invoke(
+      $this->service(), $room, 'set_district_footprint',
+      ['h3_origin' => ['latitude' => 90.0, 'longitude' => 0.0], 'terrain_type' => 'snow'],
+      '11111111-1111-4111-8111-111111111111',
+    );
+    $this->assertSame('district', $result['size_category']);
+    $this->assertCount(2401, $result['hexes']);
+    $anchor = H3SpatialHelper::latLngToH3Index(90.0, 0.0, 14);
+    $this->assertSame($anchor, $result['metadata']['district_footprint_anchor']);
+    $parent = H3SpatialHelper::h3CellParent($anchor, 10);
+    foreach ($result['hexes'] as $hex) {
+      $this->assertSame('snow', $hex['terrain_type']);
+      $this->assertSame($parent, H3SpatialHelper::h3CellParent(H3SpatialHelper::h3CellAtOffset($anchor, $hex['q'], $hex['r']), 10));
+      if ($hex['q'] === 0 && $hex['r'] === 0) {
+        $this->assertSame(5, $hex['elevation_ft']);
+      }
+    }
+    $validation = $this->service()->validateAggregate($result, 'publication');
+    $this->assertTrue($validation['is_valid'], json_encode($validation['findings']));
+  }
+
+  public function testDistrictFootprintRejectsConflictingExistingH3(): void {
+    $room = $this->draft([])['room'];
+    $room['hexes'][0]['h3_index_res14'] = H3SpatialHelper::latLngToH3Index(0.0, 0.0, 14);
+    $this->expectException(\DomainException::class);
+    $this->expectExceptionMessage('district_footprint_existing_h3_mismatch');
+    (new \ReflectionMethod(RoomEditorService::class, 'mutate'))->invoke(
+      $this->service(), $room, 'set_district_footprint',
+      ['h3_origin' => ['latitude' => 90.0, 'longitude' => 0.0], 'terrain_type' => 'snow'],
+      '11111111-1111-4111-8111-111111111111',
+    );
+  }
+
+  public function testDistrictFootprintRefusesToDiscardExistingHexes(): void {
+    $room = $this->draft([])['room'];
+    $room['hexes'][] = ['q' => 500, 'r' => 500, 'terrain_type' => 'dirt', 'elevation_ft' => 0];
+    $this->expectException(\DomainException::class);
+    $this->expectExceptionMessage('district_footprint_existing_hex_outside');
+    (new \ReflectionMethod(RoomEditorService::class, 'mutate'))->invoke(
+      $this->service(), $room, 'set_district_footprint',
+      ['h3_origin' => ['latitude' => 90.0, 'longitude' => 0.0], 'terrain_type' => 'snow'],
+      '11111111-1111-4111-8111-111111111111',
+    );
+  }
+
+  /**
+   * Newly projected room hexes use distinct native H3 cells.
+   */
+  public function testRoomProjectionUsesNativeH3Cells(): void {
+    $room = $this->draft([])['room'];
+    [$layout] = (new \ReflectionMethod(RoomEditorService::class, 'legacyProjection'))
+      ->invoke($this->service(), $room);
+    $first = $layout['hexes'][0]['h3_index_res14'];
+    $second = $layout['hexes'][1]['h3_index_res14'];
+    $this->assertNotSame($first, $second);
+    $this->assertSame(1, H3SpatialHelper::h3GridDistance($first, $second));
+  }
 
   private function service(): RoomEditorService {
     return new RoomEditorService(
@@ -215,6 +294,19 @@ class RoomEditorStatusTest extends TestCase {
   }
 
   /**
+   * Persisted room snapshots retain the types of their captured numbers.
+   */
+  public function testRoomEncodingPreservesSnapshotNumberTypes(): void {
+    $room = $this->draft(['placements' => [$this->object()]])['room'];
+    $room['placements'][0]['definition_snapshot'] = ['payload' => ['ratio' => 1.0, 'count' => 1]];
+    $encoded = (new \ReflectionMethod(RoomEditorService::class, 'encodeRoom'))->invoke($this->service(), $room);
+    $decoded = json_decode($encoded, TRUE, 512, JSON_THROW_ON_ERROR);
+    $payload = $decoded['placements'][0]['definition_snapshot']['payload'];
+    $this->assertSame(1.0, $payload['ratio']);
+    $this->assertSame(1, $payload['count']);
+  }
+
+  /**
    * New room publications capture actor defaults, including empty lists.
    */
   public function testPublicationFreezesActorQuestDefaults(): void {
@@ -238,6 +330,65 @@ class RoomEditorStatusTest extends TestCase {
   }
 
   /**
+   * Room publication pins item sources and rejects changed definitions.
+   */
+  public function testRoomPublicationCapturesExactItemSource(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, version TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT)');
+    $database->query('CREATE TABLE {dc_canonical_item_publications} (item_id TEXT, version TEXT, source_data TEXT, PRIMARY KEY(item_id, version))');
+    $database->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item', 'content_id' => 'iron-brazier',
+      'version' => '1.0.0', 'name' => 'Iron Brazier', 'level' => 1,
+      'rarity' => 'common', 'tags' => '[]', 'schema_data' => '{}',
+    ])->execute();
+    $snapshot = $this->snapshot();
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('placementSnapshot')->willReturn($snapshot);
+    $service = new RoomEditorService(
+      $database,
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $definitions
+    );
+    $room = ['placements' => [[
+      'definition_ref' => ['family' => 'item', 'definition_id' => 'iron-brazier', 'version' => '1.0.0'],
+      'definition_snapshot' => $snapshot,
+    ]]];
+    $capture = new \ReflectionMethod($service, 'capturePublicationItemDefinitions');
+    $transaction = $database->startTransaction();
+    $capture->invoke($service, $room);
+    unset($transaction);
+    $this->assertSame('1.0.0', $database->query('SELECT version FROM {dc_canonical_item_publications}')->fetchField());
+
+    $database->update('dungeoncrawler_content_registry')->fields(['name' => 'Changed Brazier'])->execute();
+    $transaction = $database->startTransaction();
+    try {
+      $capture->invoke($service, $room);
+      $this->fail('A changed item must not reuse its published version.');
+    }
+    catch (\DomainException $exception) {
+      $transaction->rollBack();
+      $this->assertSame('canonical_item_version_conflict:iron-brazier:1.0.0', $exception->getMessage());
+    }
+    unset($transaction);
+    $this->assertSame(1, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_item_publications}')->fetchField());
+
+    $database->update('dungeoncrawler_content_registry')->fields(['version' => '2.0.0'])->execute();
+    $transaction = $database->startTransaction();
+    try {
+      $capture->invoke($service, $room);
+      $this->fail('A changed item must not be published under the prior version.');
+    }
+    catch (\DomainException $exception) {
+      $transaction->rollBack();
+      $this->assertSame('room_item_definition_revision_conflict:iron-brazier', $exception->getMessage());
+    }
+    unset($transaction);
+    $this->assertSame(1, (int) $database->query('SELECT COUNT(*) FROM {dc_canonical_item_publications}')->fetchField());
+  }
+
+  /**
    * Tests publication persistence and rollback for captured actor defaults.
    */
   public function testPublicationPersistsCapturedActorDefaults(): void {
@@ -245,7 +396,11 @@ class RoomEditorStatusTest extends TestCase {
     $keeper['definition_ref'] = ['family' => 'actor', 'definition_id' => 'tavern_keeper', 'version' => '1.0.0'];
     $keeper['anchor_hex'] = ['q' => 0, 'r' => 0];
     $keeper['state_defaults'] = [];
-    $draft = $this->draft(['placements' => [$keeper]]);
+    $item = $this->object();
+    $item['instance_id'] = '44444444-4444-4444-8444-444444444444';
+    $item['anchor_hex'] = ['q' => 1, 'r' => 0];
+    $item['state_defaults'] = [];
+    $draft = $this->draft(['placements' => [$keeper, $item]]);
     foreach ($draft['room']['hexes'] as &$hex) {
       $hex['h3_index_res14'] = '8f28308280f18a4';
     }
@@ -256,6 +411,13 @@ class RoomEditorStatusTest extends TestCase {
     $db->query('CREATE TABLE {dungeoncrawler_content_room_editor_drafts} (draft_id TEXT, room_id TEXT, base_version_id TEXT, revision INTEGER, status TEXT, room_payload TEXT, payload_hash TEXT, created_by INTEGER, updated_by INTEGER, created_at INTEGER, updated_at INTEGER, published_version_id TEXT, active_owner_key TEXT)');
     $db->query('CREATE TABLE {dungeoncrawler_content_room_versions} (version_id TEXT, room_id TEXT, version TEXT, schema_version TEXT, room_payload TEXT, payload_hash TEXT, catalog_version TEXT, publication_note TEXT, source TEXT, published_by INTEGER, published_at INTEGER)');
     $db->query('CREATE TABLE {dungeoncrawler_content_rooms} (room_id TEXT PRIMARY KEY, source_room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, published_version_id TEXT, publication_status TEXT, created_by INTEGER, created INTEGER, updated_by INTEGER, updated INTEGER)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, version TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT)');
+    $db->query('CREATE TABLE {dc_canonical_item_publications} (item_id TEXT, version TEXT, source_data TEXT, PRIMARY KEY(item_id, version))');
+    $db->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item', 'content_id' => 'iron-brazier', 'version' => '1.0.0',
+      'name' => 'Iron Brazier', 'level' => 1, 'rarity' => 'common',
+      'tags' => '[]', 'schema_data' => '{"item_id":"iron-brazier","name":"Iron Brazier"}',
+    ])->execute();
     $db->insert('dungeoncrawler_content_room_editor_drafts')->fields([
       'draft_id' => $draft['draft_id'],
       'room_id' => 'status_room',
@@ -268,7 +430,7 @@ class RoomEditorStatusTest extends TestCase {
       'created_at' => 1,
       'updated_at' => 1,
     ])->execute();
-    $payload = ['name' => 'Keeper'];
+    $payload = ['name' => 'Keeper', 'ratio' => 1.0];
     $snapshot = [
       'schema_version' => 'placeable-object-snapshot-v1',
       'family' => 'actor',
@@ -284,10 +446,19 @@ class RoomEditorStatusTest extends TestCase {
       ],
     ];
     $definitions = $this->createMock(CanonicalDefinitionService::class);
-    $definitions->method('currentVersion')->willReturn('1.0.0');
+    $allow_capture = TRUE;
+    $definitions->method('currentVersion')->willReturnCallback(static function () use (&$allow_capture): string {
+      if (!$allow_capture) {
+        throw new \RuntimeException('current_definition_unavailable');
+      }
+      return '1.0.0';
+    });
     $definitions->method('normalizeSemanticVersion')->willReturnArgument(0);
     $definitions->method('definitionExists')->willReturn(TRUE);
-    $definitions->method('placementSnapshot')->willReturn($snapshot);
+    $item_snapshot = $this->snapshot();
+    $definitions->method('placementSnapshot')->willReturnCallback(
+      static fn(string $family): array => $family === 'item' ? $item_snapshot : $snapshot
+    );
     $definitions->method('catalogVersion')->willReturn('test');
     $fail_projection = TRUE;
     $definitions->method('isCreature')->willReturnCallback(static function () use (&$fail_projection): bool {
@@ -320,6 +491,7 @@ class RoomEditorStatusTest extends TestCase {
     }
     $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dungeoncrawler_content_room_versions}')->fetchField());
     $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dungeoncrawler_content_rooms}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_item_publications}')->fetchField());
     $this->assertSame('active', $db->query('SELECT status FROM {dungeoncrawler_content_room_editor_drafts}')->fetchField());
     $this->assertSame($encoded, $db->query('SELECT room_payload FROM {dungeoncrawler_content_room_editor_drafts}')->fetchField());
 
@@ -330,14 +502,46 @@ class RoomEditorStatusTest extends TestCase {
     $legacy = json_decode($db->query('SELECT contents_data FROM {dungeoncrawler_content_rooms}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
     $snapshot = $published['placements'][0]['actor_quest_defaults_snapshot'];
     $this->assertSame('gather_wine', $snapshot['quests'][0]['quest_id']);
+    $this->assertSame('1.0.0', $db->query('SELECT version FROM {dc_canonical_item_publications}')->fetchField());
     $this->assertSame(hash('sha256', $version['room_payload']), $version['payload_hash']);
     $this->assertSame($version['payload_hash'], $result['payload_hash']);
+    $this->assertSame('placeable-object-snapshot-v1', $published['placements'][0]['definition_snapshot']['schema_version']);
+    $this->assertSame(1.0, $published['placements'][0]['definition_snapshot']['payload']['ratio']);
     $this->assertSame($snapshot, $legacy['npcs'][0]['actor_quest_defaults_snapshot']);
     $this->assertSame($snapshot['quests'], $legacy['npcs'][0]['quests']);
+    $this->assertSame(1.0, $legacy['npcs'][0]['definition_snapshot']['payload']['ratio']);
     $saved_draft = $db->query('SELECT status, published_version_id, room_payload FROM {dungeoncrawler_content_room_editor_drafts}')->fetchAssoc();
     $this->assertSame('published', $saved_draft['status']);
     $this->assertSame($result['version_id'], $saved_draft['published_version_id']);
     $this->assertSame($version['room_payload'], $saved_draft['room_payload']);
+
+    $allow_capture = FALSE;
+    $replay = $service->publish($draft['draft_id'], $request);
+    $this->assertTrue($replay['idempotent_replay']);
+    $this->assertSame($result['version_id'], $replay['version_id']);
+    $db->update('dungeoncrawler_content_room_editor_drafts')->fields([
+      'room_payload' => $saved_draft['room_payload'] . ' ',
+    ])->execute();
+    try {
+      $service->publish($draft['draft_id'], $request);
+      $this->fail('A corrupt published draft must not be replayed.');
+    }
+    catch (\RuntimeException $exception) {
+      $this->assertStringStartsWith('published_room_draft_payload_integrity_invalid:', $exception->getMessage());
+    }
+    $db->update('dungeoncrawler_content_room_editor_drafts')->fields([
+      'room_payload' => $saved_draft['room_payload'],
+    ])->execute();
+    $db->update('dungeoncrawler_content_room_versions')->fields([
+      'room_payload' => $version['room_payload'] . ' ',
+    ])->execute();
+    try {
+      $service->publish($draft['draft_id'], $request);
+      $this->fail('A corrupt published version must not be replayed.');
+    }
+    catch (\RuntimeException $exception) {
+      $this->assertStringStartsWith('published_room_payload_integrity_invalid:', $exception->getMessage());
+    }
   }
 
   public function testLegacyPublicationProjectionPreservesFrozenEmptyActorDefaults(): void {

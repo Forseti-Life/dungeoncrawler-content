@@ -10,10 +10,29 @@ namespace Drupal\dungeoncrawler_content\Service;
  */
 class ActorActionAvailabilityService {
 
+  public function __construct(
+    protected ?SpellCatalogService $spellCatalog = NULL,
+    protected ?CombatEffectModifierService $combatEffectModifier = NULL
+  ) {}
+
   /**
    * Canonical encounter-facing action definitions.
    */
   protected const ACTION_DEFINITIONS = [
+    'sustain_spell' => [
+      'label' => 'Sustain Spell',
+      'cost' => 1,
+      'category' => 'magic',
+      'requires_turn' => TRUE,
+      'targeting' => 'contextual',
+    ],
+    'dismiss_spell' => [
+      'label' => 'Dismiss Spell',
+      'cost' => 0,
+      'category' => 'magic',
+      'requires_turn' => FALSE,
+      'targeting' => 'none',
+    ],
     'strike' => [
       'label' => 'Strike',
       'cost' => 1,
@@ -83,6 +102,13 @@ class ActorActionAvailabilityService {
       'category' => 'conversation',
       'requires_turn' => TRUE,
       'targeting' => 'entity_or_room',
+    ],
+    'gift_item' => [
+      'label' => 'Give Item',
+      'cost' => 1,
+      'category' => 'compulsion',
+      'requires_turn' => TRUE,
+      'targeting' => 'entity',
     ],
     'perform' => [
       'label' => 'Perform',
@@ -280,6 +306,13 @@ class ActorActionAvailabilityService {
       'requires_turn' => TRUE,
       'targeting' => 'self',
     ],
+    'share_infectious_enthusiasm' => [
+      'label' => 'Catch Enthusiasm',
+      'cost' => 1,
+      'category' => 'support',
+      'requires_turn' => TRUE,
+      'targeting' => 'ally',
+    ],
     'transition' => [
       'label' => 'Move to connected room',
       'cost' => 0,
@@ -299,6 +332,47 @@ class ActorActionAvailabilityService {
     $turn = is_array($game_state['turn'] ?? NULL) ? $game_state['turn'] : [];
     $current_entity = trim((string) ($turn['entity'] ?? ''));
     $effective_actor_id = $actor_id ?? ($current_entity !== '' ? $current_entity : NULL);
+    if ($effective_actor_id !== NULL
+      && $effective_actor_id !== ''
+      && $this->combatEffectModifier !== NULL) {
+      $active_pool_sources = array_values(array_unique(array_filter(
+        array_map(
+          static fn(mixed $pool): string => is_array($pool)
+            ? (string) ($pool['source_id'] ?? '')
+            : '',
+          (array) ($turn['restricted_action_pools'] ?? [])
+        )
+      )));
+      foreach ($this->combatEffectModifier->activeTargetPayloads(
+        $effective_actor_id,
+        'restricted_action_pool'
+      ) as $payload) {
+        $source_id = 'active-effect:'
+          . (string) ($payload['definition_id'] ?? 'restricted-action')
+          . ':'
+          . (string) ($payload['instance_id'] ?? '0');
+        if (in_array($source_id, $active_pool_sources, TRUE)) {
+          continue;
+        }
+        $turn['restricted_action_pools'][] = [
+          'source_id' => $source_id,
+          'allowed_scope' => '',
+          'allowed_scopes' => array_values(array_map(
+            'strtolower',
+            array_map('strval', (array) (
+              $payload['allowed_scopes'] ?? []
+            ))
+          )),
+          'remaining' => max(0, (int) (
+            $payload['remaining'] ?? 1
+          )),
+          'expires' => (string) (
+            $payload['expires'] ?? 'end_of_turn'
+          ),
+        ];
+        $active_pool_sources[] = $source_id;
+      }
+    }
     $actions_remaining = max(0, (int) ($turn['actions_remaining'] ?? 0));
     $has_restricted_strike = TurnActionPoolService::canSpend($turn, 'strike');
     $reaction_available = !empty($turn['reaction_available']);
@@ -344,6 +418,58 @@ class ActorActionAvailabilityService {
     }
     if ($actions_remaining === 0 && $has_restricted_strike) {
       $available_actions[] = 'strike';
+    }
+    if ($actions_remaining === 0) {
+      foreach (['stride', 'step'] as $restricted_scope) {
+        if (TurnActionPoolService::canSpend(
+          $turn,
+          $restricted_scope
+        )) {
+          $available_actions[] = $restricted_scope;
+        }
+      }
+    }
+    $active_spells = $effective_actor_id !== NULL
+      && $effective_actor_id !== ''
+      ? (array) ($game_state['spells']['sustained'][$effective_actor_id] ?? [])
+      : [];
+    $active_spells = array_filter(
+      $active_spells,
+      static fn(mixed $entry): bool =>
+        !is_array($entry)
+        || !is_numeric($entry['expires_at'] ?? NULL)
+        || (int) $entry['expires_at'] > time()
+    );
+    $has_sustained_spell = array_filter(
+      $active_spells,
+      static fn(mixed $entry): bool =>
+        is_array($entry)
+        && ($entry['sustain_required'] ?? TRUE)
+    ) !== [];
+    $has_dismissible_spell = $active_spells !== [];
+    if ($has_sustained_spell
+      && ($room_scene || ($is_active_turn_actor && $actions_remaining > 0))) {
+      $available_actions[] = 'sustain_spell';
+    }
+    if ($has_dismissible_spell) {
+      $available_actions[] = 'dismiss_spell';
+    }
+    if ($effective_actor_id !== NULL
+      && $this->combatEffectModifier !== NULL
+      && $this->combatEffectModifier->inventoryGiftCompulsions(
+        $effective_actor_id
+      ) !== []) {
+      $available_actions[] = 'gift_item';
+    }
+    if ($effective_actor_id !== NULL
+      && $this->combatEffectModifier !== NULL
+      && $is_active_turn_actor
+      && $actions_remaining > 0
+      && $this->combatEffectModifier->activeTargetPayloads(
+        $effective_actor_id,
+        'observed_effect_offer'
+      ) !== []) {
+      $available_actions[] = 'share_infectious_enthusiasm';
     }
     // Once the whole player party is wiped, no player-controlled combatant
     // will ever naturally receive a turn again (only hostiles remain in the
@@ -903,7 +1029,131 @@ class ActorActionAvailabilityService {
         }
       }
     }
-    return array_values($spells);
+    $character_level = max(1, (int) (
+      $actor_state['basicInfo']['level']
+      ?? $actor_state['level']
+      ?? 1
+    ));
+    foreach ($spells as &$spell) {
+      $metadata = is_array($spell['metadata'] ?? NULL)
+        ? $spell['metadata']
+        : [];
+      $spell_rank = (int) (
+        $metadata['rank']
+        ?? $metadata['level']
+        ?? 0
+      );
+      $effective_rank = !empty($metadata['is_cantrip'])
+        || strtolower((string) (
+          $metadata['spell_type'] ?? ''
+        )) === 'cantrip'
+        || $spell_rank === 0
+          ? max(1, (int) ceil($character_level / 2))
+          : $spell_rank;
+      $metadata['effective_rank'] = $effective_rank;
+      foreach ((array) (
+        $metadata['range_ft_rank_overrides'] ?? []
+      ) as $range_override) {
+        if (is_array($range_override)
+          && $effective_rank >= (int) (
+            $range_override['minimum_rank'] ?? 0
+          )
+          && is_numeric($range_override['range_ft'] ?? NULL)) {
+          $metadata['range_ft'] = (int) $range_override['range_ft'];
+        }
+      }
+      $policy = is_array($metadata['target_selection_policy'] ?? NULL)
+        ? $metadata['target_selection_policy']
+        : [];
+      foreach ((array) ($policy['rank_overrides'] ?? []) as $override) {
+        if (is_array($override)
+          && $effective_rank >= (int) (
+            $override['minimum_rank'] ?? 0
+          )
+          && array_key_exists('maximum', $override)) {
+          $policy['maximum'] = (int) $override['maximum'];
+        }
+        if (is_array($override)
+          && $effective_rank >= (int) (
+            $override['minimum_rank'] ?? 0
+          )
+          && !empty($override['unlimited'])) {
+          unset($policy['maximum']);
+          $metadata['target_unlimited'] = TRUE;
+        }
+        if (is_array($override)
+          && $effective_rank >= (int) (
+            $override['minimum_rank'] ?? 0
+          )
+          && is_string($override['completion_policy'] ?? NULL)) {
+          $policy['completion_policy'] =
+            (string) $override['completion_policy'];
+        }
+      }
+      if ($policy !== []) {
+        $metadata['target_selection_policy'] = $policy;
+        if (isset($policy['minimum'])) {
+          $metadata['min_targets'] = (int) $policy['minimum'];
+        }
+        if (isset($policy['maximum'])
+          && empty($metadata['target_unlimited'])) {
+          $metadata['max_targets'] = (int) $policy['maximum'];
+        }
+        if (!empty($policy['completion_policy'])) {
+          $metadata['completion_policy'] =
+            (string) $policy['completion_policy'];
+        }
+      }
+      $spell['metadata'] = $metadata;
+    }
+    unset($spell);
+    $expanded = [];
+    foreach ($spells as $spell) {
+      $metadata = is_array($spell['metadata'] ?? NULL)
+        ? $spell['metadata']
+        : [];
+      $variants = array_values(array_filter(
+        (array) ($metadata['cast_variants'] ?? []),
+        'is_array'
+      ));
+      if ($variants === []) {
+        $expanded[] = $spell;
+        continue;
+      }
+      $base_id = (string) ($spell['id'] ?? '');
+      foreach ($variants as $variant_index => $variant) {
+        $variant_id = strtolower(trim((string) (
+          $variant['id'] ?? ('variant-' . ($variant_index + 1))
+        )));
+        $variant_metadata = array_replace(
+          $metadata,
+          $variant
+        );
+        $variant_metadata['spell_id'] = $base_id;
+        $variant_metadata['cast_variant_id'] = $variant_id;
+        $variant_metadata['action_cost'] = (int) (
+          $variant['action_cost'] ?? $spell['action_cost'] ?? 1
+        );
+        $expanded[] = [
+          'id' => $base_id . ':' . $variant_id,
+          'label' => trim((string) (
+            $variant['label']
+            ?? $spell['label']
+            ?? $base_id
+          )),
+          'action_cost' => (int) (
+            $variant_metadata['action_cost'] ?? 1
+          ),
+          'targeting' => trim((string) (
+            $variant['targeting']
+            ?? $spell['targeting']
+            ?? 'contextual'
+          )),
+          'metadata' => $variant_metadata,
+        ];
+      }
+    }
+    return $expanded;
   }
 
   /**
@@ -1237,6 +1487,21 @@ class ActorActionAvailabilityService {
    *   Normalized option or NULL when missing identifiers.
    */
   protected function normalizeOptionRow(array $row, string $kind, int $default_cost, string $default_targeting): ?array {
+    if ($kind === 'spell' && $this->spellCatalog !== NULL) {
+      $spell_id = trim((string) (
+        $row['id']
+        ?? $row['spell_id']
+        ?? $row['content_id']
+        ?? $row['name']
+        ?? ''
+      ));
+      $definition = $spell_id !== ''
+        ? $this->spellCatalog->getSpell($spell_id)
+        : NULL;
+      if (is_array($definition)) {
+        $row = array_replace($definition, $row);
+      }
+    }
     $option_id = strtolower(trim((string) ($row['id'] ?? $row[$kind . '_id'] ?? $row['content_id'] ?? $row['item_id'] ?? $row['name'] ?? '')));
     if ($option_id === '') {
       return NULL;
@@ -1305,6 +1570,9 @@ class ActorActionAvailabilityService {
     }
     if (strpos($target_text, 'ally') !== FALSE || strpos($target_text, 'willing') !== FALSE) {
       return 'ally_or_self';
+    }
+    if ($area_text !== '' && $area_text !== 'none') {
+      return 'area_origin';
     }
     if (
       $area_text !== ''

@@ -8,13 +8,7 @@ use Drupal\dungeoncrawler_content\Service\H3ProjectionQueueService;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
- * Background campaign H3 projection hydration worker.
- *
- * @QueueWorker(
- *   id = "dungeoncrawler_content.h3_projection_hydration",
- *   title = @Translation("Dungeoncrawler H3 projection hydration"),
- *   cron = {"time" = 45}
- * )
+ * Retired worker retained for cached plugin definitions.
  */
 final class H3ProjectionHydrationQueueWorker extends QueueWorkerBase implements ContainerFactoryPluginInterface {
 
@@ -40,10 +34,7 @@ final class H3ProjectionHydrationQueueWorker extends QueueWorkerBase implements 
    * {@inheritdoc}
    */
   public function processItem($data): void {
-    if (!is_array($data)) {
-      throw new \InvalidArgumentException('H3 projection hydration queue worker requires array payload.');
-    }
-    $this->projectionQueueService->processQueuedHydrationItem($data);
+    throw new \RuntimeException('H3 projection hydration queue worker is retired; queued items must not be processed.');
   }
 
 }

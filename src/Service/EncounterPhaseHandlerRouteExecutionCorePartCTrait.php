@@ -18,8 +18,19 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
     array &$dungeon_data,
     int $campaign_id
   ): array {
+    $action_cost = $this->getActionCost('stride', $params);
+    $prepared_active_pool = $this->prepareActiveRestrictedActionPool(
+      $actor_id,
+      'stride',
+      $game_state['turn'],
+      $action_cost
+    );
     $result = $this->processStride($encounter_id, (string) $actor_id, $params, $game_state, $dungeon_data, $campaign_id);
     if (!empty($result['error'])) {
+      $this->removePreparedActiveRestrictedActionPool(
+        $game_state['turn'],
+        $prepared_active_pool
+      );
       return [
         'abort_response' => [
           'success' => FALSE,
@@ -33,9 +44,19 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
     }
     $mutations = $result['mutations'] ?? [];
     $events = [];
-    $action_cost = $this->getActionCost('stride', $params);
-
-    $game_state['turn']['actions_remaining'] = max(0, ($game_state['turn']['actions_remaining'] ?? 0) - $action_cost);
+    if (!TurnActionPoolService::spend(
+      $game_state['turn'],
+      'stride',
+      $action_cost
+    )) {
+      throw new \RuntimeException(
+        'Stride has no ordinary or restricted action available.'
+      );
+    }
+    $this->consumePreparedActiveRestrictedActionPool(
+      $actor_id,
+      $prepared_active_pool
+    );
     if (!empty($game_state['entities'][$actor_id]['cover_active'])) {
       $game_state['entities'][$actor_id]['cover_active'] = FALSE;
     }
@@ -152,7 +173,62 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
         'narration' => NULL,
       ];
     }
-
+    $cast_contract = $this->spellCatalog->getSpell(
+      (string) ($params['spell_id'] ?? $spell_name)
+    );
+    $sustained_spell_id = trim((string) (
+      $params['spell_runtime_context']['sustained_spell_id']
+      ?? $params['sustained_spell_id']
+      ?? ''
+    ));
+    if (is_array($cast_contract)
+      && !empty($cast_contract['sustain_existing_spell'])) {
+      if ($sustained_spell_id === ''
+        || !isset(
+          $game_state['spells']['sustained'][$actor_id][$sustained_spell_id]
+        )) {
+        return [
+          'abort_response' => [
+            'success' => FALSE,
+            'result' => [
+              'error' => sprintf(
+                "%s requires one spell currently sustained by this caster.",
+                (string) ($cast_contract['name'] ?? $spell_name)
+              ),
+            ],
+            'mutations' => [],
+            'events' => [],
+            'phase_transition' => NULL,
+            'narration' => NULL,
+          ],
+        ];
+      }
+      $actions_before_sustain = (int) (
+        $game_state['turn']['actions_remaining'] ?? 0
+      );
+      $sustain = $this->routeSustainSpellIntentExecution(
+        (string) $actor_id,
+        [
+          'spell_id' => $sustained_spell_id,
+          'spell_runtime_context' => is_array(
+            $params['sustained_spell_runtime_context'] ?? NULL
+          ) ? $params['sustained_spell_runtime_context'] : [],
+          'cast_as_sustain_existing_spell' => TRUE,
+        ],
+        $game_state,
+        (int) ($encounter_id ?? 0),
+        $campaign_id,
+        $dungeon_data
+      );
+      $game_state['turn']['actions_remaining'] =
+        $actions_before_sustain;
+      if (isset($sustain['abort_response'])) {
+        return ['abort_response' => $sustain['abort_response']];
+      }
+      $result['sustained_spell_result'] = $sustain['result'] ?? [];
+      $result['sustained_spell_mutations'] = $sustain['mutations'] ?? [];
+      $result['sustained_spell_events'] = $sustain['events'] ?? [];
+    }
     $resolved_target_id = is_string($result['target_id'] ?? NULL) && trim((string) $result['target_id']) !== ''
       ? (string) $result['target_id']
       : $target_id;
@@ -194,6 +270,11 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
             'target_entity_id' => $resolved_target_id,
             'degree' => (string) ($result['degree'] ?? ''),
             'damage' => $resolved_damage,
+            'damage_type' => (string) ($result['damage_type'] ?? ''),
+            'damage_types' => array_values(array_unique(array_filter([
+              (string) ($result['damage_type'] ?? ''),
+              (string) ($result['damage_packet']['damage_type'] ?? ''),
+            ]))),
             'resume' => NULL,
           ],
           $campaign_id
@@ -211,8 +292,13 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
         }
       }
     }
-    $mutations = $result['mutations'] ?? [];
-    $events = [];
+    $mutations = array_merge(
+      (array) ($result['mutations'] ?? []),
+      (array) ($result['sustained_spell_mutations'] ?? [])
+    );
+    $events = array_values(
+      (array) ($result['sustained_spell_events'] ?? [])
+    );
     $caster_name = $this->resolveEntityName($actor_id, $game_state, $dungeon_data);
     $spell_target_name = $resolved_target_id ? $this->resolveEntityName($resolved_target_id, $game_state, $dungeon_data) : NULL;
 
@@ -1818,6 +1904,20 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
     // into the existing in-memory order/positions instead, so any pending
     // delay reorder and its flags survive the refresh.
     $participant_mutations = [];
+    if ($actor_id !== NULL) {
+      foreach ($this->expireUnsustainedSpellEffects(
+        $actor_id,
+        $game_state
+      ) as $expired) {
+        $participant_mutations[] = [
+          'spell_id' => $expired['spell_id'],
+          'field' => 'spells.sustained',
+          'to' => 'ended',
+          'reason' => $expired['reason'],
+          'expired_effects' => $expired['expired_effects'],
+        ];
+      }
+    }
     if ($encounter_id) {
       $encounter_for_turn_refresh = $this->encounterStore->loadEncounter((int) $encounter_id);
       if ($encounter_for_turn_refresh && is_array($encounter_for_turn_refresh['participants'] ?? NULL)) {
@@ -1905,12 +2005,37 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
 
     // Tick end-of-turn conditions for the current combatant.
     if ($encounter_id && $actor_id) {
+      $this->expireCurrentTurnReactionConditions(
+        (string) $actor_id,
+        $game_state
+      );
+      $this->expireDimTheLightHiddenState(
+        (string) $actor_id,
+        (int) $encounter_id,
+        $game_state
+      );
+      $this->finishTurnActionReplayTurn(
+        (string) $actor_id,
+        $game_state
+      );
       try {
         $encounter_row = $this->encounterStore->loadEncounter((int) $encounter_id);
         $participant = $encounter_row ? $this->findEncounterParticipantByEntityId($encounter_row, $actor_id) : NULL;
         $participant_id = (int) ($participant['id'] ?? 0);
         if ($participant_id > 0) {
           $this->conditionManager->tickConditions($participant_id, (int) $encounter_id);
+          $this->applyActiveConditionFloors(
+            $participant_id,
+            (string) $actor_id,
+            (int) $encounter_id
+          );
+          if ($this->combatEffectModifier !== NULL) {
+            $this->combatEffectModifier->expireTargetEffectsForTrigger(
+              'participant',
+              (string) $actor_id,
+              'end_of_turn'
+            );
+          }
           foreach ((array) ($encounter_row['participants'] ?? []) as $aura_participant) {
             $aura_data = json_decode((string) (
               $aura_participant['entity_ref'] ?? '{}'
@@ -2111,6 +2236,19 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
         $campaign_id
       ),
     ];
+    $this->startTurnActionReplayTurn(
+      (string) $next_entity,
+      $game_state
+    );
+    $this->expireTemporaryHpAtSourceTurnStart(
+      (string) $next_entity,
+      (int) $encounter_id,
+      $game_state
+    );
+    $this->applyTurnStartFastHealing(
+      (string) $next_entity,
+      (int) $encounter_id
+    );
 
     if ($encounter_id) {
       try {
@@ -2136,7 +2274,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
     if ($next_team !== 'player' && $this->isRoomSceneMode($game_state)) {
       $room_id = trim((string) ($game_state['encounter_context']['room_id'] ?? ($dungeon_data['active_room_id'] ?? '')));
       if ($room_id !== '') {
-        $bootstrap_context = $this->resolveBootstrapEncounterInitialization($room_id, $game_state, $dungeon_data, $campaign_id, (string) $next_entity);
+        $bootstrap_context = $this->resolveBootstrapEncounterInitialization($room_id, $game_state, $dungeon_data, $campaign_id, (string) $next_entity, TRUE);
         if (!empty($bootstrap_context['combat_context']['should_trigger'])) {
           $exit_result = $this->onExit($game_state, $dungeon_data, $campaign_id);
           $npc_events = array_merge($npc_events, is_array($exit_result['events'] ?? NULL) ? $exit_result['events'] : []);
@@ -2230,6 +2368,117 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
     ];
   }
 
+  protected function applyActiveConditionFloors(
+    int $participant_id,
+    string $target_entity_ref,
+    int $encounter_id
+  ): void {
+    if ($this->combatEffectModifier === NULL) {
+      return;
+    }
+    foreach ($this->combatEffectModifier->activeTargetPayloads(
+      $target_entity_ref,
+      'condition_floor'
+    ) as $payload) {
+      $condition = strtolower(trim((string) (
+        $payload['condition'] ?? ''
+      )));
+      $minimum = max(1, (int) ($payload['minimum'] ?? 1));
+      if ($condition === '') {
+        throw new \UnexpectedValueException(
+          'Condition floor effect requires a condition.'
+        );
+      }
+      $current = (int) (
+        $this->conditionManager->getConditionValue(
+          $participant_id,
+          $condition,
+          $encounter_id
+        ) ?? 0
+      );
+      if ($current >= $minimum) {
+        continue;
+      }
+      if ($current === 0) {
+        $this->conditionManager->applyCondition(
+          $participant_id,
+          $condition,
+          $minimum,
+          ['type' => 'rounds', 'remaining' => 1],
+          (string) ($payload['source_id'] ?? 'effect'),
+          $encounter_id
+        );
+        continue;
+      }
+      $this->conditionManager->setConditionValueExact(
+        $participant_id,
+        $condition,
+        $minimum,
+        ['type' => 'rounds', 'remaining' => 1],
+        (string) ($payload['source_id'] ?? 'effect'),
+        $encounter_id
+      );
+    }
+  }
+
+  /**
+   * End sustained spells that were not maintained on the actor's turn.
+   *
+   * @return array<int, array<string, mixed>>
+   */
+  private function expireUnsustainedSpellEffects(
+    string $actor_id,
+    array &$game_state
+  ): array {
+    $round = (int) ($game_state['round'] ?? 1);
+    $expired = [];
+    foreach ((array) (
+      $game_state['spells']['sustained'][$actor_id] ?? []
+    ) as $spell_id => $sustained) {
+      if (!is_array($sustained)) {
+        continue;
+      }
+      $start_round = (int) ($sustained['start_round'] ?? $round);
+      $last_sustained = (int) (
+        $sustained['last_sustained_round'] ?? 0
+      );
+      $maximum_rounds = is_numeric($sustained['max_rounds'] ?? NULL)
+        ? (int) $sustained['max_rounds']
+        : NULL;
+      $reason = NULL;
+      if (is_numeric($sustained['expires_at'] ?? NULL)
+        && (int) $sustained['expires_at'] <= time()) {
+        $reason = 'duration_expired';
+      }
+      elseif ($maximum_rounds !== NULL
+        && $round - $start_round >= $maximum_rounds) {
+        $reason = 'maximum_duration';
+      }
+      elseif ($round > $start_round
+        && $last_sustained !== $round) {
+        $reason = 'not_sustained';
+      }
+      if ($reason === NULL) {
+        continue;
+      }
+      $expired_effects = $this->encounterActionExecutor
+        ->dismissCanonicalSpellEffects($sustained);
+      $this->removeDismissedSummonsFromGameState(
+        $game_state,
+        $expired_effects
+      );
+      unset(
+        $game_state['spells']['sustained'][$actor_id][$spell_id]
+      );
+      $expired[] = [
+        'spell_id' => (string) $spell_id,
+        'reason' => $reason,
+        'expired_effects' => $expired_effects,
+      ];
+    }
+    return $expired;
+  }
+
   /**
    * Build one actor's restricted turn pools from canonical feat effects.
    *
@@ -2248,9 +2497,35 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
       $dungeon_data['entities'][$index],
       $campaign_id
     );
-    return TurnActionPoolService::buildRestrictedPools(
+    $pools = TurnActionPoolService::buildRestrictedPools(
       array_values((array) ($state['features']['featEffects']['feat_overrides'] ?? []))
     );
+    if ($this->combatEffectModifier !== NULL) {
+      foreach ($this->combatEffectModifier->activeTargetPayloads(
+        $actor_id,
+        'restricted_action_pool'
+      ) as $payload) {
+        $pools[] = [
+          'source_id' => (string) (
+            $payload['definition_id'] ?? 'active-effect'
+          ),
+          'allowed_scope' => '',
+          'allowed_scopes' => array_values(array_map(
+            'strtolower',
+            array_map('strval', (array) (
+              $payload['allowed_scopes'] ?? []
+            ))
+          )),
+          'remaining' => max(0, (int) (
+            $payload['remaining'] ?? 1
+          )),
+          'expires' => (string) (
+            $payload['expires'] ?? 'end_of_turn'
+          ),
+        ];
+      }
+    }
+    return $pools;
   }
 
   /**

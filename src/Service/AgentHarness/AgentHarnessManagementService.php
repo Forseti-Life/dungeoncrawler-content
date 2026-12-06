@@ -72,6 +72,7 @@ class AgentHarnessManagementService {
     'inspect_storyline_sharing',
     'inspect_storyline_quest_references',
     'load_existing_quests',
+    'compare_object_versions',
     'inspect_storyline_actor_sheets',
     'build_storyline_actor_sheets',
     'preview_storyline_definition',
@@ -88,6 +89,7 @@ class AgentHarnessManagementService {
     'apply_storyline_remediation',
     'publish_storyline_draft',
     'publish_storyline_quest_templates',
+    'record_storyline_quest_source',
     'repair_storyline_item_definitions',
     'generate_canonical_definition',
     'create_canonical_definition',
@@ -719,10 +721,10 @@ class AgentHarnessManagementService {
         $room_id = (string) ($context_snapshot['troubleshooting']['finding']['room_id'] ?? '');
         $placement = $room_id !== '' ? "Place room '{$room_id}' in dungeon '{$id}'." : "Open dungeon '{$id}' and save the required placement.";
         return [
-          'answer' => "Dungeon Editor Required\n{$placement} The storyline will not recreate or bypass that placement.",
+          'answer' => "District Editor Required\n{$placement} The storyline will not recreate or bypass that placement.",
           'next_steps' => [$route !== ''
             ? "Open {$route} and save the room placement. Then return here to revalidate."
-            : "Open the Dungeon Editor and save the room placement. Then return here to revalidate."],
+            : "Open the District Editor and save the room placement. Then return here to revalidate."],
         ];
       }
     }
@@ -929,6 +931,12 @@ class AgentHarnessManagementService {
           count($records),
         ),
         'next_steps' => $this->nextStepFromSavedState($context_snapshot, self::SURFACE_STORYLINE),
+      ];
+    }
+    if ($tool_name === 'record_storyline_quest_source') {
+      return [
+        'answer' => 'Recorded the exact quest source. This did not publish the quest or storyline, establish provenance, or create a dependency.',
+        'next_steps' => [],
       ];
     }
     if ($tool_name === 'repair_storyline_item_definitions') {
@@ -1198,10 +1206,10 @@ class AgentHarnessManagementService {
       'work' => 'story',
       'warning_work' => 'story content',
     ],
-    'Dungeon Editor' => [
+    'District Editor' => [
       'recommend' => [DungeonEditorService::class, 'recommendNextAuthoringAction'],
-      'work' => 'dungeon',
-      'warning_work' => 'dungeon',
+      'work' => 'district',
+      'warning_work' => 'district',
     ],
     'Room Editor' => [
       'recommend' => [RoomEditorService::class, 'recommendNextAuthoringAction'],
@@ -1219,7 +1227,7 @@ class AgentHarnessManagementService {
     'draft_operation' => 'Validation finding: %s Options: ask the GM to fix this finding now, skip to the next finding, or switch focus to warnings.',
     'draft_command' => 'Validation finding: %s Options: ask the GM to fix this finding now, skip to the next finding, or switch focus to warnings.',
     'actor_sheet_build' => 'Validation finding: %s Options: ask the GM to build the character sheets for the roster, or continue %s changes.',
-    'dungeon_editor' => 'Validation finding: %s This needs the site built in the Dungeon Editor, not a draft edit. Options: ask the GM to open that site in the Dungeon Editor, where its GM builds it from the story brief, or continue %s changes.',
+    'dungeon_editor' => 'Validation finding: %s This needs a change in the District Editor, not a Storyline draft edit. Options: ask the GM to open the referenced site in the District Editor and address its validation, or continue %s changes.',
     'room_editor' => 'Validation finding: %s This needs work in the Room Editor, not a %s edit. Options: open %3$s in the Room Editor, or continue %2$s changes.',
     'definition_editor' => 'Validation finding: %s This needs the object\'s definition fixed, not a %s edit. Options: fix the definition in the Definition Editor, or continue %2$s changes.',
     'outside_editor' => 'Validation finding: %s No edit in this editor changes this. Options: continue %s changes.',
@@ -1352,7 +1360,7 @@ class AgentHarnessManagementService {
         }
         $message = trim((string) ($finding['message'] ?? ''));
         $structured[$message] = TRUE;
-        $route = trim((string) ($finding['route'] ?? $stage_route));
+        $route = trim((string) ($finding['guidance_route'] ?? $finding['route'] ?? $stage_route));
         if (($finding['severity'] ?? '') !== $severity || $message === ''
           || ($required_route !== NULL && $route !== $required_route)
           || ($required_message !== NULL && $message !== $required_message)) {
@@ -1464,7 +1472,7 @@ class AgentHarnessManagementService {
   }
 
   /**
-   * IDs of one kind among a Dungeon Editor finding's subjects.
+   * IDs of one kind among a District Editor finding's subjects.
    *
    * @return string[]
    */

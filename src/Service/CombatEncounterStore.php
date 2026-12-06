@@ -85,6 +85,67 @@ class CombatEncounterStore {
   }
 
   /**
+   * Insert or refresh a participant by encounter and entity identity.
+   */
+  public function upsertParticipant(int $encounter_id, array $participant): int {
+    if ($encounter_id <= 0) {
+      throw new \InvalidArgumentException('Encounter participant requires an encounter id.');
+    }
+    $participant = $this->normalizeParticipantRow($participant);
+    $entity_id = trim((string) ($participant['entity_id'] ?? $participant['id'] ?? ''));
+    if ($entity_id === '') {
+      throw new \InvalidArgumentException('Encounter participant requires an entity id.');
+    }
+    $existing = $this->database->select('combat_participants', 'p')
+      ->fields('p', ['id'])
+      ->condition('encounter_id', $encounter_id)
+      ->condition('entity_id', $entity_id)
+      ->forUpdate()
+      ->execute()
+      ->fetchField();
+    $now = time();
+    $fields = [
+      'entity_ref' => $participant['entity_ref'] ?? NULL,
+      'name' => $participant['name'] ?? 'Entity',
+      'team' => $participant['team'] ?? NULL,
+      'status' => $participant['status'] ?? 'active',
+      'initiative' => (int) ($participant['initiative'] ?? 0),
+      'initiative_roll' => $participant['initiative_roll'] ?? NULL,
+      'ac' => $participant['ac'] ?? NULL,
+      'hp' => $participant['hp'] ?? NULL,
+      'max_hp' => $participant['max_hp'] ?? NULL,
+      'actions_remaining' => $participant['actions_remaining'] ?? 3,
+      'attacks_this_turn' => $participant['attacks_this_turn'] ?? 0,
+      'reaction_available' => isset($participant['reaction_available']) ? (int) $participant['reaction_available'] : 1,
+      'position_q' => $participant['position_q'] ?? NULL,
+      'position_r' => $participant['position_r'] ?? NULL,
+      'is_defeated' => !empty($participant['is_defeated']) ? 1 : 0,
+      'updated' => $now,
+    ];
+    if ($existing !== FALSE) {
+      $participant_id = (int) $existing;
+      $this->database->update('combat_participants')
+        ->fields($fields)
+        ->condition('id', $participant_id)
+        ->execute();
+    }
+    else {
+      $participant_id = (int) $this->database->insert('combat_participants')
+        ->fields($fields + [
+          'encounter_id' => $encounter_id,
+          'entity_id' => $entity_id,
+          'created' => $now,
+        ])
+        ->execute();
+    }
+    $this->database->update('combat_encounters')
+      ->fields(['updated' => $now])
+      ->condition('id', $encounter_id)
+      ->execute();
+    return $participant_id;
+  }
+
+  /**
    * Load encounter with participants.
    *
    * @param int $encounter_id

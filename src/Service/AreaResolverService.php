@@ -30,6 +30,67 @@ class AreaResolverService {
   }
 
   /**
+   * Resolve a cube area at native five-foot hex granularity.
+   *
+   * @return array<int, int>
+   */
+  public function resolveCube(
+    array $origin,
+    int $size_ft,
+    array $participants
+  ): array {
+    if ($size_ft !== 5) {
+      throw new \InvalidArgumentException(
+        "Unsupported cube size '{$size_ft}'; native rooms use five-foot cubes."
+      );
+    }
+    return array_values(array_map(
+      static fn(array $participant): int => (int) ($participant['id'] ?? 0),
+      array_filter(
+        $participants,
+        static function (array $participant) use ($origin): bool {
+          return is_numeric($participant['position_q'] ?? NULL)
+            && is_numeric($participant['position_r'] ?? NULL)
+            && (int) $participant['position_q'] === (int) $origin['q']
+            && (int) $participant['position_r'] === (int) $origin['r'];
+        }
+      )
+    ));
+  }
+
+  /**
+   * Resolve two contiguous five-foot cubes from the selected origin.
+   *
+   * @return array<int, int>
+   */
+  public function resolveDoubleCube(
+    array $origin,
+    string $direction,
+    array $participants
+  ): array {
+    $second = $this->hexUtility->getNeighbor(
+      $origin,
+      $this->directionToInt($direction)
+    );
+    $cells = [
+      $origin['q'] . ':' . $origin['r'] => TRUE,
+      $second['q'] . ':' . $second['r'] => TRUE,
+    ];
+    return array_values(array_map(
+      static fn(array $participant): int => (int) ($participant['id'] ?? 0),
+      array_filter(
+        $participants,
+        static function (array $participant) use ($cells): bool {
+          $key = (int) ($participant['position_q'] ?? PHP_INT_MAX)
+            . ':'
+            . (int) ($participant['position_r'] ?? PHP_INT_MAX);
+          return isset($cells[$key]);
+        }
+      )
+    ));
+  }
+
+  /**
    * Resolve all participants within a burst area.
    *
    * Burst originates at (origin_q, origin_r). All hexes within $radius

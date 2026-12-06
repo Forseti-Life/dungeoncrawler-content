@@ -32,7 +32,13 @@
                 "range": "30 feet",
                 "area": "none",
                 "targets": "1 creature you summoned",
-                "duration": "none",
+                "target_preconditions": {
+                    "required_traits": [
+                        "summoned"
+                    ],
+                    "ownership": "summoned_by_source"
+                },
+                "duration": "1 minute",
                 "save": "none",
                 "save_type": "none",
                 "trigger": "none",
@@ -64,6 +70,29 @@
                     }
                 ],
                 "damage_type": "none",
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-augment-summoning",
+                        "effect_name": "Augment Summoning",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "attack",
+                                "saving_throw"
+                            ],
+                            "value": 1,
+                            "modifier_type": "status"
+                        }
+                    }
+                ],
                 "effects": [],
                 "conditions_caused": [
                     "none"

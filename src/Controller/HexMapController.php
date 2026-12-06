@@ -8,27 +8,36 @@ use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverServic
 use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeSyncService;
 use Drupal\dungeoncrawler_content\Service\ActorStateService;
 use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
+use Drupal\dungeoncrawler_content\Service\CharacterLevelingService;
 use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
 use Drupal\dungeoncrawler_content\Service\MapVisualStateProjector;
 use Drupal\dungeoncrawler_content\Service\NavigationRuntimeService;
 use Drupal\dungeoncrawler_content\Service\NavigationService;
-use Drupal\dungeoncrawler_content\Service\H3ProjectionQueueService;
+use Drupal\dungeoncrawler_content\Service\NativeH3ScopeService;
+use Drupal\dungeoncrawler_content\Service\InventoryManagementService;
+use Drupal\dungeoncrawler_content\Service\ItemStateService;
 use Drupal\dungeoncrawler_content\Service\QuestGeneratorService;
 use Drupal\dungeoncrawler_content\Service\QuestTrackerService;
 use Drupal\dungeoncrawler_content\Service\RelationshipManagerService;
+use Drupal\dungeoncrawler_content\Service\RoomStateService;
 use Drupal\dungeoncrawler_content\Service\DungeonSnapshotRefresherService;
 use Drupal\dungeoncrawler_content\Service\GraphVersionService;
 use Drupal\dungeoncrawler_content\Service\RuntimeGraphAssemblerService;
 use Drupal\dungeoncrawler_content\Service\RuntimeStateReadModelAssembler;
 use Drupal\dungeoncrawler_content\Service\StateValidationService;
+use Drupal\dungeoncrawler_content\Service\StorylineActorSourceBindingStorage;
 use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
+use Drupal\dungeoncrawler_content\Support\H3ScopeBudget;
+use Drupal\dungeoncrawler_content\Support\H3ScopeBudgetExceededException;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\Component\Utility\Html;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 
 /**
@@ -66,7 +75,7 @@ class HexMapController extends ControllerBase {
   protected StateValidationService $stateValidationService;
   protected CharacterManager $characterManager;
   protected ActorStateService $actorStateService;
-  protected H3ProjectionQueueService $h3ProjectionQueue;
+  protected ?H3ScopeBudget $h3ScopeBudget = NULL;
 
   /**
    * Per-request cache of room contents_data to avoid redundant DB reads.
@@ -76,7 +85,7 @@ class HexMapController extends ControllerBase {
    * @var array<string, array|null>
    */
   protected array $roomContentsCache = [];
-  public function __construct(RequestStack $request_stack, Connection $database, CampaignAuthorizationService $campaign_authorization, CampaignCharacterRuntimeResolverService $campaign_character_runtime_resolver, CampaignCharacterRuntimeSyncService $campaign_character_runtime_sync, QuestTrackerService $quest_tracker, QuestGeneratorService $quest_generator, GeneratedImageRepository $image_repository, MapVisualStateProjector $map_visual_state_projector, DungeonSnapshotRefresherService $dungeon_snapshot_refresher, GraphVersionService $graph_version_service, NavigationRuntimeService $navigation_runtime, NavigationService $navigation_service, StorylineManagerService $storyline_manager, RelationshipManagerService $relationship_manager, RuntimeGraphAssemblerService $runtime_graph_assembler, StateValidationService $state_validation_service, CharacterManager $character_manager, ActorStateService $actor_state_service, H3ProjectionQueueService $h3_projection_queue) {
+  public function __construct(RequestStack $request_stack, Connection $database, CampaignAuthorizationService $campaign_authorization, CampaignCharacterRuntimeResolverService $campaign_character_runtime_resolver, CampaignCharacterRuntimeSyncService $campaign_character_runtime_sync, QuestTrackerService $quest_tracker, QuestGeneratorService $quest_generator, GeneratedImageRepository $image_repository, MapVisualStateProjector $map_visual_state_projector, DungeonSnapshotRefresherService $dungeon_snapshot_refresher, GraphVersionService $graph_version_service, NavigationRuntimeService $navigation_runtime, NavigationService $navigation_service, StorylineManagerService $storyline_manager, RelationshipManagerService $relationship_manager, RuntimeGraphAssemblerService $runtime_graph_assembler, StateValidationService $state_validation_service, CharacterManager $character_manager, ActorStateService $actor_state_service) {
     $this->requestStack = $request_stack;
     $this->database = $database;
     $this->campaignAuthorization = $campaign_authorization;
@@ -96,7 +105,6 @@ class HexMapController extends ControllerBase {
     $this->stateValidationService = $state_validation_service;
     $this->characterManager = $character_manager;
     $this->actorStateService = $actor_state_service;
-    $this->h3ProjectionQueue = $h3_projection_queue;
   }
 
   /**
@@ -123,7 +131,6 @@ class HexMapController extends ControllerBase {
       $container->get('dungeoncrawler_content.state_validation_service'),
       $container->get('dungeoncrawler_content.character_manager'),
       $container->get('dungeoncrawler_content.actor_state_service'),
-      $container->get('dungeoncrawler_content.h3_projection_queue'),
     );
   }
 
@@ -135,7 +142,9 @@ class HexMapController extends ControllerBase {
    */
   public function demo() {
     $account = $this->currentUser();
-    $launch_context = $this->buildLaunchContextFromRequest();
+    $is_admin = in_array('administrator', $account->getRoles(), TRUE)
+      || (int) $account->id() === 1;
+    $launch_context = $this->buildLaunchContextFromRequest($is_admin);
 
     $this->getLogger('dungeoncrawler_hexmap')->notice('Hexmap demo launch request: campaign_id=@campaign_id character_id=@character_id map_id=@map_id dungeon_level_id=@dungeon_level_id room_id=@room_id start_q=@start_q start_r=@start_r next_room_id=@next_room_id', [
       '@campaign_id' => (int) ($launch_context['campaign_id'] ?? 0),
@@ -148,17 +157,13 @@ class HexMapController extends ControllerBase {
       '@next_room_id' => (string) ($launch_context['next_room_id'] ?? ''),
     ]);
 
-    // Determine admin status for shell gating (debug panels, dev controls).
-    $is_admin = in_array('administrator', $account->getRoles(), TRUE)
-      || (int) $account->id() === 1;
-
-    $this->assertCampaignAccess($launch_context, $is_admin);
     try {
       $hexmap_state = $this->buildHexmapStateBundle($launch_context);
     }
     catch (ServiceUnavailableHttpException $e) {
       return $this->buildReadinessDefectResponse($launch_context, $e->getMessage());
     }
+    $launch_context = $hexmap_state['launch_context'] ?? $launch_context;
     $dungeon_payload = $hexmap_state['dungeon_payload'];
     $client_dungeon_payload = $this->buildClientBootstrapDungeonPayload($dungeon_payload);
     $client_visual_map_state = $this->buildClientBootstrapMapVisualState($hexmap_state['map_visual_state']);
@@ -193,7 +198,7 @@ class HexMapController extends ControllerBase {
       ],
       '#cache' => [
         'max-age' => 0,
-        'contexts' => ['url.query_args:campaign_id', 'url.query_args:character_id', 'url.query_args:dungeon_level_id', 'url.query_args:map_id', 'url.query_args:room_id', 'url.query_args:next_room_id', 'url.query_args:start_q', 'url.query_args:start_r'],
+        'contexts' => ['url.query_args:campaign_id', 'url.query_args:character_id', 'url.query_args:dungeon_level_id', 'url.query_args:map_id', 'url.query_args:room_id', 'url.query_args:next_room_id', 'url.query_args:start_q', 'url.query_args:start_r', 'url.query_args:display_resolution'],
       ],
     ];
   }
@@ -203,9 +208,11 @@ class HexMapController extends ControllerBase {
    */
   public function visualState(): JsonResponse {
     $launch_context = $this->buildLaunchContextFromRequest();
-    $this->assertCampaignAccess($launch_context);
+    $this->h3ScopeBudget = new H3ScopeBudget();
     try {
       $hexmap_state = $this->buildHexmapStateBundle($launch_context);
+      $payload = $this->buildVisualStatePayload($hexmap_state['launch_context'] ?? $launch_context, $hexmap_state);
+      $this->reserveNativeH3OutputBudget($payload);
     }
     catch (ServiceUnavailableHttpException $e) {
       return new JsonResponse([
@@ -216,8 +223,29 @@ class HexMapController extends ControllerBase {
         'dungeon_id' => (string) ($launch_context['map_id'] ?? ''),
       ], 503);
     }
+    catch (H3ScopeBudgetExceededException) {
+      return new JsonResponse([
+        'success' => FALSE,
+        'error' => 'h3_scope_budget_exceeded',
+        'message' => 'The native H3 map scope exceeds the configured response budget.',
+        'campaign_id' => (int) ($launch_context['campaign_id'] ?? 0),
+        'dungeon_id' => (string) ($launch_context['map_id'] ?? ''),
+      ], 422);
+    }
 
-    return new JsonResponse($this->buildVisualStatePayload($launch_context, $hexmap_state));
+    return new JsonResponse($payload);
+  }
+
+  protected function reserveNativeH3OutputBudget(array $payload): void {
+    if (!is_array($payload['map_visual_state']['map_meta']['h3_scope'] ?? NULL)) {
+      return;
+    }
+    $this->h3ScopeBudget ??= new H3ScopeBudget();
+    $encoded_payload = json_encode(
+      $payload,
+      JsonResponse::DEFAULT_ENCODING_OPTIONS | JSON_THROW_ON_ERROR,
+    );
+    $this->h3ScopeBudget->reserve(output_bytes: strlen($encoded_payload));
   }
 
   /**
@@ -244,7 +272,6 @@ class HexMapController extends ControllerBase {
    */
   public function graphVersion(): JsonResponse {
     $launch_context = $this->buildLaunchContextFromRequest();
-    $this->assertCampaignAccess($launch_context);
 
     $campaign_id = (int) ($launch_context['campaign_id'] ?? 0);
     $dungeon_id = trim((string) ($launch_context['map_id'] ?? ''));
@@ -321,6 +348,42 @@ class HexMapController extends ControllerBase {
   }
 
   /**
+   * Check whether a runtime graph contains native H3 rooms.
+   */
+  protected function hasNativeH3Rooms(array $rooms): bool {
+    foreach ($rooms as $room) {
+      if (is_array($room) && ($room['metadata']['campaign_source']['h3_normalization'] ?? NULL) === 'native_h3_level_space') {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * Index the scoped native r14 cells present in projected room payloads.
+   *
+   * @return array<string, array<string, true>>
+   *   Native room IDs mapped to the H3 cell IDs retained by projection.
+   */
+  protected function nativeScopedRoomCellIds(array $rooms, bool $projected_scope = FALSE): array {
+    $result = [];
+    foreach ($rooms as $room_key => $room) {
+      if (!is_array($room) || (!$projected_scope && ($room['metadata']['campaign_source']['h3_normalization'] ?? NULL) !== 'native_h3_level_space')) {
+        continue;
+      }
+      $room_id = trim((string) ($room['room_id'] ?? $room_key));
+      foreach ((array) ($room['hexes'] ?? []) as $hex) {
+        $cell = strtolower(trim((string) ($hex['hex_id'] ?? $hex['h3_index_res14'] ?? '')));
+        $result[$room_id][$cell] = TRUE;
+      }
+      if (!isset($result[$room_id])) {
+        $result[$room_id] = [];
+      }
+    }
+    return array_filter($result, static fn(array $cells): bool => $cells !== []);
+  }
+
+  /**
    * Reduce initial hexmap bootstrap payload to the fields V2 reads directly.
    *
    * The visual map state already carries room topology, occupants, and
@@ -335,24 +398,35 @@ class HexMapController extends ControllerBase {
    */
   protected function buildClientBootstrapDungeonPayload(array $dungeon_payload): array {
     $active_room_id = trim((string) ($dungeon_payload['active_room_id'] ?? ''));
+    $rooms = is_array($dungeon_payload['rooms'] ?? NULL) ? $dungeon_payload['rooms'] : [];
+    $is_native_scope = $this->hasNativeH3Rooms($rooms);
+    $native_cell_ids = $this->nativeScopedRoomCellIds($rooms);
+    $native_room_ids = array_fill_keys(array_keys($native_cell_ids), TRUE);
     $connections = array_values(array_filter(
       is_array($dungeon_payload['connections'] ?? NULL) ? $dungeon_payload['connections'] : [],
-      static function ($connection) use ($active_room_id): bool {
+      static function ($connection) use ($active_room_id, $is_native_scope, $native_cell_ids): bool {
         if (!is_array($connection) || $active_room_id === '') {
           return FALSE;
         }
         $from_room_id = trim((string) ($connection['from_room_id'] ?? $connection['from_room'] ?? ''));
         $to_room_id = trim((string) ($connection['to_room_id'] ?? $connection['to_room'] ?? ''));
+        if ($is_native_scope) {
+          return isset($native_cell_ids[$from_room_id][strtolower((string) ($connection['from_h3_index_res14'] ?? ''))])
+            || isset($native_cell_ids[$to_room_id][strtolower((string) ($connection['to_h3_index_res14'] ?? ''))]);
+        }
         return $from_room_id === $active_room_id || $to_room_id === $active_room_id;
       }
     ));
     $entities = array_values(array_filter(
       is_array($dungeon_payload['entities'] ?? NULL) ? $dungeon_payload['entities'] : [],
-      static function ($entity) use ($active_room_id): bool {
+      static function ($entity) use ($active_room_id, $is_native_scope, $native_room_ids): bool {
         if (!is_array($entity) || $active_room_id === '') {
           return FALSE;
         }
         $room_id = trim((string) (($entity['placement']['room_id'] ?? '')));
+        if ($is_native_scope) {
+          return isset($native_room_ids[$room_id]);
+        }
         return $room_id === $active_room_id;
       }
     ));
@@ -473,14 +547,21 @@ class HexMapController extends ControllerBase {
   protected function buildClientBootstrapMapVisualState(array $visual_map_state): array {
     $active_room_id = trim((string) ($visual_map_state['map_meta']['active_room_id'] ?? ''));
     $rooms = is_array($visual_map_state['topology']['rooms'] ?? NULL) ? $visual_map_state['topology']['rooms'] : [];
+    $projected_scope = is_array($visual_map_state['map_meta']['h3_scope'] ?? NULL);
+    $is_native_scope = $projected_scope || $this->hasNativeH3Rooms($rooms);
+    $native_cell_ids = $this->nativeScopedRoomCellIds($rooms, $projected_scope);
     $connections = array_values(array_filter(
       is_array($visual_map_state['topology']['connections'] ?? NULL) ? $visual_map_state['topology']['connections'] : [],
-      static function ($connection) use ($active_room_id): bool {
+      static function ($connection) use ($active_room_id, $is_native_scope, $native_cell_ids): bool {
         if (!is_array($connection) || $active_room_id === '') {
           return FALSE;
         }
         $from_room_id = trim((string) ($connection['from_room_id'] ?? $connection['from_room'] ?? ''));
         $to_room_id = trim((string) ($connection['to_room_id'] ?? $connection['to_room'] ?? ''));
+        if ($is_native_scope) {
+          return isset($native_cell_ids[$from_room_id][strtolower((string) ($connection['from_hex_id'] ?? ''))])
+            || isset($native_cell_ids[$to_room_id][strtolower((string) ($connection['to_hex_id'] ?? ''))]);
+        }
         return $from_room_id === $active_room_id || $to_room_id === $active_room_id;
       }
     ));
@@ -488,6 +569,11 @@ class HexMapController extends ControllerBase {
     $room_ids_to_keep = [];
     if ($active_room_id !== '') {
       $room_ids_to_keep[$active_room_id] = TRUE;
+    }
+    if ($is_native_scope) {
+      foreach (array_keys($native_cell_ids) as $room_id) {
+        $room_ids_to_keep[$room_id] = TRUE;
+      }
     }
     foreach ($connections as $connection) {
       if (!is_array($connection)) {
@@ -506,7 +592,7 @@ class HexMapController extends ControllerBase {
     $trimmed_rooms = [];
     foreach (array_keys($room_ids_to_keep) as $room_id) {
       $room = is_array($rooms[$room_id] ?? NULL) ? $rooms[$room_id] : [];
-      if ($room_id === $active_room_id) {
+      if ($room_id === $active_room_id || ($is_native_scope && isset($native_cell_ids[$room_id]))) {
         $trimmed_rooms[$room_id] = $room;
         continue;
       }
@@ -521,49 +607,59 @@ class HexMapController extends ControllerBase {
     $occupants = is_array($visual_map_state['occupants'] ?? NULL) ? $visual_map_state['occupants'] : [];
     $trimmed_party = array_values(array_filter(
       is_array($occupants['party'] ?? NULL) ? $occupants['party'] : [],
-      static function ($occupant) use ($active_room_id): bool {
+      static function ($occupant) use ($active_room_id, $is_native_scope, $native_cell_ids): bool {
         if (!is_array($occupant) || $active_room_id === '') {
           return FALSE;
         }
-        return trim((string) ($occupant['room_id'] ?? '')) === $active_room_id;
+        $room_id = trim((string) ($occupant['room_id'] ?? ''));
+        return $is_native_scope
+          ? isset($native_cell_ids[$room_id])
+          : $room_id === $active_room_id;
       }
     ));
     $trimmed_entities = array_values(array_filter(
       is_array($occupants['entities'] ?? NULL) ? $occupants['entities'] : [],
-      static function ($occupant) use ($active_room_id): bool {
+      static function ($occupant) use ($active_room_id, $is_native_scope, $native_cell_ids): bool {
         if (!is_array($occupant) || $active_room_id === '') {
           return FALSE;
         }
-        return trim((string) ($occupant['room_id'] ?? '')) === $active_room_id;
+        $room_id = trim((string) ($occupant['room_id'] ?? ''));
+        return $is_native_scope
+          ? isset($native_cell_ids[$room_id])
+          : $room_id === $active_room_id;
       }
     ));
     $actor_roster = is_array($visual_map_state['actor_roster'] ?? NULL) ? $visual_map_state['actor_roster'] : [];
     $actor_roster_entries = array_values(array_filter(
       is_array($actor_roster['entries'] ?? NULL) ? $actor_roster['entries'] : [],
-      static function ($entry) use ($active_room_id): bool {
+      static function ($entry) use ($active_room_id, $is_native_scope, $native_cell_ids): bool {
         if (!is_array($entry) || $active_room_id === '') {
           return FALSE;
         }
-        return trim((string) ($entry['room_id'] ?? '')) === $active_room_id;
+        $room_id = trim((string) ($entry['room_id'] ?? ''));
+        return $is_native_scope
+          ? isset($native_cell_ids[$room_id])
+          : $room_id === $active_room_id;
       }
     ));
 
     $object_definitions = is_array($visual_map_state['presentation']['object_definitions'] ?? NULL)
       ? $visual_map_state['presentation']['object_definitions']
       : [];
-    $active_room = is_array($trimmed_rooms[$active_room_id] ?? NULL) ? $trimmed_rooms[$active_room_id] : [];
     $used_object_ids = [];
-    foreach ((array) ($active_room['hexes'] ?? []) as $hex) {
-      if (!is_array($hex)) {
-        continue;
-      }
-      foreach ((array) ($hex['objects'] ?? []) as $object) {
-        if (!is_array($object)) {
+    foreach ($trimmed_rooms as $room) {
+      foreach ((array) ($room['hexes'] ?? []) as $hex) {
+        if (!is_array($hex)) {
           continue;
         }
-        $object_id = trim((string) ($object['object_id'] ?? ''));
-        if ($object_id !== '') {
-          $used_object_ids[$object_id] = TRUE;
+        foreach ((array) ($hex['objects'] ?? []) as $object) {
+          if (!is_array($object)) {
+            continue;
+          }
+          $object_id = trim((string) ($object['object_id'] ?? ''));
+          if ($object_id !== '') {
+            $used_object_ids[$object_id] = TRUE;
+          }
         }
       }
     }
@@ -583,7 +679,7 @@ class HexMapController extends ControllerBase {
       }
     }
 
-    return [
+    $result = [
       'schema_version' => (string) ($visual_map_state['schema_version'] ?? '1.0.0'),
       'map_meta' => [
         'campaign_id' => (int) ($visual_map_state['map_meta']['campaign_id'] ?? 0),
@@ -599,10 +695,31 @@ class HexMapController extends ControllerBase {
       ],
       'visibility' => [
         'active_room_id' => $active_room_id,
-        'discovered_room_ids' => array_values(array_keys($room_ids_to_keep)),
-        'visible_hex_ids_by_room' => [],
+        'discovered_room_ids' => $is_native_scope
+          ? array_values(array_intersect(
+            is_array($visual_map_state['visibility']['discovered_room_ids'] ?? NULL)
+              ? $visual_map_state['visibility']['discovered_room_ids']
+              : [],
+            array_keys($native_cell_ids)
+          ))
+          : array_values(array_keys($room_ids_to_keep)),
+        'visible_hex_ids_by_room' => $is_native_scope
+          ? array_intersect_key(
+            is_array($visual_map_state['visibility']['visible_hex_ids_by_room'] ?? NULL)
+              ? $visual_map_state['visibility']['visible_hex_ids_by_room']
+              : [],
+            $native_cell_ids
+          )
+          : [],
         'fog_mode' => (string) ($visual_map_state['visibility']['fog_mode'] ?? 'room'),
-        'room_states' => [],
+        'room_states' => $is_native_scope
+          ? array_intersect_key(
+            is_array($visual_map_state['visibility']['room_states'] ?? NULL)
+              ? $visual_map_state['visibility']['room_states']
+              : [],
+            $native_cell_ids
+          )
+          : [],
       ],
       'occupants' => [
         'party' => $trimmed_party,
@@ -628,12 +745,21 @@ class HexMapController extends ControllerBase {
         'legend' => [],
       ],
     ];
+    if (isset($visual_map_state['map_meta']['h3_scope']) && is_array($visual_map_state['map_meta']['h3_scope'])) {
+      $result['map_meta']['h3_scope'] = array_intersect_key($visual_map_state['map_meta']['h3_scope'], [
+        'h3_index_res14' => TRUE,
+        'h3_chunk_res11' => TRUE,
+        'chunks' => TRUE,
+        'display_resolution' => TRUE,
+      ]);
+    }
+    return $result;
   }
 
   /**
    * Build launch context from request query parameters.
    */
-  protected function buildLaunchContextFromRequest(): array {
+  protected function buildLaunchContextFromRequest(bool $is_admin = FALSE): array {
     $request = $this->requestStack->getCurrentRequest();
     $query = $request->query;
 
@@ -648,7 +774,16 @@ class HexMapController extends ControllerBase {
       'start_r' => (int) ($query->get('start_r') ?? 0),
       'persist_template' => (string) ($query->get('persist_template') ?? ''),
     ];
+    $raw_display_resolution = $query->get('display_resolution', 14);
+    $display_resolution = is_int($raw_display_resolution) || is_string($raw_display_resolution)
+      ? filter_var($raw_display_resolution, FILTER_VALIDATE_INT)
+      : FALSE;
+    if (!in_array($display_resolution, [9, 14], TRUE)) {
+      throw new BadRequestHttpException('display_resolution must be one of the designated H3 views: 9 or 14.');
+    }
+    $launch_context['display_resolution'] = $display_resolution;
 
+    $this->assertCampaignAccess($launch_context, $is_admin);
     $launch_context = $this->hydrateLaunchContextFromCampaignCharacter(
       $launch_context,
       $query->has('room_id'),
@@ -686,6 +821,14 @@ class HexMapController extends ControllerBase {
 
     $stage_started_at = microtime(TRUE);
     $dungeon_payload = $this->loadDungeonPayload($launch_context);
+    $h3_scope = $dungeon_payload['_native_h3_scope'] ?? NULL;
+    unset($dungeon_payload['_native_h3_scope']);
+    if (is_array($h3_scope)) {
+      $launch_context['map_id'] = $h3_scope['dungeon_id'];
+      $launch_context['room_id'] = $h3_scope['room_id'];
+      $launch_context['start_q'] = $h3_scope['q'];
+      $launch_context['start_r'] = $h3_scope['r'];
+    }
     $timings['load_dungeon_payload_ms'] = (microtime(TRUE) - $stage_started_at) * 1000.0;
 
     $stage_started_at = microtime(TRUE);
@@ -702,6 +845,11 @@ class HexMapController extends ControllerBase {
     $stage_started_at = microtime(TRUE);
     if ($this->shouldPersistTemplateChanges($launch_context)) {
       $this->persistDungeonTemplatePayload($dungeon_payload, $launch_context);
+    }
+    if (is_array($h3_scope)) {
+      // The native scope already owns these cells; the sparse index was used
+      // during normalization and is not included in either client bootstrap.
+      unset($dungeon_payload['h3'], $dungeon_payload['hex_map']['h3']);
     }
     $timings['persist_template_changes_ms'] = (microtime(TRUE) - $stage_started_at) * 1000.0;
 
@@ -755,7 +903,28 @@ class HexMapController extends ControllerBase {
     $timings['ensure_npc_psychology_ms'] = (microtime(TRUE) - $stage_started_at) * 1000.0;
 
     $stage_started_at = microtime(TRUE);
-    $visual_map_state = $this->mapVisualStateProjector->project($dungeon_payload, $launch_context, $launch_character);
+    if (is_array($h3_scope)) {
+      $dungeon_payload = $this->applyNativeRoomState($dungeon_payload, (int) ($launch_context['campaign_id'] ?? 0), $h3_scope);
+      $dungeon_payload = $this->campaignCharacterRuntimeSync->projectScopedNeighborActors(
+        $dungeon_payload,
+        (int) $launch_context['campaign_id'],
+        $h3_scope,
+        \Drupal::service('dungeoncrawler_content.encounter_state'),
+        \Drupal::service('dungeoncrawler_content.canonical_projection_service'),
+        \Drupal::service('dungeoncrawler_content.campaign_runtime_state_store'),
+      );
+    }
+    $visual_map_state = $this->mapVisualStateProjector->project($dungeon_payload, $launch_context, $launch_character, $h3_scope);
+    if (is_array($h3_scope)) {
+      $dungeon_payload = $this->applyNativeH3CellScope($dungeon_payload, $h3_scope);
+      $visual_map_state = $this->annotateNativeH3Chunks($visual_map_state, $h3_scope);
+      $visual_map_state['map_meta']['h3_scope'] = [
+        'h3_index_res14' => $h3_scope['h3_index_res14'],
+        'h3_chunk_res11' => $h3_scope['h3_chunk_res11'],
+        'chunks' => $h3_scope['chunks'],
+        'display_resolution' => $h3_scope['display_resolution'],
+      ];
+    }
     $timings['project_visual_map_state_ms'] = (microtime(TRUE) - $stage_started_at) * 1000.0;
     $portrait_stats = $this->collectActiveRoomPortraitStats($visual_map_state);
     $timings['total_ms'] = (microtime(TRUE) - $total_started_at) * 1000.0;
@@ -798,6 +967,7 @@ class HexMapController extends ControllerBase {
 
     return [
       'campaign_title' => $campaign_title,
+      'launch_context' => $launch_context,
       'dungeon_payload' => $dungeon_payload,
       'launch_character' => $launch_character,
       'map_visual_state' => $visual_map_state,
@@ -808,6 +978,244 @@ class HexMapController extends ControllerBase {
         $timings
       ),
     ];
+  }
+
+  /**
+   * Read active native room visibility from the canonical room state owner.
+   */
+  protected function applyNativeRoomState(array $dungeon_payload, int $campaign_id, ?array $scope = NULL): array {
+    $room_id = trim((string) ($dungeon_payload['active_room_id'] ?? ''));
+    if ($campaign_id <= 0 || $room_id === '' || !is_array($dungeon_payload['rooms'][$room_id] ?? NULL)) {
+      throw new \RuntimeException('Native H3 map requires an active campaign room for visibility.');
+    }
+    $room_state_service = $this->nativeRoomStateService();
+    $room_ids = is_array($scope['cells_by_room'] ?? NULL)
+      ? array_keys($scope['cells_by_room'])
+      : [$room_id];
+    if (!in_array($room_id, $room_ids, TRUE)) {
+      throw new \RuntimeException(sprintf('Native H3 scope is missing active room %s.', $room_id));
+    }
+    foreach ($room_ids as $scoped_room_id) {
+      if (!is_string($scoped_room_id) || !is_array($dungeon_payload['rooms'][$scoped_room_id] ?? NULL)) {
+        throw new \RuntimeException(sprintf('Native H3 scope room %s is missing from the runtime graph.', (string) $scoped_room_id));
+      }
+      $room_state = $room_state_service->getState($campaign_id, $scoped_room_id, FALSE);
+      if (!is_array($room_state['state'] ?? NULL)) {
+        throw new \RuntimeException(sprintf('Native H3 room %s has no canonical room state.', $scoped_room_id));
+      }
+      $dungeon_payload['rooms'][$scoped_room_id]['gameplay_state'] = $room_state['state'];
+      $dungeon_payload['rooms'][$scoped_room_id]['state'] = $room_state['state'];
+      if ($scoped_room_id !== $room_id && RoomStateService::visibleHexIds($room_state['state']) !== []) {
+        $dungeon_payload = $this->injectRoomItemsFromContents(
+          $dungeon_payload,
+          $campaign_id,
+          $scoped_room_id,
+          $scoped_room_id,
+          (array) ($room_state['room']['contents'] ?? [])
+        );
+      }
+    }
+    if (isset($dungeon_payload['entities']) && is_array($dungeon_payload['entities'])) {
+      $dungeon_payload['entities'] = array_values(array_filter(
+        $dungeon_payload['entities'],
+        static fn($entity): bool => is_array($entity) && RoomStateService::shouldShowEntity($entity)
+      ));
+    }
+    return $dungeon_payload;
+  }
+
+  /**
+   * Limit native map data to indexed cells in the actor's current H3 scope.
+   */
+  protected function applyNativeH3CellScope(array $dungeon_payload, array $scope): array {
+    $native_rooms = [];
+    $coordinate_cells_by_room = [];
+    foreach ($dungeon_payload['rooms'] as $room_key => &$room) {
+      if (!is_array($room) || ($room['metadata']['campaign_source']['h3_normalization'] ?? NULL) !== 'native_h3_level_space') {
+        continue;
+      }
+      $room_id = trim((string) ($room['room_id'] ?? $room_key));
+      $visible_ids = RoomStateService::visibleHexIds($room['gameplay_state'] ?? []);
+      if ($visible_ids === [] && $room_id !== (string) ($dungeon_payload['active_room_id'] ?? '')) {
+        $coordinate_cells_by_room[$room_id] = [];
+        $native_rooms[$room_id] = [];
+        $room['hexes'] = [];
+        if (isset($room['interactables']) && is_array($room['interactables'])) {
+          $room['interactables'] = [];
+        }
+        continue;
+      }
+      $coordinate_cells = [];
+      $native_cells = [];
+      $legacy_cells = [];
+      foreach ((array) ($room['hexes'] ?? []) as $hex) {
+        $cell = $hex['h3_index_res14'];
+        $coordinate_cells[$hex['q'] . ':' . $hex['r']] = $cell;
+        $native_cells[$cell] = TRUE;
+        $coordinate_id = sprintf('%s:%d:%d', $room_id, $hex['q'], $hex['r']);
+        $authored_id = trim((string) ($hex['hex_id'] ?? $hex['hexId'] ?? $hex['id'] ?? $coordinate_id));
+        $legacy_cells[strtolower($authored_id)][strtolower((string) $cell)] = TRUE;
+        $legacy_cells[strtolower($coordinate_id)][strtolower((string) $cell)] = TRUE;
+      }
+      $coordinate_cells_by_room[$room_id] = $coordinate_cells;
+      $visible_cells = [];
+      foreach ($visible_ids as $visible_id) {
+        $visible_id = strtolower(trim((string) $visible_id));
+        if (isset($native_cells[$visible_id])) {
+          $visible_cells[$visible_id] = TRUE;
+          continue;
+        }
+        $visible_cells += $legacy_cells[$visible_id] ?? [];
+      }
+      $scope_cells = [];
+      foreach (array_keys($scope['cells_by_room'][$room_id] ?? []) as $cell) {
+        $cell = strtolower((string) $cell);
+        $scope_cells[$cell] = TRUE;
+      }
+      $allowed_cells = $scope_cells;
+      if ($visible_ids !== []) {
+        $allowed_cells = array_intersect_key($scope_cells, $visible_cells);
+      }
+      elseif ($room_id !== (string) ($dungeon_payload['active_room_id'] ?? '')) {
+        $allowed_cells = [];
+      }
+      $room['hexes'] = array_values(array_filter(
+        (array) ($room['hexes'] ?? []),
+        static fn(array $hex): bool => isset($allowed_cells[strtolower((string) ($hex['h3_index_res14'] ?? ''))])
+      ));
+      if (isset($room['interactables']) && is_array($room['interactables'])) {
+        $room['interactables'] = array_values(array_filter($room['interactables'], static function ($interactable) use ($coordinate_cells, $allowed_cells): bool {
+          if (!is_array($interactable)) {
+            return $allowed_cells !== [];
+          }
+          $anchor = is_array($interactable['hex'] ?? NULL) ? $interactable['hex'] : [];
+          $position = is_array($interactable['position'] ?? NULL) ? $interactable['position'] : [];
+          $cell = strtolower(trim((string) ($anchor['h3_index_res14'] ?? $anchor['hex_id'] ?? $position['h3_index_res14'] ?? $position['hex_id'] ?? '')));
+          if ($cell !== '') {
+            return isset($allowed_cells[$cell]);
+          }
+          $q = $anchor['q'] ?? $position['q'] ?? NULL;
+          $r = $anchor['r'] ?? $position['r'] ?? NULL;
+          if (!is_int($q) || !is_int($r)) {
+            return $allowed_cells !== [];
+          }
+          $cell = $coordinate_cells[$q . ':' . $r] ?? NULL;
+          return $cell === NULL || isset($allowed_cells[$cell]);
+        }));
+      }
+      $native_rooms[$room_id] = $allowed_cells;
+    }
+    unset($room);
+    if (isset($dungeon_payload['connections']) && is_array($dungeon_payload['connections'])) {
+      $dungeon_payload['connections'] = array_values(array_filter(
+        $dungeon_payload['connections'],
+        static function ($connection) use ($native_rooms): bool {
+          foreach (['from', 'to'] as $side) {
+            $room_id = trim((string) ($connection[$side . '_room_id'] ?? ''));
+            if (!isset($native_rooms[$room_id])) {
+              continue;
+            }
+            $cell = strtolower(trim((string) ($connection[$side . '_h3_index_res14'] ?? '')));
+            if (isset($native_rooms[$room_id][$cell])) {
+              return TRUE;
+            }
+          }
+          return FALSE;
+        }
+      ));
+    }
+
+    if (isset($dungeon_payload['entities']) && is_array($dungeon_payload['entities'])) {
+      $dungeon_payload['entities'] = array_values(array_filter($dungeon_payload['entities'], static function ($entity) use ($coordinate_cells_by_room, $native_rooms): bool {
+        if (!is_array($entity)) {
+          return FALSE;
+        }
+        $placement = is_array($entity['placement'] ?? NULL) ? $entity['placement'] : [];
+        $room_id = trim((string) ($placement['room_id'] ?? ''));
+        if (!isset($native_rooms[$room_id])) {
+          return FALSE;
+        }
+        $hex = is_array($placement['hex'] ?? NULL) ? $placement['hex'] : [];
+        $q = $hex['q'] ?? $placement['q'] ?? NULL;
+        $r = $hex['r'] ?? $placement['r'] ?? NULL;
+        if ($q === NULL && $r === NULL) {
+          return $native_rooms[$room_id] !== [];
+        }
+        $cell = $coordinate_cells_by_room[$room_id][$q . ':' . $r] ?? NULL;
+        return $cell !== NULL && isset($native_rooms[$room_id][$cell]);
+      }));
+    }
+
+    if (isset($dungeon_payload['navigation_capabilities']) && is_array($dungeon_payload['navigation_capabilities'])) {
+      $dungeon_payload['navigation_capabilities'] = array_values(array_filter(
+        $dungeon_payload['navigation_capabilities'],
+        static function ($capability) use ($native_rooms, $coordinate_cells_by_room): bool {
+          if (!is_array($capability)) {
+            return FALSE;
+          }
+          $room_id = trim((string) ($capability['origin_room_id'] ?? ''));
+          if (!isset($native_rooms[$room_id])) {
+            return FALSE;
+          }
+          $origin = is_array($capability['origin_hex'] ?? NULL) ? $capability['origin_hex'] : [];
+          $q = $origin['q'] ?? NULL;
+          $r = $origin['r'] ?? NULL;
+          if (!is_int($q) || !is_int($r)) {
+            return FALSE;
+          }
+          $cell = $coordinate_cells_by_room[$room_id][$q . ':' . $r] ?? NULL;
+          return $cell !== NULL && isset($native_rooms[$room_id][$cell]);
+        }
+      ));
+    }
+    return $dungeon_payload;
+  }
+
+  /**
+   * Retrieve the canonical campaign room-state owner.
+   */
+  protected function nativeRoomStateService(): RoomStateService {
+    return \Drupal::service('dungeoncrawler_content.room_state_service');
+  }
+
+  /**
+   * Attach indexed level coordinates and chunk IDs to scoped projected cells.
+   */
+  protected function annotateNativeH3Chunks(array $visual_map_state, array $scope): array {
+    if (!is_array($visual_map_state['topology']['rooms'] ?? NULL)) {
+      return $visual_map_state;
+    }
+    if (!in_array($scope['display_resolution'] ?? NULL, [9, 14], TRUE)) {
+      throw new \UnexpectedValueException('Native map scope has an invalid display resolution.');
+    }
+    foreach ($visual_map_state['topology']['rooms'] as $room_id => &$room) {
+      if (!is_array($room) || !is_array($room['hexes'] ?? NULL)) {
+        continue;
+      }
+      foreach ($room['hexes'] as &$hex) {
+        if (!is_array($hex)) {
+          continue;
+        }
+        $cell = (string) ($hex['hex_id'] ?? '');
+        $mapping = $scope['cells_by_room'][$room_id][$cell] ?? NULL;
+        if ($mapping !== NULL) {
+          [$hex['level_q'], $hex['level_r'], $display_q, $display_r] = NativeH3ScopeService::cellCoordinates($mapping);
+          $hex['h3_chunk_res11'] = H3SpatialHelper::h3CellCenterIndex($cell, 11);
+          $hex['h3_index_res9'] = H3SpatialHelper::h3CellParent($cell, 9);
+          if ($scope['display_resolution'] === 9) {
+            $hex['h3_local_q'] = $display_q;
+            $hex['h3_local_r'] = $display_r;
+          }
+          else {
+            $hex['h3_tactical_q'] = $display_q;
+            $hex['h3_tactical_r'] = $display_r;
+          }
+        }
+      }
+      unset($hex);
+    }
+    unset($room);
+    return $visual_map_state;
   }
 
   /**
@@ -1152,7 +1560,18 @@ class HexMapController extends ControllerBase {
       ? ($character_data['ancestry']['speed'] ?? 25)
       : ($character_data['speed'] ?? 25);
 
-    $sheet_character_id = (int) (($record['character_id'] ?? 0) ?: ($record['id'] ?? 0));
+    $sheet_character_id = (int) ($record['id'] ?? $character_id);
+    $basic_info = is_array($effective_state['basicInfo'] ?? NULL)
+      ? $effective_state['basicInfo']
+      : [];
+    $progression_status = is_array(
+      $effective_state['progressionStatus'] ?? NULL
+    )
+      ? $effective_state['progressionStatus']
+      : CharacterLevelingService::xpStatus(
+        $level,
+        (int) ($basic_info['experiencePoints'] ?? 0)
+      );
 
     // Resolve portrait URL from the runtime/source character row first.
     $portrait_url = $this->normalizePortraitUrl((string) ($record['portrait'] ?? ''));
@@ -1194,6 +1613,17 @@ class HexMapController extends ControllerBase {
       'ancestry' => $ancestry,
       'heritage' => $heritage,
       'class' => $class,
+      'experience_points' => (int) (
+        $progression_status['experiencePoints']
+        ?? $basic_info['experiencePoints']
+        ?? 0
+      ),
+      'progressionStatus' => $progression_status,
+      'levelUpAvailable' => (bool) (
+        $effective_state['levelUpAvailable']
+        ?? $progression_status['levelUpAvailable']
+        ?? FALSE
+      ),
       'background' => $background,
       'speed' => $speed,
       'hp_current' => $hp_current,
@@ -1384,6 +1814,85 @@ class HexMapController extends ControllerBase {
   }
 
   /**
+   * Bind native loading scope to the authenticated actor's position.
+   */
+  protected function resolveNativeLaunchScope(int $campaign_id, string $dungeon_id, int $actor_id, string $candidate_room_id, string $explicit_room_id, int $display_resolution = 14): ?array {
+    $actor = $actor_id > 0
+      ? $this->database->select('dc_campaign_characters', 'c')
+        ->fields('c', ['location_ref', 'location_type'])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('id', $actor_id)
+        ->condition('type', 'pc')
+        ->condition('is_active', 1)
+        ->execute()->fetchAssoc()
+      : FALSE;
+    $actor_room = is_array($actor) && ($actor['location_type'] ?? '') === 'room'
+      ? trim((string) ($actor['location_ref'] ?? ''))
+      : '';
+    $room_ids = array_values(array_unique(array_filter([$actor_room, trim($candidate_room_id)])));
+    if ($room_ids === []) {
+      return NULL;
+    }
+    $rows = $this->database->select('dc_campaign_rooms', 'r')
+      ->fields('r', ['layout_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('room_id', $room_ids, 'IN')
+      ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    $native = FALSE;
+    foreach ($rows as $row) {
+      $layout = json_decode((string) ($row['layout_data'] ?? ''), TRUE, 512, JSON_THROW_ON_ERROR);
+      if (is_array($layout) && ($layout['metadata']['campaign_source']['h3_normalization'] ?? NULL) === 'native_h3_level_space') {
+        $native = TRUE;
+        break;
+      }
+    }
+    if (!$native) {
+      return NULL;
+    }
+    if (!is_array($actor)) {
+      throw new AccessDeniedHttpException('A playable campaign actor is required for a native H3 map.');
+    }
+    $scope = $this->nativeH3ScopeService()->forActor(
+      $campaign_id,
+      $dungeon_id,
+      $actor_id,
+      (int) $this->currentUser()->id(),
+      $display_resolution,
+      $this->h3ScopeBudget ??= new H3ScopeBudget(),
+      TRUE,
+    );
+    if ($scope === NULL) {
+      throw new \RuntimeException('The actor has no native H3 position in this dungeon.');
+    }
+    if ($explicit_room_id !== '' && $scope['room_id'] !== $explicit_room_id) {
+      throw new AccessDeniedHttpException("The requested room is not the selected actor's current room.");
+    }
+    return $scope;
+  }
+
+  /**
+   * Retrieve the native H3 scope service.
+   */
+  protected function nativeH3ScopeService(): NativeH3ScopeService {
+    return \Drupal::service('dungeoncrawler_content.native_h3_scope');
+  }
+
+  /**
+   * Retain only snapshot room fields used by runtime graph assembly.
+   */
+  protected function compactNativeSnapshotRooms(array $payload): array {
+    foreach ($payload['rooms'] ?? [] as $key => $room) {
+      if (!is_array($room)) {
+        continue;
+      }
+      $payload['rooms'][$key] = array_intersect_key($room, array_flip([
+        'room_id', 'gameplay_state', 'chat', 'conversation_state', 'npc_response_consumption',
+      ]));
+    }
+    return $payload;
+  }
+
+  /**
    * Load and normalize the tavern entrance example payload for hexmap runtime use.
    *
    * @param array $launch_context
@@ -1417,13 +1926,84 @@ class HexMapController extends ControllerBase {
       $query->orderBy('id', 'DESC');
       $row = $query->fields('d', ['id'])->range(0, 1)->execute()->fetchAssoc();
       if (is_array($row) && isset($row['dungeon_data'])) {
+        $requested_room_id = trim((string) ($launch_context['room_id'] ?? ''));
+        $selected_dungeon_id = (string) ($row['dungeon_id'] ?? ($launch_context['map_id'] ?? ''));
+        $explicit_room_id = trim((string) ($this->requestStack->getCurrentRequest()?->query->get('room_id') ?? ''));
+        $h3_scope = NULL;
+        if ($requested_room_id !== '' && json_validate((string) $row['dungeon_data'])) {
+          $snapshot_hash = hash('sha256', (string) $row['dungeon_data']);
+          unset($row['dungeon_data']);
+          $h3_scope = $this->resolveNativeLaunchScope(
+            (int) $campaign_id,
+            $selected_dungeon_id,
+            (int) ($launch_context['character_id'] ?? 0),
+            $requested_room_id,
+            $explicit_room_id,
+            (int) ($launch_context['display_resolution'] ?? 14),
+          );
+          $snapshot = $this->database->select('dc_campaign_dungeons', 'd')
+            ->fields('d', ['dungeon_data'])
+            ->condition('campaign_id', $campaign_id)
+            ->condition('id', $row['id'])
+            ->execute()->fetchField();
+          if (!is_string($snapshot) || !hash_equals($snapshot_hash, hash('sha256', $snapshot))) {
+            throw new \RuntimeException('Campaign dungeon snapshot changed during map scope assembly.');
+          }
+          $row['dungeon_data'] = $snapshot;
+          unset($snapshot);
+        }
         $decoded = json_decode((string) $row['dungeon_data'], TRUE);
         if (is_array($decoded)) {
-          $requested_room_id = trim((string) ($launch_context['room_id'] ?? ''));
-          $selected_dungeon_id = (string) ($row['dungeon_id'] ?? ($launch_context['map_id'] ?? ''));
+          $candidate_room_id = $requested_room_id !== ''
+            ? $requested_room_id
+            : trim((string) ($decoded['active_room_id'] ?? ''));
+          if ($requested_room_id === '') {
+            $h3_scope = $this->resolveNativeLaunchScope(
+              (int) $campaign_id,
+              $selected_dungeon_id,
+              (int) ($launch_context['character_id'] ?? 0),
+              $candidate_room_id,
+              $explicit_room_id,
+              (int) ($launch_context['display_resolution'] ?? 14),
+            );
+          }
+          if ((int) ($launch_context['display_resolution'] ?? 14) === 9 && $h3_scope === NULL) {
+            throw new BadRequestHttpException('The r9 District view requires a published native H3 map.');
+          }
+          if ($h3_scope !== NULL) {
+            if ($h3_scope['dungeon_id'] !== $selected_dungeon_id) {
+              $actor_rows = $this->database->select('dc_campaign_dungeons', 'd')
+                ->fields('d', ['id', 'dungeon_id', 'dungeon_data'])
+                ->condition('campaign_id', $campaign_id)
+                ->condition('dungeon_id', $h3_scope['dungeon_id'])
+                ->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+              if (count($actor_rows) !== 1) {
+                throw new \RuntimeException(sprintf('Campaign %d actor dungeon %s is missing or ambiguous.', $campaign_id, $h3_scope['dungeon_id']));
+              }
+              $row = $actor_rows[0];
+              unset($actor_rows, $decoded);
+              $decoded = json_decode((string) $row['dungeon_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+              if (!is_array($decoded)) {
+                throw new \RuntimeException(sprintf('Campaign %d actor dungeon %s payload is invalid.', $campaign_id, $h3_scope['dungeon_id']));
+              }
+              $selected_dungeon_id = $h3_scope['dungeon_id'];
+              $launch_context['map_id'] = $selected_dungeon_id;
+            }
+            $decoded = $this->compactNativeSnapshotRooms($decoded);
+            $launch_context['_h3_snapshot_metadata'] = [
+              'active_room_id' => $decoded['active_room_id'] ?? '',
+              'rooms' => $decoded['rooms'] ?? [],
+            ];
+            unset($row['dungeon_data']);
+            $requested_room_id = $h3_scope['room_id'];
+            $launch_context['room_id'] = $h3_scope['room_id'];
+            $launch_context['start_q'] = $h3_scope['q'];
+            $launch_context['start_r'] = $h3_scope['r'];
+          }
+
           $used_fallback_dungeon = FALSE;
 
-          if ($requested_room_id !== '' && !$this->dungeonPayloadContainsRoom($decoded, $requested_room_id)) {
+          if ($h3_scope === NULL && $requested_room_id !== '' && !$this->dungeonPayloadContainsRoom($decoded, $requested_room_id)) {
             $fallback = $this->findDungeonContainingRoom($campaign_id, $requested_room_id, (string) ($launch_context['map_id'] ?? ''));
             if ($fallback !== NULL) {
               $decoded = $fallback;
@@ -1435,7 +2015,7 @@ class HexMapController extends ControllerBase {
           $requested_or_active_room_id = $requested_room_id !== ''
             ? $requested_room_id
             : trim((string) ($decoded['active_room_id'] ?? ''));
-          if (!$used_fallback_dungeon && $requested_or_active_room_id !== '') {
+          if ($h3_scope === NULL && !$used_fallback_dungeon && $requested_or_active_room_id !== '') {
             $this->eagerlyInstantiateCanonicalRoomNeighborhood((int) $campaign_id, $decoded, $requested_or_active_room_id, 1);
             $this->persistCampaignDungeonPayloadIfChanged(
               (int) ($row['id'] ?? 0),
@@ -1459,6 +2039,7 @@ class HexMapController extends ControllerBase {
                 'active_room_id' => $requested_or_active_room_id !== '' ? $requested_or_active_room_id : (string) ($decoded['active_room_id'] ?? ''),
                 'requested_room_id' => $requested_room_id,
                 'room_scope_depth' => 1,
+                'h3_scope' => $h3_scope,
               ]
             );
             $runtime_graph_ms_total += (microtime(TRUE) - $runtime_graph_started_at) * 1000.0;
@@ -1467,7 +2048,7 @@ class HexMapController extends ControllerBase {
             $normalize_ms_total += (microtime(TRUE) - $normalize_started_at) * 1000.0;
           }
           catch (\RuntimeException $runtime_exception) {
-            if ($requested_room_id === '') {
+            if ($h3_scope !== NULL || $requested_room_id === '') {
               throw $runtime_exception;
             }
             $fallback = $this->findDungeonContainingRoom($campaign_id, $requested_room_id, $selected_dungeon_id);
@@ -1498,7 +2079,7 @@ class HexMapController extends ControllerBase {
           // If the requested room is missing from the loaded dungeon, search
           // all other campaign dungeons for it before falling through.
           $requested_room = trim((string) ($launch_context['room_id'] ?? ''));
-          if ($requested_room !== '' && !isset($normalized['rooms'][$requested_room])) {
+          if ($h3_scope === NULL && $requested_room !== '' && !isset($normalized['rooms'][$requested_room])) {
             $fallback = $this->findDungeonContainingRoom($campaign_id, $requested_room, (string) ($launch_context['map_id'] ?? ''));
             if ($fallback !== NULL) {
               if (!$this->dungeonPayloadContainsRoom($fallback, $requested_room)) {
@@ -1522,7 +2103,12 @@ class HexMapController extends ControllerBase {
             }
 
           }
-
+          if ($h3_scope !== NULL) {
+            if (($normalized['active_room_id'] ?? '') !== $h3_scope['room_id']) {
+              throw new \RuntimeException('Native H3 map active room does not match the authorized actor.');
+            }
+            $normalized['_native_h3_scope'] = $h3_scope;
+          }
           $this->getLogger('dungeoncrawler_hexmap')->notice('Hexmap loadDungeonPayload exit: campaign_id=@campaign_id result=loaded active_room_id=@active_room_id room_count=@room_count entity_count=@entity_count duration_ms=@duration_ms runtime_graph_ms=@runtime_graph_ms normalize_ms=@normalize_ms', [
             '@campaign_id' => (int) $campaign_id,
             '@active_room_id' => (string) ($normalized['active_room_id'] ?? ''),
@@ -1604,7 +2190,7 @@ class HexMapController extends ControllerBase {
     string $original_encoded_payload,
     array $options = []
   ): void {
-    $snapshot_changed = $this->dungeonSnapshotRefresher->refreshIfChanged(
+    $this->dungeonSnapshotRefresher->refreshIfChanged(
       $campaign_dungeon_row_id,
       $campaign_id,
       $dungeon_id,
@@ -1612,75 +2198,6 @@ class HexMapController extends ControllerBase {
       $original_encoded_payload,
       $options
     );
-    if (!$snapshot_changed) {
-      return;
-    }
-
-    $launch_room_scope = [];
-    foreach ([
-      (string) ($options['active_room_id'] ?? ''),
-      (string) ($options['requested_room_id'] ?? ''),
-      (string) ($expanded_dungeon_data['active_room_id'] ?? ''),
-    ] as $candidate_room_id) {
-      $candidate_room_id = trim($candidate_room_id);
-      if ($candidate_room_id !== '') {
-        $launch_room_scope[$candidate_room_id] = TRUE;
-      }
-    }
-    if ($launch_room_scope === []) {
-      foreach ($this->extractDungeonDataRoomIds($expanded_dungeon_data) as $room_id) {
-        $launch_room_scope[$room_id] = TRUE;
-        break;
-      }
-    }
-    if ($launch_room_scope === []) {
-      throw new \RuntimeException(sprintf(
-        'H3 projection trigger contract violation: refreshed dungeon %s has no discoverable launch room scope.',
-        $dungeon_id
-      ));
-    }
-
-    $provision_result = $this->h3ProjectionQueue->provisionLaunchSliceNow(
-      $campaign_id,
-      $dungeon_id,
-      array_keys($launch_room_scope)
-    );
-    $this->getLogger('dungeoncrawler_hexmap')->notice(
-      'Hexmap H3 projection sync after snapshot refresh: campaign_id=@campaign_id dungeon_id=@dungeon_id reason=@reason job_id=@job_id room_scope=@room_scope',
-      [
-        '@campaign_id' => $campaign_id,
-        '@dungeon_id' => $dungeon_id,
-        '@reason' => (string) ($provision_result['reason'] ?? 'unknown'),
-        '@job_id' => (string) ($provision_result['job_id'] ?? ''),
-        '@room_scope' => implode(',', array_keys($launch_room_scope)),
-      ]
-    );
-  }
-
-  /**
-   * Extract room identifiers from a campaign dungeon payload shape.
-   *
-   * @return array<int, string>
-   *   Unique non-empty room ids.
-   */
-  protected function extractDungeonDataRoomIds(array $dungeon_data): array {
-    $room_ids = [];
-    foreach ((array) ($dungeon_data['room_ids'] ?? []) as $room_id) {
-      $room_id = trim((string) $room_id);
-      if ($room_id !== '') {
-        $room_ids[$room_id] = TRUE;
-      }
-    }
-    foreach ((array) ($dungeon_data['rooms'] ?? []) as $room) {
-      if (!is_array($room)) {
-        continue;
-      }
-      $room_id = trim((string) ($room['room_id'] ?? ''));
-      if ($room_id !== '') {
-        $room_ids[$room_id] = TRUE;
-      }
-    }
-    return array_keys($room_ids);
   }
 
   /**
@@ -1762,7 +2279,9 @@ class HexMapController extends ControllerBase {
     return $this->campaignCharacterRuntimeSync->syncActiveRoomPlayerEntities(
       $dungeon_payload,
       $campaign_id,
-      $preferred_actor_id !== '' ? $preferred_actor_id : NULL
+      $preferred_actor_id !== '' ? $preferred_actor_id : NULL,
+      [],
+      TRUE
     );
   }
 
@@ -2194,12 +2713,21 @@ class HexMapController extends ControllerBase {
     if ($contents_data === NULL) {
       return $dungeon_payload;
     }
+    $item_room_id = $this->resolveDbRoomSlug($campaign_id, $room_id, $dungeon_payload) ?? $room_id;
+    return $this->injectRoomItemsFromContents($dungeon_payload, $campaign_id, $room_id, $item_room_id, $contents_data);
+  }
 
+  /**
+   * Project campaign item instances at their authored room placements.
+   */
+  protected function injectRoomItemsFromContents(array $dungeon_payload, int $campaign_id, string $room_id, string $item_room_id, array $contents_data): array {
     $items = $contents_data['items'] ?? [];
     if (!is_array($items) || empty($items)) {
       return $dungeon_payload;
     }
 
+    (new StorylineActorSourceBindingStorage($this->database))
+      ->assertCampaignInventoryCompositionReady($campaign_id);
     if (!isset($dungeon_payload['entities']) || !is_array($dungeon_payload['entities'])) {
       $dungeon_payload['entities'] = [];
     }
@@ -2207,18 +2735,27 @@ class HexMapController extends ControllerBase {
       $dungeon_payload['object_definitions'] = [];
     }
 
-    $room_item_instance_index = [];
-    $room_item_query = $this->database->select('dc_campaign_item_instances', 'i')
-      ->fields('i', ['item_instance_id', 'item_id', 'state_data'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('location_type', 'room')
-      ->condition('location_ref', $room_id);
-    foreach ($room_item_query->execute()->fetchAllAssoc('item_instance_id') as $row) {
-      $state_data = json_decode((string) ($row->state_data ?? ''), TRUE);
-      $content_key = (string) (($state_data['content_id'] ?? $state_data['id'] ?? $row->item_id ?? ''));
-      if ($content_key !== '' && !isset($room_item_instance_index[$content_key])) {
-        $room_item_instance_index[$content_key] = (string) ($row->item_instance_id ?? '');
+    $room_item_instances = [];
+    foreach ($this->itemState()->getRoomStates($campaign_id, $item_room_id) as $row) {
+      $state_data = $row['state'];
+      $content_key = (string) ($state_data['content_id'] ?? $row['item_id']);
+      if ($content_key !== '') {
+        $room_item_instances[(string) $row['item_instance_id']] = [
+          'content_id' => $content_key,
+          'state' => $state_data,
+          'flags' => $row['flags'],
+        ];
       }
+    }
+    $dungeon_payload['entities'] = array_values(array_filter(
+      $dungeon_payload['entities'],
+      static fn($entity): bool => !is_array($entity)
+        || ($entity['placement']['room_id'] ?? NULL) !== $room_id
+        || ($entity['entity_type'] ?? NULL) !== 'item'
+        || ($entity['state']['metadata']['spawn_policy'] ?? NULL) !== 'fixed_template'
+    ));
+    if ($room_item_instances === []) {
+      return $dungeon_payload;
     }
 
     $existing_index = [];
@@ -2227,12 +2764,13 @@ class HexMapController extends ControllerBase {
         continue;
       }
       $entity_room = (string) ($entity['placement']['room_id'] ?? '');
-      $content_id = (string) ($entity['entity_ref']['content_id'] ?? '');
-      if ($entity_room !== '' && $content_id !== '') {
-        $existing_index[$entity_room . ':' . $content_id] = TRUE;
+      $item_instance_id = (string) ($entity['state']['metadata']['item_instance_id'] ?? '');
+      if ($entity_room !== '' && $item_instance_id !== '') {
+        $existing_index[$entity_room . ':' . $item_instance_id] = TRUE;
       }
     }
 
+    $matched_instances = [];
     foreach ($items as $item) {
       if (!is_array($item)) {
         continue;
@@ -2243,11 +2781,35 @@ class HexMapController extends ControllerBase {
         continue;
       }
 
-      if ($room_item_instance_index !== [] && empty($room_item_instance_index[$content_id])) {
+      $item_instance_id = '';
+      $item_state = [];
+      $item_flags = [];
+      $placement_instance_id = (string) ($item['instance_id'] ?? '');
+      foreach ($room_item_instances as $candidate_id => $candidate) {
+        $spawn = $candidate['state']['_spawn'] ?? [];
+        if (isset($matched_instances[$candidate_id])
+          || $candidate['content_id'] !== $content_id
+          || !empty($candidate['flags']['consumed'])
+          || (!empty($spawn['room_id']) && $spawn['room_id'] !== $item_room_id)) {
+          continue;
+        }
+        $candidate_placement = (string) ($spawn['placement_instance_id'] ?? '');
+        if ($candidate_placement !== '' && $candidate_placement !== $placement_instance_id) {
+          continue;
+        }
+        $item_instance_id = $candidate_id;
+        $item_state = $candidate['state'];
+        $item_flags = $candidate['flags'];
+        $matched_instances[$candidate_id] = TRUE;
+        break;
+      }
+      if ($item_instance_id === '') {
         continue;
       }
 
-      $position = is_array($item['position'] ?? NULL) ? $item['position'] : [];
+      $position = is_array($item_state['position'] ?? NULL) && $item_state['position'] !== []
+        ? $item_state['position']
+        : (is_array($item['position'] ?? NULL) ? $item['position'] : []);
       $q = isset($position['q']) ? (int) $position['q'] : NULL;
       $r = isset($position['r']) ? (int) $position['r'] : NULL;
       if ($q === NULL || $r === NULL) {
@@ -2274,13 +2836,13 @@ class HexMapController extends ControllerBase {
         ];
       }
 
-      $entity_key = $room_id . ':' . $content_id;
+      $entity_key = $room_id . ':' . $item_instance_id;
       if (isset($existing_index[$entity_key])) {
         continue;
       }
 
       $safe_content = preg_replace('/[^a-zA-Z0-9_\-]+/', '-', $content_id) ?: 'item';
-      $instance_id = sprintf('template-item-%s-%s', $room_id, $safe_content);
+      $instance_id = sprintf('template-item-%s-%s-%s', $room_id, $safe_content, substr(hash('sha256', $item_instance_id), 0, 12));
 
       $dungeon_payload['entities'][] = [
         'entity_type' => 'item',
@@ -2297,7 +2859,9 @@ class HexMapController extends ControllerBase {
           ],
         ],
         'state' => [
-          'active' => TRUE,
+          'active' => empty($item_flags['consumed']),
+          'hidden' => !empty($item_flags['hidden']),
+          'detected' => !empty($item_state['detected']),
           'metadata' => [
             'display_name' => (string) ($item['name'] ?? $content_id),
             'collectible' => TRUE,
@@ -2306,7 +2870,7 @@ class HexMapController extends ControllerBase {
               'stackable' => FALSE,
               'setting_state' => TRUE,
               'item_name' => (string) ($item['name'] ?? $content_id),
-              'item_instance_id' => $room_item_instance_index[$content_id] ?? sprintf('room_item_%d_%s', $campaign_id, $content_id),
+              'item_instance_id' => $item_instance_id,
               'content_id' => $content_id,
               'spawn_policy' => 'fixed_template',
               'quest_association' => (string) ($item['quest_association'] ?? ''),
@@ -2674,6 +3238,9 @@ class HexMapController extends ControllerBase {
     if ($contents_data === NULL) {
       return $dungeon_payload;
     }
+    if ($this->hasMaterializedRoomActors($contents_data)) {
+      return $dungeon_payload;
+    }
 
     $npcs = $contents_data['npcs'] ?? [];
     if (!is_array($npcs) || empty($npcs)) {
@@ -2804,6 +3371,9 @@ class HexMapController extends ControllerBase {
     if ($contents_data === NULL) {
       return $dungeon_payload;
     }
+    if ($this->hasMaterializedRoomActors($contents_data)) {
+      return $dungeon_payload;
+    }
 
     $npcs = $contents_data['npcs'] ?? [];
     if (!is_array($npcs) || empty($npcs)) {
@@ -2894,6 +3464,10 @@ class HexMapController extends ControllerBase {
     }
 
     return $dungeon_payload;
+  }
+
+  private function hasMaterializedRoomActors(array $contents_data): bool {
+    return in_array($contents_data['_source']['kind'] ?? NULL, ['published_dungeon', 'published_room'], TRUE);
   }
 
   /**
@@ -3336,6 +3910,7 @@ class HexMapController extends ControllerBase {
     }
 
     $rooms = [];
+    $synthetic_door_entities = [];
     foreach (($decoded['rooms'] ?? []) as $room) {
       if (!is_array($room) || empty($room['room_id'])) {
         continue;
@@ -3347,8 +3922,12 @@ class HexMapController extends ControllerBase {
           continue;
         }
 
-        $hex['q'] = (int) ($hex['q'] ?? 0);
-        $hex['r'] = (int) ($hex['r'] ?? 0);
+        if (!is_int($hex['q'] ?? NULL)) {
+          $hex['q'] = (int) ($hex['q'] ?? 0);
+        }
+        if (!is_int($hex['r'] ?? NULL)) {
+          $hex['r'] = (int) ($hex['r'] ?? 0);
+        }
         $hex_objects = is_array($hex['objects'] ?? NULL) ? $hex['objects'] : [];
 
         foreach ($hex_objects as $object) {
@@ -3357,6 +3936,11 @@ class HexMapController extends ControllerBase {
           }
 
           $object_id = (string) ($object['object_id'] ?? $object['id'] ?? $object['content_id'] ?? '');
+          if ($object_id !== ''
+            && ($room['metadata']['campaign_source']['h3_normalization'] ?? NULL) === 'native_h3_level_space'
+            && ($object['category'] ?? NULL) === 'door') {
+            $synthetic_door_entities[sprintf('setting-%s-%s-%d-%d', $room['room_id'], $object_id, $hex['q'], $hex['r'])] = TRUE;
+          }
           if ($object_id === '' || isset($object_definitions[$object_id])) {
             continue;
           }
@@ -3400,6 +3984,8 @@ class HexMapController extends ControllerBase {
         'description' => (string) ($room['description'] ?? ''),
         'hexes' => $normalized_hexes,
         'obstacles' => is_array($room['obstacles'] ?? NULL) ? $room['obstacles'] : [],
+        'interactables' => ($room['metadata']['campaign_source']['h3_normalization'] ?? NULL) === 'native_h3_level_space'
+          && is_array($room['interactables'] ?? NULL) ? $room['interactables'] : [],
         'exits' => $this->normalizeRoomExits(
           is_array($room['exits'] ?? NULL) ? $room['exits'] : [],
           (string) $room['room_id']
@@ -3410,9 +3996,12 @@ class HexMapController extends ControllerBase {
         'lighting' => is_string($room['lighting'] ?? NULL) ? $room['lighting'] : (is_array($room['lighting'] ?? NULL) && isset($room['lighting']['level']) ? (string) $room['lighting']['level'] : 'normal'),
         'room_type' => (string) ($room['room_type'] ?? 'unknown'),
         'size_category' => (string) ($room['size_category'] ?? 'medium'),
-        'metadata' => is_array($room['metadata']['module_conversion']['source_scene'] ?? NULL)
-          ? ['module_conversion' => ['source_scene' => $room['metadata']['module_conversion']['source_scene']]]
-          : [],
+        'metadata' => array_filter([
+          'module_conversion' => is_array($room['metadata']['module_conversion']['source_scene'] ?? NULL)
+            ? ['source_scene' => $room['metadata']['module_conversion']['source_scene']] : NULL,
+          'campaign_source' => ($room['metadata']['campaign_source']['h3_normalization'] ?? NULL) === 'native_h3_level_space'
+            ? ['h3_normalization' => 'native_h3_level_space'] : NULL,
+        ], static fn($value) => $value !== NULL),
         'gameplay_state' => is_array($room['gameplay_state'] ?? NULL) ? $room['gameplay_state'] : [],
       ];
     }
@@ -3425,7 +4014,8 @@ class HexMapController extends ControllerBase {
       $active_room_id = !empty($rooms) ? (string) array_key_first($rooms) : '';
     }
 
-    // Ensure room-anchored setting objects are represented as stable entities.
+    // Represent room-anchored setting objects as stable entities, except doors
+    // whose authoritative state lives in native hex containers.
     $entities = is_array($decoded['entities'] ?? NULL) ? $decoded['entities'] : [];
 
     // Drop malformed legacy gameplay entities that do not follow canonical
@@ -3458,6 +4048,12 @@ class HexMapController extends ControllerBase {
 
       return TRUE;
     }));
+    if ($synthetic_door_entities !== []) {
+      $entities = array_values(array_filter($entities, static function (array $entity) use ($synthetic_door_entities): bool {
+        $id = (string) ($entity['instance_id'] ?? $entity['entity_instance_id'] ?? '');
+        return !isset($synthetic_door_entities[$id]) || empty($entity['state']['metadata']['setting_state']);
+      }));
+    }
     $entity_index = [];
 
     foreach ($entities as $entity) {
@@ -3483,6 +4079,10 @@ class HexMapController extends ControllerBase {
             continue;
           }
 
+          if (($room_data['metadata']['campaign_source']['h3_normalization'] ?? NULL) === 'native_h3_level_space'
+            && ($object['category'] ?? NULL) === 'door') {
+            continue;
+          }
           $object_id = (string) ($object['object_id'] ?? $object['id'] ?? $object['content_id'] ?? '');
           if ($object_id === '') {
             continue;
@@ -3536,41 +4136,14 @@ class HexMapController extends ControllerBase {
     }
 
     $connections = is_array($decoded['hex_map']['connections'] ?? NULL) ? $decoded['hex_map']['connections'] : [];
-    $connections = $this->ensureRoomsHaveAtLeastOneExit($rooms, $connections, $active_room_id);
+    $native_h3 = ($rooms[$active_room_id]['metadata']['campaign_source']['h3_normalization'] ?? NULL) === 'native_h3_level_space';
+    if (!$native_h3) {
+      $connections = $this->ensureRoomsHaveAtLeastOneExit($rooms, $connections, $active_room_id);
+    }
     $connections = $this->ensureConnectionsHaveLinkedHexes($rooms, $connections, $active_room_id);
     $dungeon_id = trim((string) ($decoded['dungeon_id'] ?? $decoded['hex_map']['map_id'] ?? $launch_context['map_id'] ?? ''));
     $h3_load_started_at = microtime(TRUE);
     $launch_slice_room_ids = $this->resolveLaunchSliceRoomScope($launch_context, $active_room_id, $rooms);
-    $campaign_id = (int) ($launch_context['campaign_id'] ?? 0);
-    if ($campaign_id > 0 && $launch_slice_room_ids !== []) {
-      $readiness = $this->h3ProjectionQueue->ensureLaunchSliceReadiness($campaign_id, $dungeon_id, $launch_slice_room_ids);
-      if (!(bool) ($readiness['ready'] ?? FALSE)) {
-        $status = trim((string) ($readiness['status'] ?? 'pending'));
-        $reason = trim((string) ($readiness['reason'] ?? 'readiness_missing'));
-        $last_error = trim((string) ($readiness['last_error'] ?? ''));
-        $this->getLogger('dungeoncrawler_hexmap')->warning(
-          'Hexmap launch-slice readiness defect: campaign_id=@campaign_id dungeon_id=@dungeon_id status=@status reason=@reason room_scope=@room_scope last_error=@last_error',
-          [
-            '@campaign_id' => $campaign_id,
-            '@dungeon_id' => $dungeon_id,
-            '@status' => $status,
-            '@reason' => $reason,
-            '@room_scope' => implode(',', $launch_slice_room_ids),
-            '@last_error' => $last_error !== '' ? $last_error : 'none',
-          ]
-        );
-        throw new ServiceUnavailableHttpException(
-          NULL,
-          sprintf(
-            'H3 launch-slice readiness is missing for campaign %d dungeon %s (status=%s reason=%s).',
-            $campaign_id,
-            $dungeon_id,
-            $status,
-            $reason
-          )
-        );
-      }
-    }
     $authoritative_h3 = $this->loadAuthoritativeSparseH3Payload($dungeon_id, $launch_slice_room_ids);
     $h3_load_ms = (microtime(TRUE) - $h3_load_started_at) * 1000.0;
     $placement_surface = is_array($decoded['hex_map']['placement_surface'] ?? NULL)
@@ -3843,13 +4416,10 @@ class HexMapController extends ControllerBase {
     if ($room_ids !== []) {
       $cell_query->condition('c.room_id', $room_ids, 'IN');
     }
-    $cell_rows = $cell_query->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    $cell_rows = $cell_query->execute();
 
     if (!is_array($anchor_rows) || $anchor_rows === []) {
       throw new \RuntimeException(sprintf('H3 system-of-record contract violation: no sparse room-anchor rows found for dungeon %s.', $dungeon_id));
-    }
-    if (!is_array($cell_rows) || $cell_rows === []) {
-      throw new \RuntimeException(sprintf('H3 system-of-record contract violation: no sparse room-cell rows found for dungeon %s.', $dungeon_id));
     }
 
     $anchors = [];
@@ -3876,7 +4446,9 @@ class HexMapController extends ControllerBase {
     }
 
     $cells = [];
-    foreach ($cell_rows as $cell_row) {
+    $found_cell_row = FALSE;
+    while (($cell_row = $cell_rows->fetchAssoc()) !== FALSE) {
+      $found_cell_row = TRUE;
       if (!is_array($cell_row)) {
         continue;
       }
@@ -3897,6 +4469,9 @@ class HexMapController extends ControllerBase {
         'center_latitude' => isset($cell_row['center_latitude']) && is_numeric($cell_row['center_latitude']) ? (float) $cell_row['center_latitude'] : NULL,
         'center_longitude' => isset($cell_row['center_longitude']) && is_numeric($cell_row['center_longitude']) ? (float) $cell_row['center_longitude'] : NULL,
       ];
+    }
+    if (!$found_cell_row) {
+      throw new \RuntimeException(sprintf('H3 system-of-record contract violation: no sparse room-cell rows found for dungeon %s.', $dungeon_id));
     }
 
     if ($room_ids !== []) {
@@ -4359,8 +4934,8 @@ class HexMapController extends ControllerBase {
         ));
       }
 
-      $from_hex = $this->resolveConnectionEndpointHex($connection['from_hex'] ?? ($connection['from'] ?? NULL), $room_lookup[$from_room_id], TRUE);
-      $to_hex = $this->resolveConnectionEndpointHex($connection['to_hex'] ?? ($connection['to'] ?? NULL), $room_lookup[$to_room_id], FALSE);
+      $from_hex = $this->resolveConnectionEndpointHex($connection['from_hex'] ?? ($connection['from'] ?? NULL), $room_lookup[$from_room_id], TRUE, (string) ($connection['from_h3_index_res14'] ?? ''));
+      $to_hex = $this->resolveConnectionEndpointHex($connection['to_hex'] ?? ($connection['to'] ?? NULL), $room_lookup[$to_room_id], FALSE, (string) ($connection['to_h3_index_res14'] ?? ''));
 
       $connection['from_room'] = $from_room_id;
       $connection['from_room_id'] = $from_room_id;
@@ -4387,7 +4962,25 @@ class HexMapController extends ControllerBase {
   /**
    * Resolve or synthesize one endpoint hex that must belong to the room.
    */
-  protected function resolveConnectionEndpointHex(mixed $candidate_hex, array $room, bool $prefer_exit): array {
+  protected function resolveConnectionEndpointHex(mixed $candidate_hex, array $room, bool $prefer_exit, string $h3_index = ''): array {
+    $native = ($room['metadata']['campaign_source']['h3_normalization'] ?? NULL) === 'native_h3_level_space';
+    if ($native && $h3_index !== '') {
+      $matches = [];
+      foreach ((array) ($room['hexes'] ?? []) as $hex) {
+        if (is_array($hex) && ($hex['h3_index_res14'] ?? NULL) === $h3_index
+          && is_int($hex['q'] ?? NULL) && is_int($hex['r'] ?? NULL)) {
+          $matches[] = ['q' => $hex['q'], 'r' => $hex['r']];
+        }
+      }
+      if (count($matches) !== 1) {
+        throw new \InvalidArgumentException(sprintf(
+          'Connection linkage contract violation: native H3 endpoint %s must identify one hex in room %s.',
+          $h3_index,
+          (string) ($room['room_id'] ?? 'unknown')
+        ));
+      }
+      return $matches[0];
+    }
     $valid_hexes = [];
     foreach ((array) ($room['hexes'] ?? []) as $hex) {
       if (!is_array($hex) || !isset($hex['q'], $hex['r'])) {
@@ -4416,6 +5009,13 @@ class HexMapController extends ControllerBase {
           'r' => (int) $candidate_hex['r'],
         ];
       }
+    }
+
+    if ($native) {
+      throw new \InvalidArgumentException(sprintf(
+        'Connection linkage contract violation: native H3 room %s requires a valid endpoint.',
+        (string) ($room['room_id'] ?? 'unknown')
+      ));
     }
 
     $primary_points = is_array($room[$prefer_exit ? 'exit_points' : 'entry_points'] ?? NULL)
@@ -4915,92 +5515,22 @@ class HexMapController extends ControllerBase {
   }
 
   /**
-   * Backfill missing room item instances for older campaigns once per room.
+   * Retain known room item instances without guessing at empty legacy rooms.
    */
   protected function ensureRoomItemInstancesSeeded(int $campaign_id, string $room_id, array $contents_data): void {
-    $items = $contents_data['items'] ?? [];
-    if ($campaign_id <= 0 || $room_id === '' || !is_array($items) || $items === []) {
-      return;
-    }
+    $this->inventoryManagement()->initializeRoomItems(
+      $campaign_id,
+      $room_id,
+      is_array($contents_data['items'] ?? NULL) ? $contents_data['items'] : []
+    );
+  }
 
-    $room_state_row = $this->database->select('dc_campaign_room_states', 'rs')
-      ->fields('rs', ['fog_state'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('room_id', $room_id)
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
+  protected function inventoryManagement(): InventoryManagementService {
+    return \Drupal::service('dungeoncrawler_content.inventory_management');
+  }
 
-    if (!is_array($room_state_row)) {
-      return;
-    }
-
-    $fog_state = json_decode((string) ($room_state_row['fog_state'] ?? ''), TRUE);
-    if (!is_array($fog_state)) {
-      $fog_state = [];
-    }
-
-    if (!empty($fog_state['runtime_room_items_seeded'])) {
-      return;
-    }
-
-    $existing_room_items = (int) $this->database->select('dc_campaign_item_instances', 'i')
-      ->condition('campaign_id', $campaign_id)
-      ->condition('location_type', 'room')
-      ->condition('location_ref', $room_id)
-      ->countQuery()
-      ->execute()
-      ->fetchField();
-
-    $now = time();
-
-    if ($existing_room_items === 0) {
-      foreach ($items as $item) {
-        if (!is_array($item) || empty($item['content_id'])) {
-          continue;
-        }
-
-        $item_state = [
-          'id' => $item['content_id'],
-          'content_id' => $item['content_id'],
-          'name' => $item['name'] ?? 'Unknown',
-          'type' => (string) ($item['type'] ?? 'collectible_item'),
-          'description' => $item['description'] ?? ($item['name'] ?? ''),
-          'position' => is_array($item['position'] ?? NULL) ? $item['position'] : [],
-          'quest_association' => $item['quest_association'] ?? NULL,
-          'tags' => is_array($item['tags'] ?? NULL) ? $item['tags'] : ['collectible', 'room'],
-          '_spawn' => [
-            'source' => 'room_item_backfill',
-            'room_id' => $room_id,
-            'content_id' => $item['content_id'],
-          ],
-        ];
-
-        $this->database->insert('dc_campaign_item_instances')
-          ->fields([
-            'campaign_id' => $campaign_id,
-            'item_instance_id' => sprintf('room_item_%d_%s', $campaign_id, $item['content_id']),
-            'item_id' => $item['content_id'],
-            'location_type' => 'room',
-            'location_ref' => $room_id,
-            'quantity' => max(1, (int) ($item['quantity'] ?? 1)),
-            'state_data' => json_encode($item_state),
-            'created' => $now,
-            'updated' => $now,
-          ])
-          ->execute();
-      }
-    }
-
-    $fog_state['runtime_room_items_seeded'] = TRUE;
-    $this->database->update('dc_campaign_room_states')
-      ->fields([
-        'fog_state' => json_encode($fog_state),
-        'updated' => $now,
-      ])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('room_id', $room_id)
-      ->execute();
+  protected function itemState(): ItemStateService {
+    return \Drupal::service('dungeoncrawler_content.item_state');
   }
 
   protected function resolveDbRoomSlug(int $campaign_id, string $room_id, array $dungeon_payload = []): ?string {

@@ -29,6 +29,10 @@ The specified, not implemented, owner/publication/invalidation rules are in
 The selected storage/reference/budget design and isolated qualification are
 in [the matrix contract](H3_PLACEMENT_MATRIX_CONTRACT.md) and
 [native/envelope evidence](H3_SPATIAL_NATIVE_QUALIFICATION.md).
+Load eligibility and presentation removal are specified in
+[the scope protocol](H3_SPATIAL_SCOPE_PROTOCOL.md) and
+[the client lifecycle](H3_SPATIAL_CLIENT_LIFECYCLE.md). Player controls are
+specified in [the UI contract](H3_SPATIAL_UI_CONTRACT.md).
 
 ## Runtime route
 
@@ -129,6 +133,11 @@ in [the matrix contract](H3_PLACEMENT_MATRIX_CONTRACT.md) and
   collect-objective items with room location and quest metadata.
 - Spatial form: exact placed objects, room-only records, or contained items;
   these must not all become independent point markers.
+- Map projection now omits room-only entities and interactables without a
+  tactical hex instead of defaulting them to axial `(0,0)`; partial or
+  malformed anchors fail explicitly. This does not resolve inventory
+  drop/pickup anchors, stack splits, container spills, identity during
+  transfer, or quest-item placement.
 - Open: drop anchor and precision, stack splits, container spills, identity
   during transfer, and quest-item placement; room membership alone does not
   identify a tactical hex.
@@ -148,6 +157,11 @@ in [the matrix contract](H3_PLACEMENT_MATRIX_CONTRACT.md) and
 - Open: endpoints versus corridor/path extent; locked/secret/one-way state;
   cross-level traversal versus geometric proximity. Do not manufacture
   unsupported portal types from the current port-link enum.
+- Reuse existing entrance/exit links and their endpoint anchors as navigation
+  waypoints. They retain their owner identity and existing discovery policy;
+  their H3 membership is derived. They are shortcuts, not prerequisites for
+  walking between adjacent districts or between a room and its container.
+  Cross-context quick travel remains unimplemented.
 
 ### O07 - Room-authored interactables
 
@@ -449,6 +463,10 @@ in [the matrix contract](H3_PLACEMENT_MATRIX_CONTRACT.md) and
   P8.1 separates schema expansion, explicitly validates references and
   retains outer transaction handles; acceptance must be repeated for the
   supported Drupal 10.3 and 11.4 runtimes.
+- F37-F39 and F42-F43 include historical infrastructure observations, not
+  H3 implementation prerequisites. Repository layout and deployment are out
+  of scope under the user's 2026-12-04 direction. Numeric H3 capability is
+  retained only as focused implementation acceptance work.
 - F37: a safe implementation workspace exists at the tracked
   monorepo-owned `sites/dungeoncrawler/web/modules/custom/dungeoncrawler_content`;
   the target module path is clean and is not the path loaded by Drupal
@@ -462,8 +480,8 @@ in [the matrix contract](H3_PLACEMENT_MATRIX_CONTRACT.md) and
   or PHP GMP. The inspected workflow conditionally installs Composer
   dependencies and runs Drupal updates/cache rebuilds; it contains no PHP
   extension/native-library installation or PHP-FPM restart step. The active
-  PHP GMP absence and lack of an approved provisioning/rollback path remain
-  the P3.2/P8.2 runtime gate.
+  PHP GMP absence was observed at the time. This historical deployment
+  observation is not an implementation gate.
 - F39: the non-served monorepo workspace and production-loaded module are not
   at the same implementation baseline. The live module symlink resolves to
   `/home/ubuntu/forseti.life/dungeoncrawler-content`, while the monorepo source
@@ -474,8 +492,54 @@ in [the matrix contract](H3_PLACEMENT_MATRIX_CONTRACT.md) and
   `EffectAreaTargetResolverService.php` and a projector test absent from the
   monorepo module. The public checkout has extensive uncommitted changes.
   Since `deploy.yml` rsyncs monorepo sources to the live modules destination,
-  P0.1 must reconcile/approve the source baseline before runtime edits are
-  integrated or any deployment is considered safe. No deploy was triggered.
+  The former P0.1 prerequisite is superseded and outside this effort.
+  No deploy was triggered.
+- F40: `combat.resolution_envelope.v1` in `GameShell.js` is combat movement
+  resolution, not an H3 display level. `canvas:zoom-changed` is camera scale.
+  P7.1 must not bind either control to scope requests. The hidden HUD zoom
+  span is not the resolution selector.
+- F41: native map loading and room-scene image loading are separate paths.
+  `GameShell.loadRuntimeStateBundle` requests `/api/map/visual-state` with a
+  `display_resolution`; `HexMapController` resolves the authorized actor's
+  native H3 scope and passes it to `RuntimeGraphAssemblerService`. The
+  `room_scope_depth => 1` option is still supplied, but the assembler uses
+  `h3_scope` to select native-scope rooms and cells. Separately,
+  `GameShellFetchBridge.loadRoomView` requests the room's `view-image`, with a
+  campaign/room cache key; that image cache is not the H3 map cache and cannot
+  satisfy an H3 resolution, actor, chunk, or snapshot change. There is no
+  per-chunk H3 cache or selective eviction: an r11 crossing clears the entire
+  prior display while the replacement loads. See
+  `H3_SPATIAL_CLIENT_LIFECYCLE.md`.
+- F42: the loaded module and the monorepo module copy are not peers.
+  Read-only counts: 3,591 vs 782 files, 298 differing, 2,831 loaded-only,
+  22 monorepo-only, as observed on 2026-12-03. With no `--keep-dirlinks`,
+  deploy rsync would replace the live module symlink with an incomplete
+  directory, not overwrite the checkout through it. A dry run and isolated
+  fixture establish the symlink behavior. Disposition:
+  `H3_SOURCE_PARITY_DISPOSITION.md`. No production copy or deploy.
+- F43: system libh3 is 4.1.0 on the soname `H3SpatialHelper` already loads.
+  Its header uses `uint32_t H3Error`; the helper cdef says `int`. CLI FFI is
+  loaded and CLI GMP is not. Apache is mod_php, not php-fpm. The
+  `h3-geolocation` tree is an unrelated Python pipeline. Path:
+  `H3_RUNTIME_PROVISIONING_PLAN.md`. No package or library was installed.
+- F44: the proposed generalized matrix conflicts with its own atomic
+  publication budgets if it stores one geometry per tactical cell. The
+  measured proxy has 19,455 unique cells (`H3_DISTRICT_CHUNK_PLAN.md`); the
+  matrix specifies sixteen conversion rows per geometry and caps one
+  publication at 256 changed geometries and 65,536 derived rows. This
+  conditional arithmetic does not apply to the MVP's existing sparse native
+  H3 cell mapping, which remains the only map-cell index. The geometry matrix
+  and its cutover are deferred; this conflict is not a P9.1/P8.1 MVP blocker.
+  The arithmetic is not an implementation or runtime measurement.
+- F45: the district editor now permits zero or one street and rejects
+  multiple street placements in `DungeonEditorService::validateAggregate`.
+  District troubleshooting still suggests growing one street
+  (`src/Service/EditorGm/DungeonValidationTroubleshootingGuide.php`), while
+  `StorylineAuthoringDraftService::validateDraft` consumes dungeon hierarchy
+  validation (`src/Service/StorylineAuthoringDraftService.php:1316,2382`).
+  P9.2 must reconcile these existing authorities for separate r9 district
+  dungeons and propagate actionable spatial findings; P9.3 covers Absalom's
+  redesign. H3-aware validation is not yet implemented.
 
 ## Offline validation observations
 

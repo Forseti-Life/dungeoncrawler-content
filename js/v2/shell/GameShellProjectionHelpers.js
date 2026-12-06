@@ -114,6 +114,10 @@ export function _getConnectionRoomId(connection, side) {
 
 export function _getConnectionHex(connection, side) {
   const key = side === 'to' ? 'to' : 'from';
+  const endpoint = connection?.[key];
+  if (endpoint?.q != null && endpoint?.r != null && Number.isFinite(Number(endpoint.q)) && Number.isFinite(Number(endpoint.r))) {
+    return endpoint;
+  }
   return _parseVisualHexId(connection?.[`${key}_hex_id`]) || connection?.[`${key}_hex`] || null;
 }
 
@@ -685,6 +689,7 @@ export function _buildRenderableEntityBlueprints(dungeonData = {}, activeRoomId 
   const blueprints = [];
   const seen = new Set();
   const projectedEntitySignatures = new Set();
+  const projectedInstanceIds = new Set();
   const logicalActorSignatures = new Set();
   const launchCharacterId = Number(
     launchCharacter?.id
@@ -807,6 +812,7 @@ export function _buildRenderableEntityBlueprints(dungeonData = {}, activeRoomId 
 
     if (!hidden && !seen.has(blueprint.key) && (!logicalActorKey || !logicalActorSignatures.has(logicalActorKey))) {
       seen.add(blueprint.key);
+      projectedInstanceIds.add(instanceId);
       if (logicalActorKey) {
         logicalActorSignatures.add(logicalActorKey);
       }
@@ -837,6 +843,16 @@ export function _buildRenderableEntityBlueprints(dungeonData = {}, activeRoomId 
       const entityType = _normalizeRenderableEntityType('', object?.category, object);
       const projectionKey = _buildRenderableProjectionKey(contentId, roomId, q, r);
       if (projectedEntitySignatures.has(projectionKey)) {
+        return;
+      }
+
+      const objectInstanceId = String(object?.object_instance_id || '').trim();
+      const visualOccupant = objectInstanceId ? visualOccupants.get(objectInstanceId) : null;
+      if (visualOccupant
+        && String(visualOccupant?.room_id || '').trim() === roomId
+        && String(visualOccupant?.content_id || '').trim() === contentId
+        && Number(visualOccupant?.placement?.q) === q
+        && Number(visualOccupant?.placement?.r) === r) {
         return;
       }
 
@@ -915,7 +931,9 @@ export function _buildRenderableEntityBlueprints(dungeonData = {}, activeRoomId 
       const contentId = String(occupant?.content_id || '').trim();
       const occupantId = String(occupant?.occupant_id || '').trim();
       const projectionKey = contentId ? _buildRenderableProjectionKey(contentId, roomId, q, r) : '';
-      if ((projectionKey && projectedEntitySignatures.has(projectionKey)) || (occupantId && seen.has(_buildRenderableEntityKey(occupantId, roomId, q, r)))) {
+      if ((occupantId && projectedInstanceIds.has(occupantId))
+        || (!occupantId && projectionKey && projectedEntitySignatures.has(projectionKey))
+        || (occupantId && seen.has(_buildRenderableEntityKey(occupantId, roomId, q, r)))) {
         return;
       }
 

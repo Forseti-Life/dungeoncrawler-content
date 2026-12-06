@@ -135,6 +135,9 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
   protected DungeonPayloadStatePersistenceService $dungeonPayloadStatePersistence;
   protected ActionTargetingService $actionTargetingService;
   protected ?PlayerSetupService $playerSetup;
+  protected ?CombatEffectModifierService $combatEffectModifier;
+  protected ?TransientCampaignItemService $transientCampaignItems;
+  protected ?SensoryPerceptionService $sensoryPerception = NULL;
 
   /**
    * Constructs an ExplorationPhaseHandler.
@@ -160,7 +163,10 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
     ?QuestTrackerService $quest_tracker = NULL,
     ?ActionTargetingService $action_targeting_service = NULL,
     ?NavigationService $navigation_service = NULL,
-    ?PlayerSetupService $player_setup = NULL
+    ?PlayerSetupService $player_setup = NULL,
+    ?CombatEffectModifierService $combat_effect_modifier = NULL,
+    ?TransientCampaignItemService $transient_campaign_items = NULL,
+    ?SensoryPerceptionService $sensory_perception = NULL
   ) {
     $this->database = $database;
     $this->logger = $logger_factory->get('dungeoncrawler');
@@ -188,6 +194,10 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
     $this->actionTargetingService = $action_targeting_service ?? new ActionTargetingService();
     $this->navigationService = $navigation_service;
     $this->playerSetup = $player_setup;
+    $this->combatEffectModifier = $combat_effect_modifier;
+    $this->transientCampaignItems = $transient_campaign_items;
+    $this->sensoryPerception = $sensory_perception
+      ?? new SensoryPerceptionService($combat_effect_modifier);
     $this->questTracker = $quest_tracker;
     $this->storylineQuestLifecycleService = $storyline_quest_lifecycle_service;
     if (
@@ -318,7 +328,8 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
       ];
     }
 
-    if ($type === 'interact' && isset($dungeon_data['source_dungeon_id'])) {
+    if ($type === 'interact' && isset($dungeon_data['source_dungeon_id'])
+      && !in_array($intent['params']['interaction_type'] ?? NULL, ['open_door', 'close_door'], TRUE)) {
       $params = is_array($intent['params'] ?? NULL) ? $intent['params'] : [];
       $target_id = $this->actionTargetingService->normalizeTargetRef(
         is_string($intent['target'] ?? NULL) ? $intent['target'] : NULL,
@@ -1528,6 +1539,14 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
       case 'perform': {
         $dc          = (int) ($params['dc'] ?? 15);
         $performance = (int) ($params['performance_bonus'] ?? $params['skill_bonus'] ?? 0);
+        if ($this->combatEffectModifier !== NULL) {
+          $performance += (int) (
+            $this->combatEffectModifier->resolve(
+              $actor_id,
+              'skill:performance'
+            )['value'] ?? 0
+          );
+        }
         $d20         = $this->numberGenerationService->rollPathfinderDie(20);
         $total       = $d20 + $performance;
         $degree      = $this->calculateDegreeOfSuccess($total, $dc, $d20);
@@ -2624,6 +2643,14 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
     }
     $actor = $this->findEntityInDungeon($actor_id, $dungeon_data);
     $perception_bonus = $this->resolveSearchPerceptionBonus($params, $actor);
+    if ($this->combatEffectModifier !== NULL) {
+      $perception_bonus += (int) (
+        $this->combatEffectModifier->resolve(
+          $actor_id,
+          'perception'
+        )['value'] ?? 0
+      );
+    }
     $perception_rank = $this->resolveSearchPerceptionRank($params, $actor);
     $roll_result = $this->numberGenerationService->rollPathfinderDie(20);
     $total = $roll_result + $perception_bonus;
@@ -2645,7 +2672,44 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
       : $this->calculateDegreeOfSuccess($total, $search_dc, $roll_result);
     $discoveries = [];
     $hazard_events = [];
-    $sensory_result = [];
+    $sensory_result = $this->resolveRoomSensorySearch(
+      $dungeon_data,
+      $total,
+      $params,
+      (int) $search_dc,
+      is_array($actor) ? $actor : NULL
+    );
+    $sensory_perception = $this->sensoryPerception
+      ?? new SensoryPerceptionService($this->combatEffectModifier);
+    $sensory_result['perception'] = $sensory_perception->projectRoom(
+      $actor_id,
+      is_array($actor) ? $actor : [],
+      $dungeon_data,
+      $params
+    );
+    $sensory_result['illusions'] = $sensory_perception
+      ->resolveIllusionDisbelief(
+        is_array($actor) ? $actor : [],
+        $dungeon_data,
+        $total
+      );
+    $game_state['disbelieved_illusions'][$actor_id] ??= [];
+    foreach ($sensory_result['illusions'] as $illusion) {
+      $effect_id = trim((string) (
+        $illusion['effect_instance_id'] ?? ''
+      ));
+      if ($effect_id === ''
+        || empty($illusion['disbelieved'])) {
+        continue;
+      }
+      $game_state['disbelieved_illusions'][$actor_id][$effect_id] = [
+        'round' => (int) ($game_state['round'] ?? 0),
+        'definition_id' => (string) (
+          $illusion['definition_id'] ?? ''
+        ),
+        'hex_id' => (string) ($illusion['hex_id'] ?? ''),
+      ];
+    }
     $quest_discovery = NULL;
     $quest_discoveries = [];
     if (in_array($degree, ['critical_success', 'success'], TRUE)) {
@@ -2692,6 +2756,30 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
       $narration_parts = array_merge($narration_parts, $quest_narrator_notes);
       $narration = implode("\n\n", $narration_parts);
     }
+    $sensory_narration = $this->buildSearchNarration(
+      $discoveries,
+      $sensory_result
+    );
+    foreach ($sensory_result['illusions'] as $illusion) {
+      if (empty($illusion['disbelieved'])) {
+        continue;
+      }
+      $sensory_narration = trim((string) $sensory_narration)
+        . sprintf(
+          ' You recognize %s at %s as an auditory illusion.',
+          (string) (
+            $illusion['description'] ?? 'the sound'
+          ),
+          (string) ($illusion['hex_id'] ?? 'the area')
+        );
+    }
+    if ($sensory_narration !== NULL
+      && !str_contains(
+        $narration,
+        $sensory_narration
+      )) {
+      $narration = trim($narration . "\n\n" . $sensory_narration);
+    }
     if ($requested_mode === self::SEARCH_MODE_EXPLICIT && (!is_string($narration) || trim($narration) === '')) {
       $narration = 'You search the area carefully but do not uncover anything new.';
     }
@@ -2709,10 +2797,26 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
       'sensory_target' => $sensory_result['target'] ?? NULL,
       'sensory_reveals' => $sensory_result['reveals'] ?? [],
       'sensory_status' => $sensory_result['status'] ?? 'unavailable',
+      'sensory_context' => $sensory_result['perception'] ?? NULL,
       'quest_discovery' => $quest_discovery,
       'quest_discoveries' => $quest_discoveries,
       'hazard_events' => $hazard_events,
-      'mutations'    => [],
+      'mutations'    => (($sensory_result['status'] ?? 'unavailable')
+        !== 'unavailable')
+        && trim((string) (
+          $dungeon_data['active_room_id']
+          ?? $dungeon_data['current_room_id']
+          ?? ''
+        )) !== ''
+        ? [[
+          'type' => 'room_state',
+          'room_id' => (string) (
+            $dungeon_data['active_room_id']
+            ?? $dungeon_data['current_room_id']
+            ?? ''
+          ),
+        ]]
+        : [],
       'narration' => $narration,
     ];
   }
@@ -3113,6 +3217,8 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
       return 0;
     }
 
+    (new StorylineActorSourceBindingStorage($this->database))
+      ->assertCampaignInventoryCompositionReady($campaign_id);
     $rows = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i', ['state_data', 'quantity', 'item_id'])
       ->condition('campaign_id', $campaign_id)
@@ -3143,6 +3249,8 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
    * Find the next room item that matches the needed collect quest.
    */
   protected function findNextSearchCollectibleItem(int $campaign_id, string $room_id, array $quest_target): ?array {
+    (new StorylineActorSourceBindingStorage($this->database))
+      ->assertCampaignInventoryCompositionReady($campaign_id);
     $room_ids = $this->resolveSearchObjectiveRoomIds($campaign_id, $room_id);
     $rows = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i')
@@ -3206,6 +3314,8 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
    * Find the first quest-linked room item in the active room.
    */
   protected function findNextQuestRelatedSearchItem(int $campaign_id, string $room_id, array $quest_template_keys): ?array {
+    (new StorylineActorSourceBindingStorage($this->database))
+      ->assertCampaignInventoryCompositionReady($campaign_id);
     $room_ids = $this->resolveSearchObjectiveRoomIds($campaign_id, $room_id);
     $rows = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i')
@@ -3295,6 +3405,8 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
    * Transfer one quest-linked room item to the actor's carried inventory.
    */
   protected function transferQuestSearchCollectible(int $campaign_id, int $character_id, array $item_row, ?array $quest_target = NULL): array {
+    (new StorylineActorSourceBindingStorage($this->database))
+      ->assertCampaignInventoryCompositionReady($campaign_id);
     $state = json_decode((string) ($item_row['state_data'] ?? '{}'), TRUE);
     $state = is_array($state) ? $state : [];
     $raw_item_name = trim((string) ($state['name'] ?? $item_row['item_id'] ?? 'quest item'));
@@ -3308,6 +3420,8 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
 
     $transaction = $this->database->startTransaction();
     try {
+      (new StorylineActorSourceBindingStorage($this->database))
+        ->assertCampaignInventoryCompositionReady($campaign_id, TRUE);
       $updated = $this->database->update('dc_campaign_item_instances')
         ->fields([
           'location_type' => 'carried',
@@ -3828,31 +3942,23 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
 
     $now = time();
     if (!empty($quest_target['progress_exists'])) {
-      $this->database->update('dc_campaign_quest_progress')
-        ->fields([
-          'objective_states' => json_encode($objective_states),
-          'current_phase' => $current_phase,
-          'last_updated' => $now,
-        ])
-        ->condition('campaign_id', $campaign_id)
-        ->condition('quest_id', $quest_id)
-        ->condition('character_id', $character_id)
-        ->condition('party_id', NULL, 'IS NULL')
-        ->execute();
+      (new CampaignQuestStorage($this->database))->updateProgress($campaign_id, $quest_id, [
+        'objective_states' => json_encode($objective_states),
+        'current_phase' => $current_phase,
+        'last_updated' => $now,
+      ], [['character_id', $character_id], ['party_id', NULL, 'IS NULL']]);
     }
     else {
-      $this->database->insert('dc_campaign_quest_progress')
-        ->fields([
-          'campaign_id' => $campaign_id,
-          'quest_id' => $quest_id,
-          'character_id' => $character_id,
-          'party_id' => NULL,
-          'objective_states' => json_encode($objective_states),
-          'current_phase' => $current_phase,
-          'started_at' => $now,
-          'last_updated' => $now,
-        ])
-        ->execute();
+      (new CampaignQuestStorage($this->database))->insertProgress([
+        'campaign_id' => $campaign_id,
+        'quest_id' => $quest_id,
+        'character_id' => $character_id,
+        'party_id' => NULL,
+        'objective_states' => json_encode($objective_states),
+        'current_phase' => $current_phase,
+        'started_at' => $now,
+        'last_updated' => $now,
+      ]);
     }
 
     if (in_array(strtolower((string) ($quest['status'] ?? '')), ['lead', 'offered'], TRUE)) {
@@ -5397,7 +5503,13 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
   /**
    * Resolve an optional room sensory reveal from a search action.
    */
-  protected function resolveRoomSensorySearch(array &$dungeon_data, int $total, array $params, int $default_search_dc): array {
+  protected function resolveRoomSensorySearch(
+    array &$dungeon_data,
+    int $total,
+    array $params,
+    int $default_search_dc,
+    ?array $actor = NULL
+  ): array {
     $room_index = $this->getActiveRoomIndex($dungeon_data);
     if ($room_index === NULL || !isset($dungeon_data['rooms'][$room_index]) || !is_array($dungeon_data['rooms'][$room_index])) {
       return [
@@ -5421,11 +5533,33 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
       ];
     }
 
-    if (!isset($gameplay_state['revealed_sensory_details']) || !is_array($gameplay_state['revealed_sensory_details'])) {
-      $gameplay_state['revealed_sensory_details'] = [];
-    }
+    $revealed_sensory_details = is_array(
+      $gameplay_state['revealed_sensory_details'] ?? NULL
+    ) ? $gameplay_state['revealed_sensory_details'] : [];
 
-    $target_tier = $this->resolveNextUnrevealedSensoryTier($catalog, $gameplay_state['revealed_sensory_details']);
+    $requested_tier = NULL;
+    if (array_key_exists('sensory_tier', $params)) {
+      $requested_tier = $this->normalizeSensoryTierKey(
+        $params['sensory_tier']
+      );
+      if ($requested_tier === NULL
+        || !isset($catalog[$requested_tier])) {
+        throw new \InvalidArgumentException(
+          "Unsupported Search sensory tier '"
+          . (string) $params['sensory_tier']
+          . "'."
+        );
+      }
+      $target_tier = !isset(
+        $revealed_sensory_details[$requested_tier]
+      ) ? $requested_tier : NULL;
+    }
+    else {
+      $target_tier = $this->resolveNextUnrevealedSensoryTier(
+        $catalog,
+        $revealed_sensory_details
+      );
+    }
 
     if ($target_tier === NULL) {
       return [
@@ -5433,6 +5567,32 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
         'target' => NULL,
         'reveals' => [],
       ];
+    }
+
+    if (is_array($actor)) {
+      $sensory_perception = $this->sensoryPerception
+        ?? new SensoryPerceptionService($this->combatEffectModifier);
+      $ambient = $sensory_perception->ambientSenseContext(
+        $actor,
+        $target_tier,
+        [
+          'light_level' => (string) (
+            $dungeon_data['rooms'][$room_index]['lighting']['level']
+            ?? 'bright'
+          ),
+        ]
+      );
+      if (empty($ambient['available'])) {
+        return [
+          'status' => 'sense_blocked',
+          'target' => [
+            'key' => $target_tier,
+            'label' => $catalog[$target_tier]['label'],
+          ],
+          'reveals' => [],
+          'ambient_sense' => $ambient,
+        ];
+      }
     }
 
     $target = $catalog[$target_tier];
@@ -5448,6 +5608,7 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
       ];
     }
 
+    $gameplay_state['revealed_sensory_details'] ??= [];
     $gameplay_state['revealed_sensory_details'][$target_tier] = [
       'revealed_at' => date('c'),
       'label' => $target['label'],
@@ -5511,6 +5672,21 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
 
     foreach (array_slice(self::ROOM_SENSORY_TIER_ORDER, 0, self::ROOM_ENTRY_MAX_SENSORY_REVEALS) as $tier_key) {
       if (!isset($catalog[$tier_key])) {
+        continue;
+      }
+      $sensory_perception = $this->sensoryPerception
+        ?? new SensoryPerceptionService($this->combatEffectModifier);
+      $ambient = $sensory_perception->ambientSenseContext(
+        is_array($actor) ? $actor : [],
+        $tier_key,
+        [
+          'light_level' => (string) (
+            $dungeon_data['rooms'][$room_index]['lighting']['level']
+            ?? 'bright'
+          ),
+        ]
+      );
+      if (empty($ambient['available'])) {
         continue;
       }
 
@@ -6044,35 +6220,30 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
    * Persists dungeon_data to the database.
    */
   protected function persistDungeonData(int $campaign_id, array $dungeon_data): void {
-    try {
-      $dungeon_id = trim((string) (
-        $dungeon_data['dungeon_id']
-        ?? $dungeon_data['hex_map']['map_id']
-        ?? $dungeon_data['map_id']
-        ?? ''
+    $dungeon_id = trim((string) (
+      $dungeon_data['dungeon_id']
+      ?? $dungeon_data['hex_map']['map_id']
+      ?? $dungeon_data['map_id']
+      ?? ''
+    ));
+    if ($dungeon_id === '') {
+      throw new \RuntimeException(sprintf(
+        'Exploration persistence contract violation: dungeon_id is required for campaign %d.',
+        $campaign_id
       ));
-      if ($dungeon_id === '') {
-        throw new \RuntimeException(sprintf(
-          'Exploration persistence contract violation: dungeon_id is required for campaign %d.',
-          $campaign_id
-        ));
-      }
-      $payload = $this->sanitizeTransientTimeState($dungeon_data);
-      $updated = $this->dungeonPayloadStatePersistence->mutateStateByDungeonId(
-        $campaign_id,
-        $dungeon_id,
-        static fn(array $existing): array => $payload
-      );
-      if (!$updated) {
-        throw new \RuntimeException(sprintf(
-          'Exploration persistence contract violation: shared state lane failed to update campaign %d dungeon %s.',
-          $campaign_id,
-          $dungeon_id
-        ));
-      }
     }
-    catch (\Throwable $e) {
-      $this->logger->error('Failed to persist dungeon data: @error', ['@error' => $e->getMessage()]);
+    $payload = $this->sanitizeTransientTimeState($dungeon_data);
+    $updated = $this->dungeonPayloadStatePersistence->mutateStateByDungeonId(
+      $campaign_id,
+      $dungeon_id,
+      static fn(array $existing): array => $payload
+    );
+    if (!$updated) {
+      throw new \RuntimeException(sprintf(
+        'Exploration persistence contract violation: shared state lane failed to update campaign %d dungeon %s.',
+        $campaign_id,
+        $dungeon_id
+      ));
     }
   }
 
@@ -6360,7 +6531,17 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
     if ($med_rank < 1) {
       return ['error' => 'Treat Wounds requires Trained Medicine.', 'degree' => NULL, 'healed' => 0, 'mutations' => []];
     }
-    if (empty($params['has_healers_tools'])) {
+    $healing_plaster = NULL;
+    if (empty($params['has_healers_tools'])
+      && $this->transientCampaignItems !== NULL) {
+      $healing_plaster = $this->transientCampaignItems->findUsable(
+        $actor_id,
+        'spell:healing_plaster',
+        $campaign_id,
+        'treat_wounds'
+      );
+    }
+    if (empty($params['has_healers_tools']) && $healing_plaster === NULL) {
       return ['error' => 'Treat Wounds requires healer\'s tools.', 'degree' => NULL, 'healed' => 0, 'mutations' => []];
     }
 
@@ -6438,6 +6619,17 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
     $dc         = (int) ($params['override_dc'] ?? $dc_table[$rank_key]);
     $med_bonus  = (int) ($params['medicine_bonus'] ?? 0);
     $item_bonus = !empty($params['is_improvised_tools']) ? -2 : 0;
+    if ($healing_plaster !== NULL) {
+      $used_plaster = $this->transientCampaignItems->use(
+        (string) $healing_plaster['item_instance_id'],
+        $actor_id,
+        $campaign_id,
+        'treat_wounds'
+      );
+      $item_bonus += (int) (
+        $used_plaster['benefits']['medicine_item_bonus'] ?? 0
+      );
+    }
 
     $d20   = $this->numberGenerationService->rollPathfinderDie(20);
     $d8a   = $this->numberGenerationService->rollPathfinderDie(8);

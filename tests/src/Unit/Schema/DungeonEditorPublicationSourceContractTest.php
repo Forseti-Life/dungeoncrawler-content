@@ -72,7 +72,7 @@ class DungeonEditorPublicationSourceContractTest extends TestCase {
       "->condition('dungeon_id', \$dungeon_id, '<>')",
       "throw new \\RuntimeException('connector_identity_conflict')",
       "RoomPlacementTransformer::toLevelPort",
-      "lookupRoomHexH3IndexRes14",
+      "H3SpatialHelper::projectDungeonLevelCell",
       "'from_hex_q' => \$from['q']",
       "'to_hex_q' => \$to['q']",
     ] as $needle) {
@@ -184,7 +184,7 @@ class DungeonEditorPublicationSourceContractTest extends TestCase {
       'campaign_source_dungeon_version_not_published',
       'campaign_source_entrance_ambiguous',
       'campaign_source_connector_unresolvable',
-      'campaign_source_connector_h3_missing',
+      'H3SpatialHelper::projectDungeonLevelCell',
       'campaign_source_placement_id_conflict',
       'campaign_source_room_instantiation_invalid',
       'campaign_source_room_version_not_found',

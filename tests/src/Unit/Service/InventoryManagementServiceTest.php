@@ -4,8 +4,13 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\InventoryManagementService;
 use Drupal\dungeoncrawler_content\Service\CharacterStateService;
+use Drupal\dungeoncrawler_content\Service\ItemStateService;
 use Drupal\Core\Session\AccountProxyInterface;
+use Drupal\Core\Logger\LoggerChannelFactoryInterface;
+use Drupal\Core\Logger\LoggerChannelInterface;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Tests\UnitTestCase;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
 
 /**
  * Tests inventory bulk calculations.
@@ -16,11 +21,23 @@ use Drupal\Tests\UnitTestCase;
  */
 class InventoryManagementServiceTest extends UnitTestCase {
 
+  private function addCanonicalItems(SqliteConnection $db, array $items): void {
+    $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, version TEXT)');
+    $db->query('CREATE TABLE {dc_canonical_item_publications} (item_id TEXT, version TEXT, source_data TEXT)');
+    foreach ($items as $item) {
+      $db->insert('dungeoncrawler_content_registry')->fields([
+        'content_type' => 'item', 'content_id' => $item, 'version' => '1.0.0',
+      ])->execute();
+      $db->insert('dc_canonical_item_publications')->fields([
+        'item_id' => $item, 'version' => '1.0.0',
+        'source_data' => json_encode(['name' => ucfirst($item), 'schema_data' => '{"item_type":"gear"}']),
+      ])->execute();
+    }
+  }
+
   public function testInventoryItemSourceCapturesRegistryContentAndAbsence(): void {
     $options = ['database' => ':memory:'];
-    $db = new \Drupal\sqlite\Driver\Database\sqlite\Connection(
-      \Drupal\sqlite\Driver\Database\sqlite\Connection::open($options), $options
-    );
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
     $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT COLLATE NOCASE, content_id TEXT COLLATE NOCASE, name TEXT, schema_data TEXT)');
     $db->insert('dungeoncrawler_content_registry')->fields([
       'content_type' => 'item', 'content_id' => 'torch', 'name' => 'Torch', 'schema_data' => '{"bulk":1}',
@@ -75,6 +92,211 @@ class InventoryManagementServiceTest extends UnitTestCase {
     ])->execute();
     $this->expectExceptionMessage('storyline_inventory_item_source_ambiguous:torch');
     $service->describeStorylineInventoryItemSource('torch');
+  }
+
+  /**
+   * Captures JSON shape while retaining historical v1 source validation.
+   */
+  public function testInventorySourcePreservesRegistryJsonShape(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, schema_data TEXT)');
+    $db->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item',
+      'content_id' => 'torch',
+      'name' => 'Torch',
+      'schema_data' => '{"nested":{},"amount":1.0}',
+    ])->execute();
+    $service = new InventoryManagementService($db, $this->createMock(AccountProxyInterface::class), $this->createMock(CharacterStateService::class));
+    $first = $service->describeStorylineInventoryItemSource('torch');
+    $this->assertSame('storyline-inventory-item-source-v2', $first['snapshot']['schema_version']);
+    $this->assertSame('{"nested":{},"amount":1.0}', $first['snapshot']['schema_data_json']);
+    $db->update('dungeoncrawler_content_registry')->fields([
+      'schema_data' => '{"nested":[],"amount":1.0}',
+    ])->condition('content_id', 'torch')->execute();
+    $second = $service->describeStorylineInventoryItemSource('torch');
+    $this->assertSame($first['snapshot']['registry_template'], $second['snapshot']['registry_template']);
+    $this->assertNotSame($first['snapshot_hash'], $second['snapshot_hash']);
+    $this->assertSame($first['snapshot']['registry_template'], $service->requireStorylineInventoryItemSource('torch', $first));
+
+    $legacy = $first;
+    $legacy['snapshot']['schema_version'] = 'storyline-inventory-item-source-v1';
+    unset($legacy['snapshot']['schema_data_json']);
+    $legacy['snapshot_hash'] = hash('sha256', json_encode($legacy['snapshot'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+    $this->assertSame($legacy['snapshot']['registry_template'], $service->requireStorylineInventoryItemSource('torch', $legacy));
+
+    foreach (['{"nested":{},"amount":2.0}', '[]', '{', NULL] as $encoded) {
+      $invalid = $first;
+      $invalid['snapshot']['schema_data_json'] = $encoded;
+      $invalid['snapshot_hash'] = hash('sha256', json_encode($invalid['snapshot'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+      try {
+        $service->requireStorylineInventoryItemSource('torch', $invalid);
+        $this->fail('Invalid or inconsistent source JSON must be rejected.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_inventory_item_pin_invalid:torch', $exception->getMessage());
+      }
+    }
+  }
+
+  /**
+   * Recorded sources survive registry edits and deletion without attestation.
+   */
+  public function testRecordedInventorySourceRetainsExactHistory(): void {
+    [$service, $db] = $this->inventorySourceHistoryFixture();
+    $pin = $service->describeStorylineInventoryItemSource('torch');
+    $this->assertSame($pin, $service->recordCurrentStorylineInventoryItemSource('torch', $pin['snapshot_hash']));
+    $this->assertSame($pin, $service->recordCurrentStorylineInventoryItemSource('torch', $pin['snapshot_hash']));
+    $this->assertSame(1, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_item_source_versions}')->fetchField());
+
+    $db->update('dungeoncrawler_content_registry')->fields(['schema_data' => '{"nested":[],"bulk":1.0}'])
+      ->condition('content_id', 'torch')->execute();
+    try {
+      $service->recordCurrentStorylineInventoryItemSource('torch', $pin['snapshot_hash']);
+      $this->fail('A stale source cannot be recorded as current.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('storyline_inventory_item_source_revision_conflict:torch', $exception->getMessage());
+    }
+    $db->delete('dungeoncrawler_content_registry')->condition('content_id', 'torch')->execute();
+    $this->assertSame($pin, $service->describeRecordedStorylineInventoryItemSource('torch', $pin['snapshot_hash']));
+    $db->update('dc_canonical_item_source_versions')->fields(['source_data' => '{}'])->execute();
+    $this->expectExceptionMessage('storyline_inventory_item_source_history_invalid:torch:');
+    $service->describeRecordedStorylineInventoryItemSource('torch', $pin['snapshot_hash']);
+  }
+
+  /**
+   * Rejects absent and identity-mismatched historical references.
+   */
+  public function testRecordedInventorySourceRejectsMissingAndMismatchedReferences(): void {
+    [$service, $db] = $this->inventorySourceHistoryFixture();
+    $pin = $service->describeStorylineInventoryItemSource('torch');
+    try {
+      $service->describeRecordedStorylineInventoryItemSource('torch', $pin['snapshot_hash']);
+      $this->fail('A source that has not been recorded must not load.');
+    }
+    catch (\OutOfBoundsException $exception) {
+      $this->assertStringStartsWith('storyline_inventory_item_source_history_missing:torch:', $exception->getMessage());
+    }
+    $service->recordCurrentStorylineInventoryItemSource('torch', $pin['snapshot_hash']);
+    try {
+      $service->describeRecordedStorylineInventoryItemSource('other', $pin['snapshot_hash']);
+      $this->fail('A source must not load under another item identity.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertStringStartsWith('storyline_inventory_item_source_history_invalid:other:', $exception->getMessage());
+    }
+    $db->delete('dungeoncrawler_content_registry')->condition('content_id', 'torch')->execute();
+    try {
+      $service->recordCurrentStorylineInventoryItemSource('torch', $pin['snapshot_hash']);
+      $this->fail('A deleted source must not be recorded as current.');
+    }
+    catch (\OutOfBoundsException $exception) {
+      $this->assertSame('storyline_inventory_item_source_missing:torch', $exception->getMessage());
+    }
+    $this->assertSame($pin, $service->describeRecordedStorylineInventoryItemSource('torch', $pin['snapshot_hash']));
+  }
+
+  /**
+   * Missing history storage must not produce a successful result.
+   */
+  public function testRecordedInventorySourceRequiresHistoryStorage(): void {
+    [$service, $db] = $this->inventorySourceHistoryFixture();
+    $pin = $service->describeStorylineInventoryItemSource('torch');
+    $db->schema()->dropTable('dc_canonical_item_source_versions');
+    foreach (['record', 'read'] as $operation) {
+      try {
+        if ($operation === 'record') {
+          $service->recordCurrentStorylineInventoryItemSource('torch', $pin['snapshot_hash']);
+        }
+        else {
+          $service->describeRecordedStorylineInventoryItemSource('torch', $pin['snapshot_hash']);
+        }
+        $this->fail('Missing history storage must fail closed.');
+      }
+      catch (\LogicException $exception) {
+        $this->assertSame('storyline_inventory_item_source_history_unavailable', $exception->getMessage());
+      }
+    }
+  }
+
+  /**
+   * Failed or altered writes must roll back rather than claim source history.
+   *
+   * @dataProvider inventorySourceHistoryTriggerProvider
+   */
+  public function testRecordedInventorySourceRejectsAlteredWrites(string $trigger): void {
+    [$service, $db] = $this->inventorySourceHistoryFixture();
+    $pin = $service->describeStorylineInventoryItemSource('torch');
+    $db->getClientConnection()->exec($trigger);
+    try {
+      $service->recordCurrentStorylineInventoryItemSource('torch', $pin['snapshot_hash']);
+      $this->fail('An altered source-history write must fail.');
+    }
+    catch (\UnexpectedValueException | \OutOfBoundsException $exception) {
+      $this->assertStringStartsWith('storyline_inventory_item_source_history_', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_canonical_item_source_versions}')->fetchField());
+    $this->assertSame($pin, $service->describeStorylineInventoryItemSource('torch'));
+  }
+
+  /**
+   * Simulated dropped and altered writes to history and current registry.
+   */
+  public static function inventorySourceHistoryTriggerProvider(): array {
+    return [
+      ["CREATE TRIGGER ignore_item_source BEFORE INSERT ON dc_canonical_item_source_versions BEGIN SELECT RAISE(IGNORE); END"],
+      ["CREATE TRIGGER alter_item_source AFTER INSERT ON dc_canonical_item_source_versions BEGIN UPDATE dc_canonical_item_source_versions SET source_data = '{}' WHERE source_hash = NEW.source_hash; END"],
+      ["CREATE TRIGGER alter_item_registry AFTER INSERT ON dc_canonical_item_source_versions BEGIN UPDATE dungeoncrawler_content_registry SET name = 'Changed' WHERE content_id = 'torch'; END"],
+    ];
+  }
+
+  /**
+   * Uses the module schema for isolated source history.
+   */
+  private function inventorySourceHistoryFixture(): array {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, schema_data TEXT, UNIQUE (content_type, content_id))');
+    require_once dirname(__DIR__, 4) . '/dungeoncrawler_content.install';
+    $db->schema()->createTable('dc_canonical_item_source_versions', dungeoncrawler_content_schema()['dc_canonical_item_source_versions']);
+    $db->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item',
+      'content_id' => 'torch',
+      'name' => 'Torch',
+      'schema_data' => '{"nested":{},"bulk":1.0}',
+    ])->execute();
+    return [
+      new InventoryManagementService($db, $this->createMock(AccountProxyInterface::class), $this->createMock(CharacterStateService::class)),
+      $db,
+    ];
+  }
+
+  /**
+   * Item source captures require an object payload, not malformed JSON.
+   */
+  public function testInventorySourceRejectsInvalidRegistryPayloads(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, schema_data TEXT)');
+    $db->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item',
+      'content_id' => 'torch',
+      'name' => 'Torch',
+      'schema_data' => '{}',
+    ])->execute();
+    $service = new InventoryManagementService($db, $this->createMock(AccountProxyInterface::class), $this->createMock(CharacterStateService::class));
+    foreach (['{', 'null', '[]'] as $encoded) {
+      $db->update('dungeoncrawler_content_registry')->fields(['schema_data' => $encoded])
+        ->condition('content_id', 'torch')->execute();
+      try {
+        $service->describeStorylineInventoryItemSource('torch');
+        $this->fail('Invalid item registry data must not be captured.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_inventory_item_source_invalid:torch', $exception->getMessage());
+      }
+    }
   }
 
   public function testInventorySeedUsesInventoryBeforeFallbackEquipment(): void {
@@ -408,6 +630,7 @@ class InventoryManagementServiceTest extends UnitTestCase {
       ],
     ]);
 
+    $service->setCharacterStateForTest($this->createMock(CharacterStateService::class));
     $inventory = $service->getInventory('char-1', 'character', 42);
 
     $this->assertSame('chain-mail', $inventory['worn']['armor']['id']);
@@ -464,6 +687,7 @@ class InventoryManagementServiceTest extends UnitTestCase {
       ]
     );
 
+    $service->setCharacterStateForTest($this->createMock(CharacterStateService::class));
     $inventory = $service->getInventory('char-1', 'character', 42);
 
     $this->assertCount(1, $inventory['carried']);
@@ -474,6 +698,792 @@ class InventoryManagementServiceTest extends UnitTestCase {
     $this->assertCount(1, $inventory['worn']['accessories']);
     $this->assertSame('Goggles of Night', $inventory['worn']['accessories'][0]['name']);
     $this->assertSame('worn', $inventory['worn']['accessories'][0]['location']);
+  }
+
+  /**
+   * Other owner types can use the same reference as a character.
+   */
+  public function testCharacterInventoryRowsExcludeOtherOwners(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT, location_type TEXT, location_ref TEXT)');
+    foreach (['carried', 'worn', 'equipped', 'stashed', 'character_inventory', 'room', 'container'] as $location) {
+      $db->insert('dc_campaign_item_instances')->fields([
+        'campaign_id' => 1,
+        'item_instance_id' => $location,
+        'location_type' => $location,
+        'location_ref' => '42',
+      ])->execute();
+    }
+    $db->insert('dc_campaign_item_instances')->fields([
+      'campaign_id' => 2,
+      'item_instance_id' => 'other-campaign',
+      'location_type' => 'carried',
+      'location_ref' => '42',
+    ])->execute();
+    $service = new class($db, $this->createMock(AccountProxyInterface::class), $this->createMock(CharacterStateService::class)) extends InventoryManagementService {
+      public function rowsForTest(bool $lock): array {
+        return $this->loadCharacterInventoryInstanceRows('42', 1, $lock);
+      }
+    };
+    foreach ([FALSE, TRUE] as $lock) {
+      $ids = array_column($service->rowsForTest($lock), 'item_instance_id');
+      sort($ids);
+      $this->assertSame(['carried', 'character_inventory', 'equipped', 'stashed', 'worn'], $ids);
+    }
+  }
+
+  public function testInventoryHydratesCurrentCanonicalPublication(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, source_content_id TEXT, source_version TEXT, name TEXT, schema_data TEXT)');
+    $db->query('CREATE TABLE {dc_canonical_item_publications} (item_id TEXT, version TEXT, source_data TEXT)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, schema_data TEXT, version TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_id TEXT, item_instance_id TEXT, location_type TEXT, location_ref TEXT, quantity INTEGER, state_data TEXT)');
+    $db->insert('dc_campaign_content_registry')->fields([
+      'campaign_id' => 42, 'content_type' => 'item', 'content_id' => 'torch',
+      'source_content_id' => 'torch', 'source_version' => '1.0.0',
+      'name' => 'Campaign torch', 'schema_data' => '{"item_type":"gear","bulk":2}',
+    ])->execute();
+    $db->insert('dc_canonical_item_publications')->fields([
+      'item_id' => 'torch', 'version' => '1.0.0',
+      'source_data' => json_encode(['name' => 'Original torch', 'schema_data' => '{"item_type":"gear","bulk":1}'], JSON_THROW_ON_ERROR),
+    ])->execute();
+    $db->insert('dc_canonical_item_publications')->fields([
+      'item_id' => 'torch', 'version' => '2.0.0',
+      'source_data' => json_encode(['name' => 'Current torch', 'schema_data' => '{"item_type":"gear","bulk":5}'], JSON_THROW_ON_ERROR),
+    ])->execute();
+    $db->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item', 'content_id' => 'torch', 'name' => 'Changed torch',
+      'schema_data' => '{"item_type":"gear","bulk":5}', 'version' => '2.0.0',
+    ])->execute();
+    $service = new class($db, $this->createMock(AccountProxyInterface::class), $this->createMock(CharacterStateService::class)) extends InventoryManagementService {
+      public function hydrateForTest(array $row): array {
+        return $this->hydrateCharacterInventoryItemRow($row);
+      }
+
+      public function normalizeForTest(array $item, int $campaign_id): array {
+        return $this->normalizeIncomingItemData($item, $campaign_id);
+      }
+
+      protected function assertOwnerInventoryCompositionReady(string $owner_id, string $owner_type, ?int $campaign_id): void {}
+    };
+    $row = [
+      'campaign_id' => 42, 'item_id' => 'torch', 'item_instance_id' => 'torch-1',
+      'quantity' => 1, 'location_type' => 'carried',
+      'state_data' => '{"condition":"worn"}',
+    ];
+    $item = $service->hydrateForTest($row);
+    $this->assertSame('Current torch', $item['name']);
+    $this->assertSame('5', $item['bulk']);
+    $this->assertSame('worn', $item['condition']);
+    $incoming = $service->normalizeForTest(['id' => 'torch', 'name' => 'Current torch'], 42);
+    $this->assertSame('Current torch', $incoming['name']);
+    $this->assertSame('5', $incoming['bulk']);
+    $this->assertArrayNotHasKey('source_item_version', $incoming);
+    $db->insert('dc_campaign_item_instances')->fields($row + ['location_ref' => 'actor'])->execute();
+    $this->assertSame(5.0, $service->calculateCurrentBulk('actor', 'character', 42));
+
+    $row['state_data'] = '{"source_item_version":"missing"}';
+    $this->assertSame('Current torch', $service->hydrateForTest($row)['name']);
+    $row['state_data'] = '{"source_item_version":null}';
+    $this->assertSame('Current torch', $service->hydrateForTest($row)['name']);
+    $row['state_data'] = '{"source_item_version":"missing"}';
+    $db->delete('dc_canonical_item_publications')->condition('version', '2.0.0')->execute();
+    $this->expectException(\OutOfBoundsException::class);
+    $this->expectExceptionMessage('canonical_item_version_not_found:torch:2.0.0');
+    $service->hydrateForTest($row);
+  }
+
+  /**
+   * Inventory cannot hydrate a row using a different state-supplied identity.
+   */
+  public function testInventoryRejectsConflictingInstanceIdentity(): void {
+    $service = new InspectableInventoryManagementService([
+      'character:char-1' => [
+        (object) [
+          'item_instance_id' => 'item-1',
+          'item_id' => 'torch',
+          'state_data' => '{"id":"other"}',
+        ],
+      ],
+    ], [
+      'other' => ['name' => 'Wrong definition', 'schema' => []],
+    ]);
+
+    $service->setCharacterStateForTest($this->createMock(CharacterStateService::class));
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('item_instance_state_identity_conflict:item-1:id');
+    $service->getInventory('char-1', 'character', 42);
+  }
+
+  /**
+   * New and split instances retain their own identity in stored state.
+   */
+  public function testNewAndSplitItemsKeepMatchingStoredIdentity(): void {
+    [$service, $db] = $this->itemWriteFixture();
+    $item = ['id' => 'torch', 'item_id' => 'torch', 'item_instance_id' => 'old'];
+    $created = $service->createTestItem($item);
+    $row = $db->select('dc_campaign_item_instances', 'i')->fields('i')
+      ->condition('item_instance_id', $created)->execute()->fetchAssoc();
+    $this->assertSame($created, ItemStateService::decodeStoredInstanceState($row)['item_instance_id']);
+
+    $split = $service->splitTestItem($row);
+    $split_row = $db->select('dc_campaign_item_instances', 'i')->fields('i')
+      ->condition('item_instance_id', $split)->execute()->fetchAssoc();
+    $state = ItemStateService::decodeStoredInstanceState($split_row);
+    $this->assertNotSame($created, $split);
+    $this->assertSame($split, $state['item_instance_id']);
+    $this->assertSame($created, $state['_transfer']['moved_from_instance_id']);
+    $this->assertSame('torch', $split_row['item_id']);
+  }
+
+  /**
+   * Reject conflicting item identities before inserting an instance.
+   */
+  public function testNewItemRejectsConflictingDefinitionIdentity(): void {
+    [$service, $db] = $this->itemWriteFixture();
+    try {
+      $service->createTestItem(['id' => 'torch', 'item_id' => 'other']);
+      $this->fail('A conflicting item identity must not be persisted.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertStringContainsString(':item_id', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_item_instances}')->fetchField());
+  }
+
+  /**
+   * Invalid split sources must not create another instance.
+   */
+  public function testSplitRejectsConflictingSourceIdentity(): void {
+    [$service, $db] = $this->itemWriteFixture();
+    try {
+      $service->splitTestItem([
+        'item_instance_id' => 'source',
+        'item_id' => 'torch',
+        'state_data' => '{"id":"other"}',
+      ]);
+      $this->fail('A conflicting source must not be copied.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('item_instance_state_identity_conflict:source:id', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_item_instances}')->fetchField());
+  }
+
+  /**
+   * Seed validation occurs before any item from the collection is inserted.
+   */
+  public function testInventorySeedPreflightsEveryIdentity(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT, item_id TEXT, location_type TEXT, location_ref TEXT, quantity INTEGER, state_data TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, item_instance_id))');
+    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, source_content_id TEXT, source_version TEXT)');
+    $this->addCanonicalItems($db, ['torch', 'rope']);
+    $state = $this->createMock(CharacterStateService::class);
+    $locked = FALSE;
+    $state->expects($this->exactly(2))->method('assertStorylineInventoryCompositionReady')
+      ->willReturnCallback(function (string $id, ?int $campaign, bool $lock) use ($db, &$locked): void {
+        $this->assertSame('1', $id);
+        $this->assertSame(1, $campaign);
+        $this->assertTrue($lock);
+        $this->assertTrue($db->inTransaction());
+        $locked = TRUE;
+      });
+    $state->method('getState')->willReturnCallback(function () use (&$locked): array {
+      $this->assertTrue($locked);
+      return [
+        'inventory' => [
+          'carried' => [
+            ['id' => 'torch', 'name' => 'Torch', 'type' => 'gear'],
+            ['id' => 'rope', 'item_id' => 'other', 'name' => 'Rope', 'type' => 'gear'],
+          ],
+        ],
+      ];
+    });
+    $service = new class($db, $this->createMock(AccountProxyInterface::class), $state) extends InventoryManagementService {
+
+      /**
+       * Exposes materialization for the test.
+       */
+      public function materializeTestInventory(): int {
+        return $this->materializeCharacterInventoryInstancesFromState('1', 1);
+      }
+
+    };
+    try {
+      $service->materializeTestInventory();
+      $this->fail('A conflicting seed must not be materialized.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertStringContainsString(':item_id', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_item_instances}')->fetchField());
+  }
+
+  /**
+   * A racing bootstrap must not seed over an already populated inventory.
+   */
+  public function testInventorySeedPreservesExistingInstance(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT, item_id TEXT, location_type TEXT, location_ref TEXT, quantity INTEGER, state_data TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, item_instance_id))');
+    $existing = [
+      'campaign_id' => 1,
+      'item_instance_id' => 'bootstrap_1_torch_1',
+      'item_id' => 'torch',
+      'location_type' => 'worn',
+      'location_ref' => '1',
+      'quantity' => 7,
+      'state_data' => '{"id":"torch","condition":"used"}',
+      'created' => 10,
+      'updated' => 20,
+    ];
+    $state = $this->createMock(CharacterStateService::class);
+    $state->expects($this->exactly(2))->method('assertStorylineInventoryCompositionReady')
+      ->willReturnCallback(function (string $id, ?int $campaign, bool $lock) use ($db, $existing): void {
+        $this->assertTrue($db->inTransaction());
+        $this->assertTrue($lock);
+        $count = $db->select('dc_campaign_item_instances', 'i')->countQuery()->execute()->fetchField();
+        if ((int) $count === 0) {
+          $db->insert('dc_campaign_item_instances')->fields($existing)->execute();
+        }
+      });
+    $state->expects($this->never())->method('getState');
+    $service = new class($db, $this->createMock(AccountProxyInterface::class), $state) extends InventoryManagementService {
+
+      /**
+       * Exposes materialization for the test.
+       */
+      public function materializeTestInventory(): int {
+        return $this->materializeCharacterInventoryInstancesFromState('1', 1);
+      }
+
+    };
+    $this->assertSame(1, $service->materializeTestInventory());
+    $this->assertSame(1, $service->materializeTestInventory());
+    $row = $db->select('dc_campaign_item_instances', 'i')->fields('i')
+      ->condition('campaign_id', 1)
+      ->condition('item_instance_id', 'bootstrap_1_torch_1')->execute()->fetchAssoc();
+    $this->assertEquals($existing, $row);
+    $this->assertSame(0, (int) $db->query("SELECT COUNT(*) FROM {dc_campaign_item_instances} WHERE item_instance_id = 'bootstrap_1_rope_2'")->fetchField());
+  }
+
+  /**
+   * A colliding seed must not adopt a different instance or definition.
+   *
+   * @dataProvider conflictingInventorySeedProvider
+   */
+  public function testInventorySeedRejectsCollidingIdentity(string $existing_instance, string $existing_item): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT COLLATE NOCASE, item_id TEXT, location_type TEXT, location_ref TEXT, quantity INTEGER, state_data TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, item_instance_id))');
+    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, source_content_id TEXT, source_version TEXT)');
+    $this->addCanonicalItems($db, ['torch', 'rope']);
+    $db->insert('dc_campaign_item_instances')->fields([
+      'campaign_id' => 1,
+      'item_instance_id' => $existing_instance,
+      'item_id' => $existing_item,
+      'location_type' => 'carried',
+      'location_ref' => 'other',
+      'quantity' => 1,
+      'state_data' => '{}',
+      'created' => 10,
+      'updated' => 10,
+    ])->execute();
+    $state = $this->createMock(CharacterStateService::class);
+    $state->method('getState')->willReturn([
+      'inventory' => [
+        'carried' => [
+          ['id' => 'rope', 'name' => 'Rope', 'type' => 'gear'],
+          ['id' => 'torch', 'item_instance_id' => 'chosen', 'name' => 'Torch', 'type' => 'gear'],
+        ],
+      ],
+    ]);
+    $service = new class($db, $this->createMock(AccountProxyInterface::class), $state) extends InventoryManagementService {
+
+      /**
+       * Exposes materialization for the test.
+       */
+      public function materializeTestInventory(): int {
+        return $this->materializeCharacterInventoryInstancesFromState('1', 1);
+      }
+
+    };
+    try {
+      $service->materializeTestInventory();
+      $this->fail('A colliding seed must not be accepted.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_inventory_seed_identity_conflict:chosen', $exception->getMessage());
+    }
+    $rows = $db->select('dc_campaign_item_instances', 'i')->fields('i')->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    $this->assertCount(1, $rows);
+    $this->assertSame($existing_instance, $rows[0]['item_instance_id']);
+    $this->assertSame($existing_item, $rows[0]['item_id']);
+  }
+
+  /**
+   * Existing instance and item identifiers must match exactly.
+   */
+  public static function conflictingInventorySeedProvider(): array {
+    return [
+      'different item' => ['chosen', 'rope'],
+      'collated instance' => ['CHOSEN', 'torch'],
+    ];
+  }
+
+  /**
+   * A failed seed insertion rolls back items inserted earlier in the batch.
+   */
+  public function testInventorySeedInsertionFailureRollsBackBatch(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query("CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT, item_id TEXT CHECK(item_id != 'rope'), location_type TEXT, location_ref TEXT, quantity INTEGER, state_data TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, item_instance_id))");
+    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, source_content_id TEXT, source_version TEXT)');
+    $this->addCanonicalItems($db, ['torch', 'rope']);
+    $state = $this->createMock(CharacterStateService::class);
+    $state->method('getState')->willReturn([
+      'inventory' => [
+        'carried' => [
+          ['id' => 'torch', 'name' => 'Torch', 'type' => 'gear'],
+          ['id' => 'rope', 'name' => 'Rope', 'type' => 'gear'],
+        ],
+      ],
+    ]);
+    $state->expects($this->exactly(2))->method('assertStorylineInventoryCompositionReady')
+      ->with('1', 1, TRUE);
+    $service = new class($db, $this->createMock(AccountProxyInterface::class), $state) extends InventoryManagementService {
+
+      /**
+       * Exposes materialization for the test.
+       */
+      public function materializeTestInventory(): int {
+        return $this->materializeCharacterInventoryInstancesFromState('1', 1);
+      }
+
+    };
+    try {
+      $service->materializeTestInventory();
+      $this->fail('A failed seed write must be surfaced.');
+    }
+    catch (\Exception $exception) {
+      $this->assertStringContainsString('CHECK constraint failed', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_item_instances}')->fetchField());
+    $this->assertFalse($db->inTransaction());
+  }
+
+  /**
+   * Source-bound inventory must not be materialized from current definitions.
+   */
+  public function testBoundInventorySeedFailsBeforeInsertion(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_item_instances} (item_instance_id TEXT)');
+    $state = $this->createMock(CharacterStateService::class);
+    $state->method('getState')->willReturn([
+      'inventory' => ['carried' => [['id' => 'torch', 'name' => 'Torch', 'type' => 'gear']]],
+    ]);
+    $state->expects($this->once())->method('assertStorylineInventoryCompositionReady')
+      ->with('1', 1, TRUE)
+      ->willReturnCallback(function () use ($db): void {
+        $this->assertTrue($db->inTransaction());
+        throw new \LogicException('storyline_actor_inventory_composition_unavailable:1');
+      });
+    $service = new class($db, $this->createMock(AccountProxyInterface::class), $state) extends InventoryManagementService {
+
+      /**
+       * Exposes materialization for the test.
+       */
+      public function materializeTestInventory(): int {
+        return $this->materializeCharacterInventoryInstancesFromState('1', 1);
+      }
+
+    };
+    try {
+      $service->materializeTestInventory();
+      $this->fail('Source-bound inventory must not be materialized.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_actor_inventory_composition_unavailable:1', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_item_instances}')->fetchField());
+    $this->assertFalse($db->inTransaction());
+  }
+
+  /**
+   * Character inventory writes recheck binding after the initial preflight.
+   *
+   * @dataProvider characterWriteOperations
+   */
+  public function testCharacterWriteRechecksBindingInTransaction(string $operation): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY)');
+    $db->query('INSERT INTO {dc_campaign_characters} (id) VALUES (1)');
+    $db->query('CREATE TABLE {dc_campaign_item_instances} (item_instance_id TEXT, location_ref TEXT, quantity INTEGER)');
+    $db->query("INSERT INTO {dc_campaign_item_instances} VALUES ('item', '1', 2)");
+    $db->query('CREATE TABLE {dc_campaign_log} (campaign_id INTEGER, log_type TEXT, message TEXT, context TEXT, created INTEGER)');
+    $state = $this->createMock(CharacterStateService::class);
+    $state->expects($this->exactly(2))->method('assertStorylineInventoryCompositionReady')
+      ->willReturnCallback(function (string $id, ?int $campaign, bool $lock = FALSE) use ($db): void {
+        $this->assertSame('1', $id);
+        $this->assertSame(1, $campaign);
+        $this->assertSame($lock, $db->inTransaction());
+        if ($lock) {
+          throw new \LogicException('storyline_actor_inventory_composition_unavailable:1');
+        }
+      });
+    $service = new class($db, $this->createMock(AccountProxyInterface::class), $state) extends InventoryManagementService {
+
+      /**
+       * Capacity is unrelated to the binding recheck.
+       */
+      protected function validateAddCapacity(string $owner_id, string $owner_type, array $item, int $quantity, ?int $campaign_id = NULL): void {}
+
+    };
+    try {
+      match ($operation) {
+        'add' => $service->addItemToInventory('1', 'character', ['id' => 'torch', 'name' => 'Torch', 'type' => 'gear'], 'carried', 1, 1),
+        'remove' => $service->removeItemFromInventory('1', 'character', 'item', 1, 1),
+        'location' => $service->changeItemLocation('1', 'character', 'item', 'worn', 1),
+      };
+      $this->fail('A newly bound actor must not be mutated.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_actor_inventory_composition_unavailable:1', $exception->getMessage());
+    }
+    $this->assertSame(2, (int) $db->query("SELECT quantity FROM {dc_campaign_item_instances} WHERE item_instance_id = 'item'")->fetchField());
+    $this->assertSame(1, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_item_instances}')->fetchField());
+    $this->assertFalse($db->inTransaction());
+  }
+
+  /**
+   * Direct write operations that need a locked actor guard.
+   */
+  public static function characterWriteOperations(): array {
+    return [['add'], ['remove'], ['location']];
+  }
+
+  /**
+   * @dataProvider inventorySyncFailures
+   */
+  public function testInventorySyncFailureRollsBackItemRemoval(\Throwable $failure): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY)');
+    $db->query('INSERT INTO {dc_campaign_characters} (id) VALUES (1)');
+    $db->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT, location_ref TEXT, quantity INTEGER)');
+    $db->query("INSERT INTO {dc_campaign_item_instances} VALUES (1, 'item', '1', 1)");
+    $state = $this->createMock(CharacterStateService::class);
+    $state->method('getState')->willThrowException($failure);
+    $service = new class($db, $this->createMock(AccountProxyInterface::class), $state) extends InventoryManagementService {
+      protected function shouldSyncCharacterStateOwner(string $character_id): bool {
+        return TRUE;
+      }
+
+      protected function getCharacterInventoryFromInstances(string $character_id, ?int $campaign_id = NULL): array {
+        return [];
+      }
+    };
+    try {
+      $service->removeItemFromInventory('1', 'character', 'item', 1, 1);
+      $this->fail('A failed state sync must roll back item removal.');
+    }
+    catch (\Throwable $exception) {
+      $this->assertSame($failure, $exception);
+    }
+    $this->assertSame(1, (int) $db->query("SELECT quantity FROM {dc_campaign_item_instances} WHERE item_instance_id = 'item'")->fetchField());
+    $this->assertFalse($db->inTransaction());
+  }
+
+  public static function inventorySyncFailures(): array {
+    return [
+      [new \RuntimeException('state sync failed')],
+      [new \Error('state sync failed')],
+    ];
+  }
+
+  /**
+   * Equipping a same-named instance must not modify another campaign.
+   */
+  public function testArmorPenaltyUpdatesOnlySelectedCampaign(): void {
+    [$service, $db] = $this->armorLocationFixture();
+    $other = $db->select('dc_campaign_item_instances', 'i')->fields('i')->condition('campaign_id', 2)->execute()->fetchAssoc();
+    $service->changeItemLocation('1', 'character', 'armor', 'worn', 1);
+    $selected = $db->select('dc_campaign_item_instances', 'i')->fields('i')->condition('campaign_id', 1)->execute()->fetchAssoc();
+    $this->assertSame('worn', $selected['location_type']);
+    $this->assertTrue(json_decode($selected['state_data'], TRUE, 512, JSON_THROW_ON_ERROR)['str_penalty_active']);
+    $this->assertSame($other, $db->select('dc_campaign_item_instances', 'i')->fields('i')->condition('campaign_id', 2)->execute()->fetchAssoc());
+  }
+
+  /**
+   * An unscoped ambiguous item ID must not mutate either campaign.
+   */
+  public function testArmorLocationRejectsAmbiguousCampaign(): void {
+    [$service, $db] = $this->armorLocationFixture();
+    try {
+      $service->changeItemLocation('1', 'character', 'armor', 'worn');
+      $this->fail('An ambiguous item instance cannot be equipped.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('inventory_item_instance_ambiguous:armor', $exception->getMessage());
+    }
+    $this->assertSame(2, (int) $db->query("SELECT COUNT(*) FROM {dc_campaign_item_instances} WHERE location_type = 'carried'")->fetchField());
+  }
+
+  /**
+   * Builds two campaign instances sharing their human-readable identifier.
+   */
+  private function armorLocationFixture(): array {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY)');
+    $db->insert('dc_campaign_characters')->fields(['id' => 1])->execute();
+    $db->query('CREATE TABLE {dc_campaign_item_instances} (id INTEGER PRIMARY KEY, campaign_id INTEGER, item_instance_id TEXT, item_id TEXT, location_type TEXT, location_ref TEXT, state_data TEXT, updated INTEGER)');
+    foreach ([1, 2] as $campaign) {
+      $db->insert('dc_campaign_item_instances')->fields([
+        'id' => $campaign,
+        'campaign_id' => $campaign,
+        'item_instance_id' => 'armor',
+        'item_id' => 'chain',
+        'location_type' => 'carried',
+        'location_ref' => '1',
+        'state_data' => '{"type":"armor","armor_stats":{"str_req":3,"check_penalty":-1}}',
+        'updated' => 1,
+      ])->execute();
+    }
+    $state = $this->createMock(CharacterStateService::class);
+    $state->method('getState')->with('1', 1)->willReturn(['abilities' => ['strength' => 1]]);
+    $service = new class($db, $this->createMock(AccountProxyInterface::class), $state) extends InventoryManagementService {
+
+      /**
+       * {@inheritdoc}
+       */
+      public function getInventory(string $owner_id, string $owner_type = 'character', ?int $campaign_id = NULL): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      protected function shouldSyncCharacterStateOwner(string $character_id): bool {
+        return FALSE;
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      protected function logInventoryOperation(string $operation, string $owner_id, string $owner_type, ?int $campaign_id, array $context): void {}
+
+    };
+    return [$service, $db];
+  }
+
+  /**
+   * Transfer locks and rechecks both characters before touching an item.
+   *
+   * @dataProvider transferGuardOwners
+   */
+  public function testTransferRechecksCharacterOwners(string $blocked_id): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, uid INTEGER)');
+    $db->query('INSERT INTO {dc_campaign_characters} (id) VALUES (1), (2)');
+    $db->query('CREATE TABLE {dc_campaign_item_instances} (item_instance_id TEXT, location_ref TEXT, quantity INTEGER)');
+    $db->query("INSERT INTO {dc_campaign_item_instances} VALUES ('item', '2', 2)");
+    $db->query('CREATE TABLE {dc_campaign_log} (campaign_id INTEGER, log_type TEXT, message TEXT, context TEXT, created INTEGER)');
+    $state = $this->createMock(CharacterStateService::class);
+    $locked = [];
+    $state->method('assertStorylineInventoryCompositionReady')
+      ->willReturnCallback(function (string $id, ?int $campaign, bool $lock = FALSE) use ($db, &$locked, $blocked_id): void {
+        $this->assertSame(1, $campaign);
+        $this->assertSame($lock, $db->inTransaction());
+        if ($lock) {
+          $locked[] = $id;
+          if ($id === $blocked_id) {
+            throw new \LogicException('storyline_actor_inventory_composition_unavailable:' . $id);
+          }
+        }
+      });
+    $service = new InventoryManagementService($db, $this->createMock(AccountProxyInterface::class), $state);
+    try {
+      $service->transferItemTransaction(
+        ['owner_id' => '2', 'owner_type' => 'character'],
+        ['owner_id' => '1', 'owner_type' => 'character'],
+        'item', 1, 1,
+      );
+      $this->fail('A newly bound transfer owner must not be mutated.');
+    }
+    catch (\LogicException $exception) {
+      $this->assertSame('storyline_actor_inventory_composition_unavailable:' . $blocked_id, $exception->getMessage());
+    }
+    $this->assertSame($blocked_id === '1' ? ['1'] : ['1', '2'], $locked);
+    $this->assertSame(2, (int) $db->query("SELECT quantity FROM {dc_campaign_item_instances} WHERE item_instance_id = 'item'")->fetchField());
+    $this->assertFalse($db->inTransaction());
+  }
+
+  /**
+   * Source and destination can independently become bound.
+   */
+  public static function transferGuardOwners(): array {
+    return [['1'], ['2']];
+  }
+
+  /**
+   * Unbound currency transfers still persist both balances.
+   */
+  public function testUnboundCurrencyTransferLocksActorsInStableOrder(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, uid INTEGER, character_data TEXT, state_data TEXT)');
+    foreach ([1 => 1, 2 => 5] as $id => $gold) {
+      $db->insert('dc_campaign_characters')->fields([
+        'id' => $id,
+        'character_data' => json_encode(['currency' => ['gp' => $gold]], JSON_THROW_ON_ERROR),
+        'state_data' => '{}',
+      ])->execute();
+    }
+    $db->query('CREATE TABLE {dc_campaign_log} (campaign_id INTEGER, log_type TEXT, message TEXT, context TEXT, created INTEGER)');
+    $state = $this->createMock(CharacterStateService::class);
+    $locked = [];
+    $state->expects($this->exactly(2))->method('assertStorylineInventoryCompositionReady')
+      ->willReturnCallback(function (string $id, ?int $campaign, bool $lock) use ($db, &$locked): void {
+        $this->assertTrue($db->inTransaction());
+        $this->assertTrue($lock);
+        $this->assertSame(1, $campaign);
+        $locked[] = $id;
+      });
+    $service = new InventoryManagementService($db, $this->createMock(AccountProxyInterface::class), $state);
+    $result = $service->transferCurrencyTransaction(
+      ['owner_id' => '2', 'owner_type' => 'character'],
+      ['owner_id' => '1', 'owner_type' => 'character'],
+      'gp', 1, 1,
+    );
+    $this->assertTrue($result['success']);
+    $this->assertSame(['1', '2'], $locked);
+    $first = json_decode($db->query('SELECT state_data FROM {dc_campaign_characters} WHERE id = 1')->fetchField(), TRUE);
+    $second = json_decode($db->query('SELECT state_data FROM {dc_campaign_characters} WHERE id = 2')->fetchField(), TRUE);
+    $this->assertSame(2, $first['inventory']['currency']['gp']);
+    $this->assertSame(4, $second['inventory']['currency']['gp']);
+    $this->assertFalse($db->inTransaction());
+  }
+
+  /**
+   * A purchase commits currency only when item creation succeeds.
+   *
+   * @dataProvider purchaseWriteOutcomes
+   */
+  public function testUnboundPurchaseIsAtomic(bool $fail_item_write): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, character_data TEXT, state_data TEXT)');
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 1,
+      'character_data' => '{"currency":{"gp":5}}',
+      'state_data' => '{}',
+    ])->execute();
+    $state = $this->createMock(CharacterStateService::class);
+    $state->expects($this->once())->method('assertStorylineInventoryCompositionReady')
+      ->with('1', 1, TRUE)
+      ->willReturnCallback(function () use ($db): void {
+        $this->assertTrue($db->inTransaction());
+      });
+    $service = new class($db, $this->createMock(AccountProxyInterface::class), $state) extends InventoryManagementService {
+
+      /**
+       * Whether the simulated item write fails.
+       */
+      public bool $failItemWrite = FALSE;
+
+      /**
+       * Simulates the downstream item write.
+       */
+      public function addItemToInventory(string $owner_id, string $owner_type, array $item, string $location = 'carried', int $quantity = 1, ?int $campaign_id = NULL): array {
+        if ($this->failItemWrite) {
+          throw new \RuntimeException('item_write_failed');
+        }
+        return ['success' => TRUE];
+      }
+
+    };
+    $service->failItemWrite = $fail_item_write;
+    try {
+      $result = $service->purchaseItem('1', ['id' => 'torch', 'price_gp' => 1], 'downtime', 1, 1);
+      $this->assertFalse($fail_item_write);
+      $this->assertTrue($result['success']);
+    }
+    catch (\RuntimeException $exception) {
+      $this->assertTrue($fail_item_write);
+      $this->assertSame('item_write_failed', $exception->getMessage());
+    }
+    $row = $db->query('SELECT character_data, state_data FROM {dc_campaign_characters} WHERE id = 1')->fetchAssoc();
+    $character_data = json_decode($row['character_data'], TRUE);
+    $this->assertSame($fail_item_write ? 5 : 4, $character_data['currency']['gp']);
+    $this->assertFalse($db->inTransaction());
+  }
+
+  /**
+   * Successful and failing downstream item writes.
+   */
+  public static function purchaseWriteOutcomes(): array {
+    return [[FALSE], [TRUE]];
+  }
+
+  /**
+   * Legacy consume validation still reads a valid, unbound inventory.
+   */
+  public function testConsumeValidationForUnboundCharacter(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY)');
+    $db->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT, item_id TEXT, location_ref TEXT, quantity INTEGER, state_data TEXT)');
+    $db->insert('dc_campaign_characters')->fields(['id' => 1])->execute();
+    $db->insert('dc_campaign_item_instances')->fields([
+      'campaign_id' => 2,
+      'item_instance_id' => 'potion-instance',
+      'item_id' => 'potion',
+      'location_ref' => '1',
+      'quantity' => 2,
+      'state_data' => '{"name":"Potion"}',
+    ])->execute();
+    $state = $this->createMock(CharacterStateService::class);
+    $state->expects($this->once())->method('assertStorylineInventoryCompositionReady')->with('1', 2);
+    $service = new InventoryManagementService($db, $this->createMock(AccountProxyInterface::class), $state);
+    $source = ['owner_id' => '1', 'owner_type' => 'character'];
+    $result = $service->validateConsumeItemTransaction($source, 'potion-instance', 1, 2);
+    $this->assertTrue($result['valid']);
+    $this->assertSame('potion', $result['item']['item_id']);
+    $this->assertFalse($service->validateConsumeItemTransaction($source, 'potion-instance', 0, 2)['valid']);
+  }
+
+  /**
+   * Creates real item-instance storage for write-path checks.
+   */
+  private function itemWriteFixture(): array {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT, item_id TEXT, location_type TEXT, location_ref TEXT, quantity INTEGER, state_data TEXT, created INTEGER, updated INTEGER)');
+    $service = new class($db, $this->createMock(AccountProxyInterface::class), $this->createMock(CharacterStateService::class)) extends InventoryManagementService {
+
+      /**
+       * Creates one item for the test.
+       */
+      public function createTestItem(array $item): string {
+        return $this->createItemInstance('owner', 'character', $item, 'carried', 2, 1);
+      }
+
+      /**
+       * Splits one item for the test.
+       */
+      public function splitTestItem(array $row): string {
+        return $this->createTransferredItemInstance('other', 'carried', $row, 1, 1, 'transfer');
+      }
+
+    };
+    return [$service, $db];
   }
 
   /**
@@ -539,7 +1549,48 @@ class InspectableInventoryManagementService extends InventoryManagementService {
     private array $templates = [],
     private array $bulkByOwner = [],
     private array $capacityByOwner = [],
-  ) {}
+  ) {
+    $options = ['database' => ':memory:'];
+    $this->database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $this->database->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, version TEXT)');
+    $this->database->query('CREATE TABLE {dc_canonical_item_publications} (item_id TEXT, version TEXT, source_data TEXT)');
+    $sources = $this->templates;
+    foreach ($this->rows as $item_rows) {
+      foreach ($item_rows as $row) {
+        $id = (string) ($row->item_id ?? '');
+        if ($id === '' || isset($sources[$id])) {
+          continue;
+        }
+        $data = json_decode((string) ($row->state_data ?? '{}'), TRUE);
+        $sources[$id] = ['name' => (string) ($data['name'] ?? $id), 'schema' => $data];
+      }
+    }
+    foreach ($sources as $id => $source) {
+      $this->database->insert('dungeoncrawler_content_registry')->fields([
+        'content_type' => 'item', 'content_id' => $id, 'version' => '1.0.0',
+      ])->execute();
+      $this->database->insert('dc_canonical_item_publications')->fields([
+        'item_id' => $id, 'version' => '1.0.0',
+        'source_data' => json_encode(['name' => $source['name'], 'schema_data' => json_encode($source['schema'])]),
+      ])->execute();
+    }
+  }
+
+  /**
+   * Supplies the character authority for inventory reads.
+   */
+  public function setCharacterStateForTest(CharacterStateService $state): void {
+    $this->characterStateService = $state;
+  }
+
+  /**
+   * The in-memory bulk fixture has no backing character or item tables.
+   */
+  protected function assertOwnerInventoryCompositionReady(string $owner_id, string $owner_type, ?int $campaign_id): void {
+    if ($owner_type === 'character' && isset($this->characterStateService)) {
+      parent::assertOwnerInventoryCompositionReady($owner_id, $owner_type, $campaign_id);
+    }
+  }
 
   /**
    * Exposes bulk location mapping for tests.

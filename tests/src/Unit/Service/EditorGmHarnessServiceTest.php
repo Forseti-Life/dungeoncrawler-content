@@ -2,8 +2,11 @@
 
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
+use Drupal\Core\Logger\LoggerChannelFactoryInterface;
+use Drupal\dungeoncrawler_content\Controller\EditorGmController;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmHarnessService;
 use Drupal\Tests\UnitTestCase;
+use Psr\Log\NullLogger;
 
 /**
  * @group dungeoncrawler_content
@@ -713,6 +716,105 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
   }
 
   /**
+   * @dataProvider questSourceHarnessProvider
+   */
+  public function testQuestSourceRecordingThroughHarness(string $utterance, bool $queue, bool $executes, bool $stale = FALSE, bool $lookup = FALSE): void {
+    $hash = str_repeat('a', 64);
+    $arguments = [
+      'expected_revision' => $stale ? 6 : 7,
+      'quest_id' => 'quest-1',
+      'version' => '1.0.0',
+      'observed_source_hash' => $hash,
+    ];
+    $drafts = $this->createMock(\Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService::class);
+    $drafts->method('getDraft')->willReturn(['draft_id' => 'draft-1', 'revision' => 7]);
+    $drafts->method('validateDraft')->willReturn(['valid' => TRUE, 'errors' => [], 'warnings' => []]);
+    $record = $drafts->expects($executes ? $this->once() : $this->never())
+      ->method('recordDraftQuestSource')
+      ->with('draft-1', $arguments['expected_revision'], 'quest-1', '1.0.0', $hash);
+    if ($stale) {
+      $record->willThrowException(new \DomainException('storyline_draft_revision_conflict'));
+    }
+    else {
+      $record->willReturn(['quest_id' => 'quest-1', 'version' => '1.0.0', 'source_hash' => $hash]);
+    }
+    $context = new \Drupal\dungeoncrawler_content\Service\EditorGm\StorylineBuilderGmToolContext(
+      'draft-1', 'editing', $drafts, $this->createMock(\Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService::class),
+    );
+    $tools = [
+      new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\RecordStorylineQuestSourceTool(),
+    ];
+    if ($lookup) {
+      $lookup_tool = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolInterface::class);
+      $lookup_tool->method('definition')->willReturn(new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolDefinition(
+        'inspect_storyline_quest_references',
+        \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolDefinition::FAMILY_CONTEXT,
+        'Inspect quest references.', FALSE, 'test',
+      ));
+      $lookup_tool->expects($this->once())->method('execute')->willReturn(['source_hash' => $hash]);
+      $tools[] = $lookup_tool;
+    }
+    $registry = new \Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolRegistry($tools, [], NULL);
+    $assembler = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmContextAssemblerInterface::class);
+    $assembler->method('assemble')->willReturn(['draft' => ['draft_id' => 'draft-1', 'revision' => 7]]);
+    $surface = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmSurfaceInterface::class);
+    $surface->method('id')->willReturn('storyline_builder');
+    $surface->method('label')->willReturn('Storyline Builder');
+    $surface->method('scope')->willReturn('draft');
+    $surface->method('validationProfiles')->willReturn(['editing']);
+    $surface->method('registry')->willReturn($registry);
+    $surface->method('assembler')->willReturn($assembler);
+    $surface->method('createContext')->willReturn($context);
+    $parser = $this->createMock(\Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmIntentParser::class);
+    $task = ['tool_name' => 'record_storyline_quest_source', 'arguments' => $arguments, 'reasoning' => 'Record the observed source.'];
+    $selected = $queue
+      ? ['type' => 'task_queue', 'tasks' => [$task], 'reasoning' => 'Record the source.']
+      : ['type' => 'tool_call'] + $task;
+    if ($lookup) {
+      $selected['authorizes_changes'] = TRUE;
+      $parser->method('parse')->willReturnOnConsecutiveCalls(
+        ['type' => 'tool_call', 'tool_name' => 'inspect_storyline_quest_references', 'arguments' => [], 'reasoning' => 'Inspect.'],
+        $selected,
+      );
+    }
+    else {
+      $parser->method('parse')->willReturn($selected);
+    }
+    $harness = new EditorGmHarnessService([$surface], $parser);
+    if ($stale) {
+      $this->expectExceptionMessage('storyline_draft_revision_conflict');
+    }
+    $result = $harness->handle('storyline_builder', 'draft-1', [
+      'schema_version' => EditorGmHarnessService::REQUEST_CONTRACT_VERSION,
+      'tool_context' => ['tool_id' => 'storyline_builder', 'draft_id' => 'draft-1'],
+      'intent' => ['type' => 'natural_language', 'utterance' => $utterance],
+      'options' => ['dry_run' => FALSE],
+    ]);
+    if ($executes) {
+      $this->assertSame($hash, $result['tool_result']['quest_source_capture']['source_hash']);
+    }
+    elseif ($queue || $lookup) {
+      $this->assertTrue($result['tool_result']['dry_run']);
+    }
+    else {
+      $this->assertStringContainsString('No changes were made', $result['tool_result']['assistant_response']);
+    }
+  }
+
+  public static function questSourceHarnessProvider(): array {
+    return [
+      'explicit request' => ['Record the inspected quest source.', FALSE, TRUE],
+      'explicit queued request' => ['Record the inspected quest source.', TRUE, TRUE],
+      'stale queued revision' => ['Record the inspected quest source.', TRUE, TRUE, TRUE],
+      'read-only request' => ['Show me the quest source.', FALSE, FALSE],
+      'orphan approval queue' => ['Apply it', TRUE, FALSE],
+      'negated queue' => ['Do not record the quest source.', TRUE, FALSE],
+      'explicit after lookup' => ['Record the inspected quest source.', FALSE, TRUE, FALSE, TRUE],
+      'discussion after lookup cannot authorize' => ['What is the quest source?', FALSE, FALSE, FALSE, TRUE],
+    ];
+  }
+
+  /**
    * @dataProvider invalidRoomSearchProvider
    */
   public function testRoomSearchRejectsInvalidInput(mixed $search): void {
@@ -1234,6 +1336,53 @@ class EditorGmHarnessServiceTest extends UnitTestCase {
     $error = json_decode($response->getContent(), TRUE, 512, JSON_THROW_ON_ERROR)['error'];
     $this->assertSame(422, $response->getStatusCode());
     $this->assertStringContainsString('No requested draft changes were saved.', $error['message']);
+  }
+
+  public function testQuestSourceErrorsRemainExplicitAndPlainLanguage(): void {
+    $controller = (new \ReflectionClass(\Drupal\dungeoncrawler_content\Controller\EditorGmController::class))->newInstanceWithoutConstructor();
+    $logger_factory = $this->createMock(\Drupal\Core\Logger\LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn(new \Psr\Log\NullLogger());
+    $controller->setLoggerFactory($logger_factory);
+    $error_response = new \ReflectionMethod($controller, 'errorResponse');
+    foreach ([
+      [new \DomainException('storyline_quest_source_revision_conflict:quest:1.0'), 422, 'changed since inspection'],
+      [new \InvalidArgumentException('storyline_draft_quest_template_task_unknown:quest'), 400, 'not a task'],
+      [new \DomainException('storyline_quest_record_owned_elsewhere:quest:owner'), 422, 'ownership does not match'],
+      [new \OutOfBoundsException('quest_template_quarantined:quest'), 404, 'quarantined'],
+      [new \LogicException('quest_quarantine_storage_unavailable:quest'), 500, 'administrator'],
+      [new \OutOfBoundsException('storyline_quest_source_history_missing:quest:hash'), 404, 'exact quest source is unavailable'],
+    ] as [$exception, $status, $message]) {
+      $response = $error_response->invoke($controller, $exception);
+      $error = json_decode($response->getContent(), TRUE, 512, JSON_THROW_ON_ERROR)['error'];
+      $this->assertSame($status, $response->getStatusCode());
+      $this->assertStringContainsString($message, $error['message']);
+      $this->assertStringNotContainsString('storyline_', $error['message']);
+    }
+  }
+
+  /**
+   * Object snapshot failures remain explicit without exposing internal codes.
+   */
+  public function testDefinitionSnapshotErrorsRemainExplicitAndPlainLanguage(): void {
+    $controller = (new \ReflectionClass(EditorGmController::class))->newInstanceWithoutConstructor();
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn(new NullLogger());
+    $controller->setLoggerFactory($logger_factory);
+    $error_response = new \ReflectionMethod($controller, 'errorResponse');
+    foreach ([
+      [new \OutOfBoundsException('definition_quarantined:item:key'), 404, 'quarantined'],
+      [new \LogicException('definition_quarantine_storage_unavailable:item:key'), 500, 'administrator'],
+      [new \UnexpectedValueException('definition_snapshot_source_invalid:item:key'), 500, 'invalid stored data'],
+      [new \RuntimeException('published_room_draft_payload_integrity_invalid:draft'), 500, 'saved room publication is inconsistent'],
+      [new \RuntimeException('published_room_draft_identity_mismatch:draft'), 500, 'saved room publication is inconsistent'],
+      [new \RuntimeException('published_room_payload_integrity_invalid:version'), 500, 'saved room publication is inconsistent'],
+    ] as [$exception, $status, $message]) {
+      $response = $error_response->invoke($controller, $exception);
+      $error = json_decode($response->getContent(), TRUE, 512, JSON_THROW_ON_ERROR)['error'];
+      $this->assertSame($status, $response->getStatusCode());
+      $this->assertStringContainsString($message, $error['message']);
+      $this->assertStringNotContainsString('definition_', $error['message']);
+    }
   }
 
   /**

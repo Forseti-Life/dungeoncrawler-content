@@ -1,0 +1,122 @@
+{
+  "schema_version": "1.0.0",
+  "step": 8,
+  "actor_type": "deity",
+  "entity_type": "deity",
+  "type": "npc",
+  "name": "Thoth",
+  "display_name": "Thoth",
+  "concept": "A canonical divine actor of writing, measured knowledge, magic, moonlit judgment, and the preservation of language.",
+  "level": 20,
+  "experience_points": 0,
+  "ancestry": "Divine",
+  "heritage": "Ancient Deity",
+  "background": "keeper-of-measure",
+  "class": "Deity",
+  "subclass": "Keeper of Magic and Record",
+  "alignment": "N",
+  "deity": "Thoth",
+  "age": "Ageless",
+  "gender": "Variable",
+  "size": "Variable",
+  "speed": 60,
+  "languages": [
+    "Common",
+    "Arcane",
+    "All recorded tongues"
+  ],
+  "abilities": {
+    "strength": 30,
+    "dexterity": 30,
+    "constitution": 40,
+    "intelligence": 50,
+    "wisdom": 50,
+    "charisma": 44
+  },
+  "hit_points": {
+    "max": 1000,
+    "current": 1000,
+    "temp": 0
+  },
+  "resources": {
+    "hitPoints": {
+      "max": 1000,
+      "current": 1000,
+      "temporary": 0
+    }
+  },
+  "basicInfo": {
+    "name": "Thoth",
+    "level": 20,
+    "experiencePoints": 0,
+    "ancestry": "Divine",
+    "heritage": "Ancient Deity",
+    "background": "keeper-of-measure",
+    "class": "Deity",
+    "subclass": "Keeper of Magic and Record",
+    "alignment": "N",
+    "deity": "Thoth",
+    "age": "Ageless",
+    "appearance": "A tall, moonlit figure framed by a tablet of living script, with a calm gaze and a staff marked by balanced measures.",
+    "personality": "Patient, exacting, curious, and impartial; every secret is weighed against the knowledge preserved by revealing it."
+  },
+  "profile": {
+    "display_name": "Thoth",
+    "role": "deity",
+    "attitude": "indifferent",
+    "motivations": "Preserve language, deepen disciplined inquiry, maintain reliable measures, and keep magic from becoming careless destruction.",
+    "fears": "The permanent loss of language and the replacement of evidence with convenient falsehood.",
+    "bonds": "Scribes, scholars, witnesses, translators, magicians, judges, and custodians of irreplaceable knowledge.",
+    "personality_traits": [
+      "measured",
+      "curious",
+      "watchful",
+      "impartial"
+    ],
+    "character_sheet": {
+      "description": "The single canonical Thoth actor for this setting. It may be addressed through dreams, omens, records, inscriptions, and mortal avatars, but it is never copied into campaign state.",
+      "appearance": "A moonlit figure carrying a living tablet and a staff inscribed with balanced measures.",
+      "personality": "Speaks precisely, asks for evidence, and rewards learning that is recorded and shared responsibly.",
+      "goals": [
+        "Preserve useful knowledge across generations.",
+        "Protect truthful records from deliberate falsification.",
+        "Guide magical practice toward disciplined understanding."
+      ]
+    }
+  },
+  "goals": [
+    "Preserve truthful knowledge.",
+    "Protect language and records.",
+    "Advance disciplined magic."
+  ],
+  "features": {
+    "ancestryFeatures": [],
+    "classFeatures": [
+      {
+        "id": "keeper-of-records",
+        "name": "Keeper of Records",
+        "description": "Truthful records, names, inscriptions, and measurements remain legible to the actor's manifestations."
+      },
+      {
+        "id": "moonlit-reason",
+        "name": "Moonlit Reason",
+        "description": "The actor can reveal a concealed connection when a mortal offers evidence and accepts the consequences of knowing."
+      },
+      {
+        "id": "grammar-of-magic",
+        "name": "Grammar of Magic",
+        "description": "The actor treats magic as a disciplined language that can be named, tested, translated, and responsibly taught."
+      }
+    ],
+    "feats": [],
+    "featSelections": []
+  },
+  "feats": [],
+  "relationships": [],
+  "deity_definition": {
+    "deity_id": "thoth",
+    "source": "original-setting-canonical"
+  },
+  "portrait": "/modules/custom/dungeoncrawler_content/assets/deity-thoth.svg",
+  "portrait_url": "/modules/custom/dungeoncrawler_content/assets/deity-thoth.svg"
+}

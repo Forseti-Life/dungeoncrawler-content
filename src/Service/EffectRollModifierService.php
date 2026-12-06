@@ -114,13 +114,16 @@ final class EffectRollModifierService {
     int $base,
     int $dc,
     array $modifiers = [],
-    ?int $forced_roll = NULL
+    ?int $forced_roll = NULL,
+    array $roll_options = []
   ): array {
     $modifier = $this->applyModifiers($base, $modifiers);
-    $roll = $forced_roll ?? $this->numbers->rollPathfinderDie(20);
-    $roll = max(1, min(20, $roll));
+    $dice = $this->resolveD20($roll_options, $forced_roll);
+    $roll = (int) $dice['natural_roll'];
+    $rolls = (array) $dice['natural_rolls'];
     $total = $roll + (int) $modifier['value'];
     return [
+      ...$dice,
       'natural_roll' => $roll,
       'base_modifier' => $base,
       'modifier_total' => (int) $modifier['value'],
@@ -133,6 +136,47 @@ final class EffectRollModifierService {
       ),
       'applied_modifiers' => $modifier['applied'],
       'ignored_modifiers' => $modifier['ignored'],
+    ];
+  }
+
+  /**
+   * Resolve one d20 under canonical fortune/misfortune policy.
+   *
+   * @param array<string, mixed> $roll_options
+   *
+   * @return array<string, mixed>
+   */
+  public function resolveD20(
+    array $roll_options = [],
+    ?int $forced_roll = NULL
+  ): array {
+    $rolls = [];
+    if ($forced_roll !== NULL) {
+      $roll = max(1, min(20, $forced_roll));
+      $rolls[] = $roll;
+    }
+    else {
+      $fortune = !empty($roll_options['fortune']);
+      $misfortune = !empty($roll_options['misfortune']);
+      if (($fortune && $misfortune) || (!$fortune && !$misfortune)) {
+        $rolls[] = $this->numbers->rollPathfinderDie(20);
+      }
+      else {
+        $rolls[] = $this->numbers->rollPathfinderDie(20);
+        $rolls[] = $this->numbers->rollPathfinderDie(20);
+      }
+      $roll = $fortune && !$misfortune
+        ? max($rolls)
+        : min($rolls);
+    }
+    return [
+      'natural_roll' => $roll,
+      'natural_rolls' => $rolls,
+      'fortune' => !empty($roll_options['fortune']),
+      'misfortune' => !empty($roll_options['misfortune']),
+      'fortune_misfortune_cancelled' => !empty(
+        $roll_options['fortune_misfortune_cancelled']
+      ),
     ];
   }
 

@@ -81,16 +81,45 @@ class QuestValidatorService {
     ?array $quest_source_pin = NULL,
     ?array $institution_sources = NULL
   ): array {
-    if ($quest_source_pin === NULL && $institution_sources !== NULL) {
-      throw new \InvalidArgumentException('storyline_quest_institution_sources_require_quest_pin');
-    }
+    $strict_binding = FALSE;
     try {
       // Load quest
       $quest = $this->loadQuest($campaign_id, $quest_id);
       if (empty($quest)) {
+        if ($quest_source_pin === NULL && $institution_sources !== NULL) {
+          throw new \InvalidArgumentException('storyline_quest_institution_sources_require_quest_pin');
+        }
         return ['valid' => FALSE, 'missing' => ['quest_not_found']];
       }
 
+      $strict_binding = TRUE;
+      $binding = (new StorylineQuestSourceBindingStorage($this->database))->find($quest);
+      if ($binding !== NULL) {
+        if (($quest['quest_id'] ?? NULL) !== $quest_id || (int) ($quest['campaign_id'] ?? 0) !== $campaign_id) {
+          throw new \UnexpectedValueException('storyline_quest_binding_identity_invalid:' . $quest_id);
+        }
+        if ($quest_source_pin !== NULL) {
+          CanonicalQuestTemplateService::requireStorylineQuestSourcePin($binding['template_id'], $quest_source_pin);
+          if (!hash_equals($binding['source_hash'], $quest_source_pin['snapshot_hash'])) {
+            throw new \UnexpectedValueException('storyline_quest_prerequisite_binding_mismatch:' . $quest_id);
+          }
+        }
+        if ($institution_sources !== NULL
+          && !hash_equals(
+            hash('sha256', $binding['institution_sources_data']),
+            StorylineQuestSourceBindingStorage::sourceHash($institution_sources),
+          )) {
+          throw new \UnexpectedValueException('storyline_quest_institution_binding_mismatch:' . $quest_id);
+        }
+        $institution_sources = $binding['institution_sources'];
+        $quest_source_pin = $this->canonicalQuestTemplates->describeRecordedStorylineQuestSource(
+          $binding['template_id'], $binding['template_version'], $binding['source_hash'],
+        );
+      }
+      $strict_binding = $binding !== NULL;
+      if ($quest_source_pin === NULL && $institution_sources !== NULL) {
+        throw new \InvalidArgumentException('storyline_quest_institution_sources_require_quest_pin');
+      }
       if ($quest_source_pin !== NULL) {
         $template_id = $quest['source_template_id'] ?? NULL;
         $version = $quest['template_version'] ?? NULL;
@@ -105,9 +134,11 @@ class QuestValidatorService {
         $prerequisites = CanonicalQuestTemplateService::storylineQuestPrerequisites($template_id, $quest_source_pin);
       }
       else {
-        // Semantic versions select current rows, not immutable source pins.
+        // Published versions resolve through the canonical quest authority.
         $version = trim((string) ($quest['template_version'] ?? ''));
-        $template = $this->canonicalQuestTemplates->requireCanonicalQuestTemplateRow(
+        $template = $this->canonicalQuestTemplates->requireCampaignQuestTemplateRow(
+          $campaign_id,
+          (string) ($quest['storyline_id'] ?? ''),
           (string) ($quest['source_template_id'] ?? ''),
           $version !== '' ? $version : NULL
         );
@@ -187,7 +218,7 @@ class QuestValidatorService {
       ];
     }
     catch (\Exception $e) {
-      if ($quest_source_pin !== NULL) {
+      if ($quest_source_pin !== NULL || $strict_binding || $institution_sources !== NULL) {
         throw $e;
       }
       $this->logger->error('Prerequisite validation failed: @error', ['@error' => $e->getMessage()]);
@@ -420,6 +451,23 @@ class QuestValidatorService {
       ->fetchAssoc();
 
     return $result ?: NULL;
+  }
+
+  /**
+   * Checks that captured institutions cover a quest's prerequisite references.
+   *
+   * This validates captured inputs, not publication or quarantine.
+   */
+  public function assertStorylineInstitutionPrerequisiteSources(array $prerequisites, ?array $sources): void {
+    foreach ($this->describePrerequisiteReferences($prerequisites) as $reference) {
+      if ($reference['kind'] !== 'institution') {
+        continue;
+      }
+      if ($sources === NULL) {
+        throw new \UnexpectedValueException('storyline_quest_institution_sources_missing');
+      }
+      InstitutionLibraryService::requireStorylineInstitutionReference($reference['value'], $sources);
+    }
   }
 
   /**

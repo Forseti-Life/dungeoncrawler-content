@@ -84,7 +84,7 @@ class DashboardController extends ControllerBase {
         'route' => 'dungeoncrawler_content.room_editor',
       ],
       [
-        'title' => $this->t('Dungeon Editor'),
+        'title' => $this->t('District Editor'),
         'description' => $this->t('Edit dungeon topology, room relationships, and traversal structure.'),
         'route' => 'dungeoncrawler_content.dungeon_editor',
       ],

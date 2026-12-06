@@ -3,7 +3,9 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Core\Database\Connection;
+use Drupal\dungeoncrawler_content\Service\CanonicalItemVersionStorage;
 use Drupal\dungeoncrawler_content\Service\MerchantBotService;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Tests\UnitTestCase;
 use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Psr7\Response;
@@ -14,6 +16,42 @@ use GuzzleHttp\Psr7\Response;
  * @group merchant
  */
 class MerchantBotServiceTest extends UnitTestCase {
+
+  public function testCatalogWritesPreserveItemVersions(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, source_file TEXT, version TEXT, created INTEGER, updated INTEGER, UNIQUE(content_type, content_id))');
+    $database->query('CREATE TABLE {dc_canonical_item_publications} (item_id TEXT, version TEXT, source_data TEXT, PRIMARY KEY(item_id, version))');
+    $database->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item', 'content_id' => 'canvas-sack',
+      'name' => 'Old sack', 'version' => '1.0', 'schema_data' => '{"name":"Old sack"}',
+    ])->execute();
+    $service = new class($database) extends MerchantBotService {
+      public function persistForTest(array $matches): void {
+        $this->persistCatalogItemMatches($matches);
+      }
+    };
+    $item = [
+      'id' => 'canvas-sack', 'name' => 'Canvas sack', 'type' => 'equipment',
+      'source' => 'catalog', 'price_gp' => 1,
+    ];
+    $service->persistForTest([$item]);
+    $service->persistForTest([$item]);
+    $versions = new CanonicalItemVersionStorage($database);
+    $this->assertSame('Old sack', $versions->load('canvas-sack', '1.0')['name']);
+    $this->assertSame('Canvas sack', $versions->load('canvas-sack', 'live-aon')['name']);
+
+    $item['name'] = 'Changed sack';
+    try {
+      $service->persistForTest([$item]);
+      $this->fail('A changed catalog item must not reuse a source version.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('canonical_item_version_conflict:canvas-sack:live-aon', $exception->getMessage());
+    }
+    $this->assertSame('Canvas sack', $database->select('dungeoncrawler_content_registry', 'r')
+      ->fields('r', ['name'])->condition('content_id', 'canvas-sack')->execute()->fetchField());
+  }
 
   /**
    * @covers ::lookupItem
@@ -73,6 +111,8 @@ class MerchantBotServiceTest extends UnitTestCase {
       protected function lookupLocalItem(string $item_query): ?array {
         return NULL;
       }
+
+      protected function persistCatalogItemMatches(array $matches): void {}
     };
 
     $match = $service->lookupItem('raft');

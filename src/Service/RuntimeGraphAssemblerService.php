@@ -46,13 +46,20 @@ class RuntimeGraphAssemblerService {
     $scope_depth = array_key_exists('room_scope_depth', $options)
       ? max(0, (int) $options['room_scope_depth'])
       : -1;
+    $native_scope = $options['h3_scope'] ?? NULL;
 
     // Unscoped rebuilds retain full room coverage; scoped callers may request a
     // bounded neighborhood via room_scope_depth.
-    $room_ids = $scope_depth >= 0
+    $room_ids = $native_scope !== NULL || $scope_depth >= 0
       ? []
       : $this->loadAllCampaignRoomIds($campaign_id);
-    if ($scope_depth >= 0) {
+    if ($native_scope !== NULL) {
+      foreach (array_keys($native_scope['cells_by_room']) as $room_id) {
+        $room_id = (string) $room_id;
+        $room_ids[$room_id] = TRUE;
+      }
+    }
+    elseif ($scope_depth >= 0) {
       if ($active_room_id !== '') {
         $room_ids[$active_room_id] = TRUE;
       }
@@ -62,12 +69,28 @@ class RuntimeGraphAssemblerService {
     }
 
     $connections = $this->loadCampaignConnections($campaign_id, $dungeon_id);
-    if ($scope_depth >= 0) {
-      $connections = $this->filterConnectionsByRoomScope(
-        $connections,
-        array_values(array_filter([$active_room_id, $requested_room_id], static fn(string $room_id): bool => $room_id !== '')),
-        $scope_depth
-      );
+    if ($native_scope !== NULL) {
+      $seen = array_fill_keys(array_column($connections, 'connection_id'), TRUE);
+      foreach ((array) ($native_scope['dungeon_ids'] ?? []) as $scoped_dungeon_id) {
+        if ($scoped_dungeon_id === $dungeon_id) {
+          continue;
+        }
+        foreach ($this->loadCampaignConnections($campaign_id, $scoped_dungeon_id) as $connection) {
+          if (!isset($seen[$connection['connection_id']])) {
+            $connections[] = $connection;
+            $seen[$connection['connection_id']] = TRUE;
+          }
+        }
+      }
+    }
+    if ($native_scope !== NULL || $scope_depth >= 0) {
+      $connections = $native_scope !== NULL
+        ? $this->filterConnectionsByNativeScope($connections, $native_scope['cells_by_room'])
+        : $this->filterConnectionsByRoomScope(
+          $connections,
+          array_values(array_filter([$active_room_id, $requested_room_id], static fn(string $room_id): bool => $room_id !== '')),
+          $scope_depth
+        );
       $connection_endpoint_room_ids = $this->collectConnectionEndpointRoomIds($connections);
       foreach ($connection_endpoint_room_ids as $connected_room_id) {
         $room_ids[$connected_room_id] = TRUE;
@@ -77,7 +100,7 @@ class RuntimeGraphAssemblerService {
     $snapshot_rooms = $this->indexSnapshotRooms($base_payload);
     $room_id_list = array_values(array_unique(array_keys($room_ids)));
     $campaign_room_meta = $this->loadCampaignRoomMetadata($campaign_id, $room_id_list);
-    if ($scope_depth < 0 && count($campaign_room_meta) !== count($room_id_list)) {
+    if (($native_scope !== NULL || $scope_depth < 0) && count($campaign_room_meta) !== count($room_id_list)) {
       throw new \RuntimeException(sprintf(
         'Runtime graph assembly contract violation: expected full room authority set for campaign %d (expected=%d, loaded=%d).',
         $campaign_id,
@@ -163,6 +186,24 @@ class RuntimeGraphAssemblerService {
     ]);
 
     return $payload;
+  }
+
+  /**
+   * Retain connectors with at least one endpoint in the native H3 scope.
+   */
+  protected function filterConnectionsByNativeScope(array $connections, array $cells_by_room): array {
+    return array_values(array_filter($connections, static function (array $connection) use ($cells_by_room): bool {
+      $in_scope = FALSE;
+      foreach (['from', 'to'] as $side) {
+        $room_id = trim((string) ($connection[$side . '_room_id'] ?? ''));
+        if (!isset($cells_by_room[$room_id])) {
+          continue;
+        }
+        $cell = strtolower(trim((string) ($connection[$side . '_h3_index_res14'] ?? '')));
+        $in_scope = $in_scope || isset($cells_by_room[$room_id][$cell]);
+      }
+      return $in_scope;
+    }));
   }
 
   /**
@@ -382,6 +423,7 @@ class RuntimeGraphAssemblerService {
       'description' => (string) ($room_row['description'] ?? ''),
       'hexes' => is_array($layout_data['hexes'] ?? NULL) ? $layout_data['hexes'] : [],
       'obstacles' => is_array($contents_data['obstacles'] ?? NULL) ? $contents_data['obstacles'] : [],
+      'interactables' => is_array($contents_data['interactables'] ?? NULL) ? $contents_data['interactables'] : [],
       'metadata' => is_array($layout_data['metadata'] ?? NULL) ? $layout_data['metadata'] : [],
       'exits' => $exit_payloads,
       'entry_points' => is_array($layout_data['entry_points'] ?? NULL) ? $layout_data['entry_points'] : [],

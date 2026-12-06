@@ -37,7 +37,7 @@ final class StorylineDependencyResolver {
    * completeness or compatibility of its object manifests.
    */
   public function resolve(string $template_id, array $definition): array {
-    if ($template_id === '' || ($definition['template_id'] ?? NULL) !== $template_id) {
+    if ($template_id === '' || trim($template_id) !== $template_id || ($definition['template_id'] ?? NULL) !== $template_id) {
       throw new \InvalidArgumentException('storyline_dependency_root_identity_invalid:' . $template_id);
     }
     $pins = [];
@@ -58,12 +58,14 @@ final class StorylineDependencyResolver {
           || !is_string($dependency['template_id'] ?? NULL)
           || trim($dependency['template_id']) !== $dependency['template_id']
           || $dependency['template_id'] === ''
-          || !is_string($dependency['publication_id'] ?? NULL)
-          || preg_match('/^[a-f0-9]{64}$/', $dependency['publication_id']) !== 1) {
+          || (!is_string($dependency['version'] ?? NULL) && !is_string($dependency['publication_id'] ?? NULL))) {
           throw new \UnexpectedValueException('storyline_dependency_reference_invalid:' . $owner);
         }
         $id = $dependency['template_id'];
-        $publication_id = $dependency['publication_id'];
+        $publication = isset($dependency['version'])
+          ? $this->publications->loadVersion($id, $dependency['version'])
+          : $this->publications->load($id, $dependency['publication_id']);
+        $publication_id = $publication['publication_id'];
         if (isset($direct[$id])) {
           throw new \UnexpectedValueException('storyline_dependency_duplicate:' . $owner . ':' . $id);
         }
@@ -78,7 +80,6 @@ final class StorylineDependencyResolver {
           continue;
         }
         $pins[$id] = $publication_id;
-        $publication = $this->publications->load($id, $publication_id);
         if (!$publication['is_publication']) {
           throw new \UnexpectedValueException('storyline_dependency_publication_unverified:' . $id . ':' . $publication_id);
         }

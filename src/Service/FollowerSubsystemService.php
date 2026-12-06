@@ -110,6 +110,9 @@ class FollowerSubsystemService {
 
     return array_map(function (array $follower): array {
       $actor = is_array($follower['actor'] ?? NULL) ? $follower['actor'] : [];
+      $metadata = is_array($actor['metadata'] ?? NULL)
+        ? $actor['metadata']
+        : [];
       $sheet = is_array($follower['sheet'] ?? NULL) ? $follower['sheet'] : [];
       $details = is_array($sheet['details'] ?? NULL) ? $sheet['details'] : [];
       return [
@@ -117,6 +120,13 @@ class FollowerSubsystemService {
         'kind' => (string) ($sheet['kind_label'] ?? $this->humanizeName((string) ($follower['follower_kind'] ?? 'follower'))),
         'status' => (string) ($follower['status'] ?? self::FOLLOWER_STATUS_CONFIGURED),
         'name' => (string) ($actor['display_name'] ?? $sheet['name'] ?? 'Follower'),
+        'portrait' => (string) (
+          $metadata['portrait_url']
+          ?? $metadata['portrait']
+          ?? $actor['portrait_url']
+          ?? $actor['portrait']
+          ?? ''
+        ),
         'details' => array_values(array_filter(array_map('strval', $details))),
       ];
     }, $followers);

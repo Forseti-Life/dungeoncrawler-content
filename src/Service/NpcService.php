@@ -341,7 +341,7 @@ class NpcService {
     }
 
     if (!empty($update)) {
-      if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked($npc_id, $existing_actor['state_data'] ?? NULL)) {
+      if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked($npc_id, $existing_actor['state_data'] ?? NULL, TRUE)) {
         throw new \DomainException('storyline_actor_npc_replacement_forbidden:' . $npc_id);
       }
       $now = time();
@@ -395,7 +395,7 @@ class NpcService {
     if ($actor === NULL) {
       throw new \InvalidArgumentException("NPC {$npc_id} not found", 404);
     }
-    if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked($npc_id, $actor['state_data'] ?? NULL)) {
+    if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked($npc_id, $actor['state_data'] ?? NULL, TRUE)) {
       throw new \DomainException('storyline_actor_npc_deletion_forbidden:' . $npc_id);
     }
 
@@ -436,10 +436,23 @@ class NpcService {
     int $result,
     int $session_id = 0
   ): array {
-    $npc = $this->getNpc($campaign_id, $npc_id);
-    if ($npc === NULL) {
+    $this->validateCampaignAccess($campaign_id);
+    $transaction = $this->database->startTransaction();
+    try {
+      return $this->writeSocialCheck($campaign_id, $npc_id, $check_type, $dc, $result, $session_id);
+    }
+    catch (\Throwable $e) {
+      $transaction->rollBack();
+      throw $e;
+    }
+  }
+
+  private function writeSocialCheck(int $campaign_id, int $npc_id, string $check_type, int $dc, int $result, int $session_id): array {
+    $actor_row = $this->loadNpcActorRow($campaign_id, $npc_id, TRUE);
+    if ($actor_row === NULL) {
       throw new \InvalidArgumentException("NPC {$npc_id} not found", 404);
     }
+    $npc = $this->mapActorRowToNpc($actor_row);
 
     $check_type = strtolower($check_type);
     if (!in_array($check_type, ['diplomacy', 'deception'], TRUE)) {
@@ -470,9 +483,8 @@ class NpcService {
     }
 
     if ($attitude_changed) {
-      $actor_row = $this->loadNpcActorRow($campaign_id, $npc_id);
-      if ($actor_row === NULL) {
-        throw new \InvalidArgumentException("NPC {$npc_id} not found", 404);
+      if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked($npc_id, $actor_row['state_data'] ?? NULL, TRUE)) {
+        throw new \DomainException('storyline_actor_npc_replacement_forbidden:' . $npc_id);
       }
       $now = time();
       $npc['attitude'] = $new_attitude;
@@ -876,15 +888,25 @@ class NpcService {
       throw new \InvalidArgumentException('template must be "elite", "weak", or null', 400);
     }
 
-    $npc = $this->getNpc($campaign_id, $npc_id);
-    if ($npc === NULL) {
-      throw new \InvalidArgumentException("NPC {$npc_id} not found in campaign {$campaign_id}", 404);
+    $transaction = $this->database->startTransaction();
+    try {
+      return $this->writeEliteWeakTemplate($campaign_id, $npc_id, $template);
     }
+    catch (\Throwable $e) {
+      $transaction->rollBack();
+      throw $e;
+    }
+  }
 
-    $actor_row = $this->loadNpcActorRow($campaign_id, $npc_id);
+  private function writeEliteWeakTemplate(int $campaign_id, int $npc_id, ?string $template): array {
+    $actor_row = $this->loadNpcActorRow($campaign_id, $npc_id, TRUE);
     if ($actor_row === NULL) {
       throw new \InvalidArgumentException("NPC {$npc_id} not found in campaign {$campaign_id}", 404);
     }
+    if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked($npc_id, $actor_row['state_data'] ?? NULL, TRUE)) {
+      throw new \DomainException('storyline_actor_npc_replacement_forbidden:' . $npc_id);
+    }
+    $npc = $this->mapActorRowToNpc($actor_row);
 
     $now = time();
     $npc['elite_weak_template'] = $template;

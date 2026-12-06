@@ -10,28 +10,6 @@ final class DungeonValidationTroubleshootingGuide {
   public static function packet(DungeonEditorGmToolContext $context): array {
     $validation = $context->validation();
     $model = $context->model();
-    $district_missing = ($model['kind'] ?? 'dungeon') === 'district'
-      && self::streetPlacementIds($model) === [];
-    if ($district_missing) {
-      return [
-        'surface' => 'dungeon_editor',
-        'finding' => [
-          'severity' => 'prerequisite',
-          'code' => 'district_ground_missing',
-          'message' => 'A district must have its street ground before any building room is placed.',
-        ],
-        'workflow' => 'district_ground_first',
-        'owner' => 'DungeonEditorService',
-        'required_first_tool' => 'build_district_street',
-        'editable' => [
-          'room_id' => NULL,
-          'name' => $context->dungeon()['name'] ?? '',
-          'building_count' => count((array) ($context->dungeon()['room_placements'] ?? [])),
-        ],
-        'scope_rule' => 'Create and publish the ground, set the dungeon kind to district, place the ground, then place buildings.',
-        'code_change_required' => FALSE,
-      ];
-    }
     $finding = self::selectedFinding($validation);
     if ($finding === []) {
       return [];
@@ -87,11 +65,16 @@ final class DungeonValidationTroubleshootingGuide {
     if (($finding['code'] ?? '') === 'story_room_not_placed') {
       $room_id = self::storyRoomNotPlacedId($finding['message'] ?? '');
       $published = self::publishedRoomIds($context->roomLibrary());
+      $has_street = (bool) array_filter(
+        (array) ($model['placements'] ?? []),
+        static fn(mixed $placement): bool => is_array($placement)
+          && ($placement['room']['room_type'] ?? '') === 'street',
+      );
       $packet = array_replace($packet, [
         'object' => ['type' => 'room', 'id' => $room_id],
-        'workflow' => isset($published[$room_id]) ? 'district_building_placement' : 'room_creation_delegation',
+        'workflow' => isset($published[$room_id]) ? ($has_street ? 'district_building_placement' : 'room_placement') : 'room_creation_delegation',
         'owner' => isset($published[$room_id]) ? 'DungeonEditorService' : 'RoomEditorGmService',
-        'required_tool' => isset($published[$room_id]) ? 'plan_district_building' : 'delegate_room_editor_task',
+        'required_tool' => isset($published[$room_id]) ? ($has_street ? 'plan_district_building' : 'plan_dungeon_commands') : 'delegate_room_editor_task',
         'dependency' => isset($published[$room_id])
           ? 'published room'
           : 'create and publish the canonical room before placement',
@@ -109,16 +92,6 @@ final class DungeonValidationTroubleshootingGuide {
       }
     }
     return [];
-  }
-
-  private static function streetPlacementIds(array $model): array {
-    $ids = [];
-    foreach ((array) ($model['placements'] ?? []) as $placement) {
-      if (($placement['room']['room_type'] ?? '') === 'street') {
-        $ids[] = (string) ($placement['placement_id'] ?? '');
-      }
-    }
-    return array_values(array_filter($ids));
   }
 
   private static function publishedRoomIds(array $rooms): array {

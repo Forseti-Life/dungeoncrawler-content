@@ -4,6 +4,7 @@ namespace Drupal\dungeoncrawler_content\Form;
 
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\dungeoncrawler_content\Service\StorylineQuestSourceBindingStorage;
 use Drupal\Core\Cache\Cache;
 use Drupal\Core\Form\ConfirmFormBase;
 use Drupal\Core\Form\FormStateInterface;
@@ -139,6 +140,8 @@ class CampaignDeleteForm extends ConfirmFormBase {
   public function submitForm(array &$form, FormStateInterface $form_state) {
     $campaign_id = (int) $this->campaign->id;
     $campaign_name = (string) $this->campaign->name;
+    (new StorylineQuestSourceBindingStorage($this->database))
+      ->assertCampaignDeletionReady($campaign_id);
     $preserved_player_characters = $this->preservePlayerCharacters($campaign_id);
 
     // Cascading delete — order matters for foreign key safety.

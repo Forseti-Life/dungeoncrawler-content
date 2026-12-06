@@ -8,9 +8,12 @@ use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\dungeoncrawler_content\Service\CanonicalQuestTemplateService;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeGenerationException;
+use Drupal\dungeoncrawler_content\Service\H3ProjectionQueueService;
+use Drupal\dungeoncrawler_content\Service\NavigationRuntimeService;
 use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
 use Drupal\dungeoncrawler_content\Service\ObjectiveTypeService;
 use Drupal\dungeoncrawler_content\Service\QuestGeneratorService;
+use Drupal\dungeoncrawler_content\Service\QuestGoalContract;
 use Drupal\dungeoncrawler_content\Service\QuestValidatorService;
 use Drupal\dungeoncrawler_content\Service\StateValidationService;
 use Drupal\dungeoncrawler_content\Service\StorylineActorSourceBindingStorage;
@@ -29,6 +32,106 @@ class QuestGeneratorServiceTest extends UnitTestCase {
 
   private QuestGeneratorService $service;
 
+  /**
+   * Destination writes roll back when H3 readiness cannot be established.
+   */
+  public function testDestinationMaterializationIsAtomicWithH3Readiness(): void {
+    foreach (['ready', 'missing_mapping', 'missing_dungeon', 'missing_room', 'missing_target_row'] as $scenario) {
+      $fails = $scenario !== 'ready';
+      $options = ['database' => ':memory:'];
+      $db = new SqliteConnection(SqliteConnection::open($options), $options);
+      $db->query('CREATE TABLE {dungeoncrawler_content_rooms} (room_id TEXT, source_room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, updated INTEGER)');
+      $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT)');
+      $db->query('CREATE TABLE {dc_campaign_room_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, PRIMARY KEY (campaign_id, room_id))');
+      $db->query('CREATE TABLE {dc_campaign_dungeons} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
+      $db->insert('dungeoncrawler_content_rooms')->fields([
+        'room_id' => 'destination', 'source_room_id' => 'destination', 'name' => 'Destination',
+        'description' => '', 'environment_tags' => '[]', 'layout_data' => '{}', 'contents_data' => '{}', 'updated' => 1,
+      ])->execute();
+      if ($scenario !== 'missing_dungeon') {
+        $db->insert('dc_campaign_dungeons')->fields([
+          'campaign_id' => 1, 'dungeon_id' => 'map', 'dungeon_data' => '{"rooms":[]}', 'updated' => 1,
+        ])->execute();
+      }
+      $navigation = $this->createMock(NavigationRuntimeService::class);
+      $navigation->method('materializeCanonicalRoomForCampaign')
+        ->willReturnCallback(static function (int $campaign, array &$dungeon, string $room_id) use ($db, $scenario): bool {
+          $db->insert('dc_campaign_rooms')->fields(['campaign_id' => $campaign, 'room_id' => $room_id])->execute();
+          $dungeon['rooms'][] = ['room_id' => $room_id];
+          return $scenario !== 'missing_room';
+        });
+      $queue = $this->createMock(H3ProjectionQueueService::class);
+      if (in_array($scenario, ['missing_dungeon', 'missing_room', 'missing_target_row'], TRUE)) {
+        $queue->expects($this->never())->method('provisionLaunchSliceNow');
+      }
+      else {
+        $provision = $queue->expects($this->once())->method('provisionLaunchSliceNow')
+          ->with(1, 'map', ['destination']);
+        if ($scenario === 'missing_mapping') {
+          $provision->willThrowException(new \RuntimeException('missing target-dungeon mapping'));
+        }
+        else {
+          $provision->willReturn(['ready' => TRUE]);
+        }
+      }
+      $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+      $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
+      $service = new QuestGeneratorService(
+        $db, $logger_factory, $this->createMock(NumberGenerationService::class),
+        $this->createMock(StateValidationService::class), NULL, NULL, NULL, $navigation,
+      );
+      $previous_container = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+      $container = new ContainerBuilder();
+      $clock = $this->createMock(TimeInterface::class);
+      $clock->method('getRequestTime')->willReturn(100);
+      $container->set('datetime.time', $clock);
+      $container->set('dungeoncrawler_content.h3_projection_queue', $queue);
+      \Drupal::setContainer($container);
+      $dungeon = $scenario === 'missing_dungeon' ? ['rooms' => []] : ['dungeon_id' => 'map', 'rooms' => []];
+      $context = match ($scenario) {
+        'missing_dungeon' => [],
+        'missing_target_row' => ['map_id' => 'ghost'],
+        default => ['map_id' => 'map'],
+      };
+      try {
+        $method = new \ReflectionMethod($service, 'materializeCanonicalDestinationRoomsForObjectives');
+        try {
+          $method->invokeArgs($service, [1, $context, &$dungeon, [['destination' => 'destination']]]);
+          if ($fails) {
+            $this->fail('Missing target dungeon or H3 mappings must fail materialization.');
+          }
+        }
+        catch (\RuntimeException $exception) {
+          if (!$fails) {
+            throw $exception;
+          }
+          $expected = match ($scenario) {
+            'missing_mapping' => 'missing target-dungeon mapping',
+            'missing_dungeon' => 'Quest destination materialization cannot persist campaign 1 rooms without a target dungeon.',
+            'missing_room' => 'Quest destination materialization failed for campaign 1 room destination.',
+            'missing_target_row' => 'Quest destination materialization could not update campaign 1 dungeon ghost.',
+          };
+          $this->assertSame($expected, $exception->getMessage());
+        }
+        $this->assertCount($fails ? 0 : 1, $db->select('dc_campaign_rooms')->fields('dc_campaign_rooms')->execute()->fetchAll());
+        $this->assertCount($fails ? 0 : 1, $db->select('dc_campaign_room_states')->fields('dc_campaign_room_states')->execute()->fetchAll());
+        $stored = $db->select('dc_campaign_dungeons', 'd')->fields('d', ['dungeon_data'])->execute()->fetchField();
+        if ($scenario !== 'missing_dungeon') {
+          $this->assertCount($fails ? 0 : 1, json_decode($stored, TRUE)['rooms']);
+        }
+        $this->assertCount($fails ? 0 : 1, $dungeon['rooms']);
+      }
+      finally {
+        if ($previous_container !== NULL) {
+          \Drupal::setContainer($previous_container);
+        }
+        else {
+          \Drupal::unsetContainer();
+        }
+      }
+    }
+  }
+
   protected function setUp(): void {
     parent::setUp();
 
@@ -41,12 +144,16 @@ class QuestGeneratorServiceTest extends UnitTestCase {
       'valid' => TRUE,
       'errors' => [],
     ]);
+    $quest_templates = $this->createMock(CanonicalQuestTemplateService::class);
+    $quest_templates->method('requireCanonicalQuestTemplateRow')->willReturn(['objectives_schema' => '[]']);
 
     $this->service = new QuestGeneratorService(
       $this->createMock(Connection::class),
       $logger_factory,
       $this->createMock(NumberGenerationService::class),
-      $state_validation
+      $state_validation,
+      new ObjectiveTypeService(),
+      NULL, NULL, NULL, NULL, NULL, $quest_templates,
     );
   }
 
@@ -142,6 +249,7 @@ class QuestGeneratorServiceTest extends UnitTestCase {
   public function testQuestGenerationUsesCapturedSources(): void {
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dungeoncrawler_content_definition_quarantine} (id INTEGER, family TEXT, definition_id TEXT)');
     $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, description TEXT, quest_type TEXT, objectives_schema TEXT, rewards_schema TEXT, prerequisites TEXT, story_impact TEXT)');
     $db->query('CREATE TABLE {dungeoncrawler_content_loot_tables} (table_id TEXT, entries TEXT)');
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, uuid TEXT, campaign_id INTEGER, instance_id TEXT, source_character_id INTEGER, state_data TEXT, level INTEGER, character_data TEXT)');
@@ -282,6 +390,73 @@ class QuestGeneratorServiceTest extends UnitTestCase {
       }
       catch (\UnexpectedValueException $exception) {
         $this->assertSame('storyline_quest_goal_composition_not_ready:quest', $exception->getMessage());
+      }
+      $story_definition = [
+        'template_id' => 'story',
+        'questline' => [
+          'quest_nodes' => [
+            [
+              'quest_id' => 'quest',
+              'goal' => ['goal_text' => 'Find a peaceful solution.', 'open_resolution' => TRUE, 'weight' => 1.0],
+            ],
+          ],
+        ],
+      ];
+      $goal_source = [
+        'definition' => $story_definition,
+        'goal_pin' => QuestGoalContract::describeStorylineGoalSource($story_definition, 'quest', $quest_pin),
+      ];
+      $story_context = ['storyline_id' => 'runtime-story', 'storyline_template_id' => 'story'];
+      $with_goal = $service->generateQuestFromTemplate('quest', 1, $story_context, $quest_pin, ['treasure' => $loot_pin], NULL, NULL, NULL, $goal_source);
+      $this->assertSame('Find a peaceful solution.', json_decode($with_goal['quest_data'], TRUE, 512, JSON_THROW_ON_ERROR)['goal']['goal_text']);
+      $this->assertSame(1.0, json_decode($with_goal['quest_data'], TRUE, 512, JSON_THROW_ON_ERROR)['goal']['weight']);
+      $service->assertPinnedInitialQuestGoal(
+        'quest', $quest_pin, $with_goal,
+        QuestGoalContract::requireStorylineGoalSource($story_definition, 'quest', $quest_pin, $goal_source['goal_pin']),
+      );
+      $invalid_reward_pin = $quest_pin;
+      $invalid_reward_pin['snapshot']['source']['story_impact'] = json_encode([
+        'goal' => [
+          'goal_text' => 'Resolve the situation.',
+          'approaches' => [
+            [
+              'approach_id' => 'negotiate',
+              'label' => 'Negotiate',
+              'visibility' => 'known',
+              'outcome_label' => 'Resolved',
+              'objective_ids' => [],
+              'rewards' => ['gold' => 0, 'items' => []],
+            ],
+          ],
+        ],
+      ], JSON_THROW_ON_ERROR);
+      $invalid_reward_pin['snapshot_hash'] = hash('sha256', json_encode(
+        $invalid_reward_pin['snapshot'],
+        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR,
+      ));
+      try {
+        $service->generateQuestFromTemplate('quest', 1, [], $invalid_reward_pin, ['treasure' => $loot_pin]);
+        $this->fail('Quest generation must reject invalid approach rewards.');
+      }
+      catch (\DomainException $exception) {
+        $this->assertStringContainsString('goal.approaches[0].rewards', $exception->getMessage());
+        $this->assertStringContainsString('missing required key "xp"', $exception->getMessage());
+      }
+      $changed_goal = $goal_source;
+      $changed_goal['definition']['questline']['quest_nodes'][0]['goal']['goal_text'] = 'Changed.';
+      try {
+        $service->generateQuestFromTemplate('quest', 1, $story_context, $quest_pin, ['treasure' => $loot_pin], NULL, NULL, NULL, $changed_goal);
+        $this->fail('A goal must match its captured storyline definition.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_quest_goal_source_mismatch:quest', $exception->getMessage());
+      }
+      try {
+        $service->generateQuestFromTemplate('quest', 1, ['storyline_id' => 'runtime-story', 'storyline_template_id' => 'other'], $quest_pin, ['treasure' => $loot_pin], NULL, NULL, NULL, $goal_source);
+        $this->fail('A different storyline template cannot supply the goal.');
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_quest_goal_source_identity_invalid:quest', $exception->getMessage());
       }
       $story_quest_pin = $quest_pin;
       $story_quest_pin['snapshot']['source']['story_impact'] = '{"storyline_id":"story"}';
@@ -497,6 +672,35 @@ class QuestGeneratorServiceTest extends UnitTestCase {
     $this->assertSame('first-place', $summary['generated_objectives'][0]['objectives'][0]['location_id']);
   }
 
+  public function testQuestSummaryUsesPublishedObjectivesAfterCurrentQuestChanges(): void {
+    [$service, $db] = $this->questTemplateFixture();
+    $db->query('CREATE TABLE {dc_canonical_quest_source_versions} (source_hash TEXT PRIMARY KEY, template_id TEXT NOT NULL, version TEXT NOT NULL, source_data TEXT NOT NULL, captured_at INTEGER NOT NULL)');
+    $db->query('CREATE TABLE {dc_canonical_quest_publications} (template_id TEXT NOT NULL, version TEXT NOT NULL, source_hash TEXT NOT NULL, PRIMARY KEY(template_id, version))');
+    $source = $db->select('dc_canonical_quests', 'q')->fields('q')->condition('version', '1.0.0')->execute()->fetchAssoc();
+    $source['version'] = '1.0.1';
+    $snapshot = ['schema_version' => 'storyline-quest-source-v1', 'template_id' => 'quest', 'version' => '1.0.1', 'source' => $source];
+    $encoded = json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+    $hash = hash('sha256', $encoded);
+    $db->insert('dc_canonical_quest_source_versions')->fields([
+      'source_hash' => $hash, 'template_id' => 'quest', 'version' => '1.0.1', 'source_data' => $encoded, 'captured_at' => 1,
+    ])->execute();
+    $db->insert('dc_canonical_quest_publications')->fields(['template_id' => 'quest', 'version' => '1.0.1', 'source_hash' => $hash])->execute();
+    $db->update('dc_canonical_quests')->fields([
+      'objectives_schema' => '[{"phase":1,"objectives":[{"objective_id":"find","location_id":"changed-place"}]}]',
+    ])->condition('version', '1.0.0')->execute();
+    $quest = [
+      'quest_id' => 'instance', 'source_template_id' => 'quest', 'template_version' => '1.0.1',
+      'generated_objectives' => [['phase' => 1, 'objectives' => [[
+        'objective_id' => 'find', 'type' => 'explore', 'description' => 'Find the place.',
+      ]]]],
+    ];
+    $summary = $service->buildQuestSummaryEntry($quest);
+    $this->assertSame('first-place', $summary['generated_objectives'][0]['objectives'][0]['location_id']);
+    $quest['template_version'] = '1.0.0';
+    $summary = $service->buildQuestSummaryEntry($quest);
+    $this->assertSame('changed-place', $summary['generated_objectives'][0]['objectives'][0]['location_id']);
+  }
+
   /**
    * Pinned objective metadata survives changes to the mutable quest row.
    */
@@ -638,6 +842,48 @@ class QuestGeneratorServiceTest extends UnitTestCase {
     }
   }
 
+  /**
+   * Invalid runtime objective trees cannot become empty pinned summaries.
+   */
+  public function testPinnedQuestSummaryRejectsMalformedRuntimeObjectives(): void {
+    [$service, $db] = $this->questTemplateFixture();
+    $quest_pin = (new CanonicalQuestTemplateService($db))->describeStorylineQuestSource('quest', '2.0.0');
+    $objective_pin = $service->describeStorylineObjectiveTypeSource();
+    foreach ([
+      'invalid JSON' => '{"phase":',
+      'object instead of list' => '{}',
+      'object instead of phase objectives' => '[{"phase":1,"objectives":{}}]',
+      'scalar objective' => '[{"phase":1,"objectives":[false]}]',
+      'missing objective identity' => '[{"phase":1,"objectives":[{}]}]',
+      'object instead of children' => '[{"phase":1,"objectives":[{"objective_id":"one","children":{}}]}]',
+      'scalar child' => [['phase' => 1, 'objectives' => [['objective_id' => 'one', 'children' => ['bad']]]]],
+    ] as $case => $objectives) {
+      try {
+        $service->buildQuestSummaryEntry([
+          'source_template_id' => 'quest',
+          'template_version' => '2.0.0',
+          'generated_objectives' => $objectives,
+        ], 'player', $quest_pin, NULL, $objective_pin);
+        $this->fail("Expected {$case} to be rejected.");
+      }
+      catch (\UnexpectedValueException $exception) {
+        $this->assertSame('storyline_quest_summary_objectives_invalid:quest:generated_objectives', $exception->getMessage(), $case);
+      }
+    }
+    try {
+      $service->buildQuestSummaryEntry([
+        'source_template_id' => 'quest',
+        'template_version' => '2.0.0',
+        'generated_objectives' => [],
+        'objective_states' => '{"phase":1}',
+      ], 'player', $quest_pin, NULL, $objective_pin);
+      $this->fail('Malformed persisted objective states must fail.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_quest_summary_objectives_invalid:quest:objective_states', $exception->getMessage());
+    }
+  }
+
   public function testQuestSummaryRejectsAmbiguousUnversionedSource(): void {
     [$service] = $this->questTemplateFixture();
     $this->expectExceptionMessage('quest_template_version_ambiguous:quest');
@@ -663,6 +909,65 @@ class QuestGeneratorServiceTest extends UnitTestCase {
     }
   }
 
+  /**
+   * Generation reads the selected published quest rather than the live row.
+   */
+  public function testQuestGenerationUsesPublishedVersion(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, description TEXT, quest_type TEXT, objectives_schema TEXT, rewards_schema TEXT, story_impact TEXT)');
+    $db->query('CREATE TABLE {dc_canonical_quest_source_versions} (source_hash TEXT PRIMARY KEY, template_id TEXT NOT NULL, version TEXT NOT NULL, source_data TEXT NOT NULL, captured_at INTEGER NOT NULL)');
+    $db->query('CREATE TABLE {dc_canonical_quest_publications} (template_id TEXT NOT NULL, version TEXT NOT NULL, source_hash TEXT NOT NULL, PRIMARY KEY(template_id, version))');
+    $source = [
+      'template_id' => 'quest', 'version' => '1.0.1', 'name' => 'Original', 'description' => 'Original description',
+      'quest_type' => 'story', 'objectives_schema' => '[]', 'rewards_schema' => '{}', 'story_impact' => '{}',
+    ];
+    $snapshot = ['schema_version' => 'storyline-quest-source-v1', 'template_id' => 'quest', 'version' => '1.0.1', 'source' => $source];
+    $encoded = json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+    $hash = hash('sha256', $encoded);
+    $db->insert('dc_canonical_quest_source_versions')->fields([
+      'source_hash' => $hash, 'template_id' => 'quest', 'version' => '1.0.1', 'source_data' => $encoded, 'captured_at' => 1,
+    ])->execute();
+    $db->insert('dc_canonical_quest_publications')->fields(['template_id' => 'quest', 'version' => '1.0.1', 'source_hash' => $hash])->execute();
+    $source['version'] = '1.0.0';
+    $source['name'] = 'Updated';
+    $db->insert('dc_canonical_quests')->fields($source)->execute();
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
+    $service = new QuestGeneratorService(
+      $db, $logger_factory, $this->createMock(NumberGenerationService::class),
+      $this->createMock(StateValidationService::class), new ObjectiveTypeService(),
+      NULL, NULL, NULL, NULL, NULL, new CanonicalQuestTemplateService($db),
+    );
+    $previous_container = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    $container = new ContainerBuilder();
+    $clock = $this->createMock(TimeInterface::class);
+    $clock->method('getRequestTime')->willReturn(100);
+    $container->set('datetime.time', $clock);
+    \Drupal::setContainer($container);
+    try {
+      $generated = $service->generateQuestFromTemplate('quest', 1, ['quest_template_version' => '1.0.1']);
+      $this->assertSame('Original', $generated['quest_name']);
+      $this->assertSame('1.0.1', $generated['template_version']);
+      $this->assertSame('Updated', $service->generateQuestFromTemplate('quest', 1, [])['quest_name']);
+      try {
+        $service->generateQuestFromTemplate('quest', 1, ['quest_template_version' => '1.0.9']);
+        $this->fail('A missing published version must not use the current quest.');
+      }
+      catch (RuntimeGenerationException $exception) {
+        $this->assertSame('quest_published_version_missing:quest:1.0.9', $exception->getPrevious()->getMessage());
+      }
+    }
+    finally {
+      if ($previous_container !== NULL) {
+        \Drupal::setContainer($previous_container);
+      }
+      else {
+        \Drupal::unsetContainer();
+      }
+    }
+  }
+
   public function testQuestGenerationReportsMissingSourceAsSelectionFailure(): void {
     [$service] = $this->questTemplateFixture();
     try {
@@ -677,7 +982,6 @@ class QuestGeneratorServiceTest extends UnitTestCase {
 
   public function testQuestSummaryRejectsQuarantinedSource(): void {
     [$service, $db] = $this->questTemplateFixture();
-    $db->query('CREATE TABLE {dungeoncrawler_content_definition_quarantine} (id INTEGER, family TEXT, definition_id TEXT)');
     $db->insert('dungeoncrawler_content_definition_quarantine')->fields([
       'id' => 1, 'family' => 'quest', 'definition_id' => 'quest',
     ])->execute();
@@ -688,6 +992,7 @@ class QuestGeneratorServiceTest extends UnitTestCase {
   private function questTemplateFixture(): array {
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dungeoncrawler_content_definition_quarantine} (id INTEGER, family TEXT, definition_id TEXT)');
     $db->query('CREATE TABLE {dc_canonical_quests} (template_id TEXT, version TEXT, name TEXT, quest_type TEXT, objectives_schema TEXT)');
     foreach (['1.0.0' => 'first-place', '2.0.0' => 'second-place'] as $version => $location) {
       $db->insert('dc_canonical_quests')->fields([
@@ -1173,7 +1478,8 @@ class QuestGeneratorServiceTest extends UnitTestCase {
       $this->createMock(Connection::class),
       $logger_factory,
       $this->createMock(NumberGenerationService::class),
-      $state_validation
+      $state_validation,
+      new ObjectiveTypeService()
     ) extends QuestGeneratorService {
       protected function loadCanonicalObjectiveMapForTemplate(?string $template_id, ?string $version = NULL): array {
         if ($template_id !== 'ltba-clear-the-tomb') {

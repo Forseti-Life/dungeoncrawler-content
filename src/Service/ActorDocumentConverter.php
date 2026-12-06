@@ -295,6 +295,14 @@ class ActorDocumentConverter {
     if ($personality_traits !== []) {
       $narrative['personality_traits'] = $personality_traits;
     }
+    if (isset($source['additional_attributes'])) {
+      if (!is_array($source['additional_attributes'])) {
+        $issue('/narrative/additional_attributes', 'invalid', 'Expected an attribute object.');
+      }
+      elseif ($source['additional_attributes'] !== []) {
+        $narrative['additional_attributes'] = (object) $source['additional_attributes'];
+      }
+    }
 
     $defaults = [];
     $attitude = $source['attitude'] ?? ($source['npc_profile']['attitude'] ?? NULL);

@@ -359,6 +359,7 @@ export class NavigationSystem {
         || roomId
         || ''
       ).trim();
+      let partyPositionsAttempted = false;
 
       if (hasAuthoritativeNavigationReceipt) {
         this.handleNavigationResult(navigationResult);
@@ -379,8 +380,7 @@ export class NavigationSystem {
           });
           const entryHex = result?.entry_hex || navigationResult?.entry_hex || null;
           if (entryHex && Number.isFinite(Number(entryHex.q)) && Number.isFinite(Number(entryHex.r))) {
-            this._persistPartyLocationAfterTransition(hexmap, nextRoomId, entryHex);
-            hexmap.updateLaunchLocationContext?.(nextRoomId, Number(entryHex.q), Number(entryHex.r));
+            partyPositionsAttempted = await this._persistPartyLocationAfterTransition(hexmap, nextRoomId, entryHex);
           }
         }
         if (Array.isArray(fallbackNavigationCapabilities)) {
@@ -425,7 +425,8 @@ export class NavigationSystem {
           ? hexmap.resolveNavigationCapabilities(nextRoomId)
           : [];
         const requiresRuntimeBundleHydration = (
-          !Array.isArray(fallbackNavigationCapabilities)
+          partyPositionsAttempted
+          || !Array.isArray(fallbackNavigationCapabilities)
           || fallbackNavigationCapabilities.length === 0
           || !Array.isArray(hexmap?.dungeonData?.navigation_capabilities)
           || hexmap.dungeonData.navigation_capabilities.length === 0
@@ -447,6 +448,10 @@ export class NavigationSystem {
               ? Number(result?.entry_hex?.r ?? navigationResult?.entry_hex?.r)
               : 0,
           });
+          if (partyPositionsAttempted) {
+            delete runtimeBundleQuery.start_q;
+            delete runtimeBundleQuery.start_r;
+          }
           postTransitionTasks.push(
             this.shell.loadRuntimeStateBundle(runtimeBundleQuery)
               .then(() => {
@@ -1362,14 +1367,14 @@ export class NavigationSystem {
     this._actionRailPendingRequests.delete(requestId);
   }
 
-  _persistPartyLocationAfterTransition(hexmap, roomId, entryHex) {
+  async _persistPartyLocationAfterTransition(hexmap, roomId, entryHex) {
     if (!hexmap || !roomId || !entryHex) {
-      return;
+      return false;
     }
     const baseQ = Number(entryHex?.q);
     const baseR = Number(entryHex?.r);
     if (!Number.isFinite(baseQ) || !Number.isFinite(baseR)) {
-      return;
+      return false;
     }
     const offsets = [
       { q: 0, r: 0 },
@@ -1385,21 +1390,25 @@ export class NavigationSystem {
         || team === 'player'
         || team === 'ally';
     });
-    partyEntities.forEach((entity, index) => {
+    await Promise.all(partyEntities.map(async (entity, index) => {
       const offset = offsets[index] || offsets[index % offsets.length];
       const q = baseQ + offset.q;
       const r = baseR + offset.r;
       const entityRef = String(entity?.instance_id || entity?.entity_instance_id || entity?.id || '').trim();
       if (!entityRef) {
+        this._appendChatLine('System', 'Cannot save a party actor without its instance identity.', 'error');
         return;
       }
-      entity.placement = {
-        ...(entity?.placement || {}),
-        room_id: roomId,
-        hex: { q, r },
-      };
-      hexmap.persistLaunchLocationContext?.(roomId, q, r, entityRef);
-    });
+      const saved = await hexmap.persistLaunchLocationContext(roomId, q, r, entityRef);
+      if (saved) {
+        entity.placement = {
+          ...(entity?.placement || {}),
+          room_id: roomId,
+          hex: { q, r },
+        };
+      }
+    }));
+    return partyEntities.length > 0;
   }
 
 }

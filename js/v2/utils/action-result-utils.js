@@ -147,6 +147,31 @@ export function describeResolutionOutcome(
   if (effectLabels.length) {
     parts.push(sentence(`Effects: ${effectLabels.join(', ')}`));
   }
+  const removedEffectLabels = [];
+  packets.forEach((packet) => {
+    if (String(packet.kind || '').toLowerCase()
+      !== 'state_effect_change'
+      || !['removed', 'expired', 'cleared'].includes(
+        String(packet.change_type || '').toLowerCase()
+      )) {
+      return;
+    }
+    const name = String(packet.effect_name || packet.effect_id || '')
+      .replace(/_/g, ' ')
+      .trim();
+    if (!name) return;
+    const targetRef = String(packet.target_entity_ref || '').trim();
+    const target = resolveName(targetRef) || targetRef;
+    const label = target ? `${name} on ${target}` : name;
+    if (!removedEffectLabels.includes(label)) {
+      removedEffectLabels.push(label);
+    }
+  });
+  if (removedEffectLabels.length) {
+    parts.push(sentence(
+      `Effects removed: ${removedEffectLabels.join(', ')}`
+    ));
+  }
 
   const resources = result.resources
     && typeof result.resources === 'object'
