@@ -19,7 +19,7 @@ class MindControlSubsystemService {
 
   public function __construct(
     private readonly EffectLifecycleService $effects,
-    private readonly ?CombatEncounterStore $encounterStore = NULL
+    private readonly ?EncounterStateService $encounterState = NULL
   ) {}
 
   /**
@@ -156,8 +156,8 @@ class MindControlSubsystemService {
     if ($action_type === 'stride'
       && $relation !== ''
       && is_numeric($context['encounter_id'] ?? NULL)
-      && $this->encounterStore !== NULL) {
-      $encounter = $this->encounterStore->loadEncounter(
+      && $this->encounterState !== NULL) {
+      $encounter = $this->encounterState->tryGetState(
         (int) $context['encounter_id']
       );
       $by_ref = [];

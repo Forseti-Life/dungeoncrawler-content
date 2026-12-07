@@ -57,6 +57,34 @@ async function run() {
   assert.equal(messages[0].kind, 'user');
   assert.equal(shell._dom.gmInput.value, '');
 
+  messages.length = 0;
+  requests.length = 0;
+  shell._draftLoadPromise = null;
+  shell.draft = {
+    draft_id: null,
+    dungeon_id: 'new-dungeon-6ee0555e',
+    status: 'published',
+  };
+  shell.model = { dungeon_id: 'new-dungeon-6ee0555e' };
+  shell._dom.gmInput.value = 'Add a northern entrance.';
+  let draftStarts = 0;
+  shell._ensureMutableDraft = async () => {
+    draftStarts += 1;
+    shell.draft = {
+      draft_id: 'editable-from-published',
+      dungeon_id: 'new-dungeon-6ee0555e',
+      status: 'active',
+    };
+    return shell.draft;
+  };
+
+  await shell._submitGmMessage();
+  assert.equal(draftStarts, 1);
+  assert.equal(requests.length, 1);
+  assert.equal(messages.some(({ text }) => (
+    text === 'Load or create a dungeon before using the assistant.'
+  )), false);
+
   const warningState = {
     draft_id: 'draft-after-load',
     revision: 7,
@@ -144,7 +172,7 @@ async function run() {
 }
 
 run().then(() => {
-  console.log('Dungeon editor GM waits for draft loading and queues sidebar warning decisions.');
+  console.log('Dungeon editor GM starts editable drafts, waits for loading, and queues warnings.');
 }).catch((error) => {
   console.error(error);
   process.exitCode = 1;

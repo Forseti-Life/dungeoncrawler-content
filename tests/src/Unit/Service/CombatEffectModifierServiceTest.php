@@ -3,7 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\CombatCalculator;
-use Drupal\dungeoncrawler_content\Service\CombatEncounterStore;
+use Drupal\dungeoncrawler_content\Service\EncounterStateService;
 use Drupal\dungeoncrawler_content\Service\CombatEffectModifierService;
 use Drupal\dungeoncrawler_content\Service\EffectLifecycleService;
 use Drupal\dungeoncrawler_content\Service\EffectRollModifierService;
@@ -58,8 +58,8 @@ class CombatEffectModifierServiceTest extends UnitTestCase {
         }
       );
     $target_position = 1;
-    $store = $this->createMock(CombatEncounterStore::class);
-    $store->method('loadEncounter')->willReturnCallback(
+    $store = $this->createMock(EncounterStateService::class);
+    $store->method('tryGetState')->willReturnCallback(
       static function (int $id) use (&$target_position): array {
         return [
           'participants' => [[
@@ -192,8 +192,8 @@ class CombatEffectModifierServiceTest extends UnitTestCase {
           ]]
       );
     $target_position = 1;
-    $store = $this->createMock(CombatEncounterStore::class);
-    $store->method('loadEncounter')->willReturnCallback(
+    $store = $this->createMock(EncounterStateService::class);
+    $store->method('tryGetState')->willReturnCallback(
       static function (int $id) use (&$target_position): array {
         return [
           'participants' => [[
@@ -267,8 +267,8 @@ class CombatEffectModifierServiceTest extends UnitTestCase {
             ],
           ]]
       );
-    $store = $this->createMock(CombatEncounterStore::class);
-    $store->method('loadEncounter')->willReturn([
+    $store = $this->createMock(EncounterStateService::class);
+    $store->method('tryGetState')->willReturn([
       'participants' => [[
         'id' => 1,
         'entity_id' => 'caster',

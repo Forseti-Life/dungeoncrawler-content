@@ -2563,6 +2563,9 @@ export class DungeonEditorShell {
         this._gm.manifest = null;
       }
       this._renderGmContext();
+      if (this.draft?.status === 'published' && this.model?.dungeon_id) {
+        this._setGmState('Published district loaded. Send a request to start an editable draft.');
+      }
       return;
     }
     const url = `${this._draftUrl('gm')}?profile=${encodeURIComponent(this._gmProfile())}`;
@@ -2695,6 +2698,18 @@ export class DungeonEditorShell {
     if (this._draftLoadPromise) {
       this._setGmState('Waiting on the district editor to finish loading…');
       await this._draftLoadPromise;
+    }
+    if (!this.draft?.draft_id
+      && (this.draft?.status === 'published' || this.model?.dungeon_id)) {
+      try {
+        await this._trackDraftLoad(this._ensureMutableDraft());
+      } catch (error) {
+        this._appendGmMessage(
+          'error',
+          `Could not start an editable draft: ${error?.message || 'unknown error'}`,
+        );
+        return;
+      }
     }
     if (!this.draft?.draft_id) {
       const fallbackDungeonId = this._dom.dungeonSelect?.value || this.settings.selectedDungeonId || '';

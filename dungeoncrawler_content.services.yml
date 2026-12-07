@@ -1336,7 +1336,7 @@ services:
     class: Drupal\dungeoncrawler_content\Service\MindControlSubsystemService
     arguments:
       - '@dungeoncrawler_content.effect_lifecycle'
-      - '@dungeoncrawler_content.combat_encounter_store'
+      - '@dungeoncrawler_content.encounter_state'
 
   dungeoncrawler_content.actor_decision_contract:
     class: Drupal\dungeoncrawler_content\Service\ActorDecisionContractService
@@ -1408,7 +1408,7 @@ services:
     arguments:
       - '@dungeoncrawler_content.effect_lifecycle'
       - '@dungeoncrawler_content.effect_roll_modifier'
-      - '@dungeoncrawler_content.combat_encounter_store'
+      - '@dungeoncrawler_content.encounter_state'
 
   dungeoncrawler_content.target_effect_projection:
     class: Drupal\dungeoncrawler_content\Service\TargetEffectProjectionService

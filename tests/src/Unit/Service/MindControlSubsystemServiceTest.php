@@ -3,8 +3,8 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\EffectLifecycleService;
+use Drupal\dungeoncrawler_content\Service\EncounterStateService;
 use Drupal\dungeoncrawler_content\Service\MindControlSubsystemService;
-use Drupal\dungeoncrawler_content\Service\CombatEncounterStore;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -62,8 +62,8 @@ class MindControlSubsystemServiceTest extends UnitTestCase {
         'remaining_actions' => 1,
       ],
     ]]);
-    $store = $this->createMock(CombatEncounterStore::class);
-    $store->method('loadEncounter')->willReturn([
+    $state = $this->createMock(EncounterStateService::class);
+    $state->method('tryGetState')->willReturn([
       'participants' => [[
         'id' => 1,
         'entity_id' => 'caster',
@@ -76,7 +76,7 @@ class MindControlSubsystemServiceTest extends UnitTestCase {
         'position_r' => 0,
       ]],
     ]);
-    $service = new MindControlSubsystemService($lifecycle, $store);
+    $service = new MindControlSubsystemService($lifecycle, $state);
 
     $result = $service->validateIntent(
       'target',

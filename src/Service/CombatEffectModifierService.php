@@ -12,7 +12,7 @@ final class CombatEffectModifierService {
   public function __construct(
     private readonly EffectLifecycleService $effects,
     private readonly EffectRollModifierService $rollModifiers,
-    private readonly ?CombatEncounterStore $encounterStore = NULL
+    private readonly ?EncounterStateService $encounterState = NULL
   ) {}
 
   /**
@@ -1250,13 +1250,13 @@ final class CombatEffectModifierService {
         'Modifier aura membership requires source and definition ids.'
       );
     }
-    if ($this->encounterStore === NULL
+    if ($this->encounterState === NULL
       || !is_numeric($context['encounter_id'] ?? NULL)) {
       throw new \RuntimeException(
         'Modifier aura membership requires encounter context.'
       );
     }
-    $encounter = $this->encounterStore->loadEncounter(
+    $encounter = $this->encounterState->tryGetState(
       (int) $context['encounter_id']
     );
     if (!is_array($encounter)) {

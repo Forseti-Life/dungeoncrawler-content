@@ -2149,6 +2149,7 @@
                             ],
                             "value": 1,
                             "modifier_type": "status",
+                            "task_trait": "diabolic_edict_task",
                             "required_context_traits": [
                                 "fear"
                             ]
@@ -4842,6 +4843,54 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-ant-haul-encumbered",
+                        "effect_name": "Ant Haul encumbered threshold bonus",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 28800
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "bulk_encumbered"
+                            ],
+                            "value": 3,
+                            "modifier_type": "untyped"
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-ant-haul-maximum",
+                        "effect_name": "Ant Haul maximum Bulk bonus",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 28800
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "bulk_maximum"
+                            ],
+                            "value": 6,
+                            "modifier_type": "untyped"
+                        }
+                    }
+                ],
                 "focus_class": "none",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -4987,6 +5036,15 @@
                 "area": "5-foot emanation",
                 "targets": "none",
                 "duration": "1 minute",
+                "repeat_action": {
+                    "action": "expand_aoe",
+                    "label": "Expand Bane",
+                    "action_label": "Expand",
+                    "action_cost": 1,
+                    "once_per_turn": true,
+                    "definition_id": "spell-bane-aura",
+                    "radius_increment_ft": 5
+                },
                 "save": "Will",
                 "save_type": "will",
                 "trigger": "none",
@@ -5026,6 +5084,127 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-bane-aura",
+                        "effect_name": "Bane aura",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_aura",
+                            "shape": "emanation",
+                            "radius_ft": 5,
+                            "recipient_team": "enemy",
+                            "requires_save": true,
+                            "save_type": "will",
+                            "stats": [
+                                "attack"
+                            ],
+                            "on_failure": {
+                                "kind": "modifier_effect",
+                                "definition_id": "spell-bane-penalty",
+                                "effect_name": "Bane attack penalty",
+                                "stats": [
+                                    "attack"
+                                ],
+                                "value": -1,
+                                "modifier_type": "status",
+                                "duration": {
+                                    "type": "fixed_seconds",
+                                    "seconds": 60
+                                }
+                            },
+                            "runtime_bindings": {
+                                "spell_dc": "spell_dc"
+                            }
+                        }
+                    },
+                    {
+                        "kind": "area_save_attempt",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "recipient_team": "enemy",
+                        "value_payload": {
+                            "aura_definition_id": "spell-bane-aura"
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "recipient_team": "enemy",
+                        "definition_id": "spell-bane-penalty",
+                        "effect_name": "Bane attack penalty",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "attack"
+                            ],
+                            "value": -1,
+                            "modifier_type": "status",
+                            "aura_definition_id": "spell-bane-aura"
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "recipient_team": "enemy",
+                        "definition_id": "spell-bane-penalty",
+                        "effect_name": "Bane attack penalty",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "attack"
+                            ],
+                            "value": -1,
+                            "modifier_type": "status",
+                            "aura_definition_id": "spell-bane-aura"
+                        }
+                    },
+                    {
+                        "kind": "gm_adjudication",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "application_policy": {
+                            "apply_to_source": true
+                        },
+                        "value_payload": {
+                            "adjudication_type": "bane_bless_counteract",
+                            "gm_prompt": "If an active bless effect overlaps this aura, use the existing counteract framework to resolve Bane counteracting Bless. Do not invent a result."
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -5213,6 +5392,15 @@
                 "area": "5-foot emanation",
                 "targets": "none",
                 "duration": "1 minute",
+                "repeat_action": {
+                    "action": "expand_aoe",
+                    "label": "Expand Bless",
+                    "action_label": "Expand",
+                    "action_cost": 1,
+                    "once_per_turn": true,
+                    "definition_id": "spell-bless-aura",
+                    "radius_increment_ft": 5
+                },
                 "save": "none",
                 "save_type": "none",
                 "trigger": "none",
@@ -5252,6 +5440,49 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-bless-aura",
+                        "effect_name": "Bless aura",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_aura",
+                            "shape": "emanation",
+                            "radius_ft": 5,
+                            "recipient_team": "ally",
+                            "requires_save": false,
+                            "stats": [
+                                "attack"
+                            ],
+                            "value": 1,
+                            "modifier_type": "status"
+                        }
+                    },
+                    {
+                        "kind": "gm_adjudication",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "application_policy": {
+                            "apply_to_source": true
+                        },
+                        "value_payload": {
+                            "adjudication_type": "bless_bane_counteract",
+                            "gm_prompt": "If an active bane effect overlaps this aura, use the existing counteract framework to resolve Bless counteracting Bane. Do not invent a result."
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -5490,6 +5721,27 @@
             "schema_data": {
                 "id": "charm",
                 "name": "Charm",
+                "dismissible": true,
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1,
+                    "rank_overrides": [
+                        {
+                            "minimum_rank": 8,
+                            "maximum": 10
+                        }
+                    ]
+                },
+                "save_context_modifiers": [
+                    {
+                        "stat": "will_save",
+                        "runtime_input": "recently_hostile",
+                        "when_true": true,
+                        "value": 4,
+                        "modifier_type": "circumstance"
+                    }
+                ],
                 "rank": 1,
                 "is_cantrip": false,
                 "spell_type": "spell",
@@ -5574,6 +5826,152 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-charm-attitude",
+                        "effect_name": "Charm attitude",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 3600,
+                            "triggers": [
+                                "hostile_action"
+                            ]
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "rank_overrides": [
+                            {
+                                "minimum_rank": 4,
+                                "duration": {
+                                    "type": "until_trigger",
+                                    "trigger": "next_daily_preparations",
+                                    "additional_triggers": [
+                                        "hostile_action"
+                                    ]
+                                }
+                            }
+                        ],
+                        "value_payload": {
+                            "kind": "relationship_attitude_override",
+                            "minimum_attitude": "friendly",
+                            "advance_if_at_or_above": "friendly",
+                            "advance_step": 1,
+                            "against_source_actor": true
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-charm-attitude",
+                        "effect_name": "Charm attitude",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 3600,
+                            "triggers": [
+                                "hostile_action"
+                            ]
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "rank_overrides": [
+                            {
+                                "minimum_rank": 4,
+                                "duration": {
+                                    "type": "until_trigger",
+                                    "trigger": "next_daily_preparations",
+                                    "additional_triggers": [
+                                        "hostile_action"
+                                    ]
+                                }
+                            }
+                        ],
+                        "value_payload": {
+                            "kind": "relationship_attitude_override",
+                            "minimum_attitude": "helpful",
+                            "against_source_actor": true
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-charm-hostile-action",
+                        "effect_name": "Charm hostile-action restriction",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 3600,
+                            "triggers": [
+                                "hostile_action"
+                            ]
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "rank_overrides": [
+                            {
+                                "minimum_rank": 4,
+                                "duration": {
+                                    "type": "until_trigger",
+                                    "trigger": "next_daily_preparations",
+                                    "additional_triggers": [
+                                        "hostile_action"
+                                    ]
+                                }
+                            }
+                        ],
+                        "value_payload": {
+                            "kind": "hostile_action_restriction",
+                            "against_source_actor": true
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-charm-hostile-action",
+                        "effect_name": "Charm hostile-action restriction",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 3600,
+                            "triggers": [
+                                "hostile_action"
+                            ]
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "rank_overrides": [
+                            {
+                                "minimum_rank": 4,
+                                "duration": {
+                                    "type": "until_trigger",
+                                    "trigger": "next_daily_preparations",
+                                    "additional_triggers": [
+                                        "hostile_action"
+                                    ]
+                                }
+                            }
+                        ],
+                        "value_payload": {
+                            "kind": "hostile_action_restriction",
+                            "against_source_actor": true
+                        }
+                    }
+                ],
                 "focus_class": "none",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -5606,6 +6004,16 @@
             "schema_data": {
                 "id": "charming_touch",
                 "name": "Charming Touch",
+                "dismissible": true,
+                "save_context_modifiers": [
+                    {
+                        "stat": "will_save",
+                        "runtime_input": "recently_hostile",
+                        "when_true": true,
+                        "value": 4,
+                        "modifier_type": "circumstance"
+                    }
+                ],
                 "rank": 1,
                 "is_cantrip": false,
                 "spell_type": "focus",
@@ -5672,6 +6080,104 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-charming-touch-attitude",
+                        "effect_name": "Charming Touch attitude",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 600,
+                            "triggers": [
+                                "hostile_action"
+                            ]
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "relationship_attitude_override",
+                            "minimum_attitude": "friendly",
+                            "advance_if_at_or_above": "friendly",
+                            "advance_step": 1,
+                            "against_source_actor": true
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-charming-touch-attitude",
+                        "effect_name": "Charming Touch attitude",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 600,
+                            "triggers": [
+                                "hostile_action"
+                            ]
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "relationship_attitude_override",
+                            "minimum_attitude": "helpful",
+                            "against_source_actor": true
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-charming-touch-hostile-action",
+                        "effect_name": "Charming Touch hostile-action restriction",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 600,
+                            "triggers": [
+                                "hostile_action"
+                            ]
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "hostile_action_restriction",
+                            "against_source_actor": true
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-charming-touch-hostile-action",
+                        "effect_name": "Charming Touch hostile-action restriction",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 600,
+                            "triggers": [
+                                "hostile_action"
+                            ]
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "hostile_action_restriction",
+                            "against_source_actor": true
+                        }
+                    }
                 ],
                 "focus_class": "cleric",
                 "focus_domain": "passion",
@@ -5979,6 +6485,32 @@
             "schema_data": {
                 "id": "command",
                 "name": "Command",
+                "runtime_inputs": [
+                    {
+                        "key": "command",
+                        "label": "Command",
+                        "required": true,
+                        "input_type": "select",
+                        "options": [
+                            "approach",
+                            "flee",
+                            "release",
+                            "drop_prone",
+                            "stand"
+                        ]
+                    }
+                ],
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1,
+                    "rank_overrides": [
+                        {
+                            "minimum_rank": 5,
+                            "maximum": 10
+                        }
+                    ]
+                },
                 "rank": 1,
                 "is_cantrip": false,
                 "spell_type": "spell",
@@ -6050,6 +6582,78 @@
                 "conditions_caused": [
                     "fleeing",
                     "prone"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-command",
+                        "effect_name": "Command",
+                        "duration": {
+                            "type": "turns",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "mind_control_action",
+                            "required_actions": 1,
+                            "remaining_actions": 1,
+                            "blocks_delay": true,
+                            "blocks_reactions": true,
+                            "runtime_bindings": {
+                                "command": "command"
+                            },
+                            "runtime_input_options": {
+                                "command": [
+                                    "approach",
+                                    "flee",
+                                    "release",
+                                    "drop_prone",
+                                    "stand"
+                                ]
+                            }
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-command",
+                        "effect_name": "Command",
+                        "duration": {
+                            "type": "turns",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "mind_control_action",
+                            "required_actions": 3,
+                            "remaining_actions": 3,
+                            "blocks_delay": true,
+                            "blocks_reactions": true,
+                            "runtime_bindings": {
+                                "command": "command"
+                            },
+                            "runtime_input_options": {
+                                "command": [
+                                    "approach",
+                                    "flee",
+                                    "release",
+                                    "drop_prone",
+                                    "stand"
+                                ]
+                            }
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -6240,6 +6844,40 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "mutations": [
+                    {
+                        "kind": "transient_item_spawn",
+                        "target_scopes": ["participant"],
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 86400
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "source_definition": "spell:create_water",
+                            "max_uses": 1,
+                            "consume_on_use": true,
+                            "usable_by": "source",
+                            "allowed_actions": ["consume"],
+                            "item": {
+                                "id": "created_water",
+                                "name": "Conjured Water",
+                                "type": "consumable",
+                                "bulk": "L",
+                                "liquid_volume_gallons": 2,
+                                "traits": ["water", "magical", "conjuration"],
+                                "inventory_metadata": {
+                                    "consumable": true,
+                                    "consumes_on_use": true,
+                                    "stackable": false
+                                }
+                            }
+                        }
+                    }
+                ],
                 "focus_class": "none",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -6384,7 +7022,26 @@
                 ],
                 "range": "none",
                 "area": "15-foot cone",
+                "area_options": [
+                    {
+                        "shape": "cone",
+                        "size_ft": 15
+                    }
+                ],
+                "area_rank_overrides": [
+                    {
+                        "minimum_rank": 3,
+                        "area": "30-foot cone",
+                        "area_options": [
+                            {
+                                "shape": "cone",
+                                "size_ft": 30
+                            }
+                        ]
+                    }
+                ],
                 "targets": "none",
+                "targeting": "self_area",
                 "duration": "none",
                 "save": "Fortitude",
                 "save_type": "fortitude",
@@ -6431,6 +7088,63 @@
                 },
                 "conditions_caused": [
                     "blinded"
+                ],
+                "mutations": [
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": ["participant"],
+                        "condition": "dazzled",
+                        "value": 1,
+                        "degree": "success",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": ["participant"],
+                        "condition": "blinded",
+                        "value": 1,
+                        "degree": "failure",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": ["participant"],
+                        "condition": "dazzled",
+                        "value": 1,
+                        "degree": "failure",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": ["participant"],
+                        "condition": "blinded",
+                        "value": 1,
+                        "degree": "critical_failure",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": ["participant"],
+                        "condition": "dazzled",
+                        "value": 1,
+                        "degree": "critical_failure",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 3600
+                        }
+                    }
                 ],
                 "focus_class": "cleric",
                 "focus_domain": "sun",
@@ -6685,6 +7399,20 @@
             "schema_data": {
                 "id": "diabolic_edict",
                 "name": "Diabolic Edict",
+                "runtime_inputs": [
+                    {
+                        "key": "edict_task",
+                        "label": "Task demanded by the edict",
+                        "required": true,
+                        "input_type": "text"
+                    },
+                    {
+                        "key": "edict_reward",
+                        "label": "Reward offered for the task",
+                        "required": true,
+                        "input_type": "text"
+                    }
+                ],
                 "rank": 1,
                 "is_cantrip": false,
                 "spell_type": "focus",
@@ -6743,6 +7471,104 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "gm_adjudication",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "value_payload": {
+                            "adjudication_type": "diabolic_edict_task",
+                            "gm_prompt": "Interpret the proclaimed task and offered reward for the target. When the target actor later takes an attack or skill action, determine whether that action meaningfully performs the proclaimed task. The actor harness will submit accept/refuse; apply no unsupported mechanical outcome here and do not invent a task completion.",
+                            "runtime_inputs": [
+                                {
+                                    "key": "edict_task",
+                                    "required": true
+                                },
+                                {
+                                    "key": "edict_reward",
+                                    "required": true
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-diabolic-edict-decision",
+                        "effect_name": "Diabolic Edict decision",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "actor_decision_request",
+                            "request_type": "edict",
+                            "accept_label": "Accept edict task",
+                            "refuse_label": "Refuse edict task",
+                            "runtime_bindings": {
+                                "task": "edict_task",
+                                "reward": "edict_reward"
+                            },
+                            "options": {
+                                "accept": [
+                                    {
+                                        "kind": "modifier_effect",
+                                        "definition_id": "spell-diabolic-edict-bonus",
+                                        "effect_name": "Diabolic Edict task bonus",
+                                        "duration": {
+                                            "type": "rounds",
+                                            "remaining": 1
+                                        },
+                                        "application_policy": {
+                                            "replace_source_definition": true
+                                        },
+                                        "value_payload": {
+                                            "kind": "modifier_effect",
+                                            "stats": [
+                                                "attack",
+                                                "skill"
+                                            ],
+                                            "value": 1,
+                                            "modifier_type": "status",
+                                            "required_context_traits": [
+                                                "diabolic_edict_task"
+                                            ]
+                                        }
+                                    }
+                                ],
+                                "refuse": [
+                                    {
+                                        "kind": "modifier_effect",
+                                        "definition_id": "spell-diabolic-edict-penalty",
+                                        "effect_name": "Diabolic Edict refusal penalty",
+                                        "duration": {
+                                            "type": "rounds",
+                                            "remaining": 1
+                                        },
+                                        "application_policy": {
+                                            "replace_source_definition": true
+                                        },
+                                        "value_payload": {
+                                            "kind": "modifier_effect",
+                                            "stats": [
+                                                "attack",
+                                                "skill"
+                                            ],
+                                            "value": -1,
+                                            "modifier_type": "status"
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    }
                 ],
                 "focus_class": "sorcerer",
                 "focus_domain": "none",
@@ -6940,6 +7766,46 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-diviners-sight",
+                        "effect_name": "Diviner's Sight",
+                        "duration": {
+                            "type": "until_trigger",
+                            "trigger": "end_of_turn",
+                            "trigger_owner": "source"
+                        },
+                        "application_policy": {
+                            "consume_on_use": true,
+                            "replace_source_definition": true,
+                            "replace_target_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "roll_fortune_effect",
+                            "roll_d20_on_cast": true,
+                            "optional_forced_roll": true,
+                            "check_kinds": [
+                                "saving_throw",
+                                "skill"
+                            ],
+                            "uses": 1
+                        }
+                    },
+                    {
+                        "kind": "gm_adjudication",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "value_payload": {
+                            "adjudication_type": "diviners_sight_secret",
+                            "gm_prompt": "Track the pre-rolled Diviner's Sight d20 result without exposing it. If the caster elects to reveal it for the target's next secret check during the duration, consume the effect and report only the revealed roll/result through the normal GM interpretation path."
+                        }
+                    }
+                ],
                 "focus_class": "wizard",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -6970,6 +7836,37 @@
             "schema_data": {
                 "id": "faerie_dust",
                 "name": "Faerie Dust",
+                "cast_variants": [
+                    {
+                        "id": "one_action",
+                        "action_cost": 1,
+                        "area": "5-foot burst",
+                        "area_options": {
+                            "shape": "burst",
+                            "size_ft": 5
+                        }
+                    },
+                    {
+                        "id": "two_actions",
+                        "action_cost": 2,
+                        "area": "10-foot burst",
+                        "area_options": {
+                            "shape": "burst",
+                            "size_ft": 10
+                        }
+                    },
+                    {
+                        "id": "three_actions",
+                        "action_cost": 3,
+                        "area": "15-foot burst",
+                        "area_options": {
+                            "shape": "burst",
+                            "size_ft": 15
+                        }
+                    }
+                ],
+                "area_rank_increment_ft": 5,
+                "area_rank_increment_every": 3,
                 "rank": 1,
                 "is_cantrip": false,
                 "spell_type": "focus",
@@ -7035,6 +7932,123 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-faerie-dust-penalty",
+                        "effect_name": "Faerie Dust perceptual penalty",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "perception",
+                                "will_save"
+                            ],
+                            "value": -2,
+                            "modifier_type": "status"
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-faerie-dust-penalty",
+                        "effect_name": "Faerie Dust perceptual penalty",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "perception",
+                                "will_save"
+                            ],
+                            "value": -2,
+                            "modifier_type": "status"
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-faerie-dust-lingering",
+                        "effect_name": "Faerie Dust lingering penalty",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "perception",
+                                "will_save"
+                            ],
+                            "value": -1,
+                            "modifier_type": "status"
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-faerie-dust-reactions",
+                        "effect_name": "Faerie Dust reaction restriction",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "action_restriction",
+                            "blocks_reactions": true
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-faerie-dust-reactions",
+                        "effect_name": "Faerie Dust reaction restriction",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "action_restriction",
+                            "blocks_reactions": true
+                        }
+                    }
                 ],
                 "focus_class": "sorcerer",
                 "focus_domain": "none",
@@ -7870,9 +8884,125 @@
                     }
                 },
                 "conditions_caused": [
-                    "prone",
                     "sickened",
                     "slowed"
+                ],
+                "mutations": [
+                    {
+                        "kind": "condition_apply",
+                        "degree": "success",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "sickened",
+                        "value": 1,
+                        "duration": {
+                            "type": "encounter",
+                            "remaining": null
+                        }
+                    },
+                    {
+                        "kind": "affliction_apply",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "value_payload": {
+                            "name": "Goblin Pox",
+                            "type": "disease",
+                            "level": 1,
+                            "save_type": "Fortitude",
+                            "max_stage": 3,
+                            "stage_by_degree": {
+                                "failure": 1,
+                                "critical_failure": 2
+                            },
+                            "stages": [
+                                {
+                                    "name": "Stage 1",
+                                    "effects": "sickened 1"
+                                },
+                                {
+                                    "name": "Stage 2",
+                                    "effects": "sickened 1, slowed 1"
+                                },
+                                {
+                                    "name": "Stage 3",
+                                    "effects": "sickened 1",
+                                    "effect_mutations": [
+                                        {
+                                            "kind": "effect_instance_upsert",
+                                            "definition_id": "spell-goblin-pox-sickened-floor",
+                                            "effect_name": "Goblin Pox sickened floor",
+                                            "duration": {
+                                                "type": "fixed_seconds",
+                                                "seconds": 86400
+                                            },
+                                            "value_payload": {
+                                                "kind": "condition_floor",
+                                                "condition": "sickened",
+                                                "minimum": 1
+                                            }
+                                        }
+                                    ]
+                                }
+                            ],
+                            "runtime_bindings": {
+                                "save_dc": "spell_dc"
+                            }
+                        }
+                    },
+                    {
+                        "kind": "affliction_apply",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "value_payload": {
+                            "name": "Goblin Pox",
+                            "type": "disease",
+                            "level": 1,
+                            "save_type": "Fortitude",
+                            "max_stage": 3,
+                            "stage_by_degree": {
+                                "failure": 1,
+                                "critical_failure": 2
+                            },
+                            "stages": [
+                                {
+                                    "name": "Stage 1",
+                                    "effects": "sickened 1"
+                                },
+                                {
+                                    "name": "Stage 2",
+                                    "effects": "sickened 1, slowed 1"
+                                },
+                                {
+                                    "name": "Stage 3",
+                                    "effects": "sickened 1",
+                                    "effect_mutations": [
+                                        {
+                                            "kind": "effect_instance_upsert",
+                                            "definition_id": "spell-goblin-pox-sickened-floor",
+                                            "effect_name": "Goblin Pox sickened floor",
+                                            "duration": {
+                                                "type": "fixed_seconds",
+                                                "seconds": 86400
+                                            },
+                                            "value_payload": {
+                                                "kind": "condition_floor",
+                                                "condition": "sickened",
+                                                "minimum": 1
+                                            }
+                                        }
+                                    ]
+                                }
+                            ],
+                            "runtime_bindings": {
+                                "save_dc": "spell_dc"
+                            }
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -8478,11 +9608,24 @@
                     {
                         "formula": "1d8",
                         "type": "negative",
-                        "persistent": false
+                        "persistent": false,
+                        "required_target_traits": [
+                            "living"
+                        ]
                     }
                 ],
                 "damage_type": [
                     "negative"
+                ],
+                "healing": {
+                    "formula": "1d8"
+                },
+                "healing_target_policy": "undead",
+                "target_trait_save_types": [
+                    {
+                        "required_traits": ["living"],
+                        "save_type": "basic_fortitude"
+                    }
                 ],
                 "effects": {
                     "description": "You channel negative energy to harm the living or heal the undead. If the target is a living creature, you deal 1d8 negative damage to it, and it gets a basic Fortitude save. If the target is a willing undead creature, you restore that amount of Hit Points. The number of actions you spend when Casting this Spell determines its targets, range, area, and other parameters. [one-action] (somatic) The spell has a range of touch. [two-actions] (somatic, verbal) The spell has a range of 30 feet. If you're healing an undead creature, increase the Hit Points restored by 8. [three-actions] (material, somatic, verbal) You disperse negative energy in a 30-foot emanation. This targets all living and undead creatures in the area.",
@@ -8853,6 +9996,30 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-healers-blessing",
+                        "effect_name": "Healer's Blessing",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "replace_target_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "healing_bonus",
+                            "value": 2,
+                            "value_per_cast_rank_above_one": 2,
+                            "modifier_type": "status",
+                            "used_healing_cast_keys": []
+                        }
+                    }
                 ],
                 "focus_class": "cleric",
                 "focus_domain": "healing",
@@ -9507,6 +10674,15 @@
             "schema_data": {
                 "id": "jump",
                 "name": "Jump",
+                "targeting": "hex",
+                "target_rank_overrides": [
+                    {
+                        "minimum_rank": 3,
+                        "range": "touch",
+                        "range_ft": 0,
+                        "targets": "1 touched creature"
+                    }
+                ],
                 "rank": 1,
                 "is_cantrip": false,
                 "spell_type": "spell",
@@ -9567,6 +10743,40 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "movement",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "maximum_cast_rank": 2,
+                        "max_distance_ft": 30,
+                        "movement_type": "leap",
+                        "application_policy": {
+                            "apply_to_source": true
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "minimum_cast_rank": 3,
+                        "definition_id": "spell-jump-leap",
+                        "effect_name": "Jump leap",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "replace_target_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "leap_policy",
+                            "maximum_distance_ft": 30
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -9647,13 +10857,27 @@
                 ],
                 "damage": [
                     {
-                        "formula": "none",
-                        "type": "none",
-                        "persistent": false
+                        "formula": "1d6",
+                        "type": "positive",
+                        "persistent": false,
+                        "required_target_traits": [
+                            "undead"
+                        ]
                     }
                 ],
                 "damage_type": [
-                    "none"
+                    "positive"
+                ],
+                "healing": {
+                    "formula": "6"
+                },
+                "target_trait_save_types": [
+                    {
+                        "required_traits": [
+                            "undead"
+                        ],
+                        "save_type": "basic_fortitude"
+                    }
                 ],
                 "effects": {
                     "description": "Your hands become infused with positive energy, healing a living creature or damaging an undead creature with a touch. If you use lay on hands on a willing living target, you restore 6 Hit Points; if the target is one of your allies, they also gain a +2 status bonus to AC for 1 round. Against an undead target, you deal 1d6 damage and it must attempt a basic Fortitude save; if it fails, it also takes a -2 status penalty to AC for 1 round.",
@@ -9661,6 +10885,91 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "target_roles": [
+                            "ally"
+                        ],
+                        "branch_target_traits": [
+                            "living"
+                        ],
+                        "definition_id": "spell-lay-on-hands-ac",
+                        "effect_name": "Lay on Hands allied ward",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "ac"
+                            ],
+                            "value": 2,
+                            "modifier_type": "status"
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "branch_target_traits": [
+                            "undead"
+                        ],
+                        "definition_id": "spell-lay-on-hands-ac",
+                        "effect_name": "Lay on Hands undead penalty",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "ac"
+                            ],
+                            "value": -2,
+                            "modifier_type": "status"
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "branch_target_traits": [
+                            "undead"
+                        ],
+                        "definition_id": "spell-lay-on-hands-ac",
+                        "effect_name": "Lay on Hands undead penalty",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "ac"
+                            ],
+                            "value": -2,
+                            "modifier_type": "status"
+                        }
+                    }
                 ],
                 "focus_class": "champion",
                 "focus_domain": "none",
@@ -9756,6 +11065,43 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "metamagic": {
+                    "next_cast": {
+                        "required_class": "bard",
+                        "requires": {
+                            "is_cantrip": true,
+                            "traits": [
+                                "composition"
+                            ],
+                            "duration": "1 round"
+                        },
+                        "check": {
+                            "skill": "performance",
+                            "dc_source": "highest_target_level",
+                            "dc_parameter": "lingering_performance_dc",
+                            "target_levels_parameter": "lingering_target_levels",
+                            "roll_override_parameter": "lingering_performance_roll_override"
+                        },
+                        "outcomes": {
+                            "critical_success": {
+                                "duration_rounds": 4,
+                                "spend_focus_point": true
+                            },
+                            "success": {
+                                "duration_rounds": 3,
+                                "spend_focus_point": true
+                            },
+                            "failure": {
+                                "duration_rounds": 1,
+                                "spend_focus_point": false
+                            },
+                            "critical_failure": {
+                                "duration_rounds": 0,
+                                "spend_focus_point": true
+                            }
+                        }
+                    }
+                },
                 "focus_class": "bard",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -10062,6 +11408,28 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": ["participant"],
+                        "definition_id": "spell-loremasters-etude",
+                        "effect_name": "Loremaster's Etude fortune",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "consume_on_use": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "roll_fortune_effect",
+                            "grants_fortune": true,
+                            "check_kinds": ["skill"],
+                            "uses": 1
+                        }
+                    }
                 ],
                 "focus_class": "bard",
                 "focus_domain": "none",
@@ -10652,6 +12020,59 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-magics-vessel-saves",
+                        "effect_name": "Magic's Vessel saving throws",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "saving_throw"
+                            ],
+                            "value": 1,
+                            "modifier_type": "status"
+                        }
+                    }
+                ],
+                "sustain_trigger": {
+                    "event": "slot_spell_cast",
+                    "automatic_sustain": true,
+                    "mutation": {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-magics-vessel-resistance",
+                        "effect_name": "Magic's Vessel spell resistance",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "resistance:spell"
+                            ],
+                            "value_from_cast_rank": true,
+                            "value": 1,
+                            "modifier_type": "untyped"
+                        }
+                    }
+                },
                 "focus_class": "cleric",
                 "focus_domain": "magic",
                 "summon_level_cap_table": "none",
@@ -10866,6 +12287,33 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "runtime_inputs": [
+                    {
+                        "key": "mindlink_message",
+                        "label": "Information to impart",
+                        "required": true,
+                        "input_type": "text"
+                    }
+                ],
+                "mutations": [
+                    {
+                        "kind": "gm_adjudication",
+                        "target_scopes": ["participant"],
+                        "value_payload": {
+                            "adjudication_type": "mindlink_transfer",
+                            "runtime_inputs": [
+                                {
+                                    "key": "mindlink_message",
+                                    "label": "Information to impart",
+                                    "required": true,
+                                    "input_type": "text"
+                                }
+                            ],
+                            "gm_prompt": "Instantly impart the supplied information to the willing target as a Mindlink transfer. Treat it as an amount of information otherwise communicated in ten minutes. Preserve the source text's factual meaning, do not invent facts, and do not create a persistent communication channel.",
+                            "chat_message_template": "{actor} uses {spell} to share a focused memory."
+                        }
+                    }
+                ],
                 "focus_class": "none",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -10896,6 +12344,25 @@
             "schema_data": {
                 "id": "negate_aroma",
                 "name": "Negate Aroma",
+                "range_rank_overrides": [
+                    {
+                        "minimum_rank": 5,
+                        "range": "30 feet",
+                        "range_ft": 30
+                    }
+                ],
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1,
+                    "rank_overrides": [
+                        {
+                            "minimum_rank": 5,
+                            "minimum": 1,
+                            "maximum": 10
+                        }
+                    ]
+                },
                 "rank": 1,
                 "is_cantrip": false,
                 "spell_type": "spell",
@@ -10959,6 +12426,30 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-negate-aroma",
+                        "effect_name": "Negate Aroma",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 3600
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "sensory_emission_suppression",
+                            "senses": [
+                                "scent"
+                            ],
+                            "suppresses_special_abilities": true
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -11424,7 +12915,20 @@
                     {
                         "formula": "1d4",
                         "type": "mental",
-                        "persistent": true
+                        "persistent": true,
+                        "degrees": [
+                            "failure",
+                            "critical_failure"
+                        ],
+                        "condition_link_group": "spell-phantom-pain",
+                        "heightened_scaling": [
+                            {
+                                "minimum_rank": 2,
+                                "type": "step",
+                                "step": 1,
+                                "text": "The persistent mental damage increases by 1d4."
+                            }
+                        ]
                     }
                 ],
                 "damage_type": [
@@ -11441,6 +12945,48 @@
                 },
                 "conditions_caused": [
                     "sickened"
+                ],
+                "mutations": [
+                    {
+                        "kind": "condition_apply",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "sickened",
+                        "value": 1,
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "source": {
+                            "action_id": "spell:phantom_pain",
+                            "condition_link_group": "spell-phantom-pain",
+                            "ends_linked_conditions": [
+                                "persistent_damage_mental"
+                            ]
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "sickened",
+                        "value": 2,
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "source": {
+                            "action_id": "spell:phantom_pain",
+                            "condition_link_group": "spell-phantom-pain",
+                            "ends_linked_conditions": [
+                                "persistent_damage_mental"
+                            ]
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -11560,6 +13106,14 @@
             "schema_data": {
                 "id": "protection",
                 "name": "Protection",
+                "runtime_trait_maps": {
+                    "protected_alignment": {
+                        "chaotic": "lawful",
+                        "evil": "good",
+                        "good": "evil",
+                        "lawful": "chaotic"
+                    }
+                },
                 "rank": 1,
                 "is_cantrip": false,
                 "spell_type": "spell",
@@ -11622,6 +13176,65 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": ["participant"],
+                        "definition_id": "spell-protection-alignment",
+                        "effect_name": "Protection alignment ward",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": ["armor_class", "saving_throw"],
+                            "value": 1,
+                            "modifier_type": "status",
+                            "runtime_bindings": {
+                                "required_context_traits": "protected_alignment"
+                            },
+                            "runtime_input_options": {
+                                "protected_alignment": [
+                                    "chaotic", "evil", "good", "lawful"
+                                ]
+                            }
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": ["participant"],
+                        "definition_id": "spell-protection-alignment-suppression",
+                        "effect_name": "Protection control ward",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": ["armor_class", "saving_throw"],
+                            "value": 3,
+                            "modifier_type": "status",
+                            "required_context_traits_any": [
+                                "control", "summoned"
+                            ],
+                            "runtime_bindings": {
+                                "required_context_traits": "protected_alignment"
+                            },
+                            "runtime_input_options": {
+                                "protected_alignment": [
+                                    "chaotic", "evil", "good", "lawful"
+                                ]
+                            }
+                        }
+                    }
+                ],
                 "focus_class": "none",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -11672,6 +13285,16 @@
                 "area": "5-foot-radius emanation centered on you",
                 "targets": "none",
                 "duration": "sustained up to 1 minute",
+                "repeat_action": {
+                    "action": "expand_aoe",
+                    "label": "Expand Protective Ward",
+                    "action_label": "Expand",
+                    "action_cost": 1,
+                    "once_per_turn": true,
+                    "definition_id": "spell-protective-ward-aura",
+                    "radius_increment_ft": 5,
+                    "maximum_radius_ft": 30
+                },
                 "save": "none",
                 "save_type": "none",
                 "trigger": "none",
@@ -11699,6 +13322,36 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-protective-ward-aura",
+                        "effect_name": "Protective Ward aura",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_aura",
+                            "shape": "emanation",
+                            "radius_ft": 5,
+                            "recipient_team": "ally",
+                            "requires_save": false,
+                            "stats": [
+                                "armor_class"
+                            ],
+                            "value": 1,
+                            "modifier_type": "status"
+                        }
+                    }
                 ],
                 "focus_class": "wizard",
                 "focus_domain": "none",
@@ -11790,6 +13443,17 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "reaction": {
+                    "trigger_action": "damage",
+                    "target": "damaged_ally",
+                    "range_ft": 30,
+                    "requires_ally_target": true,
+                    "damage_redirect": {
+                        "base_amount": 3,
+                        "per_rank_amount": 3,
+                        "bypass_resistance": true
+                    }
+                },
                 "focus_class": "cleric",
                 "focus_domain": "protection",
                 "summon_level_cap_table": "none",
@@ -12283,7 +13947,11 @@
                     {
                         "formula": "1d4",
                         "type": "mental",
-                        "persistent": true
+                        "persistent": true,
+                        "degrees": [
+                            "failure",
+                            "critical_failure"
+                        ]
                     }
                 ],
                 "damage_type": [
@@ -12300,6 +13968,62 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-savor-the-sting",
+                        "effect_name": "Savor the Sting",
+                        "duration": {
+                            "type": "encounter",
+                            "remaining": null
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "attack",
+                                "skill"
+                            ],
+                            "value": 1,
+                            "modifier_type": "status",
+                            "grants_modifier_to_source": true,
+                            "linked_condition": "persistent_damage_mental"
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-savor-the-sting",
+                        "effect_name": "Savor the Sting",
+                        "duration": {
+                            "type": "encounter",
+                            "remaining": null
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "attack",
+                                "skill"
+                            ],
+                            "value": 1,
+                            "modifier_type": "status",
+                            "grants_modifier_to_source": true,
+                            "linked_condition": "persistent_damage_mental"
+                        }
+                    }
                 ],
                 "focus_class": "cleric",
                 "focus_domain": "pain",
@@ -12391,6 +14115,16 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "reaction": {
+                    "trigger_actions": [
+                        "recall_knowledge",
+                        "perception_check"
+                    ],
+                    "target": "self",
+                    "pending_fortune": {
+                        "check_kind_from_trigger": true
+                    }
+                },
                 "focus_class": "cleric",
                 "focus_domain": "knowledge",
                 "summon_level_cap_table": "none",
@@ -12917,6 +14651,71 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": ["participant"],
+                        "definition_id": "spell-soothing-words-will",
+                        "effect_name": "Soothing Words Will bonus",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": ["will_save"],
+                            "value": 1,
+                            "modifier_type": "status"
+                        },
+                        "rank_overrides": [
+                            {
+                                "minimum_rank": 5,
+                                "value_payload": {
+                                    "value": 2
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": ["participant"],
+                        "definition_id": "spell-soothing-words-emotion",
+                        "effect_name": "Soothing Words emotion bonus",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": ["will_save"],
+                            "value": 2,
+                            "modifier_type": "status",
+                            "required_context_traits": ["emotion"]
+                        },
+                        "rank_overrides": [
+                            {
+                                "minimum_rank": 5,
+                                "value_payload": {
+                                    "value": 3
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "kind": "gm_adjudication",
+                        "target_scopes": ["participant"],
+                        "value_payload": {
+                            "adjudication_type": "soothing_words_counteract",
+                            "gm_prompt": "Attempt the caster's one optional emotion-effect counteract for this target using the existing counteract framework. Preserve canonical target state and return the selected effect and counteract result; do not invent a successful counteract."
+                        }
+                    }
+                ],
                 "focus_class": "cleric",
                 "focus_domain": "family",
                 "summon_level_cap_table": "none",
@@ -13001,7 +14800,10 @@
                     {
                         "formula": "1d4",
                         "type": "poison",
-                        "persistent": false
+                        "persistent": false,
+                        "degrees": [
+                            "success"
+                        ]
                     }
                 ],
                 "damage_type": [
@@ -13019,6 +14821,96 @@
                 },
                 "conditions_caused": [
                     "enfeebled"
+                ],
+                "mutations": [
+                    {
+                        "kind": "affliction_apply",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "value_payload": {
+                            "name": "Spider Venom",
+                            "type": "poison",
+                            "level": 1,
+                            "save_type": "Fortitude",
+                            "max_duration": 4,
+                            "max_stage": 2,
+                            "stage_by_degree": {
+                                "failure": 1,
+                                "critical_failure": 2
+                            },
+                            "stages": [
+                                {
+                                    "name": "Stage 1",
+                                    "effects": "enfeebled 1",
+                                    "damage": [
+                                        {
+                                            "formula": "1d4",
+                                            "type": "poison"
+                                        }
+                                    ]
+                                },
+                                {
+                                    "name": "Stage 2",
+                                    "effects": "enfeebled 2",
+                                    "damage": [
+                                        {
+                                            "formula": "1d4",
+                                            "type": "poison"
+                                        }
+                                    ]
+                                }
+                            ],
+                            "runtime_bindings": {
+                                "save_dc": "spell_dc"
+                            }
+                        }
+                    },
+                    {
+                        "kind": "affliction_apply",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "value_payload": {
+                            "name": "Spider Venom",
+                            "type": "poison",
+                            "level": 1,
+                            "save_type": "Fortitude",
+                            "max_duration": 4,
+                            "max_stage": 2,
+                            "stage_by_degree": {
+                                "failure": 1,
+                                "critical_failure": 2
+                            },
+                            "stages": [
+                                {
+                                    "name": "Stage 1",
+                                    "effects": "enfeebled 1",
+                                    "damage": [
+                                        {
+                                            "formula": "1d4",
+                                            "type": "poison"
+                                        }
+                                    ]
+                                },
+                                {
+                                    "name": "Stage 2",
+                                    "effects": "enfeebled 2",
+                                    "damage": [
+                                        {
+                                            "formula": "1d4",
+                                            "type": "poison"
+                                        }
+                                    ]
+                                }
+                            ],
+                            "runtime_bindings": {
+                                "save_dc": "spell_dc"
+                            }
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -14313,6 +16205,54 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-touch-of-undeath-healing",
+                        "effect_name": "Touch of Undeath suppressed healing",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "healing_multiplier",
+                            "multiplier": 0.5,
+                            "healing_traits": [
+                                "positive"
+                            ]
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "degree": "critical_failure",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-touch-of-undeath-healing",
+                        "effect_name": "Touch of Undeath suppressed healing",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "healing_multiplier",
+                            "multiplier": 0.5,
+                            "healing_traits": [
+                                "positive"
+                            ]
+                        }
+                    }
+                ],
                 "focus_class": "cleric",
                 "focus_domain": "undeath",
                 "summon_level_cap_table": "none",
@@ -15008,8 +16948,74 @@
                 },
                 "conditions_caused": [
                     "fleeing",
-                    "frightened",
-                    "unconscious"
+                    "frightened"
+                ],
+                "mutations": [
+                    {
+                        "kind": "condition_remove",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "unconscious",
+                        "branch_target_traits": [
+                            "unconscious"
+                        ]
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "frightened",
+                        "value": 1,
+                        "degree": "success",
+                        "duration": {
+                            "type": "turn_end",
+                            "remaining": 1
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "frightened",
+                        "value": 2,
+                        "degree": "failure",
+                        "duration": {
+                            "type": "turn_end",
+                            "remaining": 1
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "frightened",
+                        "value": 3,
+                        "degree": "critical_failure",
+                        "duration": {
+                            "type": "turn_end",
+                            "remaining": 1
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "fleeing",
+                        "value": 1,
+                        "degree": "critical_failure",
+                        "branch_target_traits": [
+                            "unconscious"
+                        ],
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        }
+                    }
                 ],
                 "focus_class": "cleric",
                 "focus_domain": "nightmares",
