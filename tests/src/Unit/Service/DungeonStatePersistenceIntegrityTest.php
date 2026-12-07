@@ -22,7 +22,7 @@ class DungeonStatePersistenceIntegrityTest extends TestCase {
   public function testStateSavePreservesStoredSnapshotAndChat(): void {
     [$service, $db] = $this->fixture('{"rooms":[{"chat":[{"message":"Hello"}],"items":[{"definition_snapshot":{"payload":{"ratio":1.0,"count":1}}}]}],"state_meta":{"version":1}}');
     $result = $service->setState('dungeon', ['rooms_explored' => 1], 1, 1);
-    $saved = json_decode($db->query('SELECT dungeon_data FROM {dc_campaign_dungeons}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $saved = json_decode($db->query('SELECT dungeon_data FROM {dc_campaign_maps}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertSame(2, $result['version']);
     $this->assertSame('Hello', $saved['rooms'][0]['chat'][0]['message']);
     $this->assertSame(1.0, $saved['rooms'][0]['items'][0]['definition_snapshot']['payload']['ratio']);
@@ -43,7 +43,7 @@ class DungeonStatePersistenceIntegrityTest extends TestCase {
     catch (\UnexpectedValueException $exception) {
       $this->assertSame('dungeon_state_payload_invalid:1:dungeon', $exception->getMessage());
     }
-    $this->assertSame($payload, $db->query('SELECT dungeon_data FROM {dc_campaign_dungeons}')->fetchField());
+    $this->assertSame($payload, $db->query('SELECT dungeon_data FROM {dc_campaign_maps}')->fetchField());
   }
 
   /**
@@ -66,7 +66,7 @@ class DungeonStatePersistenceIntegrityTest extends TestCase {
     catch (\JsonException $exception) {
       $this->assertNotSame('', $exception->getMessage());
     }
-    $this->assertSame($payload, $db->query('SELECT dungeon_data FROM {dc_campaign_dungeons}')->fetchField());
+    $this->assertSame($payload, $db->query('SELECT dungeon_data FROM {dc_campaign_maps}')->fetchField());
   }
 
   /**
@@ -75,8 +75,8 @@ class DungeonStatePersistenceIntegrityTest extends TestCase {
   private function fixture(string $payload): array {
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
-    $db->query('CREATE TABLE {dc_campaign_dungeons} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, created INTEGER, updated INTEGER, name TEXT, description TEXT, theme TEXT)');
-    $db->insert('dc_campaign_dungeons')->fields([
+    $db->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, created INTEGER, updated INTEGER, name TEXT, description TEXT, theme TEXT)');
+    $db->insert('dc_campaign_maps')->fields([
       'campaign_id' => 1,
       'dungeon_id' => 'dungeon',
       'dungeon_data' => $payload,

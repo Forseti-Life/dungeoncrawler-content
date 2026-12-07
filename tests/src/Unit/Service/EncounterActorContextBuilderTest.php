@@ -3,6 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\ActorActionAvailabilityService;
+use Drupal\dungeoncrawler_content\Service\ActorContextProjectionService;
 use Drupal\dungeoncrawler_content\Service\ActorDecisionContractService;
 use Drupal\dungeoncrawler_content\Service\EncounterActorContextBuilder;
 use Drupal\dungeoncrawler_content\Service\NpcPsychologyService;
@@ -38,9 +39,9 @@ class EncounterActorContextBuilderTest extends UnitTestCase {
     $psychology = $this->createMock(NpcPsychologyService::class);
     $psychology->expects($this->once())
       ->method('buildUnifiedActorContext')
-      ->with(55, 'npc_profiled', $this->isType('array'))
+      ->with(55, 'npc-1', $this->isType('array'))
       ->willReturn([
-        'entity_ref' => 'npc_profiled',
+        'entity_ref' => 'npc-1',
         'decision_profile' => ['motivations' => 'Protect the relic'],
         'combat_psychology_context' => 'Fighting motivation: Protect the relic',
       ]);
@@ -68,7 +69,7 @@ class EncounterActorContextBuilderTest extends UnitTestCase {
 
     $expected_hash = (new ActorDecisionContractService())->buildActionContractHash($action_contract, $allowed_actions);
     $this->assertSame($expected_hash, $context['action_contract_hash']);
-    $this->assertSame('npc_profiled', $context['current_actor']['entity_ref']);
+    $this->assertSame('npc-1', $context['current_actor']['entity_ref']);
     $this->assertSame('Protect the relic', $context['current_actor_profile']['motivations']);
   }
 
@@ -118,7 +119,7 @@ class EncounterActorContextBuilderTest extends UnitTestCase {
   /**
    * @covers ::buildActorContext
    */
-  public function testBuildActorContextNormalizesArrayEntityRefToContentId(): void {
+  public function testBuildActorContextUsesCampaignActorInsteadOfArrayDefinitionRef(): void {
     $availability = $this->createMock(ActorActionAvailabilityService::class);
     $availability->method('resolveEncounterAvailability')
       ->willReturn([
@@ -130,9 +131,9 @@ class EncounterActorContextBuilderTest extends UnitTestCase {
     $psychology = $this->createMock(NpcPsychologyService::class);
     $psychology->expects($this->once())
       ->method('buildUnifiedActorContext')
-      ->with(55, 'npc_profiled', $this->isType('array'))
+      ->with(55, 'npc-1', $this->isType('array'))
       ->willReturn([
-        'entity_ref' => 'npc_profiled',
+        'entity_ref' => 'npc-1',
         'decision_profile' => ['display_name' => 'Profiled NPC'],
         'combat_psychology_context' => '',
       ]);
@@ -140,10 +141,42 @@ class EncounterActorContextBuilderTest extends UnitTestCase {
     $builder = new EncounterActorContextBuilder($psychology, $availability, new ActorDecisionContractService());
     $builder->buildActorContext('npc-1', [
       'campaign_id' => 55,
+      'turn' => ['entity' => 'npc-1', 'actions_remaining' => 3],
       'initiative_order' => [
         ['entity_id' => 'npc-1', 'entity_ref' => ['content_id' => 'npc_profiled'], 'team' => 'enemy'],
       ],
     ], [], []);
+  }
+
+  public function testEncounterContextSeparatesActorsSharingADefinition(): void {
+    $availability = $this->createMock(ActorActionAvailabilityService::class);
+    $availability->method('resolveEncounterAvailability')->willReturn([
+      'available_actions' => [],
+      'action_contract' => [],
+      'availability_envelope' => [],
+    ]);
+    $psychology = $this->createMock(NpcPsychologyService::class);
+    $psychology->expects($this->once())->method('buildUnifiedActorContext')
+      ->with(55, 'actor-1', $this->isType('array'))
+      ->willReturn(['entity_ref' => 'actor-1', 'decision_profile' => [], 'combat_psychology_context' => '']);
+    $psychology->expects($this->once())->method('loadProfile')->with(55, 'actor-1')->willReturn(NULL);
+    $projection = $this->createMock(ActorContextProjectionService::class);
+    $projection->method('buildDispositionSummary')->willReturn([]);
+    $projection->expects($this->once())->method('buildResolvedActorContext')
+      ->with(55, 'actor-1', $this->isType('array'), [], [], ['actor-1', 'actor-2'])
+      ->willReturn([]);
+    $builder = new EncounterActorContextBuilder($psychology, $availability, NULL, $projection);
+    $state = [
+      'campaign_id' => 55,
+      'turn' => ['entity' => 'actor-1', 'actions_remaining' => 3],
+      'initiative_order' => [
+        ['entity_id' => 'actor-1', 'entity_ref' => ['content_id' => 'same-definition'], 'team' => 'ally'],
+        ['entity_id' => 'actor-2', 'entity_ref' => ['content_id' => 'same-definition'], 'team' => 'enemy'],
+      ],
+    ];
+    $builder->buildActorContext('actor-1', $state, [], []);
+    $this->assertSame('actor-1', $builder->resolveActorEntityRef('actor-1', $state));
+    $this->assertNull($builder->loadActorProfile('actor-1', $state));
   }
 
   /**

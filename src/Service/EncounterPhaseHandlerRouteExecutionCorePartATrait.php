@@ -5947,7 +5947,16 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     $athletics = (int) ($params['athletics_bonus'] ?? 0);
     $swim_dc = (int) ($params['swim_dc'] ?? 15);
     $land_speed = (int) ($entity_ref['speed'] ?? 25);
-    $has_swim_speed = !empty($entity_ref['swim_speed']) && (int) $entity_ref['swim_speed'] > 0;
+    $has_swim_speed = (
+      !empty($entity_ref['swim_speed'])
+      && (int) $entity_ref['swim_speed'] > 0
+    ) || (
+      $this->combatEffectModifier !== NULL
+      && $this->combatEffectModifier->adaptsToEnvironment(
+        (string) $actor_id,
+        'swim'
+      )
+    );
     if ($has_swim_speed) {
       $athletics += 4;
       $is_calm = TRUE;
@@ -5979,7 +5988,16 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       $game_state['entities'][$actor_id]['held_breath_rounds'] = $held_breath;
     }
 
-    if (empty($entity_ref['water_breathing']) && !$has_swim_speed) {
+    $can_breathe_water = !empty($entity_ref['water_breathing'])
+      || $has_swim_speed
+      || (
+        $this->combatEffectModifier !== NULL
+        && $this->combatEffectModifier->adaptsToEnvironment(
+          (string) $actor_id,
+          'water_breathing'
+        )
+      );
+    if (!$can_breathe_water) {
       if (!isset($game_state['entities'][$actor_id])) {
         $game_state['entities'][$actor_id] = [];
       }
@@ -5990,6 +6008,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       $game_state['turn']['swim_actions'] = [];
     }
     $game_state['turn']['swim_actions'][$actor_id] = ($game_state['turn']['swim_actions'][$actor_id] ?? 0) + 1;
+    $game_state['turn']['movement_actions'][$actor_id]['swim'] = TRUE;
 
     $execution_request = $this->combatResolutionContractService->buildCombatExecutionRequest(
       'swim',

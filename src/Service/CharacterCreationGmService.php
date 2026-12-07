@@ -188,6 +188,42 @@ class CharacterCreationGmService {
     return $this->stateValidation->validateCharacterDraft($data, $campaign_id, $include_option_details);
   }
 
+  public function lastValidationStatus(int $character_id): array {
+    $record = $this->loadOwnedDraft($character_id);
+    $run = json_decode((string) ($record->last_validation_run ?? ''), TRUE);
+    if (!is_array($run)
+      || (int) ($run['revision'] ?? -1) !== (int) ($record->version ?? -2)
+      || !is_array($run['validation'] ?? NULL)) {
+      return [
+        'character_id' => $character_id,
+        'valid' => FALSE,
+        'completion_percent' => 0,
+        'error_count' => 0,
+        'warning_count' => 0,
+        'validated_at' => NULL,
+        'validation_revision' => (int) ($record->version ?? 0),
+      ];
+    }
+
+    $validation = $run['validation'];
+    return [
+      'character_id' => $character_id,
+      'valid' => (bool) ($validation['valid'] ?? FALSE) && (bool) ($validation['ready'] ?? FALSE),
+      'completion_percent' => (int) ($validation['percent_complete'] ?? 0),
+      'error_count' => count((array) ($validation['errors'] ?? [])),
+      'warning_count' => count((array) ($validation['warnings'] ?? [])),
+      'validated_at' => $run['validated_at'] ?? NULL,
+      'validation_revision' => (int) $run['revision'],
+    ];
+  }
+
+  public function validateDraft(int $character_id): array {
+    $draft = $this->getDraft($character_id);
+    $validation = $this->validateData($draft['payload'], $draft['campaign_id']);
+    $this->storeValidationRun($character_id, (int) $draft['revision'], $validation);
+    return $validation;
+  }
+
   /**
    * Browse the same local catalogs used by the native wizard.
    */
@@ -388,6 +424,7 @@ class CharacterCreationGmService {
       'assistant_response' => $receipt['assistant_response'],
       'receipt' => ['command_id' => $receipt['command_id'], 'command_type' => $receipt['command_type']],
     ];
+    $this->storeValidationRun($character_id, $saved['revision'], $result['validation']);
     if ($saved['campaign_id'] === 0) {
       $result['inspected_revision'] = $expected_revision;
       $result['applied_to_revision'] = $receipt['applied_from_revision'];
@@ -424,6 +461,7 @@ class CharacterCreationGmService {
       $this->saveDraft($record, $data, (int) ($record->campaign_id ?? 0));
       $saved = $this->getDraft($character_id);
       $validation = $this->validateData($saved['payload'], $saved['campaign_id']);
+      $this->storeValidationRun($character_id, (int) $saved['revision'], $validation);
       $next_steps = $this->validationNextSteps($validation);
       return [
         'draft' => $saved,
@@ -439,6 +477,18 @@ class CharacterCreationGmService {
       $transaction->rollBack();
       throw $exception;
     }
+  }
+
+  private function storeValidationRun(int $character_id, int $revision, array $validation): void {
+    $this->database->update('dc_campaign_characters')
+      ->fields(['last_validation_run' => json_encode([
+        'revision' => $revision,
+        'validated_at' => time(),
+        'validation' => $validation,
+      ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)])
+      ->condition('id', $character_id)
+      ->condition('version', $revision)
+      ->execute();
   }
 
   /**
@@ -792,7 +842,7 @@ class CharacterCreationGmService {
     }
 
     if (!$this->factionGeneration->isGenerationStorageReady()) {
-      throw new \InvalidArgumentException('Faction generation requires the library manifest and campaign subject registry storage to be installed.', 400);
+      throw new \InvalidArgumentException('Faction generation requires campaign subject registry storage to be installed.', 400);
     }
 
     $this->validateFactionDraftCreationRequest($character_data);
@@ -810,7 +860,7 @@ class CharacterCreationGmService {
   }
 
   /**
-   * Validates that the GM helper field bundle can create a canonical faction.
+   * Validates that the GM helper field bundle can create a campaign faction.
    */
   private function validateFactionDraftCreationRequest(array $character_data): void {
     $labels = $this->sanitizeStringList($character_data[self::GM_FACTION_CREATE_LABELS_FIELD] ?? []);

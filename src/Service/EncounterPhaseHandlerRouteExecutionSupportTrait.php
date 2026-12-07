@@ -331,12 +331,23 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
     $turn_actor = trim((string) ($game_state['turn']['entity'] ?? ''));
     $is_actor_turn = $turn_actor === $entity_id;
     $projected_state = $game_state;
-    if (!is_array($projected_state['turn'] ?? NULL)) {
-      $projected_state['turn'] = [];
+    if (!$is_actor_turn) {
+      $index = array_search($entity_id, array_column((array) ($game_state['initiative_order'] ?? []), 'entity_id'), TRUE);
+      if ($index === FALSE) {
+        throw new \UnexpectedValueException('actor_suggestion_initiative_missing:' . $entity_id);
+      }
+      $projected_state['turn'] = [
+        'entity' => $entity_id,
+        'index' => $index,
+        'actions_remaining' => 3,
+        'attacks_this_turn' => 0,
+        'reaction_available' => TRUE,
+        'delayed' => FALSE,
+        'restricted_action_pools' => $this->buildRestrictedActionPoolsForActor($entity_id, $dungeon_data, $campaign_id, FALSE),
+      ];
     }
-    $projected_state['turn']['entity'] = $entity_id;
-    if (!$is_actor_turn || !is_numeric($projected_state['turn']['actions_remaining'] ?? NULL)) {
-      $projected_state['turn']['actions_remaining'] = 3;
+    elseif (!is_numeric($projected_state['turn']['actions_remaining'] ?? NULL)) {
+      throw new \UnexpectedValueException('actor_suggestion_turn_actions_missing:' . $entity_id);
     }
     $actions_remaining = max(0, (int) $projected_state['turn']['actions_remaining']);
 
@@ -359,7 +370,7 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
         continue;
       }
       // Never recommend an action the server would reject.
-      if ($allowed_actions !== [] && !in_array($action_type, $allowed_actions, TRUE)) {
+      if (!in_array($action_type, $allowed_actions, TRUE)) {
         continue;
       }
       $target_id = isset($step['target']) && is_scalar($step['target']) ? trim((string) $step['target']) : '';
@@ -1817,9 +1828,9 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
           ]),
           'team' => 'player',
           'name' => $entity['state']['metadata']['display_name'] ?? ($entity['entity_ref']['content_id'] ?? 'Unknown'),
-          'hp' => $stats['currentHp'] ?? ($entity['state']['hit_points']['current'] ?? 20),
-          'max_hp' => $stats['maxHp'] ?? ($entity['state']['hit_points']['max'] ?? 20),
-          'ac' => $stats['ac'] ?? ($entity['state']['armor_class'] ?? 10),
+          'hp' => $entity['state']['hit_points']['current'] ?? ($stats['currentHp'] ?? 20),
+          'max_hp' => $entity['state']['hit_points']['max'] ?? ($stats['maxHp'] ?? 20),
+          'ac' => $entity['state']['armor_class'] ?? ($stats['ac'] ?? 10),
           'perception' => $perception,
           'position_q' => $entity['placement']['hex']['q'] ?? 0,
           'position_r' => $entity['placement']['hex']['r'] ?? 0,
@@ -1840,9 +1851,9 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
           ]),
           'team' => $team,
           'name' => $entity['state']['metadata']['display_name'] ?? ($entity['entity_ref']['content_id'] ?? 'Unknown'),
-          'hp' => $stats['currentHp'] ?? ($entity['state']['hit_points']['current'] ?? 10),
-          'max_hp' => $stats['maxHp'] ?? ($entity['state']['hit_points']['max'] ?? 10),
-          'ac' => $stats['ac'] ?? ($entity['state']['armor_class'] ?? 12),
+          'hp' => $entity['state']['hit_points']['current'] ?? ($stats['currentHp'] ?? 10),
+          'max_hp' => $entity['state']['hit_points']['max'] ?? ($stats['maxHp'] ?? 10),
+          'ac' => $entity['state']['armor_class'] ?? ($stats['ac'] ?? 12),
           'perception' => $perception,
           'position_q' => $entity['placement']['hex']['q'] ?? 0,
           'position_r' => $entity['placement']['hex']['r'] ?? 0,
@@ -2273,10 +2284,10 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
     $restored = min(1, $focus_max - $focus_current);
     $this->writeEntityFocusPoints($actor_entity, $focus_current + $restored, $focus_max);
     if (is_array($canonical_state)) {
-      $resources = $canonical_state['resources'] ?? [];
-      $resources['focusPoints']['max'] = $focus_max;
-      $resources['focusPoints']['current'] = min($focus_max, max(0, (int) ($resources['focusPoints']['current'] ?? $focus_current)) + $restored);
-      $canonical_state['resources'] = $resources;
+      $canonical_state = (new FocusSpellRuntimeService())->refocus(
+        $canonical_state,
+        $restored
+      );
       $this->persistCanonicalCharacterState($actor_entity, $campaign_id, $canonical_state);
     }
 
@@ -2819,13 +2830,8 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
     $remaining = max(0, $remaining);
 
     if ($is_focus_spell) {
-      if (!isset($canonical_state['resources']['focusPoints']) || !is_array($canonical_state['resources']['focusPoints'])) {
-        $canonical_state['resources']['focusPoints'] = ['current' => $remaining, 'max' => $remaining];
-        return;
-      }
-      $max = max($remaining, (int) ($canonical_state['resources']['focusPoints']['max'] ?? 0));
-      $canonical_state['resources']['focusPoints']['max'] = $max;
-      $canonical_state['resources']['focusPoints']['current'] = min($remaining, $max);
+      $canonical_state = (new FocusSpellRuntimeService())
+        ->reconcileRemaining($canonical_state, $remaining);
       return;
     }
 
@@ -3591,7 +3597,7 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
       return $hints;
     }
 
-    $row = $this->database->select('dc_campaign_rooms', 'r')
+    $row = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['contents_data'])
       ->condition('campaign_id', (int) ($dungeon_data['campaign_id'] ?? 0))
       ->condition('room_id', $room_id)
@@ -3986,7 +3992,7 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
   }
 
   /**
-   * Load psychology profile for a combatant using entity_ref first, then entity_id.
+   * Load psychology for the campaign combatant.
    */
   protected function loadCombatantPsychologyProfile(string $entity_id, array $game_state, int $campaign_id): ?array {
     if ($campaign_id <= 0) {

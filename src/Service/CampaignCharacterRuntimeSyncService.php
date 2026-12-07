@@ -179,7 +179,7 @@ class CampaignCharacterRuntimeSyncService {
    *
    * The authoritative campaign-character runtime rows live in
    * dc_campaign_characters. Canonical gameplay services operate on
-   * dc_campaign_dungeons.dungeon_data, so this bridge keeps the active room's
+   * dc_campaign_maps.dungeon_data, so this bridge keeps the active room's
    * player-character entities aligned before validation and action processing.
    *
    * @param array $dungeon_payload
@@ -311,7 +311,6 @@ class CampaignCharacterRuntimeSyncService {
     $record_count = count($records);
     $record_identity_ms = 0.0;
     $record_backfill_ms = 0.0;
-    $record_backfill_persist_ms = 0.0;
     $record_placement_ms = 0.0;
     $record_placement_persist_ms = 0.0;
     $record_membership_sync_ms = 0.0;
@@ -333,44 +332,16 @@ class CampaignCharacterRuntimeSyncService {
       if ($force_active_room_placement) {
         $room_id = $active_room_id;
       }
-      $char_data = $this->decodeCharacterData($record);
       $source_character_id = (int) ($record['source_character_id'] ?? 0);
-      if ($source_character_id <= 0) {
-        throw new \RuntimeException(sprintf(
-          'Campaign runtime PC row %d is missing source_character_id.',
-          (int) ($record['id'] ?? 0)
-        ));
-      }
+      $follower_owner_id = $source_character_id > 0 ? $source_character_id : (int) ($record['id'] ?? 0);
+      $char_data = $this->loadCampaignPlayerCharacterState($record, $campaign_id);
       $stage_started_at = hrtime(true);
-      $backfill_result = $this->followerSubsystem->backfillPersistedActorRecordsOnCharacterData(
-        $char_data,
-        (string) $source_character_id
-      );
+      $backfill_result = $this->prepareFollowerProjection($char_data, $follower_owner_id);
       $record_backfill_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
       if (!empty($backfill_result['updated'])) {
         $backfilled_record_count++;
         $char_data = is_array($backfill_result['character_data'] ?? NULL) ? $backfill_result['character_data'] : $char_data;
-        $stage_started_at = hrtime(true);
-        $this->persistRuntimeCharacterData(
-          (int) ($record['id'] ?? 0),
-          $campaign_id,
-          $char_data
-        );
-        $record_backfill_persist_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
-        $record['character_data'] = json_encode($char_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
       }
-      $canonical_char_data = $this->loadCanonicalPlayerCharacterState($record, $campaign_id);
-      if ($canonical_char_data !== $char_data) {
-        $stage_started_at = hrtime(true);
-        $this->persistRuntimeCharacterData(
-          (int) ($record['id'] ?? 0),
-          $campaign_id,
-          $canonical_char_data
-        );
-        $record_backfill_persist_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
-        $record['character_data'] = json_encode($canonical_char_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-      }
-      $char_data = $canonical_char_data;
       $stage_started_at = hrtime(true);
       $placement = $this->resolveCharacterPlacement($dungeon_payload, $room_id, $record, $occupied[$room_id] ?? []);
       $placement_contract = $this->resolvePlacementRoomAndH3(
@@ -391,9 +362,9 @@ class CampaignCharacterRuntimeSyncService {
       $record_placement_persist_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
       $placement_persist_count++;
 
-      $hp_max = (int) ($record['hp_max'] ?: ($char_data['hp']['max'] ?? $char_data['calculated_stats']['max_hp'] ?? 20));
-      $hp_current = (int) ($record['hp_current'] ?: ($char_data['hp']['current'] ?? $hp_max));
-      $armor_class = (int) ($record['armor_class'] ?: ($char_data['ac'] ?? $char_data['calculated_stats']['ac'] ?? 10));
+      $hp_max = (int) ($record['hp_max'] ?? $char_data['hp']['max'] ?? $char_data['calculated_stats']['max_hp'] ?? 20);
+      $hp_current = (int) ($record['hp_current'] ?? $char_data['hp']['current'] ?? $hp_max);
+      $armor_class = (int) ($record['armor_class'] ?? $char_data['ac'] ?? $char_data['calculated_stats']['ac'] ?? 10);
       $resolved_class = is_array($char_data['class'] ?? NULL)
         ? (string) ($char_data['class']['name'] ?? '')
         : (string) ($char_data['class'] ?? '');
@@ -504,7 +475,7 @@ class CampaignCharacterRuntimeSyncService {
 
     if (!empty($diagnostic_context)) {
       \Drupal::logger('dungeoncrawler')->debug(
-        'Active-room player sync timing: campaign=@campaign_id actor=@actor_id trace=@trace_id total_ms=@total load_records_ms=@load_records_ms filter_records_ms=@filter_records_ms sync_npcs_ms=@sync_npcs_ms remove_existing_pc_ms=@remove_existing_pc_ms record_count=@record_count record_identity_ms=@record_identity_ms backfill_ms=@backfill_ms backfill_persist_ms=@backfill_persist_ms backfilled_records=@backfilled_records placement_ms=@placement_ms placement_persist_ms=@placement_persist_ms placement_persist_count=@placement_persist_count membership_sync_ms=@membership_sync_ms membership_sync_bypassed=@membership_sync_bypassed inject_followers_ms=@inject_followers_ms all_records=@all_records filtered_records=@filtered_records force_active_room_placement=@force_active_room_placement active_room_id=@active_room_id',
+        'Active-room player sync timing: campaign=@campaign_id actor=@actor_id trace=@trace_id total_ms=@total load_records_ms=@load_records_ms filter_records_ms=@filter_records_ms sync_npcs_ms=@sync_npcs_ms remove_existing_pc_ms=@remove_existing_pc_ms record_count=@record_count record_identity_ms=@record_identity_ms backfill_ms=@backfill_ms backfilled_records=@backfilled_records placement_ms=@placement_ms placement_persist_ms=@placement_persist_ms placement_persist_count=@placement_persist_count membership_sync_ms=@membership_sync_ms membership_sync_bypassed=@membership_sync_bypassed inject_followers_ms=@inject_followers_ms all_records=@all_records filtered_records=@filtered_records force_active_room_placement=@force_active_room_placement active_room_id=@active_room_id',
         [
           '@campaign_id' => $campaign_id,
           '@actor_id' => $preferred_actor_id,
@@ -517,7 +488,6 @@ class CampaignCharacterRuntimeSyncService {
           '@record_count' => $record_count,
           '@record_identity_ms' => $record_identity_ms,
           '@backfill_ms' => $record_backfill_ms,
-          '@backfill_persist_ms' => $record_backfill_persist_ms,
           '@backfilled_records' => $backfilled_record_count,
           '@placement_ms' => $record_placement_ms,
           '@placement_persist_ms' => $record_placement_persist_ms,
@@ -578,7 +548,9 @@ class CampaignCharacterRuntimeSyncService {
         ->condition('id', $owner_character_identifier)
         ->condition('source_character_id', $owner_character_identifier)
     );
+    $query->addExpression('CASE WHEN cc.id = :owner_id THEN 0 ELSE 1 END', 'owner_rank', [':owner_id' => $owner_character_identifier]);
     $owner_record = $query
+      ->orderBy('owner_rank')
       ->orderBy('updated', 'DESC')
       ->orderBy('id', 'DESC')
       ->range(0, 1)
@@ -597,7 +569,11 @@ class CampaignCharacterRuntimeSyncService {
       $owner_source_character_id = $owner_runtime_character_id;
     }
 
-    $char_data = $this->decodeCharacterData($owner_record);
+    $char_data = $this->loadCampaignPlayerCharacterState($owner_record, $campaign_id);
+    $backfill = $this->prepareFollowerProjection($char_data, $owner_source_character_id);
+    if (!empty($backfill['updated']) && is_array($backfill['character_data'] ?? NULL)) {
+      $char_data = $backfill['character_data'];
+    }
     $canonical_char_data = isset($char_data['character']) && is_array($char_data['character'])
       ? $char_data['character']
       : $char_data;
@@ -632,23 +608,23 @@ class CampaignCharacterRuntimeSyncService {
       if ($role_candidates === []) {
         $role_candidates = [$follower_kind];
       }
-      $follower_runtime_record = $this->queryFollowerRuntimeRecord($campaign_id, $role_candidates, [
-        'instance_id' => $instance_id,
-        'exclude_id' => $owner_runtime_character_id,
-      ]);
-      if ($follower_runtime_record === []) {
-        $follower_runtime_record = $this->queryFollowerRuntimeRecord($campaign_id, $role_candidates, [
-          'name' => $follower_display_name,
-          'exclude_id' => $owner_runtime_character_id,
-        ]);
-      }
+      $follower_runtime_record = $this->resolveFollowerRuntimeRecord(
+        $campaign_id,
+        $instance_id,
+        $follower_role,
+        $follower_display_name,
+        $owner_runtime_character_id,
+        $owner_source_character_id
+      );
       if ($follower_runtime_record === []) {
         $follower_runtime_record = $this->materializeMissingFollowerRuntimeRecord(
           $campaign_id,
           $instance_id,
           $role_candidates,
           $follower_display_name,
-          $owner_source_character_id
+          $owner_source_character_id,
+          $profile,
+          $owner_runtime_character_id
         );
       }
       if ($follower_runtime_record === []) {
@@ -661,7 +637,7 @@ class CampaignCharacterRuntimeSyncService {
         $campaign_id,
         $follower_runtime_record,
         $instance_id,
-        $owner_source_character_id,
+        $owner_runtime_character_id,
         $follower_display_name
       );
       $follower_runtime_character_id = (int) ($follower_runtime_record['id'] ?? 0);
@@ -672,27 +648,20 @@ class CampaignCharacterRuntimeSyncService {
         ));
       }
 
-      $follower_source_character_id = (int) ($follower_runtime_record['source_character_id'] ?? 0);
-      if ($follower_source_character_id <= 0) {
-        $follower_source_character_id = (int) ($metadata['source_character_id'] ?? 0);
-      }
-      if ($follower_source_character_id <= 0) {
-        throw new \RuntimeException(sprintf(
-          'Follower roster entry "%s" is missing source character identity.',
-          $instance_id
-        ));
-      }
-
-      $resolved_name = trim((string) ($profile['display_name'] ?? $metadata['display_name'] ?? $follower_runtime_record['name'] ?? ''));
+      $resolved_name = trim((string) ($follower_runtime_record['name'] ?? ''));
+      $runtime_state = json_decode((string) ($follower_runtime_record['state_data'] ?? '{}'), TRUE);
+      $runtime_state = is_array($runtime_state) ? $runtime_state : [];
+      $runtime_metadata = is_array($runtime_state['metadata'] ?? NULL) ? $runtime_state['metadata'] : [];
+      $resolved_role = trim((string) ($follower_runtime_record['role'] ?? $runtime_metadata['role'] ?? $follower_role));
       $followers[$instance_id] = [
         'runtime_entity_id' => $instance_id,
         'display_name' => $resolved_name !== '' ? $resolved_name : 'Follower',
         'follower_kind' => $follower_kind,
-        'role' => $follower_role !== '' ? $follower_role : $follower_kind,
+        'role' => $resolved_role !== '' ? $resolved_role : $follower_kind,
         'owner_character_id' => $owner_runtime_character_id,
         'owner_source_character_id' => $owner_source_character_id,
         'follower_character_id' => $follower_runtime_character_id,
-        'follower_source_character_id' => $follower_source_character_id,
+        'follower_source_character_id' => 0,
         'content_id' => (string) ($profile['content_id'] ?? ''),
         'portrait_url' => $this->resolveFollowerRuntimePortrait($follower_runtime_record),
       ];
@@ -816,7 +785,7 @@ class CampaignCharacterRuntimeSyncService {
 
     $stage_started_at = hrtime(true);
     $records = $this->database->select('dc_campaign_characters', 'cc')
-      ->fields('cc', ['id', 'instance_id', 'name', 'portrait', 'state_data', 'character_data', 'uid', 'source_character_id', 'position_q', 'position_r', 'position_h3', 'location_ref'])
+      ->fields('cc', ['id', 'instance_id', 'name', 'portrait', 'state_data', 'character_data', 'uid', 'source_character_id', 'hp_current', 'hp_max', 'armor_class', 'position_q', 'position_r', 'position_h3', 'location_ref'])
       ->condition('campaign_id', $campaign_id)
       ->condition('type', 'npc')
       ->condition('location_type', 'room')
@@ -863,6 +832,12 @@ class CampaignCharacterRuntimeSyncService {
         ? $character_data['spellcasting']
         : (is_array($character_data['spells'] ?? NULL) ? $character_data['spells'] : []);
       $resolved_conditions = is_array($character_data['conditions'] ?? NULL) ? array_values($character_data['conditions']) : [];
+      $resolved_stats = is_array($character_data['stats'] ?? NULL) ? $character_data['stats'] : [];
+      foreach (['hp_current' => 'currentHp', 'hp_max' => 'maxHp', 'armor_class' => 'ac'] as $column => $key) {
+        if (isset($record[$column])) {
+          $resolved_stats[$key] = (int) $record[$column];
+        }
+      }
       if (!$membership_sync_bypassed) {
         $stage_started_at = hrtime(true);
         $this->syncRuntimeActorInstitutionMemberships($campaign_id, 'npc', $instance_id, $character_data);
@@ -963,6 +938,12 @@ class CampaignCharacterRuntimeSyncService {
           if (!empty($state['description'])) {
             $entity['state']['metadata']['description'] = (string) $state['description'];
           }
+          $portrait_url = trim((string) (
+            $record['portrait'] ?? $character_data['portrait'] ?? ''
+          ));
+          if ($portrait_url !== '') {
+            $entity['state']['metadata']['portrait_url'] = $portrait_url;
+          }
           $entity['state']['character_data'] = $character_data;
           $entity['state']['metadata']['class'] = $resolved_class;
           $entity['state']['metadata']['ancestry'] = $resolved_ancestry;
@@ -972,6 +953,15 @@ class CampaignCharacterRuntimeSyncService {
           $entity['state']['metadata']['saves'] = $resolved_saves;
           $entity['state']['metadata']['spellcasting'] = $resolved_spellcasting;
           $entity['state']['metadata']['conditions'] = $resolved_conditions;
+          $entity['state']['metadata']['stats'] = array_replace(
+            is_array($entity['state']['metadata']['stats'] ?? NULL) ? $entity['state']['metadata']['stats'] : [],
+            $resolved_stats
+          );
+          foreach (['current' => 'currentHp', 'max' => 'maxHp'] as $key => $stat_key) {
+            if (isset($entity['state']['hit_points'][$key])) {
+              $entity['state']['metadata']['stats'][$stat_key] = (int) $entity['state']['hit_points'][$key];
+            }
+          }
           $entity['state']['equipment'] = $runtime_equipment;
           $entity['state']['inventory'] = $runtime_inventory;
           if ($runtime_currency !== []) {
@@ -1050,6 +1040,9 @@ class CampaignCharacterRuntimeSyncService {
           'metadata' => [
             'display_name' => $name,
             'name' => $name,
+            'portrait_url' => trim((string) (
+              $record['portrait'] ?? $character_data['portrait'] ?? ''
+            )),
             'role' => (string) ($state['role'] ?? 'npc'),
             'description' => (string) ($state['description'] ?? ''),
             'team' => (string) ($state['team'] ?? 'neutral'),
@@ -1067,6 +1060,7 @@ class CampaignCharacterRuntimeSyncService {
             'saves' => $resolved_saves,
             'spellcasting' => $resolved_spellcasting,
             'conditions' => $resolved_conditions,
+            'stats' => $resolved_stats,
             'equipment' => $runtime_equipment,
             'inventory' => $runtime_inventory,
             'currency' => $runtime_currency,
@@ -1250,6 +1244,15 @@ class CampaignCharacterRuntimeSyncService {
       return FALSE;
     }
 
+    if (trim((string) ($record['portrait'] ?? '')) !== ''
+      || ($this->isFollowerRuntimeCandidate($record, $state) && $this->resolveFollowerRuntimePortrait($record) !== '')) {
+      return FALSE;
+    }
+
+    if ($this->hasPortraitLinkForCampaignCharacter($campaign_id, $record_id)) {
+      return FALSE;
+    }
+
     $canonical_follower_portrait = $this->resolveCanonicalFollowerOwnerPortrait($campaign_id, $record, $state);
     if ($canonical_follower_portrait !== '') {
       $this->synchronizeFollowerRuntimePortrait($campaign_id, $record_id, $canonical_follower_portrait);
@@ -1262,24 +1265,11 @@ class CampaignCharacterRuntimeSyncService {
       return FALSE;
     }
 
-    if (trim((string) ($record['portrait'] ?? '')) !== '') {
-      return FALSE;
-    }
-
-    if ($this->hasPortraitLinkForCampaignCharacter($campaign_id, $record_id)) {
-      return FALSE;
-    }
-
     $instance_id = trim((string) ($record['instance_id'] ?? ''));
     if (
       $instance_id !== ''
       && $this->hasPortraitCarrierRuntimeNpc($campaign_id, 'instance_id', $instance_id, $record_id)
     ) {
-      return FALSE;
-    }
-
-    $name = trim((string) ($record['name'] ?? ''));
-    if ($name !== '' && $this->hasPortraitCarrierRuntimeNpc($campaign_id, 'name', $name, $record_id)) {
       return FALSE;
     }
 
@@ -1295,12 +1285,12 @@ class CampaignCharacterRuntimeSyncService {
     $role = strtolower(trim((string) ($record['role'] ?? $state['role'] ?? $metadata['role'] ?? '')));
     $follower_kind = strtolower(trim((string) ($state['follower_kind'] ?? $metadata['follower_kind'] ?? '')));
     return $follower_kind !== ''
-      || in_array($role, ['familiar', 'animal_companion', 'construct_companion', 'eidolon', 'companion', 'follower'], TRUE)
+      || in_array($role, FollowerSubsystemService::FOLLOWER_ROLES, TRUE)
       || preg_match('/^(?:familiar|animal-companion|construct-companion|eidolon)-\d+$/', $instance_id) === 1;
   }
 
   /**
-   * Resolve canonical follower portrait from owner actor record when available.
+   * Resolve a follower portrait reference from the campaign owner.
    */
   protected function resolveCanonicalFollowerOwnerPortrait(int $campaign_id, array $record, array $state = []): string {
     $instance_id = strtolower(trim((string) ($record['instance_id'] ?? '')));
@@ -1338,14 +1328,22 @@ class CampaignCharacterRuntimeSyncService {
     }
 
     $owner_query = $this->database->select('dc_campaign_characters', 'cc')
-      ->fields('cc', ['id', 'character_data'])
+      ->fields('cc', ['id'])
       ->condition('campaign_id', $campaign_id)
       ->condition('type', 'pc');
-    $owner_query->condition(
-      $owner_query->orConditionGroup()
-        ->condition('id', $owner_source_character_id)
-        ->condition('source_character_id', $owner_source_character_id)
-    );
+    $runtime_owner_id = (int) ($state['_campaign_owner_actor_id'] ?? 0);
+    if ($runtime_owner_id > 0) {
+      $owner_query->condition('id', $runtime_owner_id);
+    }
+    else {
+      $owner_query->condition(
+        $owner_query->orConditionGroup()
+          ->condition('id', $owner_source_character_id)
+          ->condition('source_character_id', $owner_source_character_id)
+      );
+      $owner_query->addExpression('CASE WHEN cc.id = :owner_id THEN 0 ELSE 1 END', 'owner_rank', [':owner_id' => $owner_source_character_id]);
+      $owner_query->orderBy('owner_rank');
+    }
     $owner_record = $owner_query
       ->orderBy('updated', 'DESC')
       ->orderBy('id', 'DESC')
@@ -1353,10 +1351,17 @@ class CampaignCharacterRuntimeSyncService {
       ->execute()
       ->fetchAssoc();
     if (!is_array($owner_record)) {
+      if ($runtime_owner_id > 0) {
+        throw new \UnexpectedValueException('campaign_follower_owner_missing:' . $runtime_owner_id);
+      }
       return '';
     }
 
-    $decoded = $this->decodeCharacterData($owner_record);
+    $decoded = $this->loadCampaignPlayerCharacterState($owner_record, $campaign_id);
+    $backfill = $this->prepareFollowerProjection($decoded, $owner_source_character_id);
+    if (!empty($backfill['updated']) && is_array($backfill['character_data'] ?? NULL)) {
+      $decoded = $backfill['character_data'];
+    }
     $owner_char_data = isset($decoded['character']) && is_array($decoded['character']) ? $decoded['character'] : $decoded;
     $candidates = [];
     if ($follower_kind !== '' && is_array($owner_char_data['follower_actor_records'][$follower_kind] ?? NULL)) {
@@ -1420,77 +1425,34 @@ class CampaignCharacterRuntimeSyncService {
    * Check whether canonical NPC library already has a portrait for this identity.
    */
   protected function resolveCanonicalLibraryNpcPortrait(array $record, string $content_id, array $state): ?array {
-    $instance_candidates = [];
-    $content_id = trim($content_id);
-    if ($content_id !== '') {
-      $instance_candidates[] = $content_id;
-      if (!str_starts_with($content_id, 'npc_')) {
-        $instance_candidates[] = 'npc_' . $content_id;
-      }
+    $source_id = trim((string) ($state['source_canonical_actor_id'] ?? ''));
+    if ($source_id === '') {
+      return NULL;
     }
 
-    $record_instance = trim((string) ($record['instance_id'] ?? ''));
-    if ($record_instance !== '') {
-      $instance_candidates[] = $record_instance;
-      if (str_starts_with($record_instance, 'npc_')) {
-        $instance_candidates[] = substr($record_instance, strlen('npc_'));
-      }
-    }
-    $instance_candidates = array_values(array_unique(array_filter($instance_candidates, static fn(string $candidate): bool => $candidate !== '')));
-
-    $library_row_id = FALSE;
-    if ($instance_candidates !== []) {
-      $library_row_id = $this->database->select('dungeoncrawler_content_characters', 'c')
-        ->fields('c', ['id'])
-        ->condition('c.type', 'npc')
-        ->condition('c.instance_id', $instance_candidates, 'IN')
-        ->orderBy('c.updated', 'DESC')
-        ->orderBy('c.id', 'DESC')
-        ->range(0, 1)
-        ->execute()
-        ->fetchField();
-    }
-
-    if ($library_row_id === FALSE) {
-      $name = trim((string) (
-        $record['name']
-        ?? $state['metadata']['display_name']
-        ?? $state['metadata']['name']
-        ?? ''
-      ));
-      if ($name !== '') {
-        $candidates = $this->database->select('dungeoncrawler_content_characters', 'c')
-          ->fields('c', ['id', 'state_data'])
-          ->condition('c.type', 'npc')
-          ->condition('c.state_data', '%' . $this->database->escapeLike($name) . '%', 'LIKE')
-          ->orderBy('c.id', 'DESC')
-          ->execute()
-          ->fetchAllAssoc('id');
-        if (is_array($candidates)) {
-          foreach ($candidates as $candidate) {
-            $state_data = json_decode((string) ($candidate->state_data ?? '{}'), TRUE);
-            if (!is_array($state_data) || trim((string) ($state_data['name'] ?? '')) !== $name) {
-              continue;
-            }
-            $library_row_id = (int) ($candidate->id ?? 0);
-            break;
-          }
-        }
-      }
-    }
-
-    $library_row_id = (int) $library_row_id;
+    $library_row_id = (int) $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['id'])
+      ->condition('c.campaign_id', 0)
+      ->condition('c.lifecycle_state', 'canonical_template')
+      ->condition('c.type', 'npc')
+      ->condition('c.instance_id', $source_id)
+      ->range(0, 1)
+      ->execute()
+      ->fetchField();
     if ($library_row_id <= 0) {
       return NULL;
     }
 
-    $link_row = $this->database->select('dc_generated_image_links', 'l')
+    $link_query = $this->database->select('dc_generated_image_links', 'l')
       ->fields('l', ['image_id'])
-      ->condition('l.table_name', 'dungeoncrawler_content_characters')
+      ->condition('l.table_name', 'dc_campaign_characters')
       ->condition('l.object_id', (string) $library_row_id)
       ->condition('l.slot', 'portrait')
-      ->condition('l.variant', 'original')
-      ->isNull('l.campaign_id')
+      ->condition('l.variant', 'original');
+    $link_query->condition($link_query->orConditionGroup()
+      ->condition('l.campaign_id', 0)
+      ->isNull('l.campaign_id'));
+    $link_row = $link_query
       ->orderBy('l.is_primary', 'DESC')
       ->orderBy('l.created', 'DESC')
       ->range(0, 1)
@@ -1631,7 +1593,7 @@ class CampaignCharacterRuntimeSyncService {
       return FALSE;
     }
 
-    if (!in_array($identity_field, ['instance_id', 'name'], TRUE)) {
+    if ($identity_field !== 'instance_id') {
       return FALSE;
     }
 
@@ -1902,7 +1864,7 @@ class CampaignCharacterRuntimeSyncService {
     }
 
     $room_name = trim((string) ($room['name'] ?? ''));
-    $exact_room_id = $this->database->select('dc_campaign_rooms', 'r')
+    $exact_room_id = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $active_room_id)
@@ -1914,7 +1876,7 @@ class CampaignCharacterRuntimeSyncService {
     }
 
     if ($room_name !== '') {
-      $room_ids_by_name = $this->database->select('dc_campaign_rooms', 'r')
+      $room_ids_by_name = $this->database->select('dc_campaign_districts', 'r')
         ->fields('r', ['room_id'])
         ->condition('campaign_id', $campaign_id)
         ->condition('name', $room_name)
@@ -1939,19 +1901,26 @@ class CampaignCharacterRuntimeSyncService {
   }
 
   /**
-   * Load canonical player state for runtime sync.
+   * Prepare follower records for projection without rewriting the owner.
    */
-  protected function loadCanonicalPlayerCharacterState(array $record, int $campaign_id): array {
+  private function prepareFollowerProjection(array $character_data, int $owner_id): array {
+    return $this->followerSubsystem->backfillPersistedActorRecordsOnCharacterData($character_data, (string) $owner_id);
+  }
+
+  /**
+   * Load the campaign player's current state for runtime sync.
+   */
+  protected function loadCampaignPlayerCharacterState(array $record, int $campaign_id): array {
     $record_id = (int) ($record['id'] ?? 0);
     if ($record_id <= 0 || $campaign_id <= 0) {
-      throw new \RuntimeException('Campaign runtime sync contract violation: canonical player state requires positive record id and campaign id.');
+      throw new \RuntimeException('Campaign runtime sync contract violation: player state requires positive record id and campaign id.');
     }
 
     $instance_id = trim((string) ($record['instance_id'] ?? ''));
     $state = $this->getCharacterStateService()->getState((string) $record_id, $campaign_id, $instance_id !== '' ? $instance_id : NULL);
     if (!is_array($state) || $state === []) {
       throw new \RuntimeException(sprintf(
-        'Campaign runtime sync contract violation: canonical player state unavailable for campaign %d character %d.',
+        'Campaign runtime sync contract violation: player state unavailable for campaign %d character %d.',
         $campaign_id,
         $record_id
       ));
@@ -1972,22 +1941,6 @@ class CampaignCharacterRuntimeSyncService {
       throw new \RuntimeException('Campaign runtime sync contract violation: character state service has unexpected type.');
     }
     return $service;
-  }
-
-  /**
-   * Persist updated runtime character_data for a campaign-character row.
-   */
-  protected function persistRuntimeCharacterData(int $record_id, int $campaign_id, array $character_data): void {
-    if ($record_id <= 0 || $campaign_id <= 0) {
-      return;
-    }
-    $this->database->update('dc_campaign_characters')
-      ->fields([
-        'character_data' => json_encode($character_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-      ])
-      ->condition('id', $record_id)
-      ->condition('campaign_id', $campaign_id)
-      ->execute();
   }
 
   /**
@@ -2029,8 +1982,8 @@ class CampaignCharacterRuntimeSyncService {
   /**
    * Persist the selected PC and its campaign-scoped followers during traversal.
    *
-   * The source character ID binds follower rows to their owner; the campaign,
-   * instance ID and projected owner metadata must also agree before any move.
+   * Campaign owner identity and projected owner metadata must agree before
+   * moving a follower.
    */
   public function persistTraversingOwnerAndFollowers(array &$dungeon_payload, int $campaign_id, string $actor_id, string $room_id): array {
     $dungeon_payload['campaign_id'] = $campaign_id;
@@ -2048,7 +2001,7 @@ class CampaignCharacterRuntimeSyncService {
     $owner_id = (int) $owner['id'];
     $source_id = (int) $owner['source_character_id'];
     if ($source_id <= 0) {
-      throw new \RuntimeException(sprintf('Navigation placement contract violation: campaign %d actor %s has no source character.', $campaign_id, $actor_id));
+      $source_id = $owner_id;
     }
     if (!is_array($dungeon_payload['entities'] ?? NULL)) {
       throw new \RuntimeException(sprintf('Navigation placement contract violation: campaign %d has no actor entity slice.', $campaign_id));
@@ -2079,10 +2032,10 @@ class CampaignCharacterRuntimeSyncService {
     ]);
 
     $followers = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'instance_id', 'role'])
+      ->fields('c', ['id', 'instance_id', 'role', 'state_data'])
       ->condition('campaign_id', $campaign_id)
-      ->condition('source_character_id', $source_id)
-      ->condition('role', 'player', '<>')
+      ->condition('type', 'npc')
+      ->condition('role', FollowerSubsystemService::FOLLOWER_ROLES, 'IN')
       ->execute()
       ->fetchAll(FetchAs::Associative);
     $occupied = [$owner_q . ',' . $owner_r => TRUE];
@@ -2096,6 +2049,9 @@ class CampaignCharacterRuntimeSyncService {
     }
     $mutations = [];
     foreach ($followers as $follower) {
+      if (!$this->followerBelongsToCampaignOwner($follower, $owner_id)) {
+        continue;
+      }
       $follower_id = trim((string) ($follower['instance_id'] ?? ''));
       if ($follower_id === '') {
         throw new \RuntimeException(sprintf('Navigation placement contract violation: campaign %d follower row %d lacks instance_id.', $campaign_id, (int) $follower['id']));
@@ -2136,23 +2092,29 @@ class CampaignCharacterRuntimeSyncService {
    */
   public function assertTraversingPlacementsPersisted(int $campaign_id, string $actor_id, string $room_id): void {
     $owner = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['source_character_id'])
+      ->fields('c', ['id', 'source_character_id'])
       ->condition('campaign_id', $campaign_id)
       ->condition('instance_id', $actor_id)
       ->condition('role', 'player')
       ->range(0, 1)->execute()->fetchAssoc();
-    if (!is_array($owner) || (int) ($owner['source_character_id'] ?? 0) <= 0) {
+    if (!is_array($owner) || (int) ($owner['id'] ?? 0) <= 0) {
       throw new \RuntimeException(sprintf('Navigation verification contract violation: campaign %d has no owner for actor %s.', $campaign_id, $actor_id));
     }
+    $owner_id = (int) $owner['id'];
+    $source_id = (int) ($owner['source_character_id'] ?? 0) ?: $owner_id;
     $query = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'instance_id', 'last_room_id'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('source_character_id', (int) $owner['source_character_id']);
+      ->fields('c', ['id', 'instance_id', 'last_room_id', 'state_data'])
+      ->condition('campaign_id', $campaign_id);
     $query->condition($query->orConditionGroup()
-      ->condition('instance_id', $actor_id)
-      ->condition('role', 'player', '<>'));
+      ->condition('id', $owner_id)
+      ->condition($query->andConditionGroup()
+        ->condition('type', 'npc')
+        ->condition('role', FollowerSubsystemService::FOLLOWER_ROLES, 'IN')));
     $rows = $query->execute()->fetchAll(FetchAs::Associative);
     foreach ($rows as $row) {
+      if ((int) $row['id'] !== $owner_id && !$this->followerBelongsToCampaignOwner($row, $owner_id)) {
+        continue;
+      }
       $instance_id = trim((string) ($row['instance_id'] ?? ''));
       if ($instance_id === '') {
         throw new \RuntimeException(sprintf('Navigation verification contract violation: campaign %d character row %d lacks instance_id.', $campaign_id, (int) $row['id']));
@@ -2249,6 +2211,9 @@ class CampaignCharacterRuntimeSyncService {
     $has_canonical_room_placement = $record_room_id === $room_id
       && $this->canResolvePlacementH3FromPayloadOrSparse($dungeon_payload, $room_id, $preferred['q'], $preferred['r'])
       && ($room_hexes === [] || $this->roomContainsHex($room_hexes, $preferred['q'], $preferred['r']));
+    if ($has_canonical_room_placement) {
+      return $preferred;
+    }
     if (!$has_canonical_room_placement) {
       $entry_hex = $this->resolveRoomEntryHexCoordinate($dungeon_payload, $room_id);
       if (is_array($entry_hex)) {
@@ -2610,7 +2575,7 @@ class CampaignCharacterRuntimeSyncService {
     $dungeon_id = trim((string) ($dungeon_payload['dungeon_id'] ?? ''));
     if ($dungeon_id !== '') {
       $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c');
-      $query->innerJoin('dc_campaign_dungeons', 'd', 'd.dungeon_id = c.dungeon_id');
+      $query->innerJoin('dc_campaign_maps', 'd', 'd.dungeon_id = c.dungeon_id');
       $indexed = $query->fields('c', ['h3_index'])
         ->condition('d.campaign_id', $campaign_id)
         ->condition('c.dungeon_id', $dungeon_id)
@@ -2773,6 +2738,9 @@ class CampaignCharacterRuntimeSyncService {
       $extra_metadata = is_array($profile['metadata'] ?? NULL) ? $profile['metadata'] : [];
       $owner_runtime_character_id = (int) ($record['id'] ?? 0);
       $owner_source_character_id = (int) ($record['source_character_id'] ?? 0);
+      if ($owner_source_character_id <= 0) {
+        $owner_source_character_id = $owner_runtime_character_id;
+      }
       $follower_role = strtolower(trim((string) ($profile['role'] ?? $extra_metadata['role'] ?? $profile['follower_kind'] ?? 'follower')));
       $follower_display_name = trim((string) ($profile['display_name'] ?? $extra_metadata['display_name'] ?? $extra_metadata['name'] ?? ''));
       $follower_runtime_record = $this->resolveFollowerRuntimeRecord(
@@ -2782,6 +2750,31 @@ class CampaignCharacterRuntimeSyncService {
         $follower_display_name,
         $owner_runtime_character_id,
         $owner_source_character_id
+      );
+      if ($follower_runtime_record === [] && !$preserve_native_actor_placement) {
+        $follower_runtime_record = $this->materializeMissingFollowerRuntimeRecord(
+          $campaign_id,
+          $instance_id,
+          $this->buildFollowerRoleCandidates($follower_role),
+          $follower_display_name,
+          $owner_source_character_id,
+          $profile,
+          $owner_runtime_character_id
+        );
+      }
+      if ($follower_runtime_record === []) {
+        throw new \RuntimeException(sprintf(
+          'Follower runtime actor %s is missing from campaign %d.',
+          $instance_id,
+          $campaign_id
+        ));
+      }
+      $follower_runtime_record = $this->enforceFollowerRuntimeRecordIdentity(
+        $campaign_id,
+        $follower_runtime_record,
+        $instance_id,
+        $owner_runtime_character_id,
+        $follower_display_name
       );
       if ($preserve_native_actor_placement && trim((string) ($follower_runtime_record['position_h3'] ?? '')) !== '') {
         $follower_room_id = $this->resolveRecordRoomId($follower_runtime_record);
@@ -2806,20 +2799,9 @@ class CampaignCharacterRuntimeSyncService {
         }
         $this->assertNativeReadActorPlacement($campaign_id, $follower_runtime_record, $room_id);
       }
-      $follower_runtime_record = $this->enforceFollowerRuntimeRecordIdentity(
-        $campaign_id,
-        $follower_runtime_record,
-        $instance_id,
-        $owner_source_character_id,
-        $follower_display_name
-      );
       $follower_runtime_character_id = (int) ($follower_runtime_record['id'] ?? 0);
       if ($follower_runtime_character_id === $owner_runtime_character_id) {
         $follower_runtime_character_id = 0;
-      }
-      $follower_source_character_id = (int) ($follower_runtime_record['source_character_id'] ?? 0);
-      if ($follower_source_character_id <= 0) {
-        $follower_source_character_id = (int) ($extra_metadata['source_character_id'] ?? 0);
       }
       $follower_portrait = $this->resolveFollowerRuntimePortrait($follower_runtime_record);
       $follower_metadata = array_merge($extra_metadata, [
@@ -2838,8 +2820,7 @@ class CampaignCharacterRuntimeSyncService {
         'character_id' => $follower_runtime_character_id,
         'campaign_character_id' => $follower_runtime_character_id,
         'follower_character_id' => $follower_runtime_character_id,
-        'source_character_id' => $follower_source_character_id,
-        'follower_source_character_id' => $follower_source_character_id,
+        'follower_source_character_id' => 0,
         'runtime_entity_id' => $instance_id,
         'traits' => is_array($profile['traits'] ?? NULL) ? $profile['traits'] : [],
         'attacks' => is_array($profile['attacks'] ?? NULL) ? $profile['attacks'] : [],
@@ -2999,8 +2980,8 @@ class CampaignCharacterRuntimeSyncService {
   /**
    * Resolve campaign runtime follower row for entity metadata identity/portrait.
    *
-   * Follower runtime rows do not always carry a stable instance_id, so this uses
-   * strict criteria first and deterministic fallbacks second.
+   * A follower is identified by its campaign instance ID, never by its name
+   * or by another follower owned by the same character.
    */
   protected function resolveFollowerRuntimeRecord(
     int $campaign_id,
@@ -3010,7 +2991,7 @@ class CampaignCharacterRuntimeSyncService {
     int $owner_runtime_character_id,
     int $owner_source_character_id
   ): array {
-    if ($campaign_id <= 0) {
+    if ($campaign_id <= 0 || $instance_id === '') {
       return [];
     }
 
@@ -3020,28 +3001,25 @@ class CampaignCharacterRuntimeSyncService {
       $role_candidates = ['follower'];
     }
 
-    if ($instance_id !== '') {
-      $record = $this->queryFollowerRuntimeRecord($campaign_id, $role_candidates, ['instance_id' => $instance_id]);
-      if ($record !== []) {
-        return $record;
-      }
+    $record = $this->queryFollowerRuntimeRecord($campaign_id, $role_candidates, $instance_id);
+    if ($record !== []) {
+      $this->assertFollowerCampaignOwner($record, $owner_runtime_character_id);
     }
+    return $record;
+  }
 
-    if ($display_name !== '') {
-      $record = $this->queryFollowerRuntimeRecord($campaign_id, $role_candidates, ['name' => $display_name]);
-      if ($record !== []) {
-        return $record;
-      }
+  private function assertFollowerCampaignOwner(array $record, int $owner_runtime_character_id): void {
+    if (!$this->followerBelongsToCampaignOwner($record, $owner_runtime_character_id)) {
+      throw new \DomainException('campaign_follower_identity_conflict:' . (string) ($record['instance_id'] ?? ''));
     }
+  }
 
-    if ($owner_source_character_id > 0) {
-      $record = $this->queryFollowerRuntimeRecord($campaign_id, $role_candidates, ['source_character_id' => $owner_source_character_id]);
-      if ($record !== []) {
-        return $record;
-      }
+  private function followerBelongsToCampaignOwner(array $record, int $owner_runtime_character_id): bool {
+    $state = json_decode((string) (($record['state_data'] ?? '') ?: '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($state)) {
+      throw new \UnexpectedValueException('campaign_follower_state_invalid:' . (string) ($record['instance_id'] ?? ''));
     }
-
-    return $this->queryFollowerRuntimeRecord($campaign_id, $role_candidates, ['exclude_id' => $owner_runtime_character_id]);
+    return (int) ($state['_campaign_owner_actor_id'] ?? 0) === $owner_runtime_character_id;
   }
 
   /**
@@ -3078,34 +3056,21 @@ class CampaignCharacterRuntimeSyncService {
   }
 
   /**
-   * Query a candidate follower runtime row by deterministic criteria.
-   *
-   * @param array<string,mixed> $criteria
-   *   Supported keys: instance_id, name, source_character_id, exclude_id.
+   * Query a follower runtime row by campaign and instance identity.
    */
-  protected function queryFollowerRuntimeRecord(int $campaign_id, array $role_candidates, array $criteria = []): array {
+  protected function queryFollowerRuntimeRecord(int $campaign_id, array $role_candidates, string $instance_id): array {
     $query = $this->database->select('dc_campaign_characters', 'cc')
       ->fields('cc', ['id', 'source_character_id', 'instance_id', 'name', 'role', 'portrait', 'character_data', 'position_q', 'position_r', 'position_h3', 'location_type', 'location_ref', 'last_room_id', 'state_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('type', 'npc')
-      ->condition('role', $role_candidates, 'IN');
+      ->condition('role', $role_candidates, 'IN')
+      ->condition('instance_id', $instance_id);
 
-    if (!empty($criteria['instance_id'])) {
-      $query->condition('instance_id', (string) $criteria['instance_id']);
+    $records = $query->orderBy('id', 'DESC')->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($records) > 1) {
+      throw new \UnexpectedValueException('campaign_follower_identity_ambiguous:' . $instance_id);
     }
-    if (!empty($criteria['name'])) {
-      $query->condition('name', (string) $criteria['name']);
-    }
-    if (!empty($criteria['source_character_id'])) {
-      $query->condition('source_character_id', (int) $criteria['source_character_id']);
-    }
-    if (!empty($criteria['exclude_id'])) {
-      $query->condition('id', (int) $criteria['exclude_id'], '<>');
-    }
-
-    $query->orderBy('id', 'DESC')->range(0, 1);
-    $record = $query->execute()->fetchAssoc();
-    return is_array($record) ? $record : [];
+    return $records[0] ?? [];
   }
 
   /**
@@ -3197,9 +3162,11 @@ class CampaignCharacterRuntimeSyncService {
     string $instance_id,
     array $role_candidates,
     string $display_name,
-    int $owner_source_character_id
+    int $owner_source_character_id,
+    array $profile,
+    int $owner_runtime_character_id
   ): array {
-    if ($campaign_id <= 0 || $instance_id === '' || $display_name === '' || $owner_source_character_id <= 0) {
+    if ($campaign_id <= 0 || $instance_id === '' || $display_name === '' || $owner_source_character_id <= 0 || $owner_runtime_character_id <= 0) {
       return [];
     }
 
@@ -3208,23 +3175,27 @@ class CampaignCharacterRuntimeSyncService {
       $role = 'follower';
     }
     $now = time();
-    $minimal_payload = [
+    $minimal_payload = array_replace(is_array($profile['metadata'] ?? NULL) ? $profile['metadata'] : [], [
       'name' => $display_name,
       'role' => $role,
       'display_name' => $display_name,
-      'team' => 'ally',
+      'team' => (string) ($profile['team'] ?? 'ally'),
       'runtime_entity_id' => $instance_id,
-      'source_character_id' => $owner_source_character_id,
+      '_campaign_owner_actor_id' => $owner_runtime_character_id,
       '_campaign_identity' => [
         'explicit_clone' => TRUE,
-        'source_character_id_role' => 'owner',
+        'scope' => 'campaign_follower',
       ],
-      'stats' => [
-        'maxHp' => 1,
-        'currentHp' => 1,
-        'ac' => 10,
-      ],
-    ];
+    ]);
+    $stats = is_array($minimal_payload['stats'] ?? NULL) ? $minimal_payload['stats'] : [];
+    $hp_max = (int) ($stats['maxHp'] ?? 1);
+    $hp_current = (int) ($stats['currentHp'] ?? $hp_max);
+    $armor_class = (int) ($stats['ac'] ?? 10);
+    $minimal_payload['stats'] = array_replace($stats, [
+      'maxHp' => $hp_max,
+      'currentHp' => $hp_current,
+      'ac' => $armor_class,
+    ]);
 
     $transaction = $this->database->startTransaction();
     try {
@@ -3237,10 +3208,10 @@ class CampaignCharacterRuntimeSyncService {
       }
       if ($matches !== []) {
         $existing = $matches[0];
-        if (($existing['type'] ?? NULL) !== 'npc' || ($existing['role'] ?? NULL) !== $role
-          || (int) ($existing['source_character_id'] ?? 0) !== $owner_source_character_id) {
+        if (($existing['type'] ?? NULL) !== 'npc' || ($existing['role'] ?? NULL) !== $role) {
           throw new \DomainException('campaign_follower_identity_conflict:' . $instance_id);
         }
+        $this->assertFollowerCampaignOwner($existing, $owner_runtime_character_id);
         return $existing;
       }
       $authority = $this->actorCommands ?? \Drupal::service('dungeoncrawler_content.actor_command_processor');
@@ -3255,7 +3226,7 @@ class CampaignCharacterRuntimeSyncService {
         'joined' => $now,
         'instance_id' => $instance_id,
         'type' => 'npc',
-        'state_data' => json_encode($minimal_payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        'state_data' => json_encode($minimal_payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
         'location_type' => 'global',
         'location_ref' => '',
         'updated' => $now,
@@ -3263,17 +3234,17 @@ class CampaignCharacterRuntimeSyncService {
         'level' => 1,
         'ancestry' => '',
         'class' => $role,
-        'character_data' => json_encode($minimal_payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        'character_data' => json_encode($minimal_payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+        'portrait' => (string) ($minimal_payload['portrait_url'] ?? $minimal_payload['portrait'] ?? ''),
         'status' => 1,
-        'hp_current' => 1,
-        'hp_max' => 1,
-        'armor_class' => 10,
+        'hp_current' => $hp_current,
+        'hp_max' => $hp_max,
+        'armor_class' => $armor_class,
         'experience_points' => 0,
         'position_q' => 0,
         'position_r' => 0,
         'position_h3' => '',
         'last_room_id' => '',
-        'source_character_id' => $owner_source_character_id,
         'lifecycle_state' => 'campaign_npc',
       ], $principal);
       $insert_id = (int) ($receipt['actor_row_id'] ?? 0);
@@ -3398,51 +3369,26 @@ class CampaignCharacterRuntimeSyncService {
   }
 
   /**
-   * Enforce runtime follower row identity contract for lookup stability.
+   * Require the expected runtime follower identity without changing ownership.
    *
    * - instance_id must match the follower actor contract instance_id
-   * - source_character_id must be the owner source character id
+   * - _campaign_owner_actor_id must identify the exact owner actor
    */
   protected function enforceFollowerRuntimeRecordIdentity(
     int $campaign_id,
     array $follower_record,
     string $expected_instance_id,
-    int $owner_source_character_id,
+    int $owner_runtime_character_id,
     string $expected_display_name = ''
   ): array {
     $record_id = (int) ($follower_record['id'] ?? 0);
-    if ($campaign_id <= 0 || $record_id <= 0) {
-      return $follower_record;
-    }
-
-    $fields = [];
     $current_instance_id = trim((string) ($follower_record['instance_id'] ?? ''));
-    if ($expected_instance_id !== '' && $current_instance_id !== $expected_instance_id) {
-      $fields['instance_id'] = $expected_instance_id;
-    }
-
-    $current_source_character_id = (int) ($follower_record['source_character_id'] ?? 0);
-    if ($owner_source_character_id > 0 && $current_source_character_id !== $owner_source_character_id) {
-      $fields['source_character_id'] = $owner_source_character_id;
-    }
-
-    $current_name = trim((string) ($follower_record['name'] ?? ''));
-    if ($current_name === '' && $expected_display_name !== '') {
-      $fields['name'] = $expected_display_name;
-    }
-
-    if ($fields === []) {
-      return $follower_record;
-    }
-
-    $this->database->update('dc_campaign_characters')
-      ->fields($fields)
-      ->condition('campaign_id', $campaign_id)
-      ->condition('id', $record_id)
-      ->execute();
-
-    foreach ($fields as $key => $value) {
-      $follower_record[$key] = $value;
+    $state = json_decode((string) ($follower_record['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+    $current_owner_actor_id = is_array($state) ? (int) ($state['_campaign_owner_actor_id'] ?? 0) : 0;
+    if ($campaign_id <= 0 || $record_id <= 0 || $expected_instance_id === ''
+      || $current_instance_id !== $expected_instance_id
+      || $current_owner_actor_id !== $owner_runtime_character_id) {
+      throw new \UnexpectedValueException('campaign_follower_identity_conflict:' . $expected_instance_id);
     }
     return $follower_record;
   }

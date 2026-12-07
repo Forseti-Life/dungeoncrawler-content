@@ -185,7 +185,14 @@ class QuestGeneratorService {
     ?array $room_source = NULL,
     ?array $giver_actor_pin = NULL,
     ?array $storyline_goal_source = NULL,
+    ?array $campaign_definition = NULL,
   ): array {
+    $quest_source_pin = NULL;
+    $loot_source_pins = NULL;
+    $giver_policy_pin = NULL;
+    $room_source = NULL;
+    $giver_actor_pin = NULL;
+    $storyline_goal_source = NULL;
     try {
       $context['campaign_id'] = $campaign_id;
 
@@ -230,7 +237,21 @@ class QuestGeneratorService {
       if ($quest_source_pin !== NULL && (($location === NULL) !== ($room_source === NULL))) {
         throw new \UnexpectedValueException('storyline_quest_room_source_incomplete:' . $template_id);
       }
-      if ($quest_source_pin !== NULL) {
+      if ($campaign_definition !== NULL) {
+        if ($quest_source_pin !== NULL || ($campaign_definition['template_id'] ?? NULL) !== $template_id) {
+          throw new \InvalidArgumentException('campaign_generated_quest_identity_invalid:' . $template_id);
+        }
+        $template = $campaign_definition;
+        $template['name'] = (string) ($campaign_definition['name'] ?? $template_id);
+        $template['description'] = (string) ($campaign_definition['description'] ?? '');
+        $template['quest_type'] = (string) ($campaign_definition['quest_type'] ?? 'main');
+        foreach (['objectives_schema', 'rewards_schema', 'prerequisites', 'story_impact'] as $field) {
+          $template[$field] = json_encode($campaign_definition[$field] ?? [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        }
+        $objectives_schema = $campaign_definition['objectives_schema'] ?? [];
+        $rewards_schema = $campaign_definition['rewards_schema'] ?? [];
+      }
+      elseif ($quest_source_pin !== NULL) {
         $template = CanonicalQuestTemplateService::requireStorylineQuestSourcePin($template_id, $quest_source_pin);
         $version = $template['version'] ?? NULL;
         if ($template_id === '' || trim($template_id) !== $template_id
@@ -273,21 +294,7 @@ class QuestGeneratorService {
       }
       else {
         try {
-          $selected_version = $context['quest_template_version'] ?? NULL;
-          if ($selected_version !== NULL && (!is_string($selected_version)
-            || $selected_version === '' || trim($selected_version) !== $selected_version)) {
-            throw new \InvalidArgumentException('quest_published_version_invalid:' . $template_id);
-          }
-          if ($selected_version !== NULL && str_starts_with($selected_version, 'd:')) {
-            $template = $this->questTemplateAuthority()->requireCampaignQuestTemplateRow(
-              $campaign_id, (string) ($context['storyline_id'] ?? ''), $template_id, $selected_version
-            );
-          }
-          else {
-            $template = $selected_version === NULL
-              ? $this->questTemplateAuthority()->requireCanonicalQuestTemplateRow($template_id)
-              : $this->questTemplateAuthority()->requirePublishedQuestTemplateRow($template_id, $selected_version);
-          }
+          $template = $this->questTemplateAuthority()->requireLatestPublishedQuestTemplateRow($template_id);
         }
         catch (\OutOfBoundsException | \UnexpectedValueException $e) {
           throw $this->selectionFailed('/template_id', 'The canonical quest template could not be selected.', [
@@ -338,28 +345,6 @@ class QuestGeneratorService {
         $campaign_id
       );
 
-      // Validate quest destinations (hard-fail if invalid)
-      if (!empty($generated_objectives)) {
-        try {
-          $dungeon_data = $this->getDungeonDataForContext($campaign_id, $context);
-          $this->materializeCanonicalDestinationRoomsForObjectives(
-            $campaign_id,
-            $context,
-            $dungeon_data,
-            $generated_objectives
-          );
-          $canonical_destination_anchors = $this->buildCanonicalDestinationAnchorsForObjectives($generated_objectives);
-          $this->getQuestDestinationValidator()->validateQuestObjectives(
-            ['quest_id' => $template_id, 'objectives' => $generated_objectives],
-            $dungeon_data,
-            $canonical_destination_anchors
-          );
-        } catch (\InvalidArgumentException $e) {
-          $this->logger->error('Quest destination validation failed: @error', ['@error' => $e->getMessage()]);
-          throw $e;
-        }
-      }
-
       // Scale rewards
       $generated_rewards = $this->scaleRewards(
         $rewards_schema,
@@ -369,15 +354,8 @@ class QuestGeneratorService {
       );
 
       // Build quest data
-      $template_version = trim((string) ($template['version'] ?? '1.0.0'));
-      if ($template_version === '') {
-        $template_version = '1.0.0';
-      }
+      $template_version = $campaign_definition === NULL ? trim((string) ($template['version'] ?? '')) : NULL;
       $pinned_json_flags = $quest_source_pin === NULL ? 0 : JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR;
-      $contract_hash = hash('sha256', json_encode([
-        'source_template_id' => $template_id,
-        'generated_objectives' => $generated_objectives,
-      ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | $pinned_json_flags));
       $story_impact = json_decode((string) ($template['story_impact'] ?? '{}'), TRUE);
       if (!is_array($story_impact)) {
         $story_impact = [];
@@ -386,7 +364,7 @@ class QuestGeneratorService {
       $storyline_chapter_id = $this->normalizeNullableString($context['storyline_chapter_id'] ?? ($story_impact['chapter_id'] ?? NULL));
       $storyline_scene_id = $this->normalizeNullableString($context['storyline_scene_id'] ?? ($story_impact['scene_id'] ?? NULL));
       if (in_array($template_id, self::INTRO_GAME_MECHANICS_TEMPLATE_IDS, TRUE)
-        && (empty($context['quest_template_version']) || $storyline_id === NULL)) {
+        && $storyline_id === NULL) {
         $storyline_id = self::INTRO_GAME_MECHANICS_STORYLINE_ID;
         $storyline_chapter_id = self::INTRO_GAME_MECHANICS_CHAPTER_ID;
         $storyline_scene_id = self::INTRO_GAME_MECHANICS_SCENE_ID;
@@ -397,6 +375,13 @@ class QuestGeneratorService {
         $generated_objectives,
         $storyline_scene_id
       );
+      $raw_prerequisites = trim((string) ($template['prerequisites'] ?? ''));
+      $prerequisites = $raw_prerequisites === ''
+        ? []
+        : json_decode($raw_prerequisites, TRUE, 512, JSON_THROW_ON_ERROR);
+      if (!is_array($prerequisites)) {
+        throw new \UnexpectedValueException('quest_prerequisites_invalid:' . $template_id);
+      }
       $quest_data = [
         'campaign_id' => $campaign_id,
         'quest_id' => $quest_id,
@@ -405,11 +390,11 @@ class QuestGeneratorService {
         'quest_description' => $quest_description,
         'quest_type' => $template['quest_type'],
         'template_version' => $template_version,
-        'contract_hash' => $contract_hash,
         'quest_data' => json_encode([
           'variables' => $this->sanitizeQuestVariablesForStorage($variables),
           'party_level' => $context['party_level'] ?? 1,
           'difficulty' => $context['difficulty'] ?? 'moderate',
+          'prerequisites' => $prerequisites,
         ] + $this->generateQuestGoal(
           $story_impact,
           $generated_objectives,
@@ -449,34 +434,18 @@ class QuestGeneratorService {
   }
 
   /**
-   * Ensure quest objective destination rooms are materialized for a quest row.
-   *
-   * @param array<string, mixed> $quest_row
-   *   Campaign quest row payload.
+   * Builds a campaign-only quest from a runtime-generated definition.
    */
-  public function ensureQuestObjectiveDestinationRoomsMaterialized(int $campaign_id, array $quest_row): void {
-    if ($campaign_id <= 0 || $quest_row === []) {
-      return;
+  public function generateCampaignQuestFromDefinition(int $campaign_id, array $definition, array $context): array {
+    $template_id = (string) ($definition['template_id'] ?? '');
+    if ($template_id === '') {
+      throw new \InvalidArgumentException('campaign_generated_quest_identity_invalid');
     }
-
-    $objective_payload = $quest_row['generated_objectives'] ?? $quest_row['objective_states'] ?? NULL;
-    if (is_string($objective_payload)) {
-      $decoded = json_decode($objective_payload, TRUE);
-      $objective_payload = is_array($decoded) ? $decoded : [];
-    }
-    if (!is_array($objective_payload) || $objective_payload === []) {
-      return;
-    }
-
-    $context = [
-      'location_id' => trim((string) ($quest_row['location_id'] ?? '')),
-    ];
-    $dungeon_data = $this->getDungeonDataForContext($campaign_id, $context);
-    $this->materializeCanonicalDestinationRoomsForObjectives(
+    return $this->generateQuestFromTemplate(
+      $template_id,
       $campaign_id,
       $context,
-      $dungeon_data,
-      $objective_payload
+      campaign_definition: $definition,
     );
   }
 
@@ -713,221 +682,9 @@ class QuestGeneratorService {
    *   objective phases; callers must attest the capture and enforce quarantine.
    */
   public function buildQuestSummaryEntry(array $quest_row, string $audience = 'player', ?array $quest_source_pin = NULL, ?array $label_source_pin = NULL, ?array $objective_type_source_pin = NULL): array {
-    $bound = $this->loadSummarySourceBinding($quest_row);
-    if ($bound !== NULL) {
-      [$instance, $binding] = $bound;
-      if ($this->canonicalQuestTemplates === NULL) {
-        throw new \LogicException('storyline_quest_summary_source_authority_missing');
-      }
-      if ($quest_source_pin !== NULL) {
-        CanonicalQuestTemplateService::requireStorylineQuestSourcePin($binding['template_id'], $quest_source_pin);
-        if (!hash_equals($binding['source_hash'], $quest_source_pin['snapshot_hash'])) {
-          throw new \UnexpectedValueException('storyline_quest_summary_binding_mismatch:' . $binding['quest_id']);
-        }
-      }
-      foreach (['label_source' => $label_source_pin, 'objective_type_source' => $objective_type_source_pin] as $name => $supplied) {
-        if ($supplied !== NULL && ($binding[$name] === NULL
-          || !hash_equals(StorylineQuestSourceBindingStorage::sourceHash($binding[$name]), StorylineQuestSourceBindingStorage::sourceHash($supplied)))) {
-          throw new \UnexpectedValueException('storyline_quest_summary_binding_mismatch:' . $binding['quest_id'] . ':' . $name);
-        }
-      }
-      $quest_source_pin = $this->canonicalQuestTemplates->describeRecordedStorylineQuestSource(
-        $binding['template_id'], $binding['template_version'], $binding['source_hash'],
-      );
-      $label_source_pin = $binding['label_source'];
-      $objective_type_source_pin = $binding['objective_type_source'];
-      $instance_data = json_decode((string) $instance['quest_data'], TRUE, 512, JSON_THROW_ON_ERROR);
-      $source = CanonicalQuestTemplateService::requireStorylineQuestSourcePin($binding['template_id'], $quest_source_pin);
-      $impact = $source['story_impact'] ?? NULL;
-      if ($impact !== NULL && !is_string($impact)) {
-        throw new \UnexpectedValueException('storyline_quest_story_impact_invalid:' . $binding['template_id']);
-      }
-      $impact = $impact === NULL || $impact === '' ? [] : json_decode($impact, TRUE, 512, JSON_THROW_ON_ERROR);
-      if (!is_array($impact)) {
-        throw new \UnexpectedValueException('storyline_quest_story_impact_invalid:' . $binding['template_id']);
-      }
-      if ((is_array($instance_data) && array_key_exists('goal', $instance_data))
-        || array_key_exists('goal', $impact)
-        || $this->normalizeNullableString($instance['storyline_id'] ?? NULL) !== NULL
-        || $this->normalizeNullableString($source['storyline_template_id'] ?? NULL) !== NULL
-        || $this->normalizeNullableString($impact['storyline_id'] ?? NULL) !== NULL
-        || in_array($binding['template_id'], self::INTRO_GAME_MECHANICS_TEMPLATE_IDS, TRUE)) {
-        throw new \DomainException('storyline_quest_summary_goal_composition_not_ready:' . $binding['quest_id']);
-      }
-      $progress_exists = $this->database->select('dc_campaign_quest_progress', 'p')
-        ->fields('p', ['quest_id'])
-        ->condition('campaign_id', $binding['campaign_id'])
-        ->condition('quest_id', $binding['quest_id'])
-        ->range(0, 1)
-        ->execute()
-        ->fetchField();
-      if ($progress_exists !== FALSE) {
-        throw new \DomainException('storyline_quest_summary_progress_composition_not_ready:' . $binding['quest_id']);
-      }
-      $source_fields = array_flip(array_merge(StorylineQuestSourceBindingStorage::INSTANCE_SOURCE_FIELDS, [
-        'id', 'campaign_id', 'quest_id', 'source_template_id', 'template_version', 'quest_data', 'status',
-      ]));
-      $quest_row = array_replace($quest_row, array_intersect_key($instance, $source_fields));
-      unset($quest_row['goal'], $quest_row['title'], $quest_row['name'], $quest_row['quest_key'], $quest_row['objective_states'], $quest_row['current_phase']);
-    }
-    if ($quest_source_pin === NULL && $label_source_pin !== NULL) {
-      throw new \InvalidArgumentException('storyline_quest_summary_labels_require_quest_pin');
-    }
-    if ($quest_source_pin === NULL && $objective_type_source_pin !== NULL) {
-      throw new \InvalidArgumentException('storyline_quest_summary_objective_types_require_quest_pin');
-    }
-    if ($quest_source_pin !== NULL) {
-      $template_id = $this->normalizeNullableString($quest_row['source_template_id'] ?? NULL);
-      $version = $this->normalizeNullableString($quest_row['template_version'] ?? NULL);
-      if ($template_id === NULL || $version === NULL
-        || ($quest_row['source_template_id'] ?? NULL) !== $template_id
-        || ($quest_row['template_version'] ?? NULL) !== $version) {
-        throw new \UnexpectedValueException('storyline_quest_summary_source_missing');
-      }
-      $source = CanonicalQuestTemplateService::requireStorylineQuestSourcePin($template_id, $quest_source_pin);
-      if (($source['version'] ?? NULL) !== $version) {
-        throw new \UnexpectedValueException('storyline_quest_summary_version_mismatch:' . $template_id);
-      }
-      $phases = CanonicalQuestTemplateService::storylineQuestObjectivePhases($template_id, $quest_source_pin);
-      $generated = $this->decodePinnedSummaryPhases($quest_row['generated_objectives'] ?? [], $template_id, 'generated_objectives');
-      $states = $this->decodePinnedSummaryPhases($quest_row['objective_states'] ?? [], $template_id, 'objective_states');
-      if ($objective_type_source_pin === NULL && ($phases !== [] || $generated !== [] || $states !== [])) {
-        throw new \UnexpectedValueException('storyline_quest_summary_objective_types_missing:' . $template_id);
-      }
-      if ($objective_type_source_pin !== NULL) {
-        $service = clone $this;
-        $service->objectiveTypeService = $this->getObjectiveTypeService()
-          ->withStorylineObjectiveTypeSource($objective_type_source_pin, $this->stateValidationService);
-        return $service->projectQuestSummaryEntry($quest_row, $audience, $quest_source_pin, $label_source_pin);
-      }
-    }
-    return $this->projectQuestSummaryEntry($quest_row, $audience, $quest_source_pin, $label_source_pin);
+    return $this->projectQuestSummaryEntry($quest_row, $audience, NULL, NULL);
   }
 
-  /**
-   * Resolves persisted bindings even when a summary was already projected.
-   */
-  private function loadSummarySourceBinding(array $quest_row): ?array {
-    $data = $quest_row['quest_data'] ?? NULL;
-    if (is_string($data)) {
-      $data = json_decode($data, TRUE);
-    }
-    $marked = is_array($data) && array_key_exists(StorylineQuestSourceBindingStorage::MARKER, $data);
-    $id = (int) ($quest_row['id'] ?? 0);
-    $campaign_id = (int) ($quest_row['campaign_id'] ?? 0);
-    $quest_id = $quest_row['quest_id'] ?? NULL;
-    if ($id <= 0 && ($campaign_id <= 0 || !is_string($quest_id) || $quest_id === '')) {
-      if ($marked) {
-        throw new \UnexpectedValueException('storyline_quest_summary_binding_identity_missing');
-      }
-      return NULL;
-    }
-    $bindings = new StorylineQuestSourceBindingStorage($this->database);
-    if (!$this->database->schema()->tableExists(StorylineQuestSourceBindingStorage::TABLE)) {
-      if ($marked) {
-        $bindings->find($quest_row);
-      }
-      return NULL;
-    }
-    $query = $this->database->select('dc_campaign_quests', 'q')->fields('q')->range(0, 2);
-    if ($id > 0) {
-      $query->condition('id', $id);
-    }
-    else {
-      $query->condition('campaign_id', $campaign_id)->condition('quest_id', $quest_id);
-    }
-    $rows = $query->execute()->fetchAll(\PDO::FETCH_ASSOC);
-    if ($rows === []) {
-      if ($marked || ($id > 0 && $bindings->find($quest_row) !== NULL)) {
-        throw new \UnexpectedValueException('storyline_quest_summary_instance_missing');
-      }
-      return NULL;
-    }
-    if (count($rows) !== 1 || ($id > 0 && (int) ($rows[0]['id'] ?? 0) !== $id)
-      || ($campaign_id > 0 && (int) ($rows[0]['campaign_id'] ?? 0) !== $campaign_id)
-      || (is_string($quest_id) && $quest_id !== '' && ($rows[0]['quest_id'] ?? NULL) !== $quest_id)) {
-      throw new \UnexpectedValueException('storyline_quest_summary_instance_identity_invalid');
-    }
-    $binding = $bindings->find($rows[0]);
-    if ($binding === NULL && $marked) {
-      throw new \UnexpectedValueException('storyline_quest_summary_binding_missing');
-    }
-    return $binding === NULL ? NULL : [$rows[0], $binding];
-  }
-
-  /**
-   * Requires pinned runtime phases to retain their list and node structure.
-   */
-  private function decodePinnedSummaryPhases(mixed $value, string $template_id, string $field): array {
-    if (is_string($value)) {
-      try {
-        $decoded = json_decode($value, FALSE, 512, JSON_THROW_ON_ERROR);
-      }
-      catch (\JsonException $exception) {
-        throw new \UnexpectedValueException('storyline_quest_summary_objectives_invalid:' . $template_id . ':' . $field, 0, $exception);
-      }
-      if (!is_array($decoded)) {
-        throw new \UnexpectedValueException('storyline_quest_summary_objectives_invalid:' . $template_id . ':' . $field);
-      }
-      foreach ($decoded as $phase) {
-        if (!is_object($phase) || !is_array($phase->objectives ?? NULL)) {
-          throw new \UnexpectedValueException('storyline_quest_summary_objectives_invalid:' . $template_id . ':' . $field);
-        }
-        $this->assertPinnedSummaryNodes($phase->objectives, $template_id, $field);
-      }
-      return json_decode($value, TRUE, 512, JSON_THROW_ON_ERROR);
-    }
-    if (!is_array($value) || !array_is_list($value)) {
-      throw new \UnexpectedValueException('storyline_quest_summary_objectives_invalid:' . $template_id . ':' . $field);
-    }
-    foreach ($value as $phase) {
-      if (!is_array($phase) || array_is_list($phase)
-        || !is_array($phase['objectives'] ?? NULL) || !array_is_list($phase['objectives'])) {
-        throw new \UnexpectedValueException('storyline_quest_summary_objectives_invalid:' . $template_id . ':' . $field);
-      }
-      $this->assertPinnedSummaryNodes($phase['objectives'], $template_id, $field);
-    }
-    return $value;
-  }
-
-  /**
-   * Checks nested objective nodes without dropping malformed children.
-   */
-  private function assertPinnedSummaryNodes(array $nodes, string $template_id, string $field): void {
-    foreach ($nodes as $node) {
-      if (is_object($node)) {
-        $id = $node->objective_id ?? $node->id ?? NULL;
-        if (!is_string($id) || $id === '' || trim($id) !== $id) {
-          throw new \UnexpectedValueException('storyline_quest_summary_objectives_invalid:' . $template_id . ':' . $field);
-        }
-        if (property_exists($node, 'children')) {
-          if (!is_array($node->children)) {
-            throw new \UnexpectedValueException('storyline_quest_summary_objectives_invalid:' . $template_id . ':' . $field);
-          }
-          $this->assertPinnedSummaryNodes($node->children, $template_id, $field);
-        }
-      }
-      elseif (is_array($node) && !array_is_list($node)) {
-        $id = $node['objective_id'] ?? $node['id'] ?? NULL;
-        if (!is_string($id) || $id === '' || trim($id) !== $id) {
-          throw new \UnexpectedValueException('storyline_quest_summary_objectives_invalid:' . $template_id . ':' . $field);
-        }
-        if (array_key_exists('children', $node)) {
-          if (!is_array($node['children']) || !array_is_list($node['children'])) {
-            throw new \UnexpectedValueException('storyline_quest_summary_objectives_invalid:' . $template_id . ':' . $field);
-          }
-          $this->assertPinnedSummaryNodes($node['children'], $template_id, $field);
-        }
-      }
-      else {
-        throw new \UnexpectedValueException('storyline_quest_summary_objectives_invalid:' . $template_id . ':' . $field);
-      }
-    }
-  }
-
-  /**
-   * Projects a summary with the selected objective authority.
-   */
   private function projectQuestSummaryEntry(array $quest_row, string $audience, ?array $quest_source_pin, ?array $label_source_pin): array {
     $generated_objectives = $this->normalizeQuestObjectivePhases(
       $this->decodeQuestField($quest_row['generated_objectives'] ?? []),
@@ -952,17 +709,8 @@ class QuestGeneratorService {
       $phases = CanonicalQuestTemplateService::storylineQuestObjectivePhases($source_template_id, $quest_source_pin);
       $canonical_objective_map = $this->canonicalObjectiveMapFromPhases($phases);
     }
-    elseif ($source_template_id !== NULL && $version !== NULL && str_starts_with($version, 'd:')) {
-      $row = $this->questTemplateAuthority()->requireCampaignQuestTemplateRow(
-        (int) ($quest_row['campaign_id'] ?? 0),
-        (string) ($quest_row['storyline_id'] ?? $quest_row['storyline']['storyline_id'] ?? ''),
-        $source_template_id,
-        $version,
-      );
-      $canonical_objective_map = $this->canonicalObjectiveMapFromPhases($this->decodeQuestField($row['objectives_schema'] ?? []));
-    }
     else {
-      $canonical_objective_map = $this->loadCanonicalObjectiveMapForTemplate($source_template_id, $version);
+      $canonical_objective_map = [];
     }
     if ($canonical_objective_map !== []) {
       $generated_objectives = $this->applyCanonicalObjectiveMapToPhases($generated_objectives, $canonical_objective_map);
@@ -990,7 +738,7 @@ class QuestGeneratorService {
       $objective_states = $this->projectObjectivePhases($objective_states, $goal, $audience);
       $goal_view = QuestGoalContract::view($goal, $audience);
     }
-    unset($quest_data['goal'], $quest_data[StorylineQuestSourceBindingStorage::MARKER]);
+    unset($quest_data['goal']);
     $quest_name = trim((string) ($quest_row['quest_name'] ?? $quest_row['name'] ?? $quest_row['title'] ?? $quest_row['quest_id'] ?? ''));
 
     return [
@@ -1417,8 +1165,8 @@ class QuestGeneratorService {
     $campaign_id = isset($quest_row['campaign_id']) ? (int) $quest_row['campaign_id'] : 0;
     $storyline_id = $this->normalizeNullableString($quest_row['storyline_id'] ?? NULL);
 
-    if ($campaign_id > 0 && $this->database->schema()->tableExists('dc_campaign_rooms')) {
-      $room_name = $this->database->select('dc_campaign_rooms', 'r')
+    if ($campaign_id > 0 && $this->database->schema()->tableExists('dc_campaign_districts')) {
+      $room_name = $this->database->select('dc_campaign_districts', 'r')
         ->fields('r', ['name'])
         ->condition('campaign_id', $campaign_id)
         ->condition('room_id', [$value], 'IN')
@@ -1431,7 +1179,7 @@ class QuestGeneratorService {
 
       $location_id = $this->normalizeNullableString($quest_row['location_id'] ?? NULL);
       if ($location_id !== NULL) {
-        $room_row = $this->database->select('dc_campaign_rooms', 'r')
+        $room_row = $this->database->select('dc_campaign_districts', 'r')
           ->fields('r', ['contents_data'])
           ->condition('campaign_id', $campaign_id)
           ->condition('room_id', $location_id)
@@ -2092,12 +1840,12 @@ class QuestGeneratorService {
       $campaign_id <= 0
       || $location_id === ''
       || $template_id === ''
-      || !$this->database->schema()->tableExists('dc_campaign_rooms')
+      || !$this->database->schema()->tableExists('dc_campaign_districts')
     ) {
       return [];
     }
 
-    $row = $this->database->select('dc_campaign_rooms', 'r')
+    $row = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['name', 'contents_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $location_id)
@@ -2510,7 +2258,7 @@ class QuestGeneratorService {
         break;
     }
 
-    foreach (['location', 'location_id', 'destination', 'destination_id'] as $field) {
+    foreach (['location', 'location_id', 'destination', 'destination_id', 'npc_ref', 'entity_ref'] as $field) {
       if (array_key_exists($field, $objective_schema)) {
         $generated_obj[$field] = $this->resolveVariables((string) ($objective_schema[$field] ?? ''), $variables);
       }
@@ -3210,7 +2958,7 @@ class QuestGeneratorService {
       }
     }
 
-    $optional_string_fields = ['target', 'item', 'location', 'location_id', 'destination', 'destination_id', 'next_step'];
+    $optional_string_fields = ['target', 'item', 'location', 'location_id', 'destination', 'destination_id', 'npc_ref', 'entity_ref', 'next_step'];
     foreach ($optional_string_fields as $field) {
       if (isset($objective[$field]) && $objective[$field] !== '') {
         $normalized[$field] = trim((string) $objective[$field]);
@@ -5222,7 +4970,7 @@ class QuestGeneratorService {
         ));
       }
 
-      $this->database->merge('dc_campaign_room_states')
+      $this->database->merge('dc_campaign_district_states')
         ->keys([
           'campaign_id' => $campaign_id,
           'room_id' => $room_id,
@@ -5255,7 +5003,7 @@ class QuestGeneratorService {
       ));
     }
 
-    $updated = $this->database->update('dc_campaign_dungeons')
+    $updated = $this->database->update('dc_campaign_maps')
       ->fields([
         'dungeon_data' => json_encode($dungeon_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
         'updated' => $now,
@@ -5272,7 +5020,7 @@ class QuestGeneratorService {
     }
 
     if (\Drupal::hasService('dungeoncrawler_content.h3_projection_queue')) {
-      $all_room_ids = $this->database->select('dc_campaign_rooms', 'r')
+      $all_room_ids = $this->database->select('dc_campaign_districts', 'r')
         ->fields('r', ['room_id'])
         ->condition('campaign_id', $campaign_id)
         ->execute()
@@ -5319,7 +5067,7 @@ class QuestGeneratorService {
    *   Campaign dungeon rows ordered by most recently updated.
    */
   protected function loadCampaignDungeonRows(int $campaign_id, ?string $dungeon_id = NULL): array {
-    $query = $this->database->select('dc_campaign_dungeons', 'd')
+    $query = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['dungeon_id', 'dungeon_data', 'updated'])
       ->condition('campaign_id', $campaign_id)
       ->orderBy('updated', 'DESC')
@@ -5428,9 +5176,9 @@ class QuestGeneratorService {
       }
     }
 
-    if ($campaign_id > 0 && $room_ids !== [] && $this->database->schema()->tableExists('dc_campaign_rooms')) {
+    if ($campaign_id > 0 && $room_ids !== [] && $this->database->schema()->tableExists('dc_campaign_districts')) {
       $room_id_values = array_keys($room_ids);
-      $room_query = $this->database->select('dc_campaign_rooms', 'r')
+      $room_query = $this->database->select('dc_campaign_districts', 'r')
         ->fields('r', ['room_id', 'source_room_id', 'name', 'description', 'layout_data', 'contents_data', 'updated'])
         ->condition('campaign_id', $campaign_id)
         ->condition('room_id', $room_id_values, 'IN')

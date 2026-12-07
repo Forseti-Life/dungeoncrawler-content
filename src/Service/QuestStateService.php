@@ -5,38 +5,13 @@ namespace Drupal\dungeoncrawler_content\Service;
 use Drupal\dungeoncrawler_content\Service\ObjectState\ObjectRef;
 use Drupal\dungeoncrawler_content\Service\ObjectState\ObjectStateEnvelope;
 use Drupal\dungeoncrawler_content\Service\ObjectState\ObjectStateProviderInterface;
-use Drupal\dungeoncrawler_content\Exception\StorylineSyncContractException;
 
 /**
- * Canonical current-state retrieval owner for quests (Phase 4).
+ * Current-state retrieval owner for campaign quests.
  *
- * This is the single public authority that answers "what is this quest's
- * current state?". Before Phase 4 that question was answered by competing
- * paths: single-quest truth inferred from QuestTrackerService list helpers
- * (getActiveQuests / getCampaignQuestTracking / getCharacterQuestTracking),
- * campaign/character progress overlays merged inside the tracker, raw
- * `dc_campaign_quests` rows read directly by controllers, and the thin
- * QuestStateService wrapper that delegated straight back to the tracker's
- * list-inference read. Phase 4 collapses that split:
- *
- * - This owner performs DIRECT single-quest retrieval by canonical quest
- *   instance identity (campaign + quest_id) via {@see QuestStateStore}. It
- *   never loads the quest *lists* and never infers a single quest by filtering
- *   a collection.
- * - It binds an explicitly marked instance to recorded source history, or an
- *   unbound instance to its current canonical row, through
- *   {@see CanonicalQuestTemplateService}. Missing or quarantined sources fail;
- *   recorded history does not itself attest publication.
- * - It merges the canonical template/definition with the single best applicable
- *   runtime progress scope using an explicit precedence contract
- *   (campaign vs character vs party). Ambiguous progress hard-fails.
- * - Every read is guarded by {@see CampaignLifecycleService}: archived/legacy
- *   campaigns hard-fail with `legacy_campaign_archived` and are never read by
- *   the current runtime.
- *
- * There is no compatibility payload, tracker-list fallback, inferred legacy
- * shape, or default authority. Missing/invalid canonical state hard-fails
- * visibly. This owner does not touch storyline generation logic.
+ * Quest definitions are read from the campaign instance, not the canonical
+ * source. Scoped progress is selected separately until its writers converge
+ * on campaign-wide progress.
  */
 class QuestStateService implements ObjectStateProviderInterface {
 
@@ -72,7 +47,7 @@ class QuestStateService implements ObjectStateProviderInterface {
   ) {}
 
   /**
-   * Retrieve the canonical current quest state (hard-fail if missing/invalid).
+   * Retrieve the current campaign quest state.
    *
    * @param int $campaign_id
    *   Owning campaign id.
@@ -84,14 +59,10 @@ class QuestStateService implements ObjectStateProviderInterface {
    *   campaign-scoped.
    *
    * @return array<string,mixed>
-   *   Canonical quest-state: identity, canonical template ref/version, campaign,
-   *   owner/scope, status, phase, objective states, progress/evidence,
-   *   version/timestamps.
+   *   Campaign quest state, source identity, progress and timestamps.
    *
    * @throws \InvalidArgumentException
    *   When the scope is invalid or the quest instance cannot be found.
-   * @throws \OutOfBoundsException
-   *   When the instance references a missing/quarantined canonical template.
    * @throws \RuntimeException
    *   Ambiguous progress scope (`quest_progress_ambiguous`), or the owning
    *   campaign is archived/noncanonical (`legacy_campaign_archived`).
@@ -138,58 +109,7 @@ class QuestStateService implements ObjectStateProviderInterface {
     $template_id = trim((string) ($instance['source_template_id'] ?? ''));
     $template_version = trim((string) ($instance['template_version'] ?? ''));
 
-    // 3) Bind the instance to recorded source history when explicitly bound.
-    // Neither source history nor a realization binding attests publication.
-    if ($template_id === '') {
-      throw new \OutOfBoundsException('quest_template_missing: instance references no source template id.');
-    }
-    $binding = $this->questStateStore->loadStorylineSourceBinding($instance);
-    if ($binding === NULL) {
-      if (str_starts_with($template_version, 'd:')) {
-        $source = $this->canonicalQuestTemplates->requireCampaignQuestTemplateRow(
-          $campaign_id, (string) ($instance['storyline_id'] ?? ''), $template_id, $template_version
-        );
-        $template = [
-          'template_id' => $template_id,
-          'version' => $template_version,
-          'name' => (string) $source['name'],
-          'quest_type' => (string) $source['quest_type'],
-          'source_table' => 'dc_campaign_storylines',
-        ];
-      }
-      else {
-        $template = $this->canonicalQuestTemplates->requireCanonicalQuestTemplateRef(
-          $template_id,
-          $template_version !== '' ? $template_version : NULL
-        );
-      }
-    }
-    else {
-      $pin = $this->canonicalQuestTemplates->describeRecordedStorylineQuestSource(
-        $template_id, $template_version, $binding['source_hash'],
-      );
-      $source = CanonicalQuestTemplateService::requireStorylineQuestSourcePin($template_id, $pin);
-      if (!is_string($source['name'] ?? NULL) || !is_string($source['quest_type'] ?? NULL)) {
-        throw new \UnexpectedValueException('storyline_quest_binding_source_invalid:' . $quest_id);
-      }
-      $template = [
-        'template_id' => $template_id,
-        'version' => $template_version,
-        'name' => $source['name'],
-        'quest_type' => $source['quest_type'],
-        'source_table' => CanonicalQuestTemplateService::SOURCE_HISTORY_TABLE,
-      ];
-    }
-
-    // 4) Select the single best applicable progress scope by explicit precedence.
     $progress_rows = $this->questStateStore->loadProgressRows($campaign_id, $quest_id);
-    if ($binding !== NULL && $progress_rows !== []) {
-      throw new StorylineSyncContractException(sprintf(
-        'Quest progress composition is not ready for source-bound quest (campaign=%d, quest=%s).',
-        $campaign_id,
-        $quest_id
-      ));
-    }
     $selection = $this->selectProgressByScope($campaign_id, $quest_id, $character_id, $progress_rows);
     $progress = $selection['row'];
     $scope = $selection['scope'];
@@ -197,8 +117,7 @@ class QuestStateService implements ObjectStateProviderInterface {
     $instance_status = strtolower(trim((string) ($instance['status'] ?? '')));
     $created_at = isset($instance['created_at']) ? (int) $instance['created_at'] : 0;
 
-    // Objective states come from the selected progress overlay when present;
-    // otherwise the not-yet-started generated objectives from the instance.
+    // Until progress writers are unified, a selected progress row is current.
     $current_phase = 0;
     $progress_evidence = [
       'started_at' => NULL,
@@ -207,7 +126,6 @@ class QuestStateService implements ObjectStateProviderInterface {
       'outcome' => NULL,
       'branch_choice' => NULL,
     ];
-    $version = (int) $instance['revision'];
     $updated_at = NULL;
 
     if ($progress !== NULL) {
@@ -224,7 +142,7 @@ class QuestStateService implements ObjectStateProviderInterface {
       $updated_at = $last_updated > 0 ? date(DATE_ATOM, $last_updated) : NULL;
     }
     else {
-      $objective_states = $this->decodeJson($instance['generated_objectives'] ?? NULL);
+      $objective_states = $this->decodeJson($instance['objective_states'] ?? $instance['generated_objectives']);
     }
 
     $status = $this->resolveStatus($instance_status, $progress_evidence);
@@ -233,16 +151,20 @@ class QuestStateService implements ObjectStateProviderInterface {
       'quest_id' => $quest_id,
       'campaign_id' => $campaign_id,
       'template' => [
-        'template_id' => $template['template_id'],
-        'version' => $template['version'],
-        'name' => $template['name'],
-        'quest_type' => $template['quest_type'],
-        'source_table' => $template['source_table'],
+        'template_id' => $template_id,
+        'version' => $template_version,
+        'name' => (string) $instance['quest_name'],
+        'quest_type' => (string) $instance['quest_type'],
+        'source_table' => 'dc_campaign_quests',
       ],
       'source_template_id' => $template_id,
-      'template_version' => $template_version !== '' ? $template_version : $template['version'],
-      'quest_name' => (string) ($instance['quest_name'] ?? $template['name']),
-      'quest_type' => (string) ($instance['quest_type'] ?? $template['quest_type']),
+      'template_version' => $template_version,
+      'quest_name' => (string) $instance['quest_name'],
+      'quest_description' => (string) $instance['quest_description'],
+      'quest_type' => (string) $instance['quest_type'],
+      'quest_data' => $this->decodeJson($instance['quest_data']),
+      'generated_objectives' => $this->decodeJson($instance['generated_objectives']),
+      'generated_rewards' => $this->decodeJson($instance['generated_rewards']),
       'scope' => $scope,
       'owner' => $this->resolveOwner($scope, $progress),
       'status' => $status,
@@ -251,7 +173,6 @@ class QuestStateService implements ObjectStateProviderInterface {
       'objective_states' => $objective_states,
       'has_progress' => $progress !== NULL,
       'progress' => $progress_evidence,
-      'version' => $version,
       'updated_at' => $updated_at,
       'created_at' => $created_at,
     ];

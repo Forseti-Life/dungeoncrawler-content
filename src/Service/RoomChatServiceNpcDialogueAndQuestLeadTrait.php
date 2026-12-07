@@ -832,7 +832,7 @@ trait RoomChatServiceNpcDialogueAndQuestLeadTrait {
   }
 
   /**
-   * Materialize a canonical offered quest when a broker surfaces a storyline lead.
+   * Offer an existing campaign quest when a broker surfaces a storyline lead.
    */
   protected function materializeBrokeredStorylineOffer(
     int $campaign_id,
@@ -844,11 +844,7 @@ trait RoomChatServiceNpcDialogueAndQuestLeadTrait {
     ?int $character_id = NULL
   ): void {
     $storyline_template_id = trim((string) ($selected_contact['template_id'] ?? $selected_contact['storyline_id'] ?? ''));
-    if (
-      $campaign_id <= 0
-      || $storyline_template_id === ''
-      || !\Drupal::hasService('dungeoncrawler_content.quest_generator')
-    ) {
+    if ($campaign_id <= 0 || $storyline_template_id === '') {
       return;
     }
     $activation_character_id = $character_id !== NULL
@@ -860,64 +856,10 @@ trait RoomChatServiceNpcDialogueAndQuestLeadTrait {
     if ($quest_template_id === '') {
       return;
     }
-    $version = $storyline_data === NULL ? NULL : StorylineManagerService::capturedQuestVersion($storyline_data, $quest_template_id);
-    $quest_storyline_id = $version !== NULL ? trim((string) ($selected_contact['storyline_id'] ?? '')) : NULL;
-    if ($quest_storyline_id === '') {
-      $quest_storyline_id = NULL;
-    }
-    if ($version === NULL) {
-      $this->assertCanonicalQuestTemplateReferenceExists(
-        $campaign_id,
-        $quest_template_id,
-        $room_id,
-        'brokered_storyline_lead'
-      );
-    }
-
     $this->requireStorylineQuestLifecycleService()
-      ->ensureOfferedQuestFromTemplate($campaign_id, $quest_template_id, function () use (
-      $campaign_id,
-      $quest_template_id,
-      $entity_ref,
-      $display_name,
-      $room_id,
-      $dungeon_data,
-      $selected_contact,
-      $version,
-      $quest_storyline_id
-    ): array {
-
-      /** @var \Drupal\dungeoncrawler_content\Service\QuestGeneratorService $quest_generator */
-      $quest_generator = \Drupal::service('dungeoncrawler_content.quest_generator');
-      $canonical_room_id = trim((string) (
-        $selected_contact['lead_location']['location_id']
-        ?? $selected_contact['lead_location']['scene_id']
-        ?? $selected_contact['quest_giver']['relationship_state']['scene_id']
-        ?? $selected_contact['lead_location']['chapter_id']
-        ?? $this->resolveRoomSlugForQuery($campaign_id, $room_id, $dungeon_data)
-        ?? $room_id
-      ));
-      if ($canonical_room_id === '') {
-        $canonical_room_id = 'tavern_entrance';
-      }
-      $giver_npc_id = $this->resolveCampaignQuestgiverNpcId($campaign_id, $entity_ref, $display_name, $room_id, $dungeon_data);
-      $generation_context = [
-        'location' => $canonical_room_id,
-        'initial_status' => 'offered',
-        'dungeon_data' => $dungeon_data,
-      ];
-      if ($version !== NULL) {
-        $generation_context['quest_template_version'] = $version;
-        if ($quest_storyline_id !== NULL) {
-          $generation_context['storyline_id'] = $quest_storyline_id;
-        }
-      }
-      if ($giver_npc_id !== NULL) {
-        $generation_context['giver_npc_id'] = $giver_npc_id;
-      }
-
-      return $quest_generator->generateQuestFromTemplate($quest_template_id, $campaign_id, $generation_context);
-    }, $activation_character_id, NULL, $version, $quest_storyline_id);
+      ->ensureOfferedQuestFromTemplate($campaign_id, $quest_template_id, static function () use ($campaign_id, $quest_template_id): array {
+        throw new \RuntimeException(sprintf('Campaign quest %s is missing from campaign %d.', $quest_template_id, $campaign_id));
+      }, $activation_character_id);
   }
 
   /**
@@ -944,11 +886,11 @@ trait RoomChatServiceNpcDialogueAndQuestLeadTrait {
   }
 
   /**
-   * Resolve the quest template to materialize for one brokered storyline lead.
+   * Resolve the campaign storyline's source quest identity for a lead.
    */
   protected function resolveBrokeredStorylinePrimaryQuestTemplateId(string $storyline_template_id, array $selected_contact, ?array $storyline_data = NULL): string {
     $storyline_template_id = trim($storyline_template_id);
-    if ($storyline_template_id === '') {
+    if ($storyline_template_id === '' || $storyline_data === NULL) {
       return '';
     }
 
@@ -957,72 +899,16 @@ trait RoomChatServiceNpcDialogueAndQuestLeadTrait {
       ?? $selected_contact['broker']['relationship_state']['scene_id']
       ?? ''
     ));
-    if (in_array($storyline_data['metadata']['quest_capture_contract'] ?? NULL, ['published-v1', 'draft-v1'], TRUE)) {
-      if ($preferred_scene_id !== '') {
-        foreach ((array) ($storyline_data['linked_quests'] ?? []) as $quest_id => $link) {
-          if (is_array($link) && ($link['scene_id'] ?? NULL) === $preferred_scene_id) {
-            return (string) $quest_id;
-          }
+    if ($preferred_scene_id !== '') {
+      foreach ((array) ($storyline_data['linked_quests'] ?? []) as $quest_id => $link) {
+        if (is_array($link) && ($link['scene_id'] ?? NULL) === $preferred_scene_id) {
+          return trim((string) ($link['source_template_id'] ?? $quest_id));
         }
       }
-      return trim((string) ($storyline_data['questline']['primary_quest_id']
-        ?? $storyline_data['questline']['ordered_quest_ids'][0]
-        ?? ''));
     }
-
-    $schema = $this->database->schema();
-    if (
-      !$schema->tableExists('dc_canonical_storylines')
-      || !$schema->tableExists('dc_canonical_storyline_quests')
-    ) {
-      throw new \RuntimeException(
-        'Canonical storyline tables are required for brokered quest-template resolution.'
-      );
-    }
-
-    $template_row = $this->database->select('dc_canonical_storylines', 's')
-      ->fields('s', ['primary_quest_id'])
-      ->condition('template_id', $storyline_template_id)
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
-    if (!is_array($template_row)) {
-      return '';
-    }
-
-    if ($preferred_scene_id !== '') {
-      $scene_quest = $this->database->select('dc_canonical_storyline_quests', 'sq')
-        ->fields('sq', ['quest_template_id'])
-        ->condition('storyline_template_id', $storyline_template_id)
-        ->condition('scene_id', $preferred_scene_id)
-        ->orderBy('id', 'ASC')
-        ->range(0, 1)
-        ->execute()
-        ->fetchField();
-      $scene_quest = trim((string) $scene_quest);
-      if ($scene_quest !== '') {
-        return $scene_quest;
-      }
-    }
-
-    $primary_quest_id = trim((string) ($template_row['primary_quest_id'] ?? ''));
-    if ($primary_quest_id !== '') {
-      return $primary_quest_id;
-    }
-
-    $first_quest = $this->database->select('dc_canonical_storyline_quests', 'sq')
-      ->fields('sq', ['quest_template_id'])
-      ->condition('storyline_template_id', $storyline_template_id)
-      ->orderBy('id', 'ASC')
-      ->range(0, 1)
-      ->execute()
-      ->fetchField();
-    $first_quest = trim((string) $first_quest);
-    if ($first_quest !== '') {
-      return $first_quest;
-    }
-
-    return '';
+    return trim((string) ($storyline_data['questline']['primary_quest_id']
+      ?? $storyline_data['questline']['ordered_quest_ids'][0]
+      ?? ''));
   }
 
   /**
@@ -1382,12 +1268,12 @@ trait RoomChatServiceNpcDialogueAndQuestLeadTrait {
       $campaign_id <= 0
       || $location_id === ''
       || $template_id === ''
-      || !$this->database->schema()->tableExists('dc_campaign_rooms')
+      || !$this->database->schema()->tableExists('dc_campaign_districts')
     ) {
       return [];
     }
 
-    $row = $this->database->select('dc_campaign_rooms', 'r')
+    $row = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['name', 'contents_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $location_id)
@@ -2114,9 +2000,7 @@ trait RoomChatServiceNpcDialogueAndQuestLeadTrait {
       if ($quest_template_id === '') {
         continue;
       }
-      $version = $storyline_data === NULL ? NULL : StorylineManagerService::capturedQuestVersion($storyline_data, $quest_template_id);
-      $quest_storyline_id = $version !== NULL ? trim((string) ($contact['storyline_id'] ?? '')) : '';
-      if ($this->requireStorylineQuestLifecycleService()->hasCompletedQuestForTemplate($campaign_id, $quest_template_id, $version, $quest_storyline_id !== '' ? $quest_storyline_id : NULL)) {
+      if ($this->requireStorylineQuestLifecycleService()->hasCompletedQuestForTemplate($campaign_id, $quest_template_id)) {
         continue;
       }
       $filtered[] = $contact;
@@ -2530,7 +2414,7 @@ trait RoomChatServiceNpcDialogueAndQuestLeadTrait {
 
   protected function canonicalBrokeredStorylineEntityRef(string $entity_ref): ?string {
     return $this->isBrokeredStorylineNpcRef($entity_ref)
-      ? 'npc_tavern_keeper'
+      ? 'tavern_keeper'
       : NULL;
   }
 
@@ -2539,7 +2423,7 @@ trait RoomChatServiceNpcDialogueAndQuestLeadTrait {
    */
 
   protected function isBrokeredStorylineNpcRef(string $entity_ref): bool {
-    return in_array(strtolower(trim($entity_ref)), ['npc_tavern_keeper', 'tavern_keeper'], TRUE);
+    return strtolower(trim($entity_ref)) === 'tavern_keeper';
   }
 
   /**

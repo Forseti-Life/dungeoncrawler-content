@@ -204,7 +204,7 @@ class MapGeneratorService {
     ]);
 
     // Load current dungeon data.
-    $record = $this->database->select('dc_campaign_dungeons', 'd')
+    $record = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['dungeon_id', 'dungeon_data'])
       ->condition('campaign_id', $campaign_id)
       ->orderBy('updated', 'DESC')
@@ -259,7 +259,7 @@ class MapGeneratorService {
         }
 
         $this->createRoomConnection($dungeon_data, $origin_room_id, $reused_room_id);
-        $this->database->update('dc_campaign_dungeons')
+        $this->database->update('dc_campaign_maps')
           ->fields([
             'dungeon_data' => json_encode($dungeon_data),
             'updated' => time(),
@@ -417,7 +417,7 @@ class MapGeneratorService {
         $dungeon_data
       );
       $this->addRegionToHexMap($dungeon_data, $room);
-      $this->database->update('dc_campaign_dungeons')
+      $this->database->update('dc_campaign_maps')
         ->fields([
           'dungeon_data' => json_encode($dungeon_data),
           'updated' => time(),
@@ -1115,7 +1115,7 @@ class MapGeneratorService {
       }
     }
 
-    $rows = $this->database->select('dc_campaign_rooms', 'r')
+    $rows = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id', 'name', 'description', 'layout_data', 'contents_data', 'source_room_id'])
       ->condition('campaign_id', $campaign_id)
       ->execute()
@@ -1408,7 +1408,7 @@ class MapGeneratorService {
     }
 
     $now = time();
-    $this->database->merge('dc_campaign_rooms')
+    $this->database->merge('dc_campaign_districts')
       ->keys([
         'campaign_id' => $campaign_id,
         'room_id' => $room_id,

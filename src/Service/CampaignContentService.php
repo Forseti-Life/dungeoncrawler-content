@@ -35,6 +35,22 @@ class CampaignContentService {
    * Ensure a registry entry exists for this campaign; copy from library if missing.
    */
   public function ensureContent(int $campaign_id, string $content_type, string $content_id): ?array {
+    if ($content_type === 'item') {
+      $row = (new CampaignItemDefinitionStorage($this->database))->ensurePublished($campaign_id, $content_id);
+      return CanonicalDefinitionService::decodeSnapshotRegistryPayload('item', $content_id, $row['schema_data']);
+    }
+    if (in_array($content_type, ['obstacle', 'trap', 'hazard'], TRUE)) {
+      $row = (new CampaignPlaceableDefinitionStorage($this->database))
+        ->ensurePublished($campaign_id, $content_type, $content_id);
+      return CanonicalDefinitionService::decodeSnapshotRegistryPayload(
+        $content_type,
+        $content_id,
+        (string) $row['schema_data']
+      );
+    }
+    if (in_array($content_type, ['spell', 'feat', 'action', 'condition', 'effect'], TRUE)) {
+      return $this->contentRegistry->getContent($content_type, $content_id);
+    }
     $existing = $this->getCampaignContent($campaign_id, $content_type, $content_id);
     if ($existing !== NULL) {
       return $existing;
@@ -71,6 +87,9 @@ class CampaignContentService {
    * Fetch campaign-scoped registry data.
    */
   public function getCampaignContent(int $campaign_id, string $content_type, string $content_id): ?array {
+    if (in_array($content_type, ['spell', 'feat', 'action', 'condition', 'effect'], TRUE)) {
+      return $this->contentRegistry->getContent($content_type, $content_id);
+    }
     $result = $this->database->select('dc_campaign_content_registry', 'c')
       ->fields('c', ['schema_data'])
       ->condition('campaign_id', $campaign_id)
@@ -92,51 +111,18 @@ class CampaignContentService {
   }
 
   /**
-   * Ensure a loot table exists for this campaign; copy from library if missing.
+   * Read a shared canonical loot table.
    */
   public function ensureLootTable(int $campaign_id, string $table_id): ?array {
-    $existing = $this->getCampaignLootTable($campaign_id, $table_id);
-    if ($existing !== NULL) {
-      return $existing;
-    }
-
-    $row = $this->database->select('dungeoncrawler_content_loot_tables', 'l')
-      ->fields('l')
-      ->condition('table_id', $table_id)
-      ->execute()
-      ->fetchAssoc();
-
-    if (!$row) {
-      $this->logger->warning('Loot table not found in library: @id', ['@id' => $table_id]);
-      return NULL;
-    }
-
-    $this->database->merge('dc_campaign_loot_tables')
-      ->keys([
-        'campaign_id' => $campaign_id,
-        'table_id' => $table_id,
-      ])
-      ->fields([
-        'name' => $row['name'],
-        'description' => $row['description'],
-        'level_range' => $row['level_range'],
-        'entries' => $row['entries'],
-        'source_table_id' => $table_id,
-        'updated' => time(),
-      ])
-      ->expression('created', 'COALESCE(created, :time)', [':time' => time()])
-      ->execute();
-
-    return $this->decodeJsonField($row, 'entries');
+    return $this->getCampaignLootTable($campaign_id, $table_id);
   }
 
   /**
-   * Fetch campaign loot table.
+   * Fetch shared canonical loot table entries.
    */
   public function getCampaignLootTable(int $campaign_id, string $table_id): ?array {
-    $result = $this->database->select('dc_campaign_loot_tables', 'l')
+    $result = $this->database->select('dungeoncrawler_content_loot_tables', 'l')
       ->fields('l', ['entries'])
-      ->condition('campaign_id', $campaign_id)
       ->condition('table_id', $table_id)
       ->execute()
       ->fetchField();
@@ -144,63 +130,26 @@ class CampaignContentService {
     if ($result === FALSE) {
       return NULL;
     }
-    $decoded = json_decode($result, TRUE);
-    if (json_last_error() !== JSON_ERROR_NONE) {
-      $this->logger->error('Invalid JSON in dc_campaign_loot_tables for @id', ['@id' => $table_id]);
-      return NULL;
+    $decoded = json_decode($result, TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($decoded)) {
+      throw new \UnexpectedValueException('canonical_loot_table_entries_invalid:' . $table_id);
     }
     return $decoded;
   }
 
   /**
-   * Ensure an encounter template exists for this campaign; copy from library if missing.
+   * Read a shared canonical encounter template.
    */
   public function ensureEncounterTemplate(int $campaign_id, string $template_id): ?array {
-    $existing = $this->getCampaignEncounterTemplate($campaign_id, $template_id);
-    if ($existing !== NULL) {
-      return $existing;
-    }
-
-    $row = $this->database->select('dungeoncrawler_content_encounter_templates', 't')
-      ->fields('t')
-      ->condition('template_id', $template_id)
-      ->execute()
-      ->fetchAssoc();
-
-    if (!$row) {
-      $this->logger->warning('Encounter template not found in library: @id', ['@id' => $template_id]);
-      return NULL;
-    }
-
-    $this->database->merge('dc_campaign_encounter_templates')
-      ->keys([
-        'campaign_id' => $campaign_id,
-        'template_id' => $template_id,
-      ])
-      ->fields([
-        'name' => $row['name'],
-        'description' => $row['description'],
-        'level' => $row['level'],
-        'xp_budget' => $row['xp_budget'],
-        'threat_level' => $row['threat_level'],
-        'creature_slots' => $row['creature_slots'],
-        'environment_tags' => $row['environment_tags'],
-        'source_template_id' => $template_id,
-        'updated' => time(),
-      ])
-      ->expression('created', 'COALESCE(created, :time)', [':time' => time()])
-      ->execute();
-
-    return $this->decodeJsonField($row, 'creature_slots');
+    return $this->getCampaignEncounterTemplate($campaign_id, $template_id);
   }
 
   /**
-   * Fetch campaign encounter template.
+   * Fetch shared canonical encounter template slots.
    */
   public function getCampaignEncounterTemplate(int $campaign_id, string $template_id): ?array {
-    $result = $this->database->select('dc_campaign_encounter_templates', 't')
+    $result = $this->database->select('dungeoncrawler_content_encounter_templates', 't')
       ->fields('t', ['creature_slots'])
-      ->condition('campaign_id', $campaign_id)
       ->condition('template_id', $template_id)
       ->execute()
       ->fetchField();
@@ -208,25 +157,9 @@ class CampaignContentService {
     if ($result === FALSE) {
       return NULL;
     }
-    $decoded = json_decode($result, TRUE);
-    if (json_last_error() !== JSON_ERROR_NONE) {
-      $this->logger->error('Invalid JSON in dc_campaign_encounter_templates for @id', ['@id' => $template_id]);
-      return NULL;
-    }
-    return $decoded;
-  }
-
-  /**
-   * Helper to decode a JSON column safely.
-   */
-  protected function decodeJsonField(array $row, string $key): ?array {
-    if (!isset($row[$key])) {
-      return NULL;
-    }
-    $decoded = json_decode($row[$key], TRUE);
-    if (json_last_error() !== JSON_ERROR_NONE) {
-      $this->logger->error('Invalid JSON for @key: @error', ['@key' => $key, '@error' => json_last_error_msg()]);
-      return NULL;
+    $decoded = json_decode($result, TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($decoded)) {
+      throw new \UnexpectedValueException('canonical_encounter_template_slots_invalid:' . $template_id);
     }
     return $decoded;
   }

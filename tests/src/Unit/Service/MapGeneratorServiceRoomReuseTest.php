@@ -35,7 +35,7 @@ class MapGeneratorServiceRoomReuseTest extends UnitTestCase {
     $select->method('condition')->with('campaign_id', 1159)->willReturnSelf();
     $select->method('execute')->willReturn($statement);
     $database = $this->createMock(Connection::class);
-    $database->method('select')->with('dc_campaign_rooms', 'r')->willReturn($select);
+    $database->method('select')->with('dc_campaign_districts', 'r')->willReturn($select);
     $service = new class($database) extends MapGeneratorService {
       public function __construct(Connection $database) {
         $this->database = $database;

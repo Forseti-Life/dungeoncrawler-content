@@ -23,6 +23,84 @@ use Drupal\Tests\UnitTestCase;
 class CharacterStateServiceTest extends UnitTestCase {
 
   /**
+   * Runtime vitals override actor sheet values without inventing missing HP.
+   */
+  public function testRuntimeActorHealthOverlay(): void {
+    $cases = [
+      [['metadata' => ['stats' => ['currentHp' => 14, 'maxHp' => 20]]], [], 14, 20],
+      [['hit_points' => ['current' => 0, 'max' => 20], 'metadata' => ['stats' => ['currentHp' => 14, 'maxHp' => 20]]], [], 0, 20],
+      [['metadata' => ['stats' => ['currentHp' => 14, 'maxHp' => 20]]], [['entity_id' => 'actor-1', 'hp' => 0, 'max_hp' => 25]], 0, 25],
+      [['active' => TRUE], [], 22, 30],
+      [['active' => TRUE], [['entity_id' => 'actor-1', 'hp' => 7]], 7, 30],
+      [['metadata' => ['stats' => ['currentHp' => 9, 'maxHp' => 20]], 'stats' => ['currentHp' => 18, 'maxHp' => 20]], [], 9, 20],
+      [['stats' => ['currentHp' => 8, 'maxHp' => 10]], [], 8, 10],
+    ];
+
+    foreach ($cases as [$actor_state, $participants, $expected_current, $expected_max]) {
+      $state = $this->applyRuntimeActorOverlay($actor_state, $participants);
+
+      $this->assertSame(['current' => $expected_current, 'max' => $expected_max, 'temporary' => 3], $state['resources']['hitPoints']);
+      $this->assertSame($expected_current, $state['hp_current']);
+      $this->assertSame($expected_max, $state['hp_max']);
+    }
+  }
+
+  public function testRuntimeActorConditionOverlay(): void {
+    $metadata = ['conditions' => [['condition_type' => 'frightened', 'value' => 1]]];
+    $state = $this->applyRuntimeActorOverlay(['metadata' => $metadata], []);
+    $this->assertSame([['condition_type' => 'frightened', 'name' => 'frightened', 'value' => 1]], $state['conditions']);
+
+    $state = $this->applyRuntimeActorOverlay(['metadata' => $metadata, 'conditions' => []], []);
+    $this->assertSame([], $state['conditions']);
+
+    $state = $this->applyRuntimeActorOverlay(['metadata' => $metadata], [
+      ['entity_id' => 'actor-1', 'conditions' => ['Prone']],
+    ]);
+    $this->assertSame([['condition_type' => 'prone', 'name' => 'Prone']], $state['conditions']);
+  }
+
+  private function applyRuntimeActorOverlay(array $actor_state, array $participants): array {
+    $database = $this->createMock(Connection::class);
+    $schema = $this->createMock(Schema::class);
+    $schema->method('tableExists')->willReturn(TRUE);
+    $database->method('schema')->willReturn($schema);
+    $database->method('select')->willReturnOnConsecutiveCalls(
+      $this->buildRuntimeOverlayQueryMock([
+        'actor_instance_id' => 'actor-1',
+        'entity_payload' => json_encode(['state' => $actor_state]),
+      ]),
+      $this->buildRuntimeOverlayQueryMock([
+        'game_state' => json_encode(['initiative_order' => $participants]),
+      ]),
+    );
+    $service = new CharacterStateService(
+      $database,
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(FeatEffectManager::class),
+      $this->createMock(GeneratedImageRepository::class),
+      $this->createMock(NumberGenerationService::class),
+      $this->createMock(ImpactContractService::class),
+      $this->createMock(ActiveEffectStoreService::class),
+    );
+    $overlay = new \ReflectionMethod($service, 'applyAuthoritativeRuntimeActorOverlay');
+    return $overlay->invoke($service, [
+      'resources' => ['hitPoints' => ['current' => 22, 'max' => 30, 'temporary' => 3]],
+    ], 1, 'actor-1', 42);
+  }
+
+  private function buildRuntimeOverlayQueryMock(array $row): object {
+    $statement = $this->createMock(StatementInterface::class);
+    $statement->method('fetchAssoc')->willReturn($row);
+    $select = $this->createMock(\Drupal\Core\Database\Query\SelectInterface::class);
+    $select->method('fields')->willReturnSelf();
+    $select->method('condition')->willReturnSelf();
+    $select->method('orderBy')->willReturnSelf();
+    $select->method('range')->willReturnSelf();
+    $select->method('execute')->willReturn($statement);
+    return $select;
+  }
+
+  /**
    * Verifies spellcasting can persist Mage Armor as a canonical condition.
    */
   public function testCastSpellPersistsHeightenedMageArmorCondition(): void {
@@ -33,11 +111,15 @@ class CharacterStateServiceTest extends UnitTestCase {
       public function condition(...$args): self {
         return $this;
       }
+      public function where(...$args): self {
+        return $this;
+      }
     };
     $select = $this->createMock(\Drupal\Core\Database\Query\SelectInterface::class);
     $select->method('fields')->willReturnSelf();
     $select->method('condition')->willReturnSelf();
     $select->method('orConditionGroup')->willReturn($identity_group);
+    $select->method('andConditionGroup')->willReturn($identity_group);
     $select->method('orderBy')->willReturnSelf();
     $select->method('range')->willReturnSelf();
     $select->method('execute')->willReturn($statement);
@@ -746,16 +828,18 @@ class CharacterStateServiceTest extends UnitTestCase {
     $statement->method('fetchAssoc')->willReturn($record);
 
     $condition_group = $this->getMockBuilder(\stdClass::class)
-      ->addMethods(['condition'])
+      ->addMethods(['condition', 'where'])
       ->getMock();
     $condition_group->method('condition')->willReturnSelf();
+    $condition_group->method('where')->willReturnSelf();
 
     $select = $this->getMockBuilder(\stdClass::class)
-      ->addMethods(['fields', 'condition', 'orConditionGroup', 'orderBy', 'range', 'execute'])
+      ->addMethods(['fields', 'condition', 'leftJoin', 'orConditionGroup', 'andConditionGroup', 'addExpression', 'orderBy', 'range', 'execute'])
       ->getMock();
     $select->method('fields')->willReturnSelf();
     $select->method('condition')->willReturnSelf();
     $select->method('orConditionGroup')->willReturn($condition_group);
+    $select->method('andConditionGroup')->willReturn($condition_group);
     $select->method('orderBy')->willReturnSelf();
     $select->method('range')->willReturnSelf();
     $select->method('execute')->willReturn($statement);

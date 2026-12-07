@@ -107,9 +107,18 @@ class GmTurnFinalizationCallbacks {
     string $room_id,
     string $narrative,
     array $actions = [],
-    array $dice_rolls = []
+    array $dice_rolls = [],
+    array $sensory_scope = []
   ): void {
-    ($this->bridgeGmReplyToSessionSystem)($campaign_id, $dungeon_id, $room_id, $narrative, $actions, $dice_rolls);
+    ($this->bridgeGmReplyToSessionSystem)(
+      $campaign_id,
+      $dungeon_id,
+      $room_id,
+      $narrative,
+      $actions,
+      $dice_rolls,
+      $sensory_scope
+    );
   }
 
 }

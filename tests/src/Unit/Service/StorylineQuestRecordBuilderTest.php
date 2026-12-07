@@ -5,6 +5,9 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 use Drupal\dungeoncrawler_content\Service\ObjectiveTypeService;
 use Drupal\dungeoncrawler_content\Service\CanonicalQuestTemplateService;
 use Drupal\dungeoncrawler_content\Service\InstitutionLibraryService;
+use Drupal\dungeoncrawler_content\Service\CampaignSubjectRegistryService;
+use Drupal\dungeoncrawler_content\Service\InstitutionNormalizationService;
+use Drupal\dungeoncrawler_content\Service\RelationshipManagerService;
 use Drupal\dungeoncrawler_content\Service\InstitutionMembershipService;
 use Drupal\dungeoncrawler_content\Service\QuestValidatorService;
 use Drupal\dungeoncrawler_content\Service\StorylineQuestRecordBuilder;
@@ -210,22 +213,18 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
   }
 
   /**
-   * Reputation uses the captured institution and mutable campaign standing.
+   * Reputation uses the campaign institution and mutable campaign standing.
    */
-  public function testPinnedReputationUsesCapturedInstitutionAndCurrentStanding(): void {
+  public function testReputationUsesCampaignInstitutionAndCurrentStanding(): void {
     [$authority, $db] = $this->questSourceFixture();
-    $db->update('dc_canonical_quests')->fields([
-      'prerequisites' => '{"reputation":[{"institution":"guild","minimum":3}]}',
-    ])->execute();
-    $quest_pin = $authority->describeStorylineQuestSource('quest', '1.0.0');
     $db->delete('dc_canonical_quests')->execute();
-    $db->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, quest_id TEXT, source_template_id TEXT, template_version TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, quest_id TEXT, quest_data TEXT)');
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, level INTEGER, character_data TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_subject_registry} (campaign_id INTEGER, subject_id TEXT, subject_kind TEXT, normalized_label TEXT, source_asset_type TEXT, source_asset_id TEXT, display_name TEXT)');
     $db->insert('dc_campaign_quests')->fields([
       'campaign_id' => 1,
       'quest_id' => 'instance',
-      'source_template_id' => 'quest',
-      'template_version' => '1.0.0',
+      'quest_data' => '{"prerequisites":{"reputation":[{"institution":"guild","minimum":3}]}}',
     ])->execute();
     $db->insert('dc_campaign_characters')->fields([
       'id' => 7,
@@ -234,64 +233,60 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
       'level' => 1,
       'character_data' => '{}',
     ])->execute();
-    $snapshot = [
-      'schema_version' => 'storyline-institution-source-v1',
-      'institution_id' => 'institution_group_guild',
-      'source' => [
-        'librarySubjectId' => 'institution_group_guild',
-        'canonicalSlug' => 'guild',
-        'canonicalLabel' => 'Original Guild',
-      ],
-    ];
-    $capture = [
-      'roots' => ['guild' => 'institution_group_guild'],
-      'sources' => [
-        'institution_group_guild' => [
-          'snapshot' => $snapshot,
-          'snapshot_hash' => hash('sha256', json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)),
-        ],
-      ],
-    ];
+    $db->insert('dc_campaign_subject_registry')->fields([
+      'campaign_id' => 1,
+      'subject_id' => 'institution_organization_guild',
+      'subject_kind' => 'institution',
+      'normalized_label' => 'renamed-guild',
+      'source_asset_type' => 'library_faction',
+      'source_asset_id' => 'guild',
+      'display_name' => 'Renamed Guild',
+    ])->execute();
+    $db->insert('dc_campaign_subject_registry')->fields([
+      'campaign_id' => 2,
+      'subject_id' => 'other-guild',
+      'subject_kind' => 'institution',
+      'normalized_label' => 'guild',
+      'source_asset_id' => 'guild',
+      'display_name' => 'Other Campaign Guild',
+    ])->execute();
+    $db->insert('dc_campaign_subject_registry')->fields([
+      'campaign_id' => 1,
+      'subject_id' => 'unrelated',
+      'subject_kind' => 'institution',
+      'normalized_label' => 'unrelated',
+      'source_asset_type' => 'campaign_character_wizard',
+      'source_asset_id' => 'guild',
+      'display_name' => 'Unrelated',
+    ])->execute();
     $score = 2;
     $membership = $this->createMock(InstitutionMembershipService::class);
     $membership->method('listActorInstitutionSentiments')->willReturnCallback(
       static function ($campaign, $type, $actor) use (&$score): array {
-        return [['target_id' => 'institution_group_guild', 'score' => $score]];
+        return [['target_id' => 'institution_organization_guild', 'score' => $score]];
       },
     );
-    $library = $this->createMock(InstitutionLibraryService::class);
-    $library->expects($this->never())->method('loadByReference');
+    $subjects = new CampaignSubjectRegistryService($db, new InstitutionNormalizationService(), $this->createMock(RelationshipManagerService::class));
     $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
     $logger_factory->method('get')->willReturn(new NullLogger());
-    $validator = new QuestValidatorService($db, $logger_factory, $authority, $membership, $library);
+    $validator = new QuestValidatorService($db, $logger_factory, $authority, $membership, $subjects);
     $this->assertSame(
-      ['valid' => FALSE, 'missing' => ['Standing with Original Guild requires 3 (current 2)']],
-      $validator->validatePrerequisites(1, 'instance', 7, $quest_pin, $capture),
+      ['valid' => FALSE, 'missing' => ['Standing with Renamed Guild requires 3 (current 2)']],
+      $validator->validatePrerequisites(1, 'instance', 7),
     );
     $score = 3;
-    $this->assertSame(['valid' => TRUE, 'missing' => []], $validator->validatePrerequisites(1, 'instance', 7, $quest_pin, $capture));
-
-    $wrong_root = $capture;
-    $wrong_root['roots']['guild'] = 'institution_group_other';
-    $bad_alias = $capture;
-    $bad_alias['sources']['institution_group_guild']['snapshot']['source']['canonicalSlug'] = 'other';
-    $bad_alias['sources']['institution_group_guild']['snapshot_hash'] = hash('sha256', json_encode($bad_alias['sources']['institution_group_guild']['snapshot'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
-    $tampered = $capture;
-    $tampered['sources']['institution_group_guild']['snapshot']['source']['canonicalLabel'] = 'Changed';
-    foreach ([
-      [NULL, 'storyline_quest_institution_sources_missing'],
-      [$wrong_root, 'storyline_institution_reference_missing:guild'],
-      [$bad_alias, 'storyline_institution_reference_invalid:guild'],
-      [$tampered, 'storyline_institution_source_pin_integrity_invalid:institution_group_guild'],
-    ] as [$sources, $message]) {
-      try {
-        $validator->validatePrerequisites(1, 'instance', 7, $quest_pin, $sources);
-        $this->fail('Invalid captured institution sources must fail.');
-      }
-      catch (\UnexpectedValueException $exception) {
-        $this->assertSame($message, $exception->getMessage());
-      }
-    }
+    $this->assertSame(['valid' => TRUE, 'missing' => []], $validator->validatePrerequisites(1, 'instance', 7));
+    $this->assertSame('institution_organization_guild', $subjects->findInstitutionByReference(1, 'institution_organization_guild')['subject_id']);
+    $db->insert('dc_campaign_subject_registry')->fields([
+      'campaign_id' => 1,
+      'subject_id' => 'another-guild',
+      'subject_kind' => 'institution',
+      'normalized_label' => 'guild',
+      'source_asset_id' => 'another',
+      'display_name' => 'Another Guild',
+    ])->execute();
+    $this->expectExceptionMessage('campaign_institution_reference_ambiguous:guild');
+    $validator->validatePrerequisites(1, 'instance', 7);
   }
 
   public function testQuestPrerequisitesRejectQuarantinedTemplate(): void {

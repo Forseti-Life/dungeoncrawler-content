@@ -4,7 +4,15 @@ namespace Drupal\dungeoncrawler_content\Service;
 
 trait RoomChatServiceConversationStateAndQuestActivationTrait {
 
-  protected function buildRoomActorGroundingSummary(int $campaign_id, string $room_id, array $dungeon_data): string {
+  protected function buildRoomActorGroundingSummary(
+    int $campaign_id,
+    string $room_id,
+    array $dungeon_data,
+    ?array $allowed_actor_refs = NULL
+  ): string {
+    if ($allowed_actor_refs !== NULL && $allowed_actor_refs === []) {
+      return '';
+    }
     $room_slug = $this->resolveRoomSlugForQuery($campaign_id, $room_id, $dungeon_data);
     $location_candidates = array_values(array_unique(array_filter([
       $room_slug,
@@ -18,6 +26,13 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
       ->condition('campaign_id', $campaign_id)
       ->condition('type', ['pc', 'npc'], 'IN')
       ->range(0, 8);
+    if ($allowed_actor_refs !== NULL) {
+      $query->condition(
+        'instance_id',
+        array_values(array_map('strval', $allowed_actor_refs)),
+        'IN'
+      );
+    }
 
     $room_match = $query->orConditionGroup()
       ->condition('last_room_id', $location_candidates, 'IN')
@@ -500,41 +515,11 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
 
 
   protected function findRoomNpcMatchingActorTurn(array $room_npcs, string $actor_id): ?array {
-    foreach ($room_npcs as $npc) {
-      if ($this->roomConversationNpcMatchesActorTurn($npc, $actor_id)) {
-        return $npc;
-      }
-    }
-
-    return NULL;
-  }
-
-
-  protected function roomConversationNpcMatchesActorTurn(array $npc, string $actor_id): bool {
     $actor_id = trim($actor_id);
     if ($actor_id === '') {
-      return FALSE;
+      return NULL;
     }
-
-    $candidates = array_filter([
-      (string) ($npc['entity_ref'] ?? ''),
-      (string) ($npc['entity']['entity_instance_id'] ?? ''),
-      (string) ($npc['entity']['instance_id'] ?? ''),
-      (string) ($npc['entity']['id'] ?? ''),
-      (string) ($npc['entity']['state']['metadata']['runtime_entity_id'] ?? ''),
-      (string) ($npc['entity']['state']['content_id'] ?? ''),
-    ]);
-
-    foreach ($candidates as $candidate) {
-      if ($candidate === $actor_id) {
-        return TRUE;
-      }
-      if (trim((string) preg_replace('/^npc[_-]?/', '', $candidate)) === trim((string) preg_replace('/^npc[_-]?/', '', $actor_id))) {
-        return TRUE;
-      }
-    }
-
-    return FALSE;
+    return $this->matchRoomNpcFromInitiativeParticipant($room_npcs, ['entity_id' => $actor_id]);
   }
 
 
@@ -670,7 +655,8 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
     string $player_message,
     string $gm_narrative,
     array|string|null $skip_refs = NULL,
-    ?string $room_observation = NULL
+    ?string $room_observation = NULL,
+    ?array $room_chat = NULL
   ): void {
     $stage_started_at = hrtime(true);
     $observation = $room_observation ?: "Overheard in the room — Player: {$player_message} | GM reply: {$gm_narrative}";
@@ -691,6 +677,15 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
       if (isset($skip_lookup[$npc['entity_ref']])) {
         continue;
       }
+      $npc_observation = $observation;
+      if ($room_chat !== NULL) {
+        $npc_observation = $this->buildRoomObservationFromChat(
+          $this->filterRoomChatForActor(
+            $room_chat,
+            (string) ($npc['entity_ref'] ?? '')
+          )
+        );
+      }
 
       $session_key = $this->sessionManager->npcSessionKey($campaign_id, $npc['entity_ref']);
       // Record as a system/observation message — the NPC "overhears" the exchange.
@@ -698,7 +693,7 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
         $session_key,
         $campaign_id,
         'user',
-        "[Room observation] {$observation}"
+        "[Room observation] {$npc_observation}"
       );
       $written_count++;
     }
@@ -1565,116 +1560,15 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
       throw new \RuntimeException('StorylineQuestLifecycleService is required for brokered storyline quest materialization.');
     }
     foreach ($template_ids as $template_id) {
-      $version = StorylineManagerService::capturedQuestVersion($storyline_data, $template_id);
-      $quest_storyline_id = $version !== NULL ? (string) $storyline_row['storyline_id'] : NULL;
-      $existing = $this->storylineQuestLifecycleService->loadQuestByTemplate($campaign_id, $template_id, $version, $quest_storyline_id);
+      $existing = $this->storylineQuestLifecycleService->loadQuestByTemplate($campaign_id, $template_id);
       if (!is_array($existing) || $existing === []) {
-        $entry_point = is_array($storyline_data['metadata']['generated_outline']['entry_point'] ?? NULL)
-          ? $storyline_data['metadata']['generated_outline']['entry_point']
-          : [];
-        $attachment = is_array($storyline_data['metadata']['campaign_attachment'] ?? NULL)
-          ? $storyline_data['metadata']['campaign_attachment']
-          : [];
-        $attached_dungeons = array_values(array_filter(
-          is_array($attachment['dungeons'] ?? NULL) ? $attachment['dungeons'] : [],
-          'is_array'
-        ));
-        $primary_dungeon_id = trim((string) (
-          $attached_dungeons[0]['runtime_dungeon_id']
-          ?? $entry_point['primary_dungeon_id']
-          ?? ''
-        ));
-        $generation_context = [
-          'party_level' => $this->loadCharacterQuestLevel($campaign_id, $character_id),
-          'difficulty' => 'moderate',
-          'location' => $location_id,
-          'location_tags' => [$location_id, 'storyline_lead'],
-          'storyline_id' => $storyline_id,
-          'storyline_template_id' => (string) ($contact['template_id'] ?? ''),
-          'giver_npc_id' => $this->resolveCampaignNpcIdForBrokeredContact($campaign_id, $contact),
-        ];
-        if ($version !== NULL) {
-          $generation_context['quest_template_version'] = $version;
-          $generation_context['storyline_id'] = $quest_storyline_id;
-        }
-        $generation_dungeon_data = [];
-        if ($primary_dungeon_id !== '') {
-          $generation_context['dungeon_id'] = $primary_dungeon_id;
-          $generation_context['map_id'] = $primary_dungeon_id;
-          $generation_dungeon_data = $this->resolveBrokeredGenerationDungeonData($campaign_id, $primary_dungeon_id);
-          if ($generation_dungeon_data === []) {
-            $this->logger->info('Deferred brokered storyline quest generation until dungeon is instantiated: campaign={campaign_id} storyline_id={storyline_id} template_id={template_id} required_dungeon={required_dungeon}', [
-              'campaign_id' => $campaign_id,
-              'storyline_id' => $storyline_id,
-              'template_id' => $template_id,
-              'required_dungeon' => $primary_dungeon_id,
-            ]);
-            continue;
-          }
-        }
-        elseif ($dungeon_data !== []) {
-          $generation_dungeon_data = $dungeon_data;
-        }
-        if ($generation_dungeon_data !== []) {
-          $generation_context['dungeon_data'] = $generation_dungeon_data;
-        }
-        $this->logger->info('Attempting brokered storyline quest generation: campaign={campaign_id} storyline_id={storyline_id} template_id={template_id} character_id={character_id} location={location} giver_npc_id={giver_npc_id}', [
-          'campaign_id' => $campaign_id,
-          'storyline_id' => $storyline_id,
-          'template_id' => $template_id,
-          'character_id' => $character_id,
-          'location' => $location_id,
-          'giver_npc_id' => $this->resolveCampaignNpcIdForBrokeredContact($campaign_id, $contact),
-        ]);
-        try {
-          $quest_data = $this->questGenerator->generateQuestFromTemplate($template_id, $campaign_id, $generation_context);
-        }
-        catch (\Throwable $e) {
-          if ($version !== NULL) {
-            throw $e;
-          }
-          $this->logger->warning('Failed to generate brokered storyline quest from template {template_id} in campaign {campaign_id}: {message}', [
-            'template_id' => $template_id,
-            'campaign_id' => $campaign_id,
-            'message' => $e->getMessage(),
-          ]);
-          continue;
-        }
-        if ($quest_data === []) {
-          $template_row = $this->database->select('dc_canonical_quests', 't')
-            ->fields('t')
-            ->condition('template_id', $template_id)
-            ->range(0, 1)
-            ->execute()
-            ->fetchAssoc();
-          $this->logger->warning('Failed to generate brokered storyline quest from template {template_id} in campaign {campaign_id}. storyline_id={storyline_id} contact_template_id={contact_template_id} template_found={template_found} template_columns={template_columns}', [
-            'template_id' => $template_id,
-            'campaign_id' => $campaign_id,
-            'storyline_id' => $storyline_id,
-            'contact_template_id' => (string) ($contact['template_id'] ?? ''),
-            'template_found' => is_array($template_row) ? 'yes' : 'no',
-            'template_columns' => is_array($template_row) ? implode(',', array_keys($template_row)) : '',
-          ]);
-          continue;
-        }
-
-        $existing = $this->storylineQuestLifecycleService->ensureOfferedQuestFromTemplateAndLoad(
-          $campaign_id,
-          $template_id,
-          static fn(): array => $quest_data,
-          $version,
-          $quest_storyline_id
-        );
-      }
-
-      if (!is_array($existing) || $existing === []) {
-        continue;
+        throw new \RuntimeException(sprintf('Campaign quest %s is missing from campaign %d.', $template_id, $campaign_id));
       }
 
       $this->attachStorylineReferenceToQuestRow(
         $campaign_id,
         (string) ($existing['quest_id'] ?? ''),
-        $quest_storyline_id ?? $storyline_id,
+        (string) $storyline_row['storyline_id'],
         is_array($storyline_data['linked_quests'][$template_id] ?? NULL) ? $storyline_data['linked_quests'][$template_id] : []
       );
       $quest_rows[] = $existing;
@@ -1714,13 +1608,13 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
       return [];
     }
 
-    $query = $this->database->select('dc_campaign_dungeons', 'd')
+    $query = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['dungeon_data'])
       ->condition('campaign_id', $campaign_id)
       ->range(0, 1);
     $or = $query->orConditionGroup()
       ->condition('dungeon_id', $primary_dungeon_id);
-    if ($this->database->schema()->fieldExists('dc_campaign_dungeons', 'source_dungeon_id')) {
+    if ($this->database->schema()->fieldExists('dc_campaign_maps', 'source_dungeon_id')) {
       $or->condition('source_dungeon_id', $primary_dungeon_id);
     }
     $row = $query
@@ -1743,6 +1637,19 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
     $chapter_id = trim((string) ($storyline_data['current_chapter_id'] ?? ''));
     $scene_id = trim((string) ($storyline_data['current_scene_id'] ?? ''));
     $chapters = array_values(is_array($storyline_data['chapters'] ?? NULL) ? $storyline_data['chapters'] : []);
+    $linked = is_array($storyline_data['linked_quests'] ?? NULL) ? $storyline_data['linked_quests'] : [];
+    $source_ids = static function (array $ids) use ($linked): array {
+      $resolved = [];
+      foreach ($ids as $id) {
+        $id = (string) $id;
+        $link = $linked[$id] ?? NULL;
+        $source_id = trim((string) (is_array($link) ? ($link['source_template_id'] ?? $id) : $id));
+        if ($source_id !== '') {
+          $resolved[$source_id] = TRUE;
+        }
+      }
+      return array_keys($resolved);
+    };
 
     if ($chapter_id === '' && !empty($chapters[0]['chapter_id'])) {
       $chapter_id = (string) $chapters[0]['chapter_id'];
@@ -1766,19 +1673,18 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
       if ($scene_id !== '') {
         foreach (($chapter['scenes'] ?? []) as $scene) {
           if ((string) ($scene['scene_id'] ?? '') === $scene_id) {
-            return array_values(array_unique(array_filter(array_map('strval', $scene['quest_ids'] ?? []))));
+            return $source_ids((array) ($scene['quest_ids'] ?? []));
           }
         }
       }
 
-      $chapter_quest_ids = array_values(array_unique(array_filter(array_map('strval', $chapter['quest_ids'] ?? []))));
+      $chapter_quest_ids = $source_ids((array) ($chapter['quest_ids'] ?? []));
       if ($chapter_quest_ids !== []) {
         return $chapter_quest_ids;
       }
     }
 
-    $linked = is_array($storyline_data['linked_quests'] ?? NULL) ? $storyline_data['linked_quests'] : [];
-    return array_values(array_unique(array_filter(array_map('strval', array_keys($linked)))));
+    return $source_ids(array_keys($linked));
   }
 
   /**

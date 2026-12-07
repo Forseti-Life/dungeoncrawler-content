@@ -170,7 +170,7 @@ class RoomEditorContractTest extends UnitTestCase {
     $this->assertArrayNotHasKey('_permission', $routes['dungeoncrawler_content.room_editor_publish']['requirements']);
 
     $service = (string) file_get_contents($module_root . '/src/Service/RoomEditorService.php');
-    $this->assertStringNotContainsString('dc_campaign_rooms', $service);
+    $this->assertStringNotContainsString('dc_campaign_districts', $service);
     $this->assertStringNotContainsString('dungeoncrawler_content_room_templates', $service);
   }
 

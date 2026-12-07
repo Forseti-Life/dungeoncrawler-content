@@ -518,7 +518,6 @@ class GameCoordinatorService {
           ->condition('c.campaign_id', $campaign_id)
           ->condition('c.instance_id', $actor_id)
           ->condition('c.role', 'player')
-          ->condition('c.source_character_id', 0, '>')
           ->range(0, 1)->execute()->fetchField();
         if (!$character_id) {
           throw new \DomainException('Published interaction requires a campaign player actor.');
@@ -1541,13 +1540,29 @@ class GameCoordinatorService {
       return NULL;
     }
 
+    $exact_matches = [];
+    $source_matches = [];
     foreach ($entities as $entity) {
       if (!is_array($entity)) {
         continue;
       }
 
+      $instance_id = trim((string) (
+        $entity['state']['metadata']['runtime_entity_id']
+        ?? $entity['entity_instance_id']
+        ?? $entity['instance_id']
+        ?? $entity['id']
+        ?? ''
+      ));
+      if ($instance_id === '') {
+        continue;
+      }
+      if ((int) ($entity['state']['metadata']['campaign_character_id'] ?? 0) === $character_id) {
+        $exact_matches[$instance_id] = TRUE;
+        continue;
+      }
+
       $candidate_character_ids = [
-        $entity['state']['metadata']['campaign_character_id'] ?? NULL,
         $entity['state']['metadata']['source_character_id'] ?? NULL,
         $entity['state']['metadata']['character_id'] ?? NULL,
         $entity['character_id'] ?? NULL,
@@ -1556,32 +1571,20 @@ class GameCoordinatorService {
         $entity['entity_ref']['character_id'] ?? NULL,
         $entity['entity_ref']['content_id'] ?? NULL,
       ];
-      $matches_character = FALSE;
       foreach ($candidate_character_ids as $candidate_character_id) {
         $candidate_character_id = trim((string) $candidate_character_id);
         if ($candidate_character_id !== '' && (int) $candidate_character_id === $character_id) {
-          $matches_character = TRUE;
+          $source_matches[$instance_id] = TRUE;
           break;
         }
       }
-      if (!$matches_character) {
-        continue;
-      }
-
-      $instance_id = (string) (
-        $entity['state']['metadata']['runtime_entity_id']
-        ?? $entity['entity_instance_id']
-        ?? $entity['instance_id']
-        ?? $entity['id']
-        ?? ''
-      );
-      $instance_id = trim($instance_id);
-      if ($instance_id !== '') {
-        return $instance_id;
-      }
     }
 
-    return NULL;
+    $matches = $exact_matches !== [] ? $exact_matches : $source_matches;
+    if (count($matches) > 1) {
+      throw new \UnexpectedValueException('campaign_actor_reference_ambiguous:' . $campaign_id . ':' . $character_id);
+    }
+    return $matches === [] ? NULL : (string) array_key_first($matches);
   }
 
   public function getActiveRoomId(int $campaign_id, ?string $actor_id = NULL): ?string {
@@ -2497,7 +2500,7 @@ class GameCoordinatorService {
       throw new \RuntimeException(sprintf('Navigation active-state contract violation: campaign %d campaign_data.state.active was not persisted.', $campaign_id));
     }
 
-    $snapshot_room = $this->database->select('dc_campaign_dungeons', 'd')
+    $snapshot_room = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['dungeon_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('dungeon_id', $dungeon_id)
@@ -3801,6 +3804,8 @@ class GameCoordinatorService {
     if ($context === NULL) {
       return NULL;
     }
+    $context['game_state']['campaign_id'] = $campaign_id;
+    $context['dungeon_data']['campaign_id'] = $campaign_id;
     $phase = $context['game_state']['phase'] ?? self::DEFAULT_ACTIVE_PHASE;
 
     return [

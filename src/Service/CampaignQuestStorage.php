@@ -5,17 +5,17 @@ namespace Drupal\dungeoncrawler_content\Service;
 use Drupal\Core\Database\Connection;
 
 /**
- * Writes campaign quests and their scoped progress under one instance revision.
+ * Writes campaign quests and their scoped progress.
  */
 final class CampaignQuestStorage {
 
   /**
-   * Shared campaign instance revision writer.
+   * Shared campaign instance writer.
    */
-  private readonly CampaignInstanceRevisionStorage $instances;
+  private readonly CampaignInstanceStorage $instances;
 
   public function __construct(private readonly Connection $database) {
-    $this->instances = new CampaignInstanceRevisionStorage($database, 'dc_campaign_quests');
+    $this->instances = new CampaignInstanceStorage($database, 'dc_campaign_quests');
   }
 
   /**
@@ -29,20 +29,19 @@ final class CampaignQuestStorage {
    * Updates a quest when it matches the optional transition conditions.
    */
   public function updateQuest(int $campaign_id, string $quest_id, array $fields, array $conditions = []): bool {
-    $result = $this->instances->update(['campaign_id' => $campaign_id, 'quest_id' => $quest_id], $fields, FALSE, $conditions);
+    $result = $this->instances->update(['campaign_id' => $campaign_id, 'quest_id' => $quest_id], $fields, $conditions);
     return $result !== NULL && $result['changed'];
   }
 
   /**
-   * Inserts scoped progress and advances the owning quest revision.
+   * Inserts scoped progress for an existing quest.
    */
   public function insertProgress(array $fields): void {
     $transaction = $this->database->startTransaction();
     try {
       $identity = ['campaign_id' => $fields['campaign_id'], 'quest_id' => $fields['quest_id']];
-      $this->lockQuest($identity);
+      $this->requireQuest($identity);
       $this->database->insert('dc_campaign_quest_progress')->fields($fields)->execute();
-      $this->instances->update($identity, [], TRUE);
     }
     catch (\Throwable $exception) {
       $transaction->rollBack();
@@ -51,13 +50,13 @@ final class CampaignQuestStorage {
   }
 
   /**
-   * Updates matching progress scopes and advances the owning quest once.
+   * Updates matching progress scopes.
    */
   public function updateProgress(int $campaign_id, string $quest_id, array $fields, array $conditions = []): int {
     $transaction = $this->database->startTransaction();
     try {
       $identity = ['campaign_id' => $campaign_id, 'quest_id' => $quest_id];
-      $this->lockQuest($identity);
+      $this->requireQuest($identity);
       $query = $this->database->select('dc_campaign_quest_progress', 'p')->fields('p');
       foreach ($identity as $name => $value) {
         $query->condition($name, $value);
@@ -65,11 +64,11 @@ final class CampaignQuestStorage {
       foreach ($conditions as $condition) {
         $query->condition(...$condition);
       }
-      $rows = $query->forUpdate()->execute()->fetchAll(\PDO::FETCH_ASSOC);
+      $rows = $query->execute()->fetchAll(\PDO::FETCH_ASSOC);
       $changed = 0;
       foreach ($rows as $row) {
-        $state_changed = CampaignInstanceRevisionStorage::fieldsChangeRow($row, $fields, ['last_updated']);
-        if (!$state_changed && !CampaignInstanceRevisionStorage::fieldsChangeRow($row, $fields)) {
+        $state_changed = CampaignInstanceStorage::fieldsChangeRow($row, $fields, ['last_updated']);
+        if (!$state_changed && !CampaignInstanceStorage::fieldsChangeRow($row, $fields)) {
           continue;
         }
         $this->database->update('dc_campaign_quest_progress')->fields($fields)
@@ -78,9 +77,6 @@ final class CampaignQuestStorage {
         if ($state_changed) {
           $changed++;
         }
-      }
-      if ($changed > 0) {
-        $this->instances->update($identity, [], TRUE);
       }
       return $changed;
     }
@@ -91,9 +87,9 @@ final class CampaignQuestStorage {
   }
 
   /**
-   * Locks the owning instance before touching its progress rows.
+   * Requires the owning instance before touching its progress rows.
    */
-  private function lockQuest(array $identity): void {
+  private function requireQuest(array $identity): void {
     if ($this->instances->update($identity, []) === NULL) {
       throw new \OutOfBoundsException(sprintf('campaign_quest_not_found:%d:%s', $identity['campaign_id'], $identity['quest_id']));
     }

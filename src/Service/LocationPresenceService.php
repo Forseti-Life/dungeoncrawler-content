@@ -86,7 +86,7 @@ class LocationPresenceService {
    *   Completed objective ids.
    */
   public function syncRoomDiscovery(int $campaign_id, string $room_id, array $room_identifiers): array {
-    $row = $this->database->select('dc_campaign_rooms', 'r')
+    $row = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id', 'source_room_id', 'layout_data'])
       ->condition('r.campaign_id', $campaign_id)
       ->condition('r.room_id', $room_id)

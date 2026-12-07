@@ -57,7 +57,7 @@ final class RuntimeCanonicalRoomService {
 
     try {
       $seed = (int) ($criteria['seed'] ?? 0);
-      $built = $this->roomBuild->generateAndPublish(
+      $built = $this->roomBuild->generateForRuntime(
         [
           'prompt' => $this->runtimeRoomPrompt($context),
           'theme' => (string) ($context['theme'] ?? ''),
@@ -87,19 +87,15 @@ final class RuntimeCanonicalRoomService {
             ))))),
           ]];
         },
-        // A generated room is new to the library: its first version.
-        '1.0.0',
-        'Runtime-generated canonical room pending curation.',
       );
-      $published = $built['published'];
       return [
-        'room_version_id' => (string) $published['version_id'],
+        'room_version_id' => 'runtime-' . (string) $built['runtime_room_id'],
         'room_payload' => $built['room'],
-        'room_id' => (string) $published['room_id'],
+        'room_id' => (string) $built['runtime_room_id'],
         'version' => $built['version'],
         'row' => [
-          'version_id' => (string) $published['version_id'],
-          'room_id' => (string) $published['room_id'],
+          'version_id' => 'runtime-' . (string) $built['runtime_room_id'],
+          'room_id' => (string) $built['runtime_room_id'],
           'version' => $built['version'],
         ],
         'selection' => [

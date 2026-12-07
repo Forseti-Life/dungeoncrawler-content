@@ -8,6 +8,7 @@ use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Database\Connection;
 use Drupal\dungeoncrawler_content\Service\CampaignLifecycleService;
 use Drupal\dungeoncrawler_content\Service\CampaignMembershipService;
+use Drupal\dungeoncrawler_content\Service\CampaignDeletionService;
 use Drupal\Core\Form\FormBuilderInterface;
 use Drupal\Core\Url;
 use Drupal\dungeoncrawler_content\Form\CampaignCreateForm;
@@ -19,8 +20,6 @@ use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
 use Drupal\dungeoncrawler_content\Service\InstitutionMembershipService;
 use Drupal\dungeoncrawler_content\Service\NavigationService;
 use Drupal\dungeoncrawler_content\Service\RuntimeBootstrapService;
-use Drupal\dungeoncrawler_content\Service\StorylineActorSourceBindingStorage;
-use Drupal\dungeoncrawler_content\Service\StorylineQuestSourceBindingStorage;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -304,6 +303,9 @@ class CampaignController extends ControllerBase {
     }
 
     foreach ($characters as $record) {
+      if ((int) ($record->campaign_id ?? 0) > 0 && (int) $record->campaign_id !== $campaign_id) {
+        continue;
+      }
       $data = $this->characterManager->getCharacterData($record);
       $char = $data['character'] ?? [];
       $hot = $this->characterManager->resolveHotColumnsForRecord($record, $data);
@@ -324,12 +326,13 @@ class CampaignController extends ControllerBase {
       }
       // Incomplete characters (status=0 or step<8): Can continue creation
       elseif ($status === 0 || $step < 8) {
-        $continue_campaign_id = !empty($record->campaign_id) ? (int) $record->campaign_id : $campaign_id;
         $continue_query = [
           'character_id' => (int) $record->id,
           'step' => $step,
-          'campaign_id' => $continue_campaign_id,
         ];
+        if (!empty($record->campaign_id)) {
+          $continue_query['campaign_id'] = (int) $record->campaign_id;
+        }
         $continue_url = Url::fromRoute('dungeoncrawler_content.character_setup', [], [
           'query' => $continue_query,
         ])->toString();
@@ -484,7 +487,7 @@ class CampaignController extends ControllerBase {
 
     $this->ensureDefaultTavernDungeonExists($campaign_id, (string) ($campaign->theme ?? 'classic_dungeon'));
 
-    $dungeons = $this->database->select('dc_campaign_dungeons', 'd')
+    $dungeons = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['id', 'dungeon_id', 'name', 'description', 'theme', 'dungeon_data', 'created', 'updated'])
       ->condition('campaign_id', $campaign_id)
       ->orderBy('updated', 'DESC')
@@ -546,7 +549,7 @@ class CampaignController extends ControllerBase {
       ],
       '#cache' => [
         'contexts' => ['user'],
-        'tags' => ['dc_campaigns', 'dc_campaign_dungeons'],
+        'tags' => ['dc_campaigns', 'dc_campaign_maps'],
       ],
     ];
   }
@@ -569,29 +572,22 @@ class CampaignController extends ControllerBase {
       throw new AccessDeniedHttpException();
     }
 
-    (new StorylineActorSourceBindingStorage($this->database))
-      ->assertCampaignInventoryCompositionReady($campaign_id);
     $quest_rows = $this->database->select('dc_campaign_quests', 'q')
       ->fields('q')
       ->condition('campaign_id', $campaign_id)
       ->condition('status', ['offered', 'available', 'lead', 'active', 'ready_for_turn_in'], 'IN')
       ->execute()
       ->fetchAll();
-    $quest_bindings = new StorylineQuestSourceBindingStorage($this->database);
-    foreach ($quest_rows as $quest_row) {
-      $quest_bindings->assertRuntimeCompositionReady((array) $quest_row);
-    }
-
     $this->ensureDefaultTavernDungeonExists($campaign_id, (string) ($campaign->theme ?? 'classic_dungeon'));
 
-    $dungeon_rows = $this->database->select('dc_campaign_dungeons', 'd')
+    $dungeon_rows = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['dungeon_id', 'name', 'dungeon_data', 'updated'])
       ->condition('campaign_id', $campaign_id)
       ->orderBy('updated', 'DESC')
       ->execute()
       ->fetchAllAssoc('dungeon_id');
 
-    $room_rows = $this->database->select('dc_campaign_rooms', 'r')
+    $room_rows = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id', 'name', 'description'])
       ->condition('campaign_id', $campaign_id)
       ->execute()
@@ -604,7 +600,7 @@ class CampaignController extends ControllerBase {
       ->execute()
       ->fetchAllAssoc('room_id');
 
-    $state_rows = $this->database->select('dc_campaign_room_states', 's')
+    $state_rows = $this->database->select('dc_campaign_district_states', 's')
       ->fields('s', ['room_id', 'fog_state', 'last_visited'])
       ->condition('campaign_id', $campaign_id)
       ->execute()
@@ -940,7 +936,7 @@ class CampaignController extends ControllerBase {
       }
     }
 
-    // Include rooms from dc_campaign_rooms (e.g., rooms that were created but
+    // Include rooms from dc_campaign_districts (e.g., rooms that were created but
     // not yet embedded in dungeon_data).
     foreach ($room_rows as $room_id => $row) {
       if (!isset($lookup[$room_id])) {
@@ -1347,7 +1343,7 @@ class CampaignController extends ControllerBase {
    * Load the most recently updated campaign dungeon row.
    */
   private function loadLatestCampaignDungeonSummary(int $campaign_id): ?object {
-    $campaign_dungeon = $this->database->select('dc_campaign_dungeons', 'd')
+    $campaign_dungeon = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['dungeon_id'])
       ->condition('campaign_id', $campaign_id)
       ->orderBy('updated', 'DESC')
@@ -1363,7 +1359,7 @@ class CampaignController extends ControllerBase {
    * Ensure a campaign has at least one dungeon row.
    */
   private function ensureDefaultTavernDungeonExists(int $campaign_id, string $campaign_theme): void {
-    $has_dungeon = (bool) $this->database->select('dc_campaign_dungeons', 'd')
+    $has_dungeon = (bool) $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['id'])
       ->condition('campaign_id', $campaign_id)
       ->range(0, 1)
@@ -1567,13 +1563,7 @@ class CampaignController extends ControllerBase {
       '@user_id' => (int) $this->currentUser()->id(),
     ]);
 
-    $character_id = $this->characterManager->getRandomQuickPlayCharacterId();
-    if (!$character_id) {
-      $this->messenger()->addError($this->t('Unable to prepare a quick-play character right now.'));
-      return new RedirectResponse(Url::fromRoute('dungeoncrawler_content.character_setup', [], [
-        'query' => ['campaign_id' => $campaign_id],
-      ])->toString());
-    }
+    $character_id = $this->characterManager->createQuickPlayCampaignCharacter($campaign_id);
 
     $this->getLogger('dungeoncrawler_content')->notice('Campaign quick play redirecting to character selection: campaign_id=@campaign_id quick_play_character_id=@character_id', [
       '@campaign_id' => $campaign_id,
@@ -1608,25 +1598,24 @@ class CampaignController extends ControllerBase {
     if (!$selected_character) {
       throw new NotFoundHttpException();
     }
+    if (($selected_character->type ?? '') !== 'pc'
+      || ($selected_character->role ?? '') !== 'player') {
+      throw new NotFoundHttpException('Playable character not found.');
+    }
 
     if (!$this->characterManager->isOwner($selected_character)) {
       throw new AccessDeniedHttpException();
     }
 
-    if ((int) $selected_character->status === 2) {
-      throw new AccessDeniedHttpException(sprintf('Character %d is archived; restore it before joining a campaign.', $character_id));
+    if ((int) $selected_character->status !== 1 || ($selected_character->lifecycle_state ?? '') === 'draft_library') {
+      throw new AccessDeniedHttpException(sprintf('Character %d must be completed before joining a campaign.', $character_id));
+    }
+    if ((int) ($selected_character->campaign_id ?? 0) > 0 && (int) $selected_character->campaign_id !== $campaign_id) {
+      throw new AccessDeniedHttpException('Campaign characters cannot be copied to another campaign.');
     }
 
     $character = $selected_character;
     $canonical_character_id = (int) $character_id;
-    if ((int) ($selected_character->campaign_id ?? 0) > 0 && (int) ($selected_character->character_id ?? 0) > 0) {
-      $canonical_character_id = (int) $selected_character->character_id;
-      $canonical_character = $this->characterManager->loadCharacter($canonical_character_id);
-      if ($canonical_character && $this->characterManager->isOwner($canonical_character)) {
-        $character = $canonical_character;
-      }
-    }
-
     $runtime_record = $this->runtimeResolver->upsertRuntimeRecord($campaign_id, $selected_character, $character);
     if (!$runtime_record) {
       throw new NotFoundHttpException();
@@ -1789,10 +1778,6 @@ class CampaignController extends ControllerBase {
       $campaign_ids[] = (int) $campaign->id;
     }
 
-    $bindings = new StorylineQuestSourceBindingStorage($this->database);
-    foreach ($campaign_ids as $campaign_id) {
-      $bindings->assertCampaignDeletionReady($campaign_id);
-    }
     $preserved_total = $this->preservePlayerCharactersForDeletionByCampaignIds($campaign_ids);
 
     $chat_session_manager = $this->resolveChatSessionManager();
@@ -1807,23 +1792,7 @@ class CampaignController extends ControllerBase {
       }
     }
 
-    foreach ([
-      'dc_campaign_quest_confirmations',
-      'dc_campaign_quest_log',
-      'dc_campaign_quest_progress',
-      'dc_campaign_quest_rewards_claimed',
-      'dc_campaign_quests',
-      'dc_campaign_item_instances',
-      'dc_campaign_content_registry',
-      'dc_campaign_room_states',
-      'dc_campaign_rooms',
-      'dc_campaign_dungeons',
-      'dc_campaign_members',
-      'dc_campaign_discord',
-      'dc_campaign_characters',
-    ] as $table) {
-      $this->deleteCampaignScopedRowsBulk($table, $campaign_ids);
-    }
+    (new CampaignDeletionService($this->database))->deleteCampaignRowsBulk($campaign_ids);
 
     $this->database->delete('dc_campaigns')
       ->condition('id', $campaign_ids, 'IN')
@@ -1863,8 +1832,6 @@ class CampaignController extends ControllerBase {
     int $acting_uid,
     ?ChatSessionManager $chat_session_manager = NULL
   ): int {
-    (new StorylineQuestSourceBindingStorage($this->database))
-      ->assertCampaignDeletionReady($campaign_id);
     $preserved_player_characters = $this->preservePlayerCharactersForDeletion($campaign_id);
 
     $chat_session_manager = $chat_session_manager ?? $this->resolveChatSessionManager();
@@ -1880,26 +1847,7 @@ class CampaignController extends ControllerBase {
       }
     }
 
-    foreach ([
-      'dc_campaign_quest_confirmations',
-      'dc_campaign_quest_log',
-      'dc_campaign_quest_progress',
-      'dc_campaign_quest_rewards_claimed',
-      'dc_campaign_quests',
-      'dc_campaign_item_instances',
-      'dc_campaign_content_registry',
-      'dc_campaign_room_states',
-      'dc_campaign_rooms',
-      'dc_campaign_dungeons',
-      'dc_campaign_members',
-      'dc_campaign_discord',
-    ] as $table) {
-      $this->deleteCampaignScopedRows($table, $campaign_id);
-    }
-
-    $this->database->delete('dc_campaign_characters')
-      ->condition('campaign_id', $campaign_id)
-      ->execute();
+    (new CampaignDeletionService($this->database))->deleteCampaignRows($campaign_id);
 
     $this->database->delete('dc_campaigns')
       ->condition('id', $campaign_id)
@@ -1935,35 +1883,6 @@ class CampaignController extends ControllerBase {
     }
     $candidate = \Drupal::service('dungeoncrawler_content.chat_session_manager');
     return $candidate instanceof ChatSessionManager ? $candidate : NULL;
-  }
-
-  /**
-   * Delete rows from one campaign-scoped table when it exists.
-   */
-  protected function deleteCampaignScopedRows(string $table, int $campaign_id): void {
-    if (!$this->database->schema()->tableExists($table)) {
-      return;
-    }
-
-    $this->database->delete($table)
-      ->condition('campaign_id', $campaign_id)
-      ->execute();
-  }
-
-  /**
-   * Delete rows from one campaign-scoped table for multiple campaigns.
-   *
-   * @param int[] $campaign_ids
-   *   Campaign ids to delete.
-   */
-  protected function deleteCampaignScopedRowsBulk(string $table, array $campaign_ids): void {
-    if ($campaign_ids === [] || !$this->database->schema()->tableExists($table)) {
-      return;
-    }
-
-    $this->database->delete($table)
-      ->condition('campaign_id', $campaign_ids, 'IN')
-      ->execute();
   }
 
   /**

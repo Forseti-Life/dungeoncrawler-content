@@ -126,7 +126,6 @@ class StorylineGenerationService {
 
     $txn = $this->database->startTransaction();
     try {
-      $saved_templates = $this->persistQuestTemplates($package['quest_templates'] ?? []);
       $storyline = $this->storylineManager->createCampaignStoryline(
         $campaign_id,
         $package['storyline_definition'] ?? [],
@@ -135,9 +134,10 @@ class StorylineGenerationService {
           'realize_storyline_assets' => FALSE,
         ]
       );
+      $saved_templates = $this->persistGeneratedCampaignQuests($campaign_id, $storyline, $package['quest_templates'] ?? [], $request);
     }
     catch (\Throwable $e) {
-      unset($txn);
+      $txn->rollBack();
       $bundle_diagnostics = $this->summarizeBundleForDiagnostics($package);
       $this->logger->error(
         'Storyline bootstrap bundle persist failed for campaign {campaign_id} (storyline_template={storyline_template_id}, quest_templates={quest_template_ids}): {error}',
@@ -169,7 +169,7 @@ class StorylineGenerationService {
     if ($this->relationshipManager !== NULL) {
       $this->relationshipManager->seedLibraryRelationships($campaign_id);
       $this->relationshipManager->seedStorylineContacts($campaign_id, $storyline);
-      $this->relationshipManager->refreshCampaignStorylineContacts($campaign_id, 'npc_tavern_keeper');
+      $this->relationshipManager->refreshCampaignStorylineContacts($campaign_id, 'tavern_keeper');
     }
 
     $queued = $this->enqueueStorylineExpansion($campaign_id, (string) ($storyline['storyline_id'] ?? ''), [
@@ -302,7 +302,6 @@ class StorylineGenerationService {
 
         $txn = $this->database->startTransaction();
         try {
-          $this->persistQuestTemplates($package['quest_templates'] ?? []);
           $storyline = $this->storylineManager->replaceCampaignStorylineDefinition(
             $campaign_id,
             $storyline_id,
@@ -312,9 +311,10 @@ class StorylineGenerationService {
           if ($storyline === NULL) {
             throw new \RuntimeException('Storyline not found for queued expansion.');
           }
+          $this->persistGeneratedCampaignQuests($campaign_id, $storyline, $package['quest_templates'] ?? [], $request);
         }
         catch (\Throwable $e) {
-          unset($txn);
+          $txn->rollBack();
           throw $e;
         }
         unset($txn);
@@ -322,7 +322,7 @@ class StorylineGenerationService {
         if ($this->relationshipManager !== NULL) {
           $this->relationshipManager->seedLibraryRelationships($campaign_id);
           $this->relationshipManager->seedStorylineContacts($campaign_id, $storyline);
-          $this->relationshipManager->refreshCampaignStorylineContacts($campaign_id, 'npc_tavern_keeper');
+          $this->relationshipManager->refreshCampaignStorylineContacts($campaign_id, 'tavern_keeper');
         }
 
         $this->database->update('dc_storyline_expansion_jobs')
@@ -462,53 +462,53 @@ class StorylineGenerationService {
   }
 
   /**
-   * Persist generated quest templates referenced by the storyline package.
+   * Persist generated quests directly as campaign-owned instances.
    *
    * @return array<int, array<string, mixed>>
-   *   Saved quest template summaries.
+   *   Saved quest summaries.
    */
-  public function persistQuestTemplates(array $quest_templates): array {
+  public function persistGeneratedCampaignQuests(int $campaign_id, array $storyline, array $quest_templates, array $request = []): array {
+    if ($this->questGenerator === NULL) {
+      throw new \RuntimeException('QuestGeneratorService is required to create generated campaign quests.');
+    }
+    $storyline_id = (string) ($storyline['storyline_id'] ?? '');
+    if ($campaign_id <= 0 || $storyline_id === '') {
+      throw new \InvalidArgumentException('campaign_generated_quest_storyline_missing');
+    }
+    $storyline_data = is_array($storyline['storyline_data'] ?? NULL) ? $storyline['storyline_data'] : [];
+    $context = $this->buildGenerationContext($campaign_id, $request);
+    $primary_id = (string) ($storyline_data['questline']['primary_quest_id'] ?? '');
     $saved = [];
-
     foreach ($quest_templates as $template) {
       if (!is_array($template) || empty($template['template_id'])) {
-        continue;
+        throw new \InvalidArgumentException('campaign_generated_quest_identity_invalid');
       }
-
-      $this->assertQuestTemplateConformsToObjectiveContract($template);
-
       $template_id = (string) $template['template_id'];
-      $fields = [
-        'name' => (string) ($template['name'] ?? $template_id),
-        'description' => (string) ($template['description'] ?? ''),
-        'quest_type' => (string) ($template['quest_type'] ?? 'main'),
-        'level_min' => max(1, (int) ($template['level_min'] ?? 1)),
-        'level_max' => max(1, (int) ($template['level_max'] ?? ($template['level_min'] ?? 1))),
-        'tags' => json_encode(array_values(array_map('strval', is_array($template['tags'] ?? NULL) ? $template['tags'] : [])), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        'objectives_schema' => json_encode(is_array($template['objectives_schema'] ?? NULL) ? $template['objectives_schema'] : [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        'rewards_schema' => json_encode(is_array($template['rewards_schema'] ?? NULL) ? $template['rewards_schema'] : [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        'prerequisites' => json_encode(is_array($template['prerequisites'] ?? NULL) ? $template['prerequisites'] : [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        'story_impact' => json_encode(is_array($template['story_impact'] ?? NULL) ? $template['story_impact'] : ['generated' => TRUE], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        'estimated_duration_minutes' => max(5, (int) ($template['estimated_duration_minutes'] ?? 20)),
-        'updated' => time(),
-        'version' => (string) ($template['version'] ?? self::QUEST_TEMPLATE_VERSION),
-      ];
-
-      $this->database->merge('dungeoncrawler_content_quest_templates')
-        ->keys(['template_id' => $template_id])
-        ->fields($fields)
-        ->expression('created', 'COALESCE(created, :created)', [':created' => time()])
-        ->execute();
-
+      $existing = $this->storylineQuestLifecycleService->loadQuestByTemplate($campaign_id, $template_id);
+      if ($existing === NULL) {
+        $link = is_array($storyline_data['linked_quests'][$template_id] ?? NULL) ? $storyline_data['linked_quests'][$template_id] : [];
+        $generation_context = [
+          'party_level' => (int) ($context['party_level'] ?? 1),
+          'difficulty' => 'moderate',
+          'initial_status' => 'locked',
+          'storyline_id' => $storyline_id,
+          'storyline_chapter_id' => $link['chapter_id'] ?? NULL,
+          'storyline_scene_id' => $link['scene_id'] ?? NULL,
+        ];
+        if ($template_id === $primary_id) {
+          $generation_context['location'] = (string) ($request['lead_location_id'] ?? $context['location_id'] ?? '');
+        }
+        $quest = $this->questGenerator->generateCampaignQuestFromDefinition($campaign_id, $template, $generation_context);
+        (new CampaignQuestStorage($this->database))->insertQuest($quest);
+        $existing = $quest;
+      }
       $saved[] = [
         'template_id' => $template_id,
-        'name' => $fields['name'],
-        'quest_type' => $fields['quest_type'],
-        'level_min' => $fields['level_min'],
-        'level_max' => $fields['level_max'],
+        'name' => (string) $existing['quest_name'],
+        'quest_type' => (string) $existing['quest_type'],
       ];
     }
-
+    $this->storylineManager->synchronizeCampaignValidationIndexes($campaign_id, $storyline_id);
     return $saved;
   }
 
@@ -594,9 +594,16 @@ class StorylineGenerationService {
     $errors = [];
     $storyline = is_array($bundle['storyline_definition'] ?? NULL) ? $bundle['storyline_definition'] : [];
     $quest_templates = is_array($bundle['quest_templates'] ?? NULL) ? $bundle['quest_templates'] : [];
+    $quest_phases = [];
+    foreach ($quest_templates as $template) {
+      if (is_array($template) && is_string($template['template_id'] ?? NULL)
+        && is_array($template['objectives_schema'] ?? NULL)) {
+        $quest_phases[$template['template_id']] = $template['objectives_schema'];
+      }
+    }
 
     // Stages 1–4: storyline end-to-end contract (skip manager stage 5 here).
-    $result = $this->storylineManager->validateStorylineEndToEndContract($storyline, 'definition');
+    $result = $this->storylineManager->validateStorylineEndToEndContract($storyline, 'definition', $quest_phases);
     foreach ($result['stages'] ?? [] as $stage_name => $stage) {
       if ((string) $stage_name === 'objective_control_chain') {
         continue;
@@ -1826,25 +1833,16 @@ class StorylineGenerationService {
       return NULL;
     }
 
-    $context = $this->buildGenerationContext($campaign_id, $request);
-    $version = StorylineManagerService::capturedQuestVersion($storyline_data, $template_id);
     $inserted = $this->storylineQuestLifecycleService->ensureOfferedQuestFromTemplateAndLoad(
       $campaign_id,
       $template_id,
-      function () use ($template_id, $campaign_id, $context, $request, $version, $storyline_id): array {
-        $generation_context = [
-          'party_level' => (int) ($context['party_level'] ?? 1),
-          'difficulty' => 'moderate',
-          'location' => (string) ($request['lead_location_id'] ?? ($context['location_id'] ?? '')),
-        ];
-        if ($version !== NULL) {
-          $generation_context['quest_template_version'] = $version;
-          $generation_context['storyline_id'] = $storyline_id;
-        }
-        return $this->questGenerator?->generateQuestFromTemplate($template_id, $campaign_id, $generation_context) ?? [];
-      },
-      $version,
-      $version !== NULL ? $storyline_id : NULL
+      static function () use ($template_id, $campaign_id): array {
+        throw new \RuntimeException(sprintf(
+          'Generated campaign quest %s is missing from campaign %d.',
+          $template_id,
+          $campaign_id
+        ));
+      }
     );
     if (!is_array($inserted) || $inserted === []) {
       return NULL;

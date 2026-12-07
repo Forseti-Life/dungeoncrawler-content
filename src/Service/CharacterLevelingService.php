@@ -23,6 +23,7 @@ class CharacterLevelingService {
   protected readonly ?FeatLibraryService $featLibrary;
   protected readonly ?CharacterCreationValidationService $characterCreationValidation;
   protected readonly ?SpellCatalogService $spellCatalog;
+  protected readonly FocusSpellRuntimeService $focusSpellRuntime;
 
   public function __construct(
     protected readonly Connection $database,
@@ -32,11 +33,14 @@ class CharacterLevelingService {
     ?FeatLibraryService $feat_library = NULL,
     ?CharacterCreationValidationService $character_creation_validation = NULL,
     ?SpellCatalogService $spell_catalog = NULL,
+    ?FocusSpellRuntimeService $focus_spell_runtime = NULL,
   ) {
     $this->progressionRegistry = $progression_registry ?? new CharacterProgressionRegistry();
     $this->featLibrary = $feat_library;
     $this->characterCreationValidation = $character_creation_validation;
     $this->spellCatalog = $spell_catalog;
+    $this->focusSpellRuntime = $focus_spell_runtime
+      ?? new FocusSpellRuntimeService();
   }
 
   private function applyOracleFeatState(
@@ -49,7 +53,7 @@ class CharacterLevelingService {
     )) !== 'oracle') {
       return;
     }
-    $runtime = new OracleRuntimeService();
+    $runtime = new OracleRuntimeService($this->focusSpellRuntime);
     $char_data = $runtime->initialize($char_data);
     if ($feat_id === 'reach-spell-oracle'
       || $feat_id === 'widen-spell-oracle'
@@ -80,7 +84,7 @@ class CharacterLevelingService {
     )) !== 'bard') {
       return;
     }
-    $runtime = new BardRuntimeService();
+    $runtime = new BardRuntimeService($this->focusSpellRuntime);
     $char_data = $runtime->initialize($char_data);
     if ($feat_id === 'versatile-signature') {
       $char_data = $runtime->selectSignatureSpell(
@@ -101,7 +105,7 @@ class CharacterLevelingService {
     )) !== 'sorcerer') {
       return;
     }
-    $runtime = new SorcererRuntimeService();
+    $runtime = new SorcererRuntimeService($this->focusSpellRuntime);
     $char_data = $runtime->initialize($char_data);
     if ($feat_id === 'bloodline-breadth'
       || $feat_id === 'greater-bloodline') {
@@ -133,23 +137,41 @@ class CharacterLevelingService {
   ): void {
     if (strtolower((string) (
       $char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''
-    )) !== 'witch'
-      || !str_starts_with($feat_id, 'lesson-of-')) {
+    )) !== 'witch') {
       return;
     }
-    $lesson = substr($feat_id, strlen('lesson-of-'));
-    $hex = strtolower(trim((string) (
-      $feat_params['hex_id'] ?? $feat_params['hex'] ?? ''
+    $runtime = new WitchRuntimeService($this->focusSpellRuntime);
+    $char_data = $runtime->initialize($char_data);
+    if (str_starts_with($feat_id, 'lesson-of-')) {
+      $lesson = substr($feat_id, strlen('lesson-of-'));
+      $hex = strtolower(trim((string) (
+        $feat_params['hex_id'] ?? $feat_params['hex'] ?? ''
+      )));
+      $spell = strtolower(trim((string) (
+        $feat_params['spell_id'] ?? $feat_params['spell'] ?? ''
+      )));
+      if ($hex !== '' && $spell !== '') {
+        $char_data = $runtime->addLesson(
+          $char_data,
+          $lesson,
+          $hex,
+          $spell
+        );
+      }
+      return;
+    }
+    $spell_id = strtolower(trim((string) (
+      ClassFeatEffects::EFFECTS[$feat_id]['override']['grants_focus_spell']
+      ?? ''
     )));
-    $spell = strtolower(trim((string) (
-      $feat_params['spell_id'] ?? $feat_params['spell'] ?? ''
-    )));
-    if ($hex !== '' && $spell !== '') {
-      $char_data = (new WitchRuntimeService())->addLesson(
+    if ($spell_id !== '') {
+      $char_data = $this->focusSpellRuntime->grant(
         $char_data,
-        $lesson,
-        $hex,
-        $spell
+        [$spell_id],
+        'focus',
+        'witch:feat:' . $feat_id,
+        TRUE,
+        TRUE
       );
     }
   }
@@ -167,7 +189,7 @@ class CharacterLevelingService {
     )) !== 'wizard') {
       return;
     }
-    $runtime = new WizardRuntimeService();
+    $runtime = new WizardRuntimeService($this->focusSpellRuntime);
     $char_data = $runtime->initialize($char_data);
     if (in_array($feat_id, ['familiar', 'enhanced-familiar'], TRUE)
       || ($char_data['wizard_state']['arcane_thesis'] ?? '')
@@ -179,15 +201,23 @@ class CharacterLevelingService {
       ['advanced-school-spell', 'linked-focus'],
       TRUE
     )) {
-      $focus = is_array($char_data['resources']['focusPoints'] ?? NULL)
-        ? $char_data['resources']['focusPoints']
-        : ['current' => 0, 'max' => 0];
-      $focus['max'] = min(3, (int) ($focus['max'] ?? 0) + 1);
-      $focus['current'] = $focus['max'];
-      $char_data['resources'] = is_array(
-        $char_data['resources'] ?? NULL
-      ) ? $char_data['resources'] : [];
-      $char_data['resources']['focusPoints'] = $focus;
+      $spell = strtolower(trim((string) (
+        ClassFeatEffects::EFFECTS[$feat_id]['override']['grants_focus_spell']
+        ?? $feat_params['focus_spell']
+        ?? $feat_params['spell_id']
+        ?? $char_data['wizard_state']['school_focus_spell']
+        ?? ''
+      )));
+      if ($spell !== '') {
+        $char_data = $this->focusSpellRuntime->grant(
+          $char_data,
+          [$spell],
+          'wizard',
+          'wizard:feat:' . $feat_id,
+          TRUE,
+          TRUE
+        );
+      }
     }
     if ($feat_id === 'cantrip-expansion-wizard') {
       $char_data['spells']['prepared_cantrips_extra'] = max(
@@ -221,7 +251,7 @@ class CharacterLevelingService {
     )) !== 'druid') {
       return;
     }
-    $runtime = new DruidRuntimeService();
+    $runtime = new DruidRuntimeService($this->focusSpellRuntime);
     $char_data = $runtime->initialize($char_data);
     $form_map = [
       'ferocious-shape' => 'dinosaur',
@@ -266,7 +296,7 @@ class CharacterLevelingService {
     )) !== 'cleric') {
       return;
     }
-    $runtime = new ClericRuntimeService();
+    $runtime = new ClericRuntimeService($this->focusSpellRuntime);
     $char_data = $runtime->initialize($char_data);
     if ($feat_id === 'domain-initiate' || $feat_id === 'advanced-domain') {
       $domain = strtolower(trim((string) (
@@ -530,13 +560,17 @@ class CharacterLevelingService {
       $char_data['basicInfo']['class'] ?? $char_data['class'] ?? ''
     ));
     if ($class === 'cleric' && $branch_field === 'doctrine') {
-      $char_data = (new ClericRuntimeService())->selectDoctrine(
+      $char_data = (new ClericRuntimeService(
+        $this->focusSpellRuntime
+      ))->selectDoctrine(
         $char_data,
         $choice
       );
     }
     elseif ($class === 'oracle' && $branch_field === 'mystery') {
-      $char_data = (new OracleRuntimeService())->selectMystery(
+      $char_data = (new OracleRuntimeService(
+        $this->focusSpellRuntime
+      ))->selectMystery(
         $char_data,
         $choice
       );
@@ -554,43 +588,57 @@ class CharacterLevelingService {
       );
     }
     elseif ($class === 'sorcerer' && $branch_field === 'bloodline') {
-      $char_data = (new SorcererRuntimeService())->selectBloodline(
+      $char_data = (new SorcererRuntimeService(
+        $this->focusSpellRuntime
+      ))->selectBloodline(
         $char_data,
         $choice
       );
     }
     elseif ($class === 'bard' && $branch_field === 'muse') {
-      $char_data = (new BardRuntimeService())->selectMuse(
+      $char_data = (new BardRuntimeService(
+        $this->focusSpellRuntime
+      ))->selectMuse(
         $char_data,
         $choice
       );
     }
     elseif ($class === 'witch' && $branch_field === 'patron') {
-      $char_data = (new WitchRuntimeService())->selectPatron(
+      $char_data = (new WitchRuntimeService(
+        $this->focusSpellRuntime
+      ))->selectPatron(
         $char_data,
         $choice
       );
     }
     elseif ($class === 'druid' && $branch_field === 'druid_order') {
-      $char_data = (new DruidRuntimeService())->selectOrder(
+      $char_data = (new DruidRuntimeService(
+        $this->focusSpellRuntime
+      ))->selectOrder(
         $char_data,
         $choice
       );
     }
     elseif ($class === 'wizard' && $branch_field === 'arcane_school') {
-      $char_data = (new WizardRuntimeService())->selectSchool(
+      $char_data = (new WizardRuntimeService(
+        $this->focusSpellRuntime
+      ))->selectSchool(
         $char_data,
         $choice
       );
     }
     elseif ($class === 'wizard' && $branch_field === 'arcane_thesis') {
-      $char_data = (new WizardRuntimeService())->selectThesis(
+      $char_data = (new WizardRuntimeService(
+        $this->focusSpellRuntime
+      ))->selectThesis(
         $char_data,
         $choice
       );
     }
     elseif ($class === 'wizard' && $branch_field === 'arcane_bond') {
-      $char_data = (new WizardRuntimeService())->selectBond(
+      $char_data = (new WizardRuntimeService(
+        $this->focusSpellRuntime
+      ))->selectBond(
         $char_data,
         $choice
       );
@@ -640,20 +688,26 @@ class CharacterLevelingService {
       );
     }
     elseif ($class === 'summoner' && $branch_field === 'subclass') {
-      $char_data = (new SummonerRuntimeService())->selectEidolon(
+      $char_data = (new SummonerRuntimeService(
+        $this->focusSpellRuntime
+      ))->selectEidolon(
         $char_data,
         $choice
       );
     }
     elseif (str_starts_with($branch_field, 'monk_save_path_')) {
-      $char_data = (new MonkRuntimeService())->selectSavePath(
+      $char_data = (new MonkRuntimeService(
+        $this->focusSpellRuntime
+      ))->selectSavePath(
         $char_data,
         $choice,
         $branch_field === 'monk_save_path_legendary'
       );
     }
     elseif ($branch_field === 'divine_ally') {
-      $char_data = (new ChampionRuntimeService())->selectDivineAlly(
+      $char_data = (new ChampionRuntimeService(
+        $this->focusSpellRuntime
+      ))->selectDivineAlly(
         $char_data,
         $choice
       );
@@ -2676,7 +2730,7 @@ class CharacterLevelingService {
     )) !== 'summoner') {
       return;
     }
-    $runtime = new SummonerRuntimeService();
+    $runtime = new SummonerRuntimeService($this->focusSpellRuntime);
     $char_data = $runtime->initialize($char_data);
     if ($feat_id === 'expanded-senses') {
       $char_data = $runtime->expandSenses($char_data);
@@ -2684,18 +2738,14 @@ class CharacterLevelingService {
     if (!in_array($feat_id, ['extend-boost', 'unfetter-eidolon'], TRUE)) {
       return;
     }
-    $focus = is_array($char_data['resources']['focusPoints'] ?? NULL)
-      ? $char_data['resources']['focusPoints']
-      : ['current' => 0, 'max' => 0];
-    $focus['max'] = min(3, (int) ($focus['max'] ?? 0) + 1);
-    $focus['current'] = $focus['max'];
-    $char_data['resources']['focusPoints'] = $focus;
-    $char_data['som_state']['focus_spells'] = array_values(array_unique(
-      array_merge(
-        (array) ($char_data['som_state']['focus_spells'] ?? []),
-        [$feat_id]
-      )
-    ));
+    $char_data = $this->focusSpellRuntime->grant(
+      $char_data,
+      [$feat_id],
+      'summoner',
+      'summoner:feat:' . $feat_id,
+      TRUE,
+      TRUE
+    );
   }
 
   /**
@@ -2731,13 +2781,17 @@ class CharacterLevelingService {
           );
         }
         elseif ($class === 'summoner') {
-          $char_data = (new SummonerRuntimeService())->selectEidolon(
+          $char_data = (new SummonerRuntimeService(
+            $this->focusSpellRuntime
+          ))->selectEidolon(
             $char_data,
             $choice
           );
         }
         elseif ($class === 'cleric') {
-          $char_data = (new ClericRuntimeService())->selectDoctrine(
+          $char_data = (new ClericRuntimeService(
+            $this->focusSpellRuntime
+          ))->selectDoctrine(
             $char_data,
             $choice
           );
@@ -2754,7 +2808,9 @@ class CharacterLevelingService {
         continue;
       }
       if ($field === 'doctrine') {
-        $char_data = (new ClericRuntimeService())->selectDoctrine(
+        $char_data = (new ClericRuntimeService(
+          $this->focusSpellRuntime
+        ))->selectDoctrine(
           $char_data,
           $choice
         );
@@ -2775,28 +2831,34 @@ class CharacterLevelingService {
         continue;
       }
       if ($field === 'arcane_school') {
-        $char_data = (new WizardRuntimeService())->selectSchool(
+        $char_data = (new WizardRuntimeService(
+          $this->focusSpellRuntime
+        ))->selectSchool(
           $char_data,
           $choice
         );
         continue;
       }
       if ($field === 'arcane_thesis') {
-        $char_data = (new WizardRuntimeService())->selectThesis(
+        $char_data = (new WizardRuntimeService(
+          $this->focusSpellRuntime
+        ))->selectThesis(
           $char_data,
           $choice
         );
         continue;
       }
       if ($field === 'arcane_bond') {
-        $char_data = (new WizardRuntimeService())->selectBond(
+        $char_data = (new WizardRuntimeService(
+          $this->focusSpellRuntime
+        ))->selectBond(
           $char_data,
           $choice
         );
         continue;
       }
       if (str_starts_with($field, 'monk_save_path_')) {
-        $monk = new MonkRuntimeService();
+        $monk = new MonkRuntimeService($this->focusSpellRuntime);
         if (!is_array($char_data['monk_state'] ?? NULL)) {
           $char_data = $monk->initialize($char_data);
         }
@@ -2840,7 +2902,7 @@ class CharacterLevelingService {
         continue;
       }
       $char_data['divine_ally'] = $choice;
-      $runtime = new ChampionRuntimeService();
+      $runtime = new ChampionRuntimeService($this->focusSpellRuntime);
       if (!is_array($char_data['champion_state'] ?? NULL)) {
         $char_data = $runtime->initialize($char_data);
       }
@@ -2857,7 +2919,7 @@ class CharacterLevelingService {
     }
     $spec = ClassFeatEffects::EFFECTS[$feat_id] ?? NULL;
     $override = is_array($spec['override'] ?? NULL) ? $spec['override'] : [];
-    $runtime = new ChampionRuntimeService();
+    $runtime = new ChampionRuntimeService($this->focusSpellRuntime);
     if (!is_array($char_data['champion_state'] ?? NULL)) {
       $char_data = $runtime->initialize($char_data);
     }
@@ -2956,13 +3018,7 @@ class CharacterLevelingService {
         );
       }
     }
-    $focus = is_array($char_data['champion_state']['focus_pool'] ?? NULL)
-      ? $char_data['champion_state']['focus_pool']
-      : ['current' => 1, 'maximum' => 1];
-    $char_data['resources']['focusPoints'] = [
-      'current' => (int) ($focus['current'] ?? 0),
-      'max' => (int) ($focus['maximum'] ?? 0),
-    ];
+    $char_data = $this->focusSpellRuntime->initialize($char_data);
   }
 
   /**
@@ -2983,13 +3039,9 @@ class CharacterLevelingService {
     if ($spell_id === '') {
       return;
     }
-    $runtime = new MonkRuntimeService();
+    $runtime = new MonkRuntimeService($this->focusSpellRuntime);
     $char_data = $runtime->grantKiSpell($char_data, $spell_id);
-    $focus = $char_data['monk_state']['focus_pool'];
-    $char_data['resources']['focusPoints'] = [
-      'current' => (int) $focus['current'],
-      'max' => (int) $focus['maximum'],
-    ];
+    $char_data = $this->focusSpellRuntime->initialize($char_data);
   }
 
   /**
@@ -3104,10 +3156,16 @@ class CharacterLevelingService {
       );
     }
     if (!empty($spellcasting_deltas['focus_pool_start'])) {
-      $resources['focusPoints'] = [
-        'current' => max((int) ($resources['focusPoints']['current'] ?? 0), (int) $spellcasting_deltas['focus_pool_start']),
-        'max' => max((int) ($resources['focusPoints']['max'] ?? 0), (int) $spellcasting_deltas['focus_pool_start']),
-      ];
+      $char_data['spells'] = $spells;
+      $char_data['resources'] = $resources;
+      $char_data = $this->focusSpellRuntime->ensurePool(
+        $char_data,
+        (int) $spellcasting_deltas['focus_pool_start'],
+        strtolower(trim($class_name)) . ':leveling',
+        TRUE
+      );
+      $spells = $char_data['spells'];
+      $resources = $char_data['resources'];
     }
 
     $normalized = CharacterManager::normalizeSpellcastingResources($spells, $resources, $class_name);
@@ -3131,7 +3189,14 @@ class CharacterLevelingService {
       $char_data['spells']['spellbook_size'] = (int) $before['spellbook_size'];
     }
     if (array_key_exists('focusPoints', $before)) {
-      $char_data['resources']['focusPoints'] = is_array($before['focusPoints'] ?? NULL) ? $before['focusPoints'] : [];
+      $saved_focus = is_array($before['focusPoints'] ?? NULL)
+        ? $before['focusPoints']
+        : [];
+      $char_data = $this->focusSpellRuntime->restorePool(
+        $char_data,
+        (int) ($saved_focus['current'] ?? 0),
+        (int) ($saved_focus['max'] ?? 0)
+      );
     }
     $normalized = CharacterManager::normalizeSpellcastingResources($char_data['spells'], $char_data['resources'], $class_name);
     $char_data['spells'] = $normalized['spells'];

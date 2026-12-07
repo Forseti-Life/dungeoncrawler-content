@@ -81,7 +81,7 @@ class GmActorMutationGuardTest extends TestCase {
       ],
       ['query_campaign_database', [
         'ownership_domain' => 'normalized_tables',
-        'target_table' => 'dc_campaign_rooms',
+        'target_table' => 'dc_campaign_districts',
         'filters' => ['id' => 1],
       ],
       ],

@@ -145,7 +145,7 @@ class DungeonGeneratorController extends ControllerBase {
     try {
       $db = \Drupal::database();
       $dungeon_id_check = sprintf('dungeon_%d_%d_%d', $campaign_id, (int) $data['location_x'], (int) $data['location_y']);
-      $existing = $db->select('dc_campaign_dungeons', 'd')
+      $existing = $db->select('dc_campaign_maps', 'd')
         ->fields('d')
         ->condition('d.campaign_id', $campaign_id)
         ->condition('d.dungeon_id', $dungeon_id_check)
@@ -261,7 +261,7 @@ class DungeonGeneratorController extends ControllerBase {
     try {
       $db = \Drupal::database();
 
-      $row = $db->select('dc_campaign_dungeons', 'd')
+      $row = $db->select('dc_campaign_maps', 'd')
         ->fields('d')
         ->condition('d.campaign_id', $campaign_id)
         ->condition('d.dungeon_id', $dungeon_id)
@@ -329,7 +329,7 @@ class DungeonGeneratorController extends ControllerBase {
       $db = \Drupal::database();
 
       // Load dungeon to get level data.
-      $row = $db->select('dc_campaign_dungeons', 'd')
+      $row = $db->select('dc_campaign_maps', 'd')
         ->fields('d')
         ->condition('d.campaign_id', $campaign_id)
         ->condition('d.dungeon_id', $dungeon_id)
@@ -416,7 +416,7 @@ class DungeonGeneratorController extends ControllerBase {
       $db = \Drupal::database();
 
       // Load existing dungeon.
-      $row = $db->select('dc_campaign_dungeons', 'd')
+      $row = $db->select('dc_campaign_maps', 'd')
         ->fields('d')
         ->condition('d.campaign_id', $campaign_id)
         ->condition('d.dungeon_id', $dungeon_id)
@@ -467,7 +467,7 @@ class DungeonGeneratorController extends ControllerBase {
       $levels[] = $new_level;
       $dungeon_data['levels'] = $levels;
 
-      $db->update('dc_campaign_dungeons')
+      $db->update('dc_campaign_maps')
         ->fields([
           'dungeon_data' => json_encode($dungeon_data),
           'updated' => time(),

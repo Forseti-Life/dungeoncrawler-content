@@ -217,7 +217,7 @@ class RoomEditorController extends ControllerBase {
       if (!in_array($profile, ['editing', 'preview', 'publication'], TRUE)) {
         throw new \InvalidArgumentException('validation_profile_invalid');
       }
-      return new JsonResponse(['data' => $this->roomEditor->validateDraft($draft_id, $profile)]);
+      return new JsonResponse(['data' => $this->roomEditor->validateAndStoreDraft($draft_id, $profile)]);
     }
     catch (\Throwable $exception) {
       return $this->errorResponse($exception);

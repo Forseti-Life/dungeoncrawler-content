@@ -12,9 +12,9 @@ use Psr\Log\LoggerInterface;
  * Owns runtime execution for navigation actions and transition side-effects.
  *
  * Authority boundary:
- * - dc_campaign_rooms = runtime room authority
+ * - dc_campaign_districts = runtime room authority
  * - dc_campaign_connections = runtime traversal authority
- * - dc_campaign_dungeons.dungeon_data = server-managed delivery snapshot only
+ * - dc_campaign_maps.dungeon_data = server-managed delivery snapshot only
  *
  * During the cutover period this service may still help refresh in-memory
  * snapshot payloads, but it must not become an alternate graph authority.
@@ -206,11 +206,9 @@ class NavigationRuntimeService {
     ];
 
     $generate_setting_started_at = microtime(TRUE);
-    $result = $this->mapGenerator->generateSetting(
+    $result = $this->loadCampaignWaypointDestination(
       $campaign_id,
-      $destination,
-      $origin_room_id,
-      $narrative_context
+      (string) ($nav_payload['target_room_id'] ?? '')
     );
     $generate_setting_ms = (microtime(TRUE) - $generate_setting_started_at) * 1000.0;
 
@@ -236,7 +234,7 @@ class NavigationRuntimeService {
       'origin_room_id' => $origin_room_id,
       'destination' => $destination,
       'destination_description' => $destination_desc,
-      'travel_type' => $details['travel_type'],
+      'travel_type' => 'waypoint_jump',
       'estimated_distance' => $details['estimated_distance'],
       'new_room' => $result['room'],
       'new_room_index' => $result['room_index'],
@@ -682,13 +680,13 @@ class NavigationRuntimeService {
       'actor_id' => $resolved_actor_id,
       'source_room_id' => $normalized_source_room_id,
       'target_room_id' => $target_room_id,
-      'transition_mode' => 'in_session',
+      'transition_mode' => 'waypoint_jump',
       'type' => 'navigate_to_location',
       'name' => trim((string) ($action['name'] ?? 'Travel')),
       'details' => [
         'destination' => $destination,
         'destination_description' => trim((string) ($details['destination_description'] ?? '')),
-        'travel_type' => trim((string) ($details['travel_type'] ?? 'walk')),
+        'travel_type' => 'waypoint_jump',
         'estimated_distance' => trim((string) ($details['estimated_distance'] ?? 'short')),
         'destination_room_id' => $target_room_id,
       ],
@@ -706,6 +704,45 @@ class NavigationRuntimeService {
     }
 
     return $payload;
+  }
+
+  /**
+   * Loads an already-instantiated campaign waypoint target.
+   *
+   * Navigation is a jump option for known campaign surfaces; it never
+   * creates a canonical or campaign district from narrative text.
+   */
+  private function loadCampaignWaypointDestination(int $campaign_id, string $room_id): array {
+    if ($campaign_id <= 0 || $room_id === '') {
+      throw new \InvalidArgumentException('waypoint_jump_target_required');
+    }
+    $row = $this->database->select('dc_campaign_districts', 'r')
+      ->fields('r', ['room_id', 'name', 'description', 'layout_data', 'contents_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('room_id', $room_id)
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    if (!is_array($row)) {
+      throw new \OutOfBoundsException('waypoint_jump_target_not_found:' . $room_id);
+    }
+    $layout = json_decode((string) $row['layout_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $contents = json_decode((string) $row['contents_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($layout) || !is_array($contents)) {
+      throw new \UnexpectedValueException('waypoint_jump_target_invalid:' . $room_id);
+    }
+    return [
+      'room' => [
+        'room_id' => $room_id,
+        'name' => (string) ($row['name'] ?? $room_id),
+        'description' => (string) ($row['description'] ?? ''),
+      ] + $layout + $contents,
+      'room_index' => 0,
+      'entities' => (array) ($contents['entities'] ?? []),
+      'dungeon_data' => [],
+      'source' => 'campaign_waypoint',
+      'template_id' => NULL,
+    ];
   }
 
   protected function normalizeNavigationActorId(string $actor_id): string {
@@ -816,11 +853,11 @@ class NavigationRuntimeService {
     if ($campaign_id <= 0) {
       throw new \RuntimeException('Navigation room authority contract violation: campaign_id must be positive.');
     }
-    if (!$this->database->schema()->tableExists('dc_campaign_rooms')) {
-      throw new \RuntimeException('Navigation room authority contract violation: dc_campaign_rooms table is required.');
+    if (!$this->database->schema()->tableExists('dc_campaign_districts')) {
+      throw new \RuntimeException('Navigation room authority contract violation: dc_campaign_districts table is required.');
     }
 
-    $rows = $this->database->select('dc_campaign_rooms', 'r')
+    $rows = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id'])
       ->condition('campaign_id', $campaign_id)
       ->execute()

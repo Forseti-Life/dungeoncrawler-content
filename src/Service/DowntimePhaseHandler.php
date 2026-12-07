@@ -1282,7 +1282,7 @@ class DowntimePhaseHandler implements MutationContextPhaseHandlerInterface {
 
     // Persist dungeon_data.
     try {
-      $this->database->update('dc_campaign_dungeons')
+      $this->database->update('dc_campaign_maps')
         ->fields(['dungeon_data' => json_encode($this->sanitizeTransientTimeState($dungeon_data))])
         ->condition('campaign_id', $campaign_id)
         ->execute();
@@ -1492,7 +1492,8 @@ class DowntimePhaseHandler implements MutationContextPhaseHandlerInterface {
               }
             }
             if (is_array($canonical_state['resources']['focusPoints'] ?? NULL)) {
-              $canonical_state['resources']['focusPoints']['current'] = (int) ($canonical_state['resources']['focusPoints']['max'] ?? 0);
+              $canonical_state = (new FocusSpellRuntimeService())
+                ->restore($canonical_state);
             }
 
             $this->characterStateService->setState(
@@ -1517,7 +1518,7 @@ class DowntimePhaseHandler implements MutationContextPhaseHandlerInterface {
 
     // Persist.
     try {
-      $this->database->update('dc_campaign_dungeons')
+      $this->database->update('dc_campaign_maps')
         ->fields(['dungeon_data' => json_encode($this->sanitizeTransientTimeState($dungeon_data))])
         ->condition('campaign_id', $campaign_id)
         ->execute();
@@ -1632,7 +1633,7 @@ class DowntimePhaseHandler implements MutationContextPhaseHandlerInterface {
     }
 
     try {
-      $this->database->update('dc_campaign_dungeons')
+      $this->database->update('dc_campaign_maps')
         ->fields(['dungeon_data' => json_encode($this->sanitizeTransientTimeState($dungeon_data))])
         ->condition('campaign_id', $campaign_id)
         ->execute();

@@ -118,7 +118,7 @@ class RuntimeBootstrapService {
     }
     // REQ (2026-08-31 RCA, campaign 916): merge durably-persisted room
     // gameplay_state (e.g. encounter_triggered) into the snapshot rooms the
-    // runtime graph assembler consults, since dc_campaign_dungeons.dungeon_data
+    // runtime graph assembler consults, since dc_campaign_maps.dungeon_data
     // itself carries no "rooms" slice. Without this, per-room flags written
     // via RoomRuntimeStateStore::syncFromRooms() are never read back, and
     // cleared encounters re-trigger on every room re-entry.
@@ -674,7 +674,7 @@ class RuntimeBootstrapService {
   }
 
   protected function loadLatestDungeonRow(int $campaign_id): array {
-    $row = $this->database->select('dc_campaign_dungeons', 'd')
+    $row = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['id', 'campaign_id', 'dungeon_id', 'dungeon_data'])
       ->condition('campaign_id', $campaign_id)
       ->orderBy('updated', 'DESC')
@@ -699,7 +699,7 @@ class RuntimeBootstrapService {
         $campaign_id
       ));
     }
-    $row = $this->database->select('dc_campaign_dungeons', 'd')
+    $row = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['id', 'campaign_id', 'dungeon_id', 'dungeon_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('dungeon_id', $dungeon_id)
@@ -731,7 +731,7 @@ class RuntimeBootstrapService {
       $expected_room_id = trim((string) ($init['runtime_active_room_id'] ?? $context['runtime_active_room_id'] ?? ''));
     }
     if ($expected_room_id !== '') {
-      $rows = $this->database->select('dc_campaign_dungeons', 'd')
+      $rows = $this->database->select('dc_campaign_maps', 'd')
         ->fields('d', ['id', 'campaign_id', 'dungeon_id', 'dungeon_data'])
         ->condition('campaign_id', $campaign_id)
         ->orderBy('updated', 'DESC')

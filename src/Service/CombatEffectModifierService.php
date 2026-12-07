@@ -59,6 +59,7 @@ final class CombatEffectModifierService {
             === $target_entity_ref) {
           $instances[] = $instance;
         }
+
       }
     }
     foreach ($instances as $instance) {
@@ -246,6 +247,72 @@ final class CombatEffectModifierService {
     return $resolved;
   }
 
+  /**
+   * Adjust an incoming valued condition through active target effects.
+   *
+   * @return array{value:int,applied:array<int,array<string,mixed>>,expired:array<int,string>}
+   */
+  public function resolveIncomingCondition(
+    string $target_entity_ref,
+    string $condition,
+    int $value,
+    string $degree = ''
+  ): array {
+    $degree = strtolower($degree);
+    $adjusted = max(0, $value);
+    $applied = [];
+    $expired = [];
+    foreach ($this->effects->activeTargetEffects(
+      'participant',
+      $target_entity_ref
+    ) as $instance) {
+      $payload = is_array($instance['value_payload'] ?? NULL)
+        ? $instance['value_payload']
+        : [];
+      if (strtolower((string) ($payload['kind'] ?? ''))
+          !== 'condition_value_adjustment'
+        || strtolower((string) (
+          $payload['condition'] ?? ''
+        )) !== strtolower($condition)) {
+        continue;
+      }
+      $delta = (int) ($payload['delta'] ?? 0);
+      $degree_rule = is_array(
+        $payload['degree_adjustments'][$degree] ?? NULL
+      ) ? $payload['degree_adjustments'][$degree] : [];
+      if ($degree_rule !== []) {
+        $delta = (int) ($degree_rule['delta'] ?? $delta);
+        if (!empty($degree_rule['expire_effect'])) {
+          $definition_id = trim((string) (
+            $instance['definition_id'] ?? ''
+          ));
+          if ($definition_id !== '') {
+            $this->effects->expireTargetEffectDefinition(
+              'participant',
+              $target_entity_ref,
+              $definition_id
+            );
+            $expired[] = $definition_id;
+          }
+        }
+      }
+      $adjusted = max(0, $adjusted + $delta);
+      $applied[] = [
+        'definition_id' => (string) (
+          $instance['definition_id'] ?? ''
+        ),
+        'condition' => $condition,
+        'delta' => $delta,
+        'degree' => $degree,
+      ];
+    }
+    return [
+      'value' => $adjusted,
+      'applied' => $applied,
+      'expired' => array_values(array_unique($expired)),
+    ];
+  }
+
   public function hasActiveEffect(
     string $target_entity_ref,
     string $definition_id
@@ -255,6 +322,24 @@ final class CombatEffectModifierService {
       $target_entity_ref,
       $definition_id
     );
+  }
+
+  public function adaptsToEnvironment(
+    string $target_entity_ref,
+    string $adaptation
+  ): bool {
+    $adaptation = strtolower(trim($adaptation));
+    foreach ($this->activeTargetPayloads(
+      $target_entity_ref,
+      'environmental_adaptation'
+    ) as $payload) {
+      if (strtolower((string) (
+        $payload['adaptation'] ?? ''
+      )) === $adaptation) {
+        return TRUE;
+      }
+    }
+    return FALSE;
   }
 
   public function growModifierAura(
@@ -611,6 +696,14 @@ final class CombatEffectModifierService {
       if (!empty($payload['cancels_misfortune'])) {
         $applied_misfortune = FALSE;
       }
+      foreach ([
+        'ignore_circumstance_attack_penalties',
+        'ignore_concealed_hidden_flat_checks',
+      ] as $roll_policy) {
+        if (!empty($payload[$roll_policy])) {
+          $options[$roll_policy] = TRUE;
+        }
+      }
       if (is_numeric($payload['forced_roll'] ?? NULL)
         && (
           empty($payload['optional_forced_roll'])
@@ -643,6 +736,73 @@ final class CombatEffectModifierService {
         : [],
       $consumed
     ));
+    return $options;
+  }
+
+  /**
+   * Preview roll policy without consuming the active one-use effect.
+   *
+   * Validation occurs before the attack roll consumes the effect, so this
+   * method exposes only the policy flags needed to adjudicate that preview.
+   *
+   * @param array<string, mixed> $options
+   *
+   * @return array<string, mixed>
+   */
+  public function previewRollOptions(
+    string $target_entity_ref,
+    array $options = []
+  ): array {
+    $check_kind = strtolower(trim((string) (
+      $options['check_kind'] ?? 'check'
+    )));
+    $save_type = strtolower(trim((string) (
+      $options['save_type'] ?? ''
+    )));
+    foreach ($this->effects->activeTargetEffects(
+      'participant',
+      $target_entity_ref
+    ) as $instance) {
+      $payload = is_array($instance['value_payload'] ?? NULL)
+        ? $instance['value_payload']
+        : [];
+      if (strtolower((string) ($payload['kind'] ?? ''))
+        !== 'roll_fortune_effect') {
+        continue;
+      }
+      $check_kinds = array_map(
+        'strtolower',
+        array_map(
+          'strval',
+          (array) ($payload['check_kinds'] ?? [])
+        )
+      );
+      if ($check_kinds !== []
+        && !in_array($check_kind, $check_kinds, TRUE)) {
+        continue;
+      }
+      $save_types = array_map(
+        'strtolower',
+        array_map(
+          'strval',
+          (array) ($payload['save_types'] ?? [])
+        )
+      );
+      if ($save_types !== [] && !in_array($save_type, $save_types, TRUE)) {
+        continue;
+      }
+      foreach ([
+        'grants_fortune',
+        'grants_misfortune',
+        'cancels_misfortune',
+        'ignore_circumstance_attack_penalties',
+        'ignore_concealed_hidden_flat_checks',
+      ] as $policy) {
+        if (!empty($payload[$policy])) {
+          $options[$policy] = TRUE;
+        }
+      }
+    }
     return $options;
   }
 

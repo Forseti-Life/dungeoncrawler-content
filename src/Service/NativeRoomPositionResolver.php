@@ -34,7 +34,7 @@ class NativeRoomPositionResolver {
       throw new \InvalidArgumentException('Native H3 position requires a campaign and cell.');
     }
     $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c');
-    $query->innerJoin('dc_campaign_dungeons', 'd', 'd.dungeon_id = c.dungeon_id');
+    $query->innerJoin('dc_campaign_maps', 'd', 'd.dungeon_id = c.dungeon_id');
     $query->fields('c', ['dungeon_id', 'room_id', 'source_q', 'source_r'])
       ->condition('d.campaign_id', $campaign_id)
       ->condition('c.h3_index', $h3)
@@ -90,7 +90,7 @@ class NativeRoomPositionResolver {
       return NULL;
     }
     $query = $this->database->select('dungeoncrawler_content_h3_room_anchors', 'a');
-    $query->innerJoin('dc_campaign_dungeons', 'd', 'd.dungeon_id = a.dungeon_id');
+    $query->innerJoin('dc_campaign_maps', 'd', 'd.dungeon_id = a.dungeon_id');
     $anchors = $query->fields('a', ['dungeon_id', 'h3_index'])
       ->condition('d.campaign_id', $campaign_id)
       ->condition('a.room_id', $room_id)
@@ -185,7 +185,7 @@ class NativeRoomPositionResolver {
     }
     $h3 = strtolower($matches[0]['h3_index_res14']);
     $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c');
-    $query->innerJoin('dc_campaign_dungeons', 'd', 'd.dungeon_id = c.dungeon_id');
+    $query->innerJoin('dc_campaign_maps', 'd', 'd.dungeon_id = c.dungeon_id');
     $query->fields('c', ['h3_index', 'dungeon_id', 'source_q', 'source_r'])
       ->condition('d.campaign_id', $campaign_id)
       ->condition('c.room_id', $room_id)
@@ -213,7 +213,7 @@ class NativeRoomPositionResolver {
   }
 
   private function loadRoomLayout(int $campaign_id, string $room_id): ?array {
-    $room_rows = $this->database->select('dc_campaign_rooms', 'r')
+    $room_rows = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id', 'layout_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_id)

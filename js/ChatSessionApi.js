@@ -114,6 +114,7 @@ export class ChatSessionApi {
     const params = new URLSearchParams();
     params.set('limit', String(opts.limit ?? 50));
     params.set('order', opts.order ?? 'asc');
+    if (opts.characterId) params.set('character_id', String(opts.characterId));
     if (opts.beforeId) params.set('before_id', String(opts.beforeId));
     if (opts.afterId) params.set('after_id', String(opts.afterId));
     if (opts.type) params.set('type', opts.type);
@@ -123,7 +124,7 @@ export class ChatSessionApi {
   }
 
   /**
-   * Post a message to a session.
+   * Legacy direct-write helper. The server rejects this route; use room/channel APIs.
    * @param {number} sessionId
    * @param {object} payload
    * @param {string} payload.speaker
@@ -182,6 +183,7 @@ export class ChatSessionApi {
    */
   async getPartyChat(opts = {}) {
     const params = new URLSearchParams();
+    if (opts.characterId) params.set('character_id', String(opts.characterId));
     if (opts.limit) params.set('limit', String(opts.limit));
     if (opts.beforeId) params.set('before_id', String(opts.beforeId));
 
@@ -203,6 +205,7 @@ export class ChatSessionApi {
       speaker,
       message,
       speaker_ref: speakerRef,
+      character_id: speakerRef,
     });
     if (!result.success) throw new Error(result.error || 'Post failed');
     return result.data;

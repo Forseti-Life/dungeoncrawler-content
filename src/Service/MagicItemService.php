@@ -134,7 +134,22 @@ class MagicItemService {
     if (!empty($item_data['is_focused'])) {
       if (empty($game_state['magic_items'][$char_id]['focused_bonus_used'])) {
         $game_state['magic_items'][$char_id]['focused_bonus_used'] = TRUE;
-        $game_state['characters'][$char_id]['focus_points'] = ($game_state['characters'][$char_id]['focus_points'] ?? 0) + 1;
+        $focus_state = [
+          'resources' => [
+            'focusPoints' => [
+              'current' => (int) (
+                $game_state['characters'][$char_id]['focus_points'] ?? 0
+              ),
+              'max' => 3,
+            ],
+          ],
+        ];
+        $focus_state = (new FocusSpellRuntimeService())->refocus(
+          $focus_state,
+          1
+        );
+        $game_state['characters'][$char_id]['focus_points'] =
+          (int) $focus_state['resources']['focusPoints']['current'];
         $focus_granted = TRUE;
       }
     }
@@ -1879,8 +1894,14 @@ class MagicItemService {
 
     // Restore Focus Points to pool max.
     if (isset($game_state['spells'][$char_id]['focus_points'])) {
-      $fp_max = (int) ($game_state['spells'][$char_id]['focus_points']['max'] ?? 0);
-      $game_state['spells'][$char_id]['focus_points']['current'] = $fp_max;
+      $focus_state = (new FocusSpellRuntimeService())->restore([
+        'resources' => [
+          'focusPoints' =>
+            (array) $game_state['spells'][$char_id]['focus_points'],
+        ],
+      ]);
+      $game_state['spells'][$char_id]['focus_points'] =
+        $focus_state['resources']['focusPoints'];
     }
 
     // Reset innate spell used_today flags.

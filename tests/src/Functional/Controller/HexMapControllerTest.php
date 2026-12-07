@@ -73,7 +73,7 @@ class HexMapControllerTest extends BrowserTestBase {
       ])
       ->execute();
 
-    $database->insert('dc_campaign_dungeons')
+    $database->insert('dc_campaign_maps')
       ->fields([
         'campaign_id' => $campaign_id,
         'dungeon_id' => 'schema-check-dungeon',
@@ -152,7 +152,7 @@ class HexMapControllerTest extends BrowserTestBase {
       ])
       ->execute();
 
-    $database->insert('dc_campaign_dungeons')
+    $database->insert('dc_campaign_maps')
       ->fields([
         'campaign_id' => $campaign_id,
         'dungeon_id' => 'visual-state-dungeon',
@@ -229,7 +229,7 @@ class HexMapControllerTest extends BrowserTestBase {
       ])
       ->execute();
 
-    $database->insert('dc_campaign_dungeons')
+    $database->insert('dc_campaign_maps')
       ->fields([
         'campaign_id' => $campaign_id,
         'dungeon_id' => 'connection-preservation-dungeon',
@@ -382,7 +382,7 @@ class HexMapControllerTest extends BrowserTestBase {
       ])
       ->execute();
 
-    $database->insert('dc_campaign_dungeons')
+    $database->insert('dc_campaign_maps')
       ->fields([
         'campaign_id' => $campaign_id,
         'dungeon_id' => 'starter-tavern',

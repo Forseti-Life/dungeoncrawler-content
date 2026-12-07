@@ -10222,7 +10222,10 @@ import { SpriteService } from './SpriteService.js';
           }
 
           case 'party':
-            data = await api.getPartyChat({ limit: 50 });
+            data = await api.getPartyChat({
+              limit: 50,
+              characterId: Number(context.characterId || 0),
+            });
             break;
 
           case 'gm-private':

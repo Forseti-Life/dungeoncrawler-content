@@ -87,7 +87,7 @@ class NativeH3ScopeService {
     bool $playable_only,
     bool $follow_actor_dungeon,
   ): ?array {
-    $dungeons = $this->database->select('dc_campaign_dungeons', 'd')
+    $dungeons = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['campaign_id', 'dungeon_id', 'dungeon_data'])
       ->condition('dungeon_id', $dungeon_id)
       ->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
@@ -155,7 +155,7 @@ class NativeH3ScopeService {
       if ($combat_position) {
         throw new \RuntimeException(sprintf('Campaign %d actor %d has a combat position outside encounter map %s.', $campaign_id, $actor_id, $dungeon_id));
       }
-      $actor_dungeons = $this->database->select('dc_campaign_dungeons', 'd')
+      $actor_dungeons = $this->database->select('dc_campaign_maps', 'd')
         ->fields('d', ['campaign_id', 'dungeon_id', 'dungeon_data'])
         ->condition('dungeon_id', $position['dungeon_id'])
         ->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
@@ -215,7 +215,7 @@ class NativeH3ScopeService {
       ]);
     }
     $room_ids = array_keys($cells);
-    $room_rows = $this->database->select('dc_campaign_rooms', 'r')
+    $room_rows = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_ids, 'IN')
@@ -275,7 +275,7 @@ class NativeH3ScopeService {
     $this->districts->load($campaign_id, $context, $chunks);
 
     $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c');
-    $query->innerJoin('dc_campaign_dungeons', 'd', 'd.dungeon_id = c.dungeon_id');
+    $query->innerJoin('dc_campaign_maps', 'd', 'd.dungeon_id = c.dungeon_id');
     $candidate_ids = $query->distinct()
       ->fields('d', ['dungeon_id'])
       ->condition('d.campaign_id', $campaign_id)
@@ -287,7 +287,7 @@ class NativeH3ScopeService {
     if ($candidate_ids === []) {
       return array_keys($ids);
     }
-    $rows = $this->database->select('dc_campaign_dungeons', 'd')
+    $rows = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['campaign_id', 'dungeon_id', 'dungeon_data'])
       ->condition('dungeon_id', $candidate_ids, 'IN')
       ->execute()->fetchAll(\PDO::FETCH_ASSOC);

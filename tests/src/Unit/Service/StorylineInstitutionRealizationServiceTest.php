@@ -55,7 +55,7 @@ class StorylineInstitutionRealizationServiceTest extends UnitTestCase {
         return 1;
       });
 
-    $service = new StorylineInstitutionRealizationService($registry, new InstitutionNormalizationService(), $membership, $matrix, $this->institutionLibrary());
+    $service = new StorylineInstitutionRealizationService($registry, new InstitutionNormalizationService(), $membership, $matrix);
     $summary = $service->realizeStorylineInstitutions(42, $storyline);
 
     $this->assertSame(['subjects' => 4, 'memberships_synced' => 3, 'stances' => 4, 'ties' => 2], $summary);
@@ -67,8 +67,8 @@ class StorylineInstitutionRealizationServiceTest extends UnitTestCase {
       array_keys($subject_inputs)
     );
     $blackroot = $subject_inputs['institution_kin_blackroot-clan'];
-    $this->assertSame('library_faction', $blackroot['source_asset_type']);
-    $this->assertSame('blackroot-clan', $blackroot['source_asset_id']);
+    $this->assertSame('storyline_institution', $blackroot['source_asset_type']);
+    $this->assertSame('institution_kin_blackroot-clan', $blackroot['source_asset_id']);
     $this->assertSame('institution_state_old-kingdom', $blackroot['parent_subject_id']);
     $this->assertSame([
       'source_storyline_id' => 'clans-blight-c42',
@@ -112,7 +112,7 @@ class StorylineInstitutionRealizationServiceTest extends UnitTestCase {
       ->with(42, 'institution_kin_river-clan', 'institution_state_old-kingdom', 50, 'storyline_authored', 'storyline-authored-stance', 'Old alliance.');
     $membership = $this->createMock(InstitutionMembershipService::class);
     $membership->expects($this->once())->method('syncStorylineContactMemberships')->willReturn(0);
-    $service = new StorylineInstitutionRealizationService($registry, new InstitutionNormalizationService(), $membership, $matrix, $this->institutionLibrary());
+    $service = new StorylineInstitutionRealizationService($registry, new InstitutionNormalizationService(), $membership, $matrix);
 
     $storyline = [
       'storyline_id' => 'river-story',
@@ -158,8 +158,7 @@ class StorylineInstitutionRealizationServiceTest extends UnitTestCase {
       $registry,
       new InstitutionNormalizationService(),
       $this->createMock(InstitutionMembershipService::class),
-      $this->createMock(InstitutionDispositionMatrixService::class),
-      $this->institutionLibrary()
+      $this->createMock(InstitutionDispositionMatrixService::class)
     );
 
     $this->expectException(\InvalidArgumentException::class);
@@ -195,7 +194,7 @@ class StorylineInstitutionRealizationServiceTest extends UnitTestCase {
       $matrix->expects($this->never())->method('seedAuthoredInstitutionDispositionEdge');
       $service = new StorylineInstitutionRealizationService(
         $registry, new InstitutionNormalizationService(), $this->createMock(InstitutionMembershipService::class),
-        $matrix, $this->institutionLibrary()
+        $matrix
       );
       $storyline = ['storyline_id' => 'river-story', 'storyline_data' => [
         'metadata' => ['storyline_builder' => ['institutions' => [
@@ -225,15 +224,15 @@ class StorylineInstitutionRealizationServiceTest extends UnitTestCase {
     $database->query('CREATE TABLE {dc_campaign_subject_registry} (id INTEGER PRIMARY KEY, campaign_id INTEGER, subject_id TEXT, subject_kind TEXT, subject_domain TEXT, subject_key TEXT, display_name TEXT, normalized_label TEXT, entity_ref TEXT, source_asset_type TEXT, source_asset_id TEXT, status TEXT, metadata_json TEXT, created INTEGER, changed INTEGER)');
     $relationships = $this->createMock(RelationshipManagerService::class);
     $relationships->method('isRelationshipStorageReady')->willReturn(FALSE);
-    $library = $this->institutionLibrary();
-    $library->method('ensureRecord')->willReturn('city-watch');
+    $library = $this->createMock(InstitutionLibraryService::class);
+    $library->expects($this->never())->method('ensureRecord');
+    $library->expects($this->never())->method('chain');
     $registry = new CampaignSubjectRegistryService($database, new InstitutionNormalizationService(), $relationships, $library);
     $service = new StorylineInstitutionRealizationService(
       $registry,
       new InstitutionNormalizationService(),
       $this->createMock(InstitutionMembershipService::class),
-      $this->createMock(InstitutionDispositionMatrixService::class),
-      $library
+      $this->createMock(InstitutionDispositionMatrixService::class)
     );
     $institution = [
       'institution_id' => 'institution_state_city-watch',
@@ -253,6 +252,11 @@ class StorylineInstitutionRealizationServiceTest extends UnitTestCase {
     $this->assertArrayNotHasKey('purpose', $initial);
     $this->assertArrayNotHasKey('leader', $initial);
 
+    $database->update('dc_campaign_subject_registry')->fields([
+      'display_name' => 'Renamed Watch',
+      'normalized_label' => 'renamed-watch',
+      'subject_key' => 'state:renamed-watch',
+    ])->condition('campaign_id', 42)->execute();
     $institution['description'] = 'Different storyline description';
     $institution['purpose'] = 'Protect the ford';
     $transaction = $database->startTransaction();
@@ -262,6 +266,10 @@ class StorylineInstitutionRealizationServiceTest extends UnitTestCase {
     $this->assertSame('Campaign description', $updated['description']);
     $this->assertSame('Protect the ford', $updated['purpose']);
     $this->assertSame('first', $updated['source_storyline_id']);
+    $rows = $database->select('dc_campaign_subject_registry', 'r')->fields('r')->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    $this->assertCount(1, $rows);
+    $this->assertSame('Renamed Watch', $rows[0]['display_name']);
+    $this->assertSame('institution_state_city-watch', $rows[0]['subject_id']);
   }
 
   /**
@@ -283,8 +291,7 @@ class StorylineInstitutionRealizationServiceTest extends UnitTestCase {
       $registry,
       new InstitutionNormalizationService(),
       $membership,
-      $this->createMock(InstitutionDispositionMatrixService::class),
-      $this->institutionLibrary()
+      $this->createMock(InstitutionDispositionMatrixService::class)
     );
 
     $this->expectException(\RuntimeException::class);
@@ -309,8 +316,7 @@ class StorylineInstitutionRealizationServiceTest extends UnitTestCase {
       $registry,
       new InstitutionNormalizationService(),
       $membership,
-      $this->createMock(InstitutionDispositionMatrixService::class),
-      $this->institutionLibrary()
+      $this->createMock(InstitutionDispositionMatrixService::class)
     );
 
     $this->expectException(\InvalidArgumentException::class);
@@ -387,15 +393,6 @@ class StorylineInstitutionRealizationServiceTest extends UnitTestCase {
         ],
       ],
     ];
-  }
-
-  /**
-   * A library that holds every institution asked for.
-   */
-  private function institutionLibrary(): InstitutionLibraryService {
-    $library = $this->createMock(InstitutionLibraryService::class);
-    $library->method('loadRow')->willReturnCallback(static fn(string $slug): array => ['id' => 1, 'source_asset_id' => $slug]);
-    return $library;
   }
 
 }

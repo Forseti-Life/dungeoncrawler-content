@@ -662,6 +662,278 @@ final class SensoryPerceptionService {
   }
 
   /**
+   * Capture the immutable audience and visible entity set for one chat utterance.
+   *
+   * @param array<int, array<string, mixed>> $entities
+   *   Runtime entities that may hear or be seen by the speaker.
+   */
+  public function captureRoomChatScope(
+    string $speaker_ref,
+    array $speaker,
+    array $room,
+    array $entities,
+    array $parameters = []
+  ): array {
+    $speaker_ref = trim($speaker_ref);
+    if ($speaker_ref === '' || $this->entityHex($speaker) === NULL) {
+      throw new \InvalidArgumentException('Room chat scope requires a positioned speaker.');
+    }
+    $speaker = $this->normalizeRuntimeEntity($speaker);
+    $volume = strtolower(trim((string) (
+      $parameters['speech_volume'] ?? 'relaxed'
+    )));
+    $delivery = strtolower(trim((string) (
+      $parameters['delivery'] ?? 'physical'
+    )));
+    $requires_direct_sensory = !empty(
+      $parameters['requires_direct_sensory']
+    );
+    $utterance = (string) ($parameters['utterance'] ?? '');
+    $speech = $this->resolveSpeaking($speaker_ref, $speaker, [
+      'speech_volume' => $volume,
+      'utterance' => $utterance,
+      'uses_bullhorn' => !empty($parameters['uses_bullhorn']),
+    ]);
+    $audience_refs = [];
+    $audience_character_ids = [];
+    $visible_entity_ids = [];
+    $visible_actor_ids = [];
+    $addAudience = function (string $ref, array $entity) use (
+      &$audience_refs,
+      &$audience_character_ids
+    ): void {
+      if ($ref !== '') {
+        $audience_refs[$ref] = TRUE;
+      }
+      $character_id = $this->entityCharacterId($entity);
+      if ($character_id !== NULL) {
+        $audience_character_ids[(string) $character_id] = TRUE;
+      }
+    };
+    $addVisible = function (string $ref, array $entity) use (
+      &$visible_entity_ids,
+      &$visible_actor_ids
+    ): void {
+      if ($ref !== '') {
+        $visible_entity_ids[$ref] = TRUE;
+        if ($this->isRuntimeActor($entity)) {
+          $visible_actor_ids[$ref] = TRUE;
+        }
+      }
+    };
+
+    $addAudience($speaker_ref, $speaker);
+    $addVisible($speaker_ref, $speaker);
+    $room_id = trim((string) ($room['room_id'] ?? $room['id'] ?? ''));
+    $direct_refs = array_fill_keys(
+      array_values(array_filter(array_map('strval', (array) (
+        $parameters['direct_actor_refs'] ?? []
+      )))),
+      TRUE
+    );
+    $visual_radius = 1000000;
+    $visual_scope = $this->perceptionScope(
+      $speaker,
+      $room,
+      $visual_radius
+    );
+    $visual_hexes = array_fill_keys($visual_scope['hex_keys'], TRUE);
+    $speech_hexes = [];
+    if ($delivery === 'physical' || $requires_direct_sensory) {
+      $speech_scope = $this->perceptionScope(
+        $speaker,
+        $room,
+        (int) $speech['effective_range_ft']
+      );
+      $speech_hexes = array_fill_keys($speech_scope['hex_keys'], TRUE);
+    }
+
+    foreach ($entities as $entity) {
+      if (!is_array($entity)) {
+        continue;
+      }
+      $entity = $this->normalizeRuntimeEntity($entity);
+      $ref = $this->entityRef($entity);
+      if ($ref === '') {
+        throw new \UnexpectedValueException('Room chat entity has no runtime identity.');
+      }
+      $entity_room = trim((string) (
+        $entity['placement']['room_id']
+        ?? $entity['room_id']
+        ?? $room_id
+      ));
+      if ($room_id !== ''
+        && $entity_room !== $room_id
+        && $delivery !== 'direct') {
+        continue;
+      }
+      $hex = $this->entityHex($entity);
+      if ($hex === NULL) {
+        if ($this->isRuntimeActor($entity)) {
+          throw new \UnexpectedValueException(sprintf(
+            'Room chat actor %s has no runtime position.',
+            $ref
+          ));
+        }
+        continue;
+      }
+      $hex_key = $hex['q'] . ':' . $hex['r'];
+
+      $hidden = !empty($entity['hidden'])
+        || !empty($entity['state']['hidden'])
+        || !empty($entity['state']['metadata']['hidden']);
+      $detected = !empty($entity['detected'])
+        || !empty($entity['state']['detected'])
+        || !empty($entity['state']['metadata']['detected']);
+      if ($entity_room === $room_id
+        && isset($visual_hexes[$hex_key])
+        && (!$hidden || $detected)) {
+        $vision = $this->resolveCheckContext(
+          $speaker,
+          $entity,
+          [
+            'sense' => 'vision',
+            'light_level' => $parameters['light_level'] ?? 'bright',
+          ]
+        );
+        if (!empty($vision['available'])) {
+          $addVisible($ref, $entity);
+        }
+      }
+
+      if (!$this->isRuntimeActor($entity)) {
+        continue;
+      }
+      $audible = FALSE;
+      if ($delivery === 'physical') {
+        if (isset($speech_hexes[$hex_key])) {
+          $hearing = $this->resolveCheckContext(
+            $entity,
+            $speaker,
+            [
+              'sense' => 'hearing',
+              'speaker_ref' => $speaker_ref,
+              'speech_volume' => $volume,
+              'utterance' => $utterance,
+              'uses_bullhorn' => !empty($parameters['uses_bullhorn']),
+            ]
+          );
+          $audible = !empty($hearing['available']);
+        }
+      }
+      elseif ($delivery === 'direct') {
+        $explicit_target = isset($direct_refs[$ref])
+          || in_array(
+            (string) ($this->entityCharacterId($entity) ?? ''),
+            array_map('strval', (array) (
+              $parameters['direct_character_ids'] ?? []
+            )),
+            TRUE
+          );
+        if ($explicit_target && $requires_direct_sensory) {
+          $hearing = NULL;
+          if (isset($speech_hexes[$hex_key])) {
+            $hearing = $this->resolveCheckContext(
+              $entity,
+              $speaker,
+              [
+                'sense' => 'hearing',
+                'speaker_ref' => $speaker_ref,
+                'speech_volume' => $volume,
+                'utterance' => $utterance,
+              ]
+            );
+          }
+          $audible = is_array($hearing)
+            && !empty($hearing['available']);
+        }
+        else {
+          $audible = $explicit_target;
+        }
+      }
+      elseif ($delivery === 'broadcast') {
+        $audible = TRUE;
+      }
+      else {
+        throw new \InvalidArgumentException(sprintf(
+          'Unsupported room chat delivery mode %s.',
+          $delivery
+        ));
+      }
+      if ($audible) {
+        $addAudience($ref, $entity);
+      }
+    }
+
+    if ($direct_refs !== [] && $delivery === 'direct') {
+      foreach (array_keys($direct_refs) as $required_ref) {
+        if (!isset($audience_refs[$required_ref])) {
+          throw new \OutOfBoundsException(sprintf(
+            'Room chat target %s is not present in the active room.',
+            $required_ref
+          ));
+        }
+      }
+    }
+
+    return [
+      'schema_version' => 'room-chat-sensory-scope-v1',
+      'delivery' => $delivery,
+      'speaker_ref' => $speaker_ref,
+      'speaker_character_id' => $this->entityCharacterId($speaker),
+      'speech_volume' => (string) $speech['volume'],
+      'speech_range_ft' => (int) $speech['effective_range_ft'],
+      'origin_hex' => $this->entityHex($speaker),
+      'room_id' => $room_id,
+      'audience_actor_ids' => array_keys($audience_refs),
+      'audience_character_ids' => array_values(array_map(
+        'intval',
+        array_keys($audience_character_ids)
+      )),
+      'visible_actor_ids' => array_keys($visible_actor_ids),
+      'visible_entity_ids' => array_keys($visible_entity_ids),
+    ];
+  }
+
+  /**
+   * Require a stored chat scope to admit one actor.
+   */
+  public function canReadRoomChat(
+    array $message,
+    string $actor_ref = '',
+    ?int $character_id = NULL
+  ): bool {
+    $scope = $message['sensory_scope'] ?? NULL;
+    if (!is_array($scope)
+      || ($scope['schema_version'] ?? '') !== 'room-chat-sensory-scope-v1') {
+      throw new \UnexpectedValueException(
+        'room_chat_sensory_scope_missing'
+      );
+    }
+    if (($scope['delivery'] ?? '') === 'broadcast') {
+      return TRUE;
+    }
+    $actor_ref = trim($actor_ref);
+    if ($actor_ref !== ''
+      && in_array(
+        $actor_ref,
+        (array) ($scope['audience_actor_ids'] ?? []),
+        TRUE
+      )) {
+      return TRUE;
+    }
+    return $character_id !== NULL
+      && in_array(
+        $character_id,
+        array_map(
+          'intval',
+          (array) ($scope['audience_character_ids'] ?? [])
+        ),
+        TRUE
+      );
+  }
+
+  /**
    * Resolve active sensory illusions available to one observer's Search.
    */
   public function resolveIllusionDisbelief(
@@ -842,6 +1114,21 @@ final class SensoryPerceptionService {
     if ($light !== 'dark') {
       return TRUE;
     }
+    $observer_ref = trim((string) (
+      $observer['entity_instance_id']
+      ?? $observer['instance_id']
+      ?? $observer['entity_id']
+      ?? $observer['id']
+      ?? ''
+    ));
+    if ($observer_ref !== ''
+      && $this->effects !== NULL
+      && $this->effects->adaptsToEnvironment(
+        $observer_ref,
+        'darkvision'
+      )) {
+      return TRUE;
+    }
     return !empty($observer['darkvision'])
       || !empty($observer['greater_darkvision'])
       || !empty($observer['special']['greater_darkvision']);
@@ -983,11 +1270,13 @@ final class SensoryPerceptionService {
     $q = $entity['position_q']
       ?? $position['q']
       ?? $position['target_q']
-      ?? $entity['q'];
+      ?? $entity['q']
+      ?? NULL;
     $r = $entity['position_r']
       ?? $position['r']
       ?? $position['target_r']
-      ?? $entity['r'];
+      ?? $entity['r']
+      ?? NULL;
     return is_numeric($q) && is_numeric($r)
       ? ['q' => (int) $q, 'r' => (int) $r]
       : NULL;
@@ -1000,6 +1289,8 @@ final class SensoryPerceptionService {
       'entity_id',
       'actor_id',
       'id',
+      'content_id',
+      'object_id',
     ] as $key) {
       if (is_scalar($entity[$key] ?? NULL)
         && trim((string) $entity[$key]) !== '') {
@@ -1007,6 +1298,61 @@ final class SensoryPerceptionService {
       }
     }
     return '';
+  }
+
+  private function normalizeRuntimeEntity(array $entity): array {
+    $metadata = is_array($entity['state']['metadata'] ?? NULL)
+      ? $entity['state']['metadata']
+      : (is_array($entity['metadata'] ?? NULL) ? $entity['metadata'] : []);
+    $normalized = array_replace($metadata, $entity);
+    $state = is_array($entity['state'] ?? NULL) ? $entity['state'] : [];
+    $conditions = is_array($state['conditions'] ?? NULL)
+      ? $state['conditions']
+      : (is_array($state['character_data']['conditions'] ?? NULL)
+        ? $state['character_data']['conditions']
+        : []);
+    foreach ($conditions as $condition) {
+      if (!is_array($condition)) {
+        continue;
+      }
+      $name = strtolower(trim((string) (
+        $condition['condition_type']
+        ?? $condition['name']
+        ?? ''
+      )));
+      if ($name === 'invisible') {
+        $normalized['invisible'] = TRUE;
+      }
+      elseif ($name === 'hidden') {
+        $normalized['hidden'] = TRUE;
+      }
+    }
+    return $normalized;
+  }
+
+  private function entityCharacterId(array $entity): ?int {
+    $value = $entity['character_id']
+      ?? $entity['state']['metadata']['character_id']
+      ?? $entity['metadata']['character_id']
+      ?? NULL;
+    return is_numeric($value) ? (int) $value : NULL;
+  }
+
+  private function isRuntimeActor(array $entity): bool {
+    $type = strtolower(trim((string) (
+      $entity['entity_type']
+      ?? $entity['type']
+      ?? $entity['entity_ref']['content_type']
+      ?? ''
+    )));
+    return in_array($type, [
+      'actor',
+      'character',
+      'pc',
+      'player',
+      'npc',
+      'creature',
+    ], TRUE) || $this->entityCharacterId($entity) !== NULL;
   }
 
   private function interactionZone(int $distance_ft): string {

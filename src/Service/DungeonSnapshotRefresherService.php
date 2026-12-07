@@ -53,7 +53,7 @@ class DungeonSnapshotRefresherService {
       return FALSE;
     }
 
-    $this->database->update('dc_campaign_dungeons')
+    $this->database->update('dc_campaign_maps')
       ->fields([
         'dungeon_data' => $encoded_payload,
         'updated' => time(),

@@ -58,9 +58,9 @@ final class DistrictBuildingCandidates {
           $own[RoomPlacementTransformer::hexKey($level)] = $level;
         }
         foreach ($own as $key => $level) {
-          if (!in_array($street_id, (array) ($occupied[$key] ?? []), TRUE)) {
-            $problems['outside_container'] = TRUE;
-          }
+          // The entry port is anchored on the street. The rest of the room
+          // may overhang beyond the street footprint, so a district building
+          // is not required to be fully contained by the ground room.
           if (array_diff((array) ($occupied[$key] ?? []), [$street_id]) !== []) {
             $problems['overlaps'][] = $level;
           }

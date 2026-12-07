@@ -125,7 +125,7 @@ final class PlacementRules {
       if (!is_array($footprint) || count($footprint) <= 1) {
         continue;
       }
-      $definition = $obstacle['definition_snapshot']['payload'] ?? NULL;
+      $definition = $obstacle['campaign_definition'] ?? $obstacle['definition_snapshot']['payload'] ?? NULL;
       if (!is_array($definition)
         || !is_bool($definition['movable'] ?? NULL)
         || !is_bool($definition['movement']['blocks_movement'] ?? NULL)
@@ -194,7 +194,7 @@ final class PlacementRules {
    * @return array{definition: array, hexes: array<int, array{q:int,r:int}>}
    */
   public static function runtimeObstacleHexes(array $obstacle): array {
-    $definition = $obstacle['definition_snapshot']['payload'] ?? NULL;
+    $definition = $obstacle['campaign_definition'] ?? $obstacle['definition_snapshot']['payload'] ?? NULL;
     if (!is_array($definition)
       || !is_bool($definition['movable'] ?? NULL)
       || !is_bool($definition['movement']['blocks_movement'] ?? NULL)

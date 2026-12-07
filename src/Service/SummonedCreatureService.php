@@ -52,22 +52,6 @@ final class SummonedCreatureService {
       );
     }
 
-    $definition = $this->definitions->definitionPayload(
-      'actor',
-      $definition_id
-    );
-    $state = is_array($definition['state_data'] ?? NULL)
-      ? $definition['state_data']
-      : [];
-    if (($definition['actor_type'] ?? NULL) !== 'npc'
-      || strtolower(trim((string) ($state['class'] ?? '')))
-        !== CanonicalDefinitionService::CREATURE_CLASS) {
-      throw new \UnexpectedValueException(
-        'summon_definition_not_creature:' . $definition_id
-      );
-    }
-    unset($state['canonical_actor_version'], $state['source_canonical_actor_version']);
-
     $encounter = $this->encounters->loadEncounter($encounter_id);
     if (!is_array($encounter)
       || (int) ($encounter['campaign_id'] ?? 0) !== $campaign_id) {
@@ -85,6 +69,44 @@ final class SummonedCreatureService {
         'summon_source_participant_not_found:' . $source_actor_id
       );
     }
+    $existing_instance_id = $this->existingSummonInstance($encounter, $source_actor_id, $definition_id);
+    $existing_row = NULL;
+    if ($existing_instance_id !== NULL) {
+      $existing_rows = $this->database->select('dc_campaign_characters', 'c')
+        ->fields('c')
+        ->condition('campaign_id', $campaign_id)
+        ->condition('instance_id', $existing_instance_id)
+        ->range(0, 2)
+        ->execute()
+        ->fetchAll(\PDO::FETCH_ASSOC);
+      if (count($existing_rows) > 1) {
+        throw new \UnexpectedValueException('campaign_actor_instance_ambiguous:' . $existing_instance_id);
+      }
+      $existing_row = $existing_rows[0] ?? NULL;
+      if (!is_array($existing_row)) {
+        throw new \UnexpectedValueException('summon_campaign_actor_missing:' . $existing_instance_id);
+      }
+    }
+    if (is_array($existing_row)) {
+      $state = json_decode((string) ($existing_row['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+      if (!is_array($state)) {
+        throw new \UnexpectedValueException('summon_campaign_actor_state_invalid:' . $existing_instance_id);
+      }
+      $definition = [
+        'actor_type' => 'npc',
+        'display_name' => (string) $existing_row['name'],
+        'state_data' => $state,
+      ];
+    }
+    else {
+      $definition = $this->definitions->definitionPayload('actor', $definition_id);
+      $state = is_array($definition['state_data'] ?? NULL) ? $definition['state_data'] : [];
+      if (($definition['actor_type'] ?? NULL) !== 'npc'
+        || strtolower(trim((string) ($state['class'] ?? ''))) !== CanonicalDefinitionService::CREATURE_CLASS) {
+        throw new \UnexpectedValueException('summon_definition_not_creature:' . $definition_id);
+      }
+    }
+    unset($state['canonical_actor_version'], $state['source_canonical_actor_version']);
 
     $room_id = trim((string) (
       $context['room_id']
@@ -177,7 +199,12 @@ final class SummonedCreatureService {
       ))),
     ];
 
-    $character_data = $state;
+    $character_data = is_array($existing_row)
+      ? json_decode((string) ($existing_row['character_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR)
+      : $state;
+    if (!is_array($character_data)) {
+      throw new \UnexpectedValueException('summon_campaign_actor_character_invalid:' . $definition_id);
+    }
     $character_data['name'] = (string) (
       $definition['display_name'] ?? $state['name'] ?? $definition_id
     );
@@ -277,15 +304,17 @@ final class SummonedCreatureService {
     try {
       $identity = new CampaignActorIdentityResolver($this->database);
       $identity->lockCampaign($campaign_id);
-      $canonical = $identity->loadSource($definition_id, TRUE, TRUE);
-      if ($canonical === []) {
-        throw new \OutOfBoundsException('summon_actor_source_missing:' . $definition_id);
-      }
       $locked_encounter = $this->encounters->loadEncounter($encounter_id);
       if (!is_array($locked_encounter) || (int) ($locked_encounter['campaign_id'] ?? 0) !== $campaign_id) {
         throw new \RuntimeException('summon_encounter_not_found:' . $encounter_id);
       }
-      $instance_id = $this->existingSummonInstance($locked_encounter, $source_actor_id, $definition_id)
+      $canonical = !is_array($existing_row)
+        ? $identity->loadSource($definition_id, TRUE, TRUE)
+        : NULL;
+      if (!is_array($existing_row) && $canonical === []) {
+        throw new \OutOfBoundsException('summon_actor_source_missing:' . $definition_id);
+      }
+      $instance_id = $existing_instance_id
         ?? 'summon-' . $this->uuid->generate();
       $state_data['runtime_entity_id'] = $instance_id;
       $row['instance_id'] = $instance_id;
@@ -305,16 +334,13 @@ final class SummonedCreatureService {
       }
       $existing = $existing_rows[0] ?? NULL;
       if ($existing !== NULL) {
-        if ((int) $existing['source_character_id'] !== (int) $canonical['id']) {
-          throw new \DomainException('summon_actor_source_conflict:' . $instance_id);
-        }
         $actor_row_id = (int) $existing['id'];
         $refresh = $row;
         unset($refresh['campaign_id'], $refresh['instance_id'], $refresh['character_id'], $refresh['source_character_id'], $refresh['uid'], $refresh['type'], $refresh['default_character_data'], $refresh['default_locations'], $refresh['portrait'], $refresh['changed']);
         $this->actorCommands->refreshSummonedActor((string) $existing['uuid'], (int) $existing['version'], $campaign_id, $refresh, $this->principal);
       }
       else {
-        $row['source_character_id'] = (int) $canonical['id'];
+        $row['source_character_id'] = (int) ($canonical['id'] ?? 0);
         $fields = $row;
         unset($fields['character_id'], $fields['uid'], $fields['changed']);
         $receipt = $this->actorCommands->createPrepared('actor.campaign.instantiate', $fields, $this->principal);

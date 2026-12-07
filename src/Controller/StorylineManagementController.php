@@ -60,17 +60,16 @@ class StorylineManagementController extends ControllerBase {
         }
 
         $latest_draft = $can_edit_storylines
-          ? $this->drafts->findLatestDraftForTemplate($template_id, TRUE)
+          ? $this->drafts->findLatestDraftForTemplate($template_id, TRUE, FALSE)
           : NULL;
         $latest_status_draft = $can_edit_storylines
-          ? $this->drafts->findLatestDraftForTemplate($template_id, FALSE)
+          ? $this->drafts->findLatestDraftForTemplate($template_id, FALSE, FALSE)
           : NULL;
         $completeness = NULL;
         $cover_url = '';
         if ($can_edit_storylines && $latest_status_draft !== NULL && !empty($latest_status_draft['draft_id'])) {
-          $snapshot = $this->drafts->latestDraftStatus(
+          $snapshot = $this->drafts->lastPersistedDraftStatus(
             (string) $latest_status_draft['draft_id'],
-            (int) $latest_status_draft['revision'],
           );
           $completeness = is_array($snapshot)
             ? $this->completenessFromDraftStatus($snapshot)
@@ -141,12 +140,22 @@ class StorylineManagementController extends ControllerBase {
     $canonical_total = count($storylines);
     try {
       $visible_drafts = $can_edit_storylines
-        ? $this->drafts->listDrafts()
+        ? $this->drafts->listDrafts(FALSE, TRUE)
         : [];
+      $latest_visible_drafts = [];
       foreach ($visible_drafts as $draft) {
         if (($draft['status'] ?? '') !== 'editing') {
           continue;
         }
+        $storyline_key = trim((string) ($draft['storyline_id'] ?? ''));
+        $source_key = trim((string) ($draft['source_template_id'] ?? ''));
+        $key = $storyline_key !== '' ? $storyline_key : $source_key;
+        if ($key === '' || isset($latest_visible_drafts[$key])) {
+          continue;
+        }
+        $latest_visible_drafts[$key] = $draft;
+      }
+      foreach ($latest_visible_drafts as $draft) {
         $draft_id = (string) ($draft['draft_id'] ?? '');
         if ($draft_id === '') {
           continue;

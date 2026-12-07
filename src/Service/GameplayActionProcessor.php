@@ -1162,14 +1162,6 @@ ENTRY_NARRATION_RULES;
       return $diff;
     }
 
-    $bindings = new StorylineActorSourceBindingStorage($this->database);
-    if ($bindings->isBoundOrMarked($character_id, $record['state_data'])) {
-      throw new \LogicException('storyline_actor_gameplay_composition_unavailable:' . $character_id);
-    }
-    if ((int) $record['campaign_id'] > 0) {
-      $bindings->assertCampaignInventoryCompositionReady((int) $record['campaign_id']);
-    }
-
     $char_data = $this->hydrateCharacterDataFromRecord($record);
     $runtime_state = json_decode($record['state_data'] ?? '', TRUE);
     if (!is_array($runtime_state)) {
@@ -2992,8 +2984,6 @@ ENTRY_NARRATION_RULES;
    *   - active_effects: array[]
    */
   public function buildRoomInventory(int $campaign_id, string $room_id, array $room_meta, array $dungeon_data): array {
-    (new StorylineActorSourceBindingStorage($this->database))
-      ->assertCampaignInventoryCompositionReady($campaign_id);
     $inventory = [
       'environment_tags' => [],
       'npcs' => [],
@@ -3007,12 +2997,12 @@ ENTRY_NARRATION_RULES;
     ];
 
     // Resolve the DB room_id slug. The caller may pass a dungeon_data UUID
-    // (e.g. "7f2f1051-...") while dc_campaign_rooms stores a slug
+    // (e.g. "7f2f1051-...") while dc_campaign_districts stores a slug
     // (e.g. "tavern_entrance"). Try the exact value first, then fall back to
     // matching by campaign + room name, and finally first room for the campaign.
     $db_room_id = $room_id;
     try {
-      $exists = $this->database->select('dc_campaign_rooms', 'r')
+      $exists = $this->database->select('dc_campaign_districts', 'r')
         ->fields('r', ['room_id'])
         ->condition('campaign_id', $campaign_id)
         ->condition('room_id', $room_id)
@@ -3022,7 +3012,7 @@ ENTRY_NARRATION_RULES;
 
       if ($exists === FALSE && !empty($room_meta['name'])) {
         // UUID didn't match — try by room name.
-        $slug = $this->database->select('dc_campaign_rooms', 'r')
+        $slug = $this->database->select('dc_campaign_districts', 'r')
           ->fields('r', ['room_id'])
           ->condition('campaign_id', $campaign_id)
           ->condition('name', $room_meta['name'])
@@ -3040,7 +3030,7 @@ ENTRY_NARRATION_RULES;
       // party is somewhere unexpected; the $fallback_room flag below will
       // inject a GM note so Eldric/the starting NPC can acknowledge it.
       if ($db_room_id === $room_id && $exists === FALSE) {
-        $first = $this->database->select('dc_campaign_rooms', 'r')
+        $first = $this->database->select('dc_campaign_districts', 'r')
           ->fields('r', ['room_id'])
           ->condition('campaign_id', $campaign_id)
           ->range(0, 1)
@@ -3058,7 +3048,7 @@ ENTRY_NARRATION_RULES;
 
     // 1. Environment tags from static room definition.
     try {
-      $room_row = $this->database->select('dc_campaign_rooms', 'r')
+      $room_row = $this->database->select('dc_campaign_districts', 'r')
         ->fields('r', ['environment_tags', 'contents_data'])
         ->condition('campaign_id', $campaign_id)
         ->condition('room_id', $db_room_id)
@@ -3345,54 +3335,32 @@ ENTRY_NARRATION_RULES;
     }
 
     // 4. Items on the ground from dc_campaign_item_instances.
-    try {
-      $item_rows = $this->database->select('dc_campaign_item_instances', 'i')
-        ->fields('i', ['item_id', 'item_instance_id', 'quantity', 'state_data'])
-        ->condition('campaign_id', $campaign_id)
-        ->condition('location_type', 'room')
-        ->condition('location_ref', $db_room_id)
-        ->execute()
-        ->fetchAll();
+    $item_rows = $this->database->select('dc_campaign_item_instances', 'i')
+      ->fields('i', ['item_id', 'item_instance_id', 'quantity', 'state_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('location_type', 'room')
+      ->condition('location_ref', $db_room_id)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
 
-      foreach ($item_rows as $irow) {
-        $istate = json_decode($irow->state_data ?? '{}', TRUE) ?: [];
-        $iname = $istate['name'] ?? $irow->item_id;
-        $idesc = $istate['description'] ?? '';
-
-        // Try to resolve the display name from the content registry if not in state_data.
-        if ($iname === $irow->item_id) {
-          try {
-            $registry = $this->database->select('dc_campaign_content_registry', 'cr')
-              ->fields('cr', ['schema_data'])
-              ->condition('content_id', $irow->item_id)
-              ->condition('content_type', 'item')
-              ->range(0, 1)
-              ->execute()
-              ->fetchField();
-
-            if ($registry) {
-              $schema = json_decode($registry, TRUE) ?: [];
-              $iname = $schema['name'] ?? $irow->item_id;
-              if (!$idesc) {
-                $idesc = $schema['description'] ?? '';
-              }
-            }
-          }
-          catch (\Throwable $e) {
-            // Swallow — name will remain item_id.
-          }
-        }
-
-        $inventory['items'][] = [
-          'item_instance_id' => $irow->item_instance_id,
-          'name' => $iname,
-          'description' => $idesc,
-          'quantity' => (int) ($irow->quantity ?? 1),
-        ];
+    $item_definitions = new CampaignItemDefinitionStorage($this->database);
+    foreach ($item_rows as $row) {
+      $state = ItemStateService::decodeStoredInstanceState($row);
+      if (is_array($state['transient_campaign_item'] ?? NULL)) {
+        $definition = $state;
+        $name = (string) ($state['name'] ?? $row['item_id']);
       }
-    }
-    catch (\Throwable $e) {
-      $this->logger->warning('Failed to load item instances for room inventory: @error', ['@error' => $e->getMessage()]);
+      else {
+        $source = $item_definitions->require($campaign_id, (string) $row['item_id']);
+        $definition = CanonicalDefinitionService::decodeSnapshotRegistryPayload('item', (string) $row['item_id'], $source['schema_data']);
+        $name = (string) ($definition['name'] ?? $source['name']);
+      }
+      $inventory['items'][] = [
+        'item_instance_id' => $row['item_instance_id'],
+        'name' => $name,
+        'description' => (string) ($definition['description'] ?? ''),
+        'quantity' => (int) ($row['quantity'] ?? 1),
+      ];
     }
 
     // 5. Active effects from gameplay_state.

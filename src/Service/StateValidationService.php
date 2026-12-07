@@ -856,8 +856,8 @@ class StateValidationService {
       return $report;
     }
     $campaign_room_source_map = [];
-    if ($schema->tableExists('dc_campaign_rooms')) {
-      $campaign_room_rows = $this->database->select('dc_campaign_rooms', 'cr')
+    if ($schema->tableExists('dc_campaign_districts')) {
+      $campaign_room_rows = $this->database->select('dc_campaign_districts', 'cr')
         ->fields('cr', ['campaign_id', 'room_id', 'source_room_id'])
         ->execute()
         ->fetchAll(\PDO::FETCH_ASSOC);

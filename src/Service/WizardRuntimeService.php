@@ -31,6 +31,11 @@ final class WizardRuntimeService {
 
   public const BONDS = ['bonded-item', 'familiar'];
 
+  public function __construct(
+    private readonly FocusSpellRuntimeService $focus =
+      new FocusSpellRuntimeService()
+  ) {}
+
   /**
    * @param array<string, mixed> $character_data
    *
@@ -73,7 +78,7 @@ final class WizardRuntimeService {
       'spellbook' => [],
       'spell_substitution_available_at' => 0,
     ], $state);
-    return $character_data;
+    return $this->focus->initialize($character_data);
   }
 
   /**
@@ -98,11 +103,25 @@ final class WizardRuntimeService {
     $character_data['wizard_state']['school'] = $school;
     $character_data['subclass'] = $school;
     $character_data['basicInfo']['subclass'] = $school;
-    $character_data['wizard_state']['school_focus_spell'] =
+    $focus_spell =
       $school === 'universalist'
         ? 'hand-of-the-apprentice'
         : $school . '-school-spell';
-    return $character_data;
+    $character_data['wizard_state']['school_focus_spell'] = $focus_spell;
+    $character_data = $this->focus->grant(
+      $character_data,
+      [$focus_spell],
+      'wizard',
+      'wizard:school:' . $school,
+      FALSE,
+      TRUE
+    );
+    return $this->focus->ensurePool(
+      $character_data,
+      1,
+      'wizard:base',
+      TRUE
+    );
   }
 
   /**

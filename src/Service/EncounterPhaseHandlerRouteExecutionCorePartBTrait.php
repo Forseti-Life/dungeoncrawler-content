@@ -2465,13 +2465,35 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
       ];
     }
     $sustained = $game_state['spells']['sustained'][$actor_id][$spell_id] ?? NULL;
-    $expired_effects = is_array($sustained)
-      ? $this->encounterActionExecutor
-        ->dismissCanonicalSpellEffects($sustained)
-      : [];
+    $expired_effects = [];
+    if (is_array($sustained)) {
+      $expired_effects = $this->encounterActionExecutor
+        ->dismissCanonicalSpellEffects($sustained);
+    }
+    else {
+      $expired_effects = $this->dismissActorSpellCondition(
+        (string) $actor_id,
+        (string) $spell_id,
+        $campaign_id,
+        $dungeon_data
+      );
+      if ($expired_effects === []) {
+        return [
+          'abort_response' => [
+            'success' => FALSE,
+            'result' => [
+              'error' => 'dismiss_spell target is not active for this actor.',
+            ],
+            'mutations' => [],
+            'events' => [],
+            'phase_transition' => NULL,
+            'narration' => NULL,
+          ],
+        ];
+      }
+    }
     unset($game_state['spells']['sustained'][$actor_id][$spell_id]);
     unset($game_state['spells']['durations'][$actor_id][$spell_id]);
-    $game_state['turn']['actions_remaining'] = max(0, ($game_state['turn']['actions_remaining'] ?? 0) - 1);
     $execution_request = $this->combatResolutionContractService->buildCombatExecutionRequest(
       'dismiss_spell',
       (string) $actor_id,
@@ -2503,6 +2525,103 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
         ]),
       ],
     ];
+  }
+
+  private function dismissActorSpellCondition(
+    string $actor_id,
+    string $spell_id,
+    int $campaign_id,
+    array &$dungeon_data
+  ): array {
+    $row = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['id', 'state_data', 'character_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('instance_id', $actor_id)
+      ->condition('is_active', 1)
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    $conditions = [];
+    if (is_array($row)) {
+      foreach (['state_data', 'character_data'] as $column) {
+        $state = json_decode(
+          (string) ($row[$column] ?? '{}'),
+          TRUE
+        );
+        if (is_array($state['conditions'] ?? NULL)) {
+          $conditions = $state['conditions'];
+          break;
+        }
+      }
+    }
+    $matched = NULL;
+    foreach ($conditions as $condition) {
+      if (is_array($condition)
+        && trim((string) ($condition['source_spell_id'] ?? '')) === $spell_id
+        && !empty($condition['dismissible'])
+        && (!empty($condition['self_applied'])
+          || trim((string) ($condition['source_actor_id'] ?? ''))
+            === $actor_id)) {
+        $matched = $condition;
+        break;
+      }
+    }
+    if (!is_array($row) || $matched === NULL) {
+      return [];
+    }
+    $character_id = (int) ($row['id'] ?? 0);
+    $condition_id = trim((string) ($matched['id'] ?? ''));
+    if ($character_id <= 0 || $condition_id === '') {
+      throw new \RuntimeException(
+        'Dismissible actor spell condition requires campaign identity and id.'
+      );
+    }
+    $this->characterStateService->removeCondition(
+      (string) $character_id,
+      $condition_id,
+      $campaign_id,
+      $actor_id
+    );
+
+    foreach ((array) ($dungeon_data['entities'] ?? []) as &$entity) {
+      if (!is_array($entity)) {
+        continue;
+      }
+      $entity_id = trim((string) (
+        $entity['entity_instance_id']
+        ?? $entity['instance_id']
+        ?? ''
+      ));
+      if ($entity_id !== $actor_id) {
+        continue;
+      }
+      $entity['state']['conditions'] = array_values(array_filter(
+        $conditions,
+        static fn(mixed $condition): bool =>
+          !is_array($condition)
+          || (string) ($condition['id'] ?? '') !== $condition_id
+      ));
+      if (is_array(
+        $entity['state']['character_data']['conditions'] ?? NULL
+      )) {
+        $entity['state']['character_data']['conditions'] =
+          $entity['state']['conditions'];
+      }
+      unset($entity['state']['hidden']);
+      unset($entity['state']['metadata']['hidden']);
+      break;
+    }
+    unset($entity);
+    return [[
+      'kind' => 'condition_remove',
+      'condition_id' => $condition_id,
+      'condition' => (string) (
+        $matched['condition_type']
+        ?? $matched['name']
+        ?? 'invisible'
+      ),
+      'source_spell_id' => $spell_id,
+    ]];
   }
 
   /**
@@ -4089,15 +4208,10 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
           'Extend Boost requires canonical Summoner state.'
         );
       }
-      $focus = is_array(
-        $character_state['resources']['focusPoints'] ?? NULL
-      ) ? $character_state['resources']['focusPoints']
-        : ['current' => 0, 'max' => 0];
-      if ((int) ($focus['current'] ?? 0) < 1) {
-        throw new \RuntimeException('Extend Boost requires 1 Focus Point.');
-      }
-      $character_state['resources']['focusPoints']['current'] =
-        (int) $focus['current'] - 1;
+      $character_state = (new FocusSpellRuntimeService())->spend(
+        $character_state,
+        'extend-boost'
+      )['state'];
       $character_state['som_state']['extend_next_link'] = TRUE;
       $this->persistCanonicalCharacterState(
         $actor_entity,
@@ -4115,15 +4229,10 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
           'Unfetter Eidolon requires canonical Summoner state.'
         );
       }
-      $focus = is_array(
-        $character_state['resources']['focusPoints'] ?? NULL
-      ) ? $character_state['resources']['focusPoints']
-        : ['current' => 0, 'max' => 0];
-      if ((int) ($focus['current'] ?? 0) < 1) {
-        throw new \RuntimeException('Unfetter Eidolon requires 1 Focus Point.');
-      }
-      $character_state['resources']['focusPoints']['current'] =
-        (int) $focus['current'] - 1;
+      $character_state = (new FocusSpellRuntimeService())->spend(
+        $character_state,
+        'unfetter-eidolon'
+      )['state'];
       $character_state = (new SummonerRuntimeService())->unfetter(
         $character_state,
         (int) ($game_state['round'] ?? 0)

@@ -326,4 +326,39 @@ class RangerCombatProgressionTest extends UnitTestCase {
     ]));
   }
 
+  public function testCompanionEditingPreservesZeroHealth(): void {
+    foreach ([0, NULL] as $current_hp) {
+      $character = [
+        'basicInfo' => ['level' => 1],
+        'features' => ['feats' => [['id' => 'animal-companion']]],
+      ];
+      if ($current_hp !== NULL) {
+        $character['animal_companion'] = ['species_id' => 'wolf', 'current_hp' => $current_hp];
+      }
+      $statement = $this->getMockBuilder(\stdClass::class)->addMethods(['fetchObject'])->getMock();
+      $statement->method('fetchObject')->willReturn((object) ['character_data' => json_encode($character)]);
+      $select = $this->getMockBuilder(\stdClass::class)->addMethods(['fields', 'condition', 'execute'])->getMock();
+      $select->method('fields')->willReturnSelf();
+      $select->method('condition')->willReturnSelf();
+      $select->method('execute')->willReturn($statement);
+      $persisted = [];
+      $update = $this->getMockBuilder(\stdClass::class)->addMethods(['fields', 'condition', 'execute'])->getMock();
+      $update->method('fields')->willReturnCallback(function (array $fields) use (&$persisted, $update) {
+        $persisted = $fields;
+        return $update;
+      });
+      $update->method('condition')->willReturnSelf();
+      $database = $this->createMock(\Drupal\Core\Database\Connection::class);
+      $database->method('select')->willReturn($select);
+      $database->method('update')->willReturn($update);
+      $service = new AnimalCompanionService($database);
+
+      $result = $service->createCompanion('42', ['species_id' => 'wolf']);
+      $stored = json_decode($persisted['character_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+      $this->assertTrue($result['success']);
+      $this->assertSame($current_hp ?? $result['companion']['stats']['maxHp'], $result['companion']['stats']['currentHp']);
+      $this->assertSame($result['companion']['stats']['currentHp'], $stored['animal_companion']['current_hp']);
+    }
+  }
+
 }

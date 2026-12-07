@@ -7,6 +7,7 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\dungeoncrawler_content\Service\FeatLibraryService;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Tests\UnitTestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 
@@ -85,6 +86,46 @@ class CharacterManagerCanonicalizationTest extends UnitTestCase {
       $this->createMock(UuidInterface::class),
       feat_library: $feat_library,
     );
+  }
+
+  public function testUserCharacterRosterExcludesCampaignNpcs(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(
+      SqliteConnection::open($options),
+      $options
+    );
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, uid INTEGER, campaign_id INTEGER, type TEXT, role TEXT, status INTEGER, lifecycle_state TEXT, changed INTEGER, name TEXT)');
+    foreach ([
+      [1, 10, 'pc', 'player', 'campaign_runtime', 1],
+      [2, 10, 'npc', 'hidden_sentry', 'campaign_npc', 1],
+      [3, 0, 'pc', 'player', 'canonical_template', 1],
+    ] as [$id, $campaign_id, $type, $role, $lifecycle, $status]) {
+      $database->insert('dc_campaign_characters')->fields([
+        'id' => $id,
+        'uid' => 7,
+        'campaign_id' => $campaign_id,
+        'type' => $type,
+        'role' => $role,
+        'status' => $status,
+        'lifecycle_state' => $lifecycle,
+        'changed' => $id,
+        'name' => 'Actor ' . $id,
+      ])->execute();
+    }
+    $user = $this->createMock(AccountProxyInterface::class);
+    $user->method('id')->willReturn(7);
+    $manager = new CharacterManager(
+      $database,
+      $user,
+      $this->createMock(UuidInterface::class)
+    );
+
+    $records = $manager->getUserCharacters();
+
+    $this->assertSame([1], array_map(
+      static fn(object $record): int => (int) $record->id,
+      $records
+    ));
   }
 
   /**

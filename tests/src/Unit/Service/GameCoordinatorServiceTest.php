@@ -60,6 +60,36 @@ final class GameCoordinatorServiceTest extends UnitTestCase {
     $this->assertSame('pc-277-1033', $service->resolveActorIdForCharacterIdForTest(277, 1032));
   }
 
+  public function testResolveActorIdPrefersCampaignIdentityOverFollowerSource(): void {
+    $service = $this->createTestService([
+      'entities' => [
+        [
+          'entity_instance_id' => 'follower-1',
+          'state' => ['metadata' => ['campaign_character_id' => 12, 'source_character_id' => 10]],
+        ],
+        [
+          'entity_instance_id' => 'pc-1',
+          'state' => ['metadata' => ['campaign_character_id' => 10, 'source_character_id' => 5]],
+        ],
+      ],
+    ]);
+
+    $this->assertSame('pc-1', $service->resolveActorIdForCharacterIdForTest(277, 10));
+  }
+
+  public function testResolveActorIdRejectsAmbiguousSourceIdentity(): void {
+    $service = $this->createTestService([
+      'entities' => [
+        ['entity_instance_id' => 'pc-1', 'state' => ['metadata' => ['source_character_id' => 5]]],
+        ['entity_instance_id' => 'pc-2', 'state' => ['metadata' => ['source_character_id' => 5]]],
+      ],
+    ]);
+
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('campaign_actor_reference_ambiguous:277:5');
+    $service->resolveActorIdForCharacterIdForTest(277, 5);
+  }
+
   /**
    * @covers ::resolveActionAvailabilityContext
    */

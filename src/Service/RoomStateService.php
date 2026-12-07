@@ -116,7 +116,7 @@ class RoomStateService implements ObjectStateProviderInterface {
       throw new \DomainException('The door is not within reach.');
     }
     if ($from['dungeon_id'] !== $target['dungeon_id']) {
-      $dungeons = $this->database->select('dc_campaign_dungeons', 'd')
+      $dungeons = $this->database->select('dc_campaign_maps', 'd')
         ->fields('d', ['dungeon_id', 'dungeon_data'])
         ->condition('campaign_id', $campaign_id)
         ->condition('dungeon_id', [$from['dungeon_id'], $target['dungeon_id']], 'IN')
@@ -133,7 +133,7 @@ class RoomStateService implements ObjectStateProviderInterface {
         throw new \DomainException('The door is not within reach.');
       }
     }
-    $room = $this->database->select('dc_campaign_rooms', 'r')
+    $room = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['layout_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_id)
@@ -169,7 +169,7 @@ class RoomStateService implements ObjectStateProviderInterface {
       throw new \DomainException('The door object is unavailable or ambiguous.');
     }
     [$hex_index, $object_index] = $matches[0];
-    $fog_state = $this->database->select('dc_campaign_room_states', 's')
+    $fog_state = $this->database->select('dc_campaign_district_states', 's')
       ->fields('s', ['fog_state'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_id)
@@ -193,7 +193,7 @@ class RoomStateService implements ObjectStateProviderInterface {
     $object['passable'] = !$expected_passable;
     $object['blocks_movement'] = $expected_passable;
     unset($object);
-    $updated = $this->database->update('dc_campaign_rooms')
+    $updated = $this->database->update('dc_campaign_districts')
       ->fields([
         'layout_data' => json_encode($layout, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
         'updated' => time(),
@@ -221,7 +221,7 @@ class RoomStateService implements ObjectStateProviderInterface {
     if ($include_layout) {
       $room_fields[] = 'layout_data';
     }
-    $room = $this->database->select('dc_campaign_rooms', 'c')
+    $room = $this->database->select('dc_campaign_districts', 'c')
       ->fields('c', $room_fields)
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_id)
@@ -234,7 +234,7 @@ class RoomStateService implements ObjectStateProviderInterface {
     }
 
     // Runtime state row.
-    $record = $this->database->select('dc_campaign_room_states', 'r')
+    $record = $this->database->select('dc_campaign_district_states', 'r')
       ->fields('r', ['room_id', 'campaign_id', 'is_cleared', 'fog_state', 'last_visited', 'updated'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_id)
@@ -372,7 +372,7 @@ class RoomStateService implements ObjectStateProviderInterface {
    * @throws \InvalidArgumentException 409 on version conflict.
    */
   public function setState(int $campaign_id, string $room_id, string $dungeon_id, array $state, ?int $expected_version): array {
-    $record = $this->database->select('dc_campaign_room_states', 'r')
+    $record = $this->database->select('dc_campaign_district_states', 'r')
       ->fields('r', ['room_id', 'campaign_id', 'is_cleared', 'fog_state', 'last_visited', 'updated'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_id)
@@ -411,7 +411,7 @@ class RoomStateService implements ObjectStateProviderInterface {
     $transaction = $this->database->startTransaction();
     try {
       if ($record) {
-        $this->database->update('dc_campaign_room_states')
+        $this->database->update('dc_campaign_district_states')
           ->fields([
             'is_cleared' => $is_cleared,
             'fog_state' => $fog_state,
@@ -423,7 +423,7 @@ class RoomStateService implements ObjectStateProviderInterface {
           ->execute();
       }
       else {
-        $this->database->insert('dc_campaign_room_states')
+        $this->database->insert('dc_campaign_district_states')
           ->fields([
             'campaign_id' => $campaign_id,
             'room_id' => $room_id,
@@ -436,7 +436,7 @@ class RoomStateService implements ObjectStateProviderInterface {
       }
 
       if ($first_discovery) {
-        $room = $this->database->select('dc_campaign_rooms', 'c')
+        $room = $this->database->select('dc_campaign_districts', 'c')
           ->fields('c', ['name', 'description', 'environment_tags'])
           ->condition('campaign_id', $campaign_id)
           ->condition('room_id', $room_id)
@@ -470,7 +470,7 @@ class RoomStateService implements ObjectStateProviderInterface {
    * Precreated room-state rows do not count as room discovery.
    */
   public function isDiscovered(int $campaign_id, string $room_id): bool {
-    $json = $this->database->select('dc_campaign_room_states', 's')
+    $json = $this->database->select('dc_campaign_district_states', 's')
       ->fields('s', ['fog_state'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_id)
@@ -489,7 +489,7 @@ class RoomStateService implements ObjectStateProviderInterface {
    * Record an authoritative arrival without discarding existing room progress.
    */
   public function recordArrival(int $campaign_id, string $room_id, string $dungeon_id): void {
-    $row = $this->database->select('dc_campaign_room_states', 'r')
+    $row = $this->database->select('dc_campaign_district_states', 'r')
       ->fields('r', ['fog_state', 'is_cleared'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_id)
@@ -606,7 +606,22 @@ class RoomStateService implements ObjectStateProviderInterface {
    */
   public static function shouldShowEntity(array $entity): bool {
     $entity_type = $entity['type'] ?? $entity['entity_type'] ?? '';
-    $is_hidden = !empty($entity['hidden']) || !empty($entity['state']['hidden'])
+    $conditions = is_array($entity['state']['conditions'] ?? NULL)
+      ? $entity['state']['conditions']
+      : (is_array($entity['state']['character_data']['conditions'] ?? NULL)
+        ? $entity['state']['character_data']['conditions']
+        : []);
+    $condition_names = array_map(
+      static fn(mixed $condition): string => is_array($condition)
+        ? strtolower(trim((string) (
+          $condition['condition_type'] ?? $condition['name'] ?? ''
+        )))
+        : '',
+      $conditions
+    );
+    $is_hidden = in_array('hidden', $condition_names, TRUE)
+      || in_array('invisible', $condition_names, TRUE)
+      || !empty($entity['hidden']) || !empty($entity['state']['hidden'])
       || !empty($entity['state']['metadata']['hidden']);
     $is_detected = !empty($entity['detected']) || !empty($entity['state']['detected']);
 

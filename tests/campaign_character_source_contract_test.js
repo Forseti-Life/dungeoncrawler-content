@@ -1,5 +1,5 @@
 /**
- * Focused regression for campaign-context character creation source linkage.
+ * Focused regression for campaign-owned character creation.
  *
  * Run with:
  *   node tests/campaign_character_source_contract_test.js
@@ -37,18 +37,15 @@ const hardeningServiceSource = fs.readFileSync(
 console.log('\n=== Campaign character source contract ===');
 
 assert(
-  formSource.includes('ensureCampaignCharacterHasCanonicalSource((int) $character_id, (int) $campaign_id);') &&
-  controllerSource.includes('ensureCampaignCharacterHasCanonicalSource((int) $character_id, (int) $campaign_id);'),
-  'Both final character creation paths ensure campaign-created characters gain a canonical library source row'
+  formSource.includes('initializeCampaignCharacter((int) $character_id, (int) $campaign_id);') &&
+  controllerSource.includes('submitForm(CharacterCreationStepForm::class'),
+  'Both character creation transports initialize the campaign-owned actor'
 );
 
 assert(
-  hardeningServiceSource.includes("'campaign_id' => 0") &&
-  hardeningServiceSource.includes("'character_id' => 0") &&
-  hardeningServiceSource.includes("'location_type' => 'roster'") &&
-  hardeningServiceSource.includes("'portrait' => $portrait") &&
-  hardeningServiceSource.includes("'default_locations' => $default_locations"),
-  'Campaign-created characters are cloned into canonical library rows before the campaign row links back to them via shared hardening service'
+  hardeningServiceSource.includes('$this->runtimeResolver->initializeCampaignCharacter(') &&
+  !hardeningServiceSource.includes("->insert('dc_campaign_characters')"),
+  'Campaign completion does not create a canonical library copy'
 );
 
 console.log(`\nPassed: ${passed}`);

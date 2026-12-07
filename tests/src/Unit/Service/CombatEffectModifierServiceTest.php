@@ -1060,6 +1060,52 @@ class CombatEffectModifierServiceTest extends UnitTestCase {
     $this->assertCount(1, $result['consumed_effects']);
   }
 
+  public function testTrueStrikeExposesAndConsumesCompleteAttackPolicy(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'id' => 43,
+      'definition_id' => 'spell-true-strike',
+      'application_policy' => ['consume_on_use' => TRUE],
+      'value_payload' => [
+        'kind' => 'roll_fortune_effect',
+        'grants_fortune' => TRUE,
+        'check_kinds' => ['attack'],
+        'ignore_circumstance_attack_penalties' => TRUE,
+        'ignore_concealed_hidden_flat_checks' => TRUE,
+      ],
+    ]]);
+    $lifecycle->expects($this->once())
+      ->method('consumeTargetEffect')
+      ->with(43)
+      ->willReturn(['expired' => 1]);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+
+    $preview = $service->previewRollOptions(
+      'caster',
+      ['check_kind' => 'attack']
+    );
+    $resolved = $service->resolveRollOptions(
+      'caster',
+      ['check_kind' => 'attack']
+    );
+
+    $this->assertTrue($preview['grants_fortune']);
+    $this->assertTrue(
+      $preview['ignore_concealed_hidden_flat_checks']
+    );
+    $this->assertTrue($resolved['fortune']);
+    $this->assertTrue(
+      $resolved['ignore_circumstance_attack_penalties']
+    );
+    $this->assertCount(1, $resolved['consumed_effects']);
+  }
+
   public function testAncestralDefenseGrantsFortuneOnlyToWillSaves(): void {
     $lifecycle = $this->createMock(EffectLifecycleService::class);
     $lifecycle->method('activeTargetEffects')->willReturn([[

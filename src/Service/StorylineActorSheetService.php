@@ -140,7 +140,7 @@ class StorylineActorSheetService {
         }
         if (!$reused || !$sheet_ready) {
           $authored_identity = $reused ? [] : [
-            'name' => $spec['display_name'],
+            'name' => $this->legacyCharacterName((string) $spec['display_name'], $id),
             'concept' => $spec['role'] . ': ' . ($spec['motivation'] ?? ''),
             'personality' => $spec['attitude'] ?? '',
           ];
@@ -210,6 +210,24 @@ class StorylineActorSheetService {
     return $roster;
   }
 
+  private function legacyCharacterName(string $display_name, string $actor_id): string {
+    $name = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', trim($display_name));
+    if (!is_string($name)) {
+      throw new \InvalidArgumentException('storyline_actor_sheet_name_untranslatable:' . $actor_id);
+    }
+    $name = strtr($name, [
+      '"' => "'",
+      '`' => "'",
+    ]);
+    $name = (string) preg_replace('/[^A-Za-z \'-]+/', ' ', $name);
+    $name = trim((string) preg_replace('/\s+/', ' ', $name));
+    if ($name === '' || mb_strlen($name) < 2 || mb_strlen($name) > 100
+      || preg_match("/^[A-Za-z][A-Za-z '-]*$/D", $name) !== 1) {
+      throw new \InvalidArgumentException('storyline_actor_sheet_name_invalid:' . $actor_id);
+    }
+    return $name;
+  }
+
   private function generationSource(array $spec): array {
     unset($spec['character_id'], $spec['character_sheet_revision'], $spec['character_sheet_spec_hash'], $spec['portrait_url']);
     return $spec;
@@ -229,6 +247,10 @@ class StorylineActorSheetService {
     $sheet = $this->characters->getDraft($row['id']);
     if ($sheet['campaign_id'] !== 0 || in_array($sheet['lifecycle_state'], ['campaign_runtime', 'campaign_draft'], TRUE)) {
       throw new \InvalidArgumentException('storyline_actor_sheet_campaign_runtime_forbidden:' . $spec['actor_id']);
+    }
+    if ($sheet['status'] === 2 && $sheet['lifecycle_state'] === 'canonical_template') {
+      $this->definitions->restoreAttachedCharacterSheet($spec['actor_id'], (int) $sheet['character_id']);
+      $sheet = $this->characters->getDraft($row['id']);
     }
     if ($sheet['status'] === 2 || $sheet['lifecycle_state'] === 'archived') {
       throw new \InvalidArgumentException('storyline_actor_sheet_archived:' . $spec['actor_id']);

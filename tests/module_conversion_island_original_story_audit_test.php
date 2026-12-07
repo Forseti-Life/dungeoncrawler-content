@@ -101,7 +101,7 @@ try {
     1, 'Original Island story audit', 'island_exploration', 'normal',
     ['kind' => 'module_release', 'release_id' => $release_id]
   );
-  $row = $database->select('dc_campaign_dungeons', 'd')
+  $row = $database->select('dc_campaign_maps', 'd')
     ->fields('d', ['dungeon_data'])
     ->condition('campaign_id', $campaign_id)->range(0, 1)->execute()->fetchAssoc();
   if (!is_array($row)) {

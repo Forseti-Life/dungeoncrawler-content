@@ -108,6 +108,7 @@ class RoomEditorService {
     'placement_collision' => 'draft_command',
     'definition_snapshot_invalid' => 'definition_editor',
     'definition_snapshot_unavailable' => 'definition_editor',
+    'actor_placement_portrait_missing' => 'definition_editor',
     'definition_not_found' => 'definition_editor',
     'environmental_effects_invalid' => 'draft_command',
     'metadata_tags_invalid' => 'draft_command',
@@ -353,13 +354,20 @@ class RoomEditorService {
     if ($room === NULL) {
       $room = $this->normalizeLegacyRoom($row);
     }
-    $validation = [
+    $published_draft_row = $this->loadLatestPublishedDraftRow($room_id);
+    $published_run = $published_draft_row !== NULL
+      ? $this->validationRunFromRow($published_draft_row, 'publication')
+      : NULL;
+    $validation = $published_run['validation'] ?? [
       'schema_version' => 'room-editor-validation-result-v1',
       'profile' => 'editing',
       'draft_id' => NULL,
       'revision' => 0,
-    ] + $this->validatePublishedPayload($room, 'editing');
-    $authoring_status = $this->summarizeDraftState([
+      'is_valid' => FALSE,
+      'findings' => [],
+      'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
+    ];
+    $published_draft = [
       'draft_id' => '',
       'room_id' => $room_id,
       'base_version_id' => $published_version_id,
@@ -367,7 +375,8 @@ class RoomEditorService {
       'status' => 'published',
       'published_version_id' => $published_version_id,
       'room' => $room,
-    ], $validation, FALSE);
+    ];
+    $authoring_status = $this->summarizeDraftState($published_draft, $validation, FALSE);
     return [
       'schema_version' => 'room-editor-view-v1',
       'draft_id' => NULL,
@@ -407,8 +416,9 @@ class RoomEditorService {
     $draft['district_drafts'] = ($draft['room']['room_type'] ?? NULL) === 'street'
       ? ($this->dungeons?->districtDraftsForRoom((string) $draft['room_id']) ?? [])
       : [];
-    $draft['validation'] = ['profile' => 'editing'] + $this->validateAggregate($draft['room'], 'editing');
-    $draft['authoring_status'] = $this->summarizeDraftState($draft, $draft['validation'], FALSE);
+    $run = $this->validationRunFromRow($row);
+    $draft['validation'] = $run['validation'];
+    $draft['authoring_status'] = $this->summarizeDraftState($draft, $run['validation'], FALSE);
     return $draft;
   }
 
@@ -443,7 +453,7 @@ class RoomEditorService {
     $draft_id = $this->latestAccessibleDraftId($room_id);
     if ($draft_id !== NULL) {
       $draft = $this->getDraft($draft_id);
-      $validation = $this->validateDraft($draft_id, $profile);
+      $validation = $this->validateAndStoreDraft($draft_id, $profile);
       $status = $this->summarizeDraftState($draft, $validation, FALSE);
       return [
         'room_id' => $room_id,
@@ -484,6 +494,10 @@ class RoomEditorService {
       'published_version_id' => 'published',
       'room' => $room,
     ], $validation, FALSE);
+    $published_row = $this->loadLatestPublishedDraftRow($room_id);
+    if ($published_row !== NULL) {
+      $this->storeValidationRun($this->decodeDraft($published_row), $profile, $validation, $status);
+    }
     return [
       'room_id' => $room_id,
       'name' => (string) ($room['name'] ?? $room_id),
@@ -615,6 +629,7 @@ class RoomEditorService {
     if ($draft['status'] !== 'active') {
       throw new \DomainException('draft_not_active');
     }
+
     $changed = $this->database->update('dungeoncrawler_content_room_editor_drafts')
       ->fields([
         'status' => 'abandoned',
@@ -631,6 +646,16 @@ class RoomEditorService {
       throw new \RuntimeException('revision_conflict');
     }
     return $this->getDraft($draft_id);
+  }
+
+  /**
+   * Removes an uncommitted draft used to assemble a campaign-only object.
+   */
+  public function discardRuntimeDraft(string $draft_id): void {
+    $this->database->delete('dungeoncrawler_content_room_editor_drafts')
+      ->condition('draft_id', $draft_id)
+      ->condition('status', 'active')
+      ->execute();
   }
 
   /**
@@ -731,13 +756,56 @@ class RoomEditorService {
    */
   public function validateDraft(string $draft_id, string $profile = 'editing'): array {
     $draft = $this->getDraft($draft_id);
-    return [
+    $validation = [
       'schema_version' => 'room-editor-validation-result-v1',
       'profile' => $profile,
       'draft_id' => $draft_id,
       'revision' => $draft['revision'],
     ] + $this->validateAggregate($draft['room'], $profile) + [
       'validated_at' => gmdate(DATE_RFC3339),
+    ];
+    return $validation;
+  }
+
+  public function validateAndStoreDraft(string $draft_id, string $profile = 'editing'): array {
+    $draft = $this->getDraft($draft_id);
+    $validation = $this->validateDraft($draft_id, $profile);
+    $this->storeValidationRun($draft, $profile, $validation, $this->summarizeDraftState($draft, $validation, FALSE));
+    return $validation;
+  }
+
+  public function lastValidationStatus(string $room_id, string $profile = 'publication'): array {
+    $draft_id = $this->latestAccessibleDraftId($room_id);
+    $row = $draft_id !== NULL ? $this->loadDraftRow($draft_id) : $this->loadLatestPublishedDraftRow($room_id);
+    if ($row === NULL) {
+      return [
+        'room_id' => $room_id,
+        'name' => $room_id,
+        'completion_percent' => 0,
+        'valid' => FALSE,
+        'canonical_valid' => FALSE,
+        'error_count' => 0,
+        'warning_count' => 0,
+        'source' => 'not_validated',
+        'findings' => [],
+      ];
+    }
+    $draft = $this->decodeDraft($row);
+    $run = $this->validationRunFromRow($row, $profile);
+    $status = $this->summarizeDraftState($draft, $run['validation'], FALSE);
+    return [
+      'room_id' => $room_id,
+      'name' => (string) ($draft['room']['name'] ?? $room_id),
+      'completion_percent' => (int) ($status['completion_percent'] ?? 0),
+      'valid' => (bool) ($run['validation']['is_valid'] ?? FALSE),
+      'source' => $draft['status'] === 'active' ? 'active_draft' : 'published',
+      'draft_id' => $draft['draft_id'],
+      'canonical_valid' => (bool) ($run['validation']['is_valid'] ?? FALSE),
+      'error_count' => (int) ($run['validation']['counts']['error'] ?? 0),
+      'warning_count' => (int) ($run['validation']['counts']['warning'] ?? 0),
+      'findings' => array_values((array) ($run['validation']['findings'] ?? [])),
+      'validated_at' => $run['validated_at'],
+      'validation_revision' => $run['revision'],
     ];
   }
 
@@ -2512,6 +2580,17 @@ class RoomEditorService {
           'Embedded placement definition snapshot does not match its immutable reference.',
         );
       }
+      if ($profile === 'publication'
+        && $family === 'actor'
+        && trim((string) (
+          $snapshot['payload']['state_data']['portrait'] ?? ''
+        )) === '') {
+        $errors[] = $this->finding(
+          'actor_placement_portrait_missing',
+          "/placements/{$index}/definition_snapshot/payload/state_data/portrait",
+          'Published actor placements require a canonical portrait.',
+        );
+      }
       elseif ($profile === 'publication'
         && !$snapshot_matches
         && !$this->definitions->definitionExists($family, $definition_id, $definition_version)) {
@@ -2987,6 +3066,83 @@ class RoomEditorService {
       'updated_at' => gmdate(DATE_RFC3339, (int) $row['updated_at']),
       'published_version_id' => $row['published_version_id'],
     ];
+  }
+
+  private function loadLatestPublishedDraftRow(string $room_id): ?array {
+    $row = $this->database->select('dungeoncrawler_content_room_editor_drafts', 'd')
+      ->fields('d')
+      ->condition('room_id', $room_id)
+      ->condition('status', 'published')
+      ->orderBy('updated_at', 'DESC')
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    if (!is_array($row)) {
+      return NULL;
+    }
+    $this->assertDraftAccess($row);
+    return $row;
+  }
+
+  private function loadDraftRow(string $draft_id): array {
+    if (!$this->isUuid($draft_id)) {
+      throw new \InvalidArgumentException('draft_id_invalid');
+    }
+    $row = $this->database->select('dungeoncrawler_content_room_editor_drafts', 'd')
+      ->fields('d')
+      ->condition('draft_id', $draft_id)
+      ->execute()
+      ->fetchAssoc();
+    if (!is_array($row)) {
+      throw new \OutOfBoundsException('draft_not_found');
+    }
+    $this->assertDraftAccess($row);
+    return $row;
+  }
+
+  private function validationRunFromRow(array $row, string $profile = 'editing'): array {
+    $run = json_decode((string) ($row['last_validation_run'] ?? ''), TRUE);
+    if (is_array($run)
+      && (int) ($run['revision'] ?? -1) === (int) $row['revision']
+      && (string) ($run['payload_hash'] ?? '') === (string) $row['payload_hash']
+      && is_array($run['validation'] ?? NULL)
+      && is_array($run['status'] ?? NULL)) {
+      return $run;
+    }
+    $draft = $this->decodeDraft($row);
+    $validation = [
+      'schema_version' => 'room-editor-validation-result-v1',
+      'profile' => $profile,
+      'draft_id' => $draft['draft_id'],
+      'revision' => (int) $draft['revision'],
+      'is_valid' => FALSE,
+      'findings' => [],
+      'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
+    ];
+    return [
+      'revision' => (int) $row['revision'],
+      'profile' => $profile,
+      'payload_hash' => (string) $row['payload_hash'],
+      'validated_at' => NULL,
+      'validation' => $validation,
+      'status' => $this->summarizeDraftState($draft, $validation, FALSE),
+    ];
+  }
+
+  private function storeValidationRun(array $draft, string $profile, array $validation, array $status): void {
+    $this->database->update('dungeoncrawler_content_room_editor_drafts')
+      ->fields(['last_validation_run' => json_encode([
+        'revision' => (int) $draft['revision'],
+        'profile' => $profile,
+        'payload_hash' => (string) $draft['payload_hash'],
+        'validated_at' => time(),
+        'validation' => $validation,
+        'status' => $status,
+      ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)])
+      ->condition('draft_id', $draft['draft_id'])
+      ->condition('revision', (int) $draft['revision'])
+      ->condition('payload_hash', $draft['payload_hash'])
+      ->execute();
   }
 
   private function assertDraftAccess(array $row): void {

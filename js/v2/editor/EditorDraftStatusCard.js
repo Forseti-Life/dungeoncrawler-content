@@ -59,6 +59,20 @@ function linkedEntity(entry, href, kind, onRevalidate) {
   if (!onRevalidate) {
     return anchor;
   }
+
+  function roomBindingRows(bindings) {
+    return bindings.map((binding) => {
+      const row = document.createElement('span');
+      const anchor = link(
+        `/dungeoncrawler/room-editor/${encodeURIComponent(binding.room_id)}`,
+        binding.name || binding.room_id,
+      );
+      const usage = document.createElement('small');
+      usage.textContent = ` · ${[binding.binding_chapter_id, binding.binding_scene_id].filter(Boolean).join(' · ') || 'storyline binding'} · ${Number(binding.completion_percent || 0)}%`;
+      row.append(anchor, usage);
+      return row;
+    });
+  }
   const group = document.createElement('span');
   group.className = 'editor-page__linked-entity';
   const status = document.createElement('small');
@@ -124,6 +138,64 @@ function stageRow(stage, current) {
   badge.textContent = state;
   row.append(number, copy, badge);
   return row;
+}
+
+function districtFindingStage(finding) {
+  const code = String(finding?.code || '');
+  const path = String(finding?.path || '');
+  if (/identity|description|theme|name/.test(code) || /\/(?:name|description|theme)/.test(path)) return 1;
+  if (/placement|room.*missing|room.*unresolved|overlap|bounds/.test(code)) return 2;
+  if (/entrance|exit|port|link|reach/.test(code)) return 3;
+  if (/contents|encounter|empty/.test(code)) return 4;
+  if (/publish|surface/.test(code)) return 6;
+  return 5;
+}
+
+function renderStageFindings(page, status, options) {
+  const stages = page.querySelector('[data-editor-status-stages]');
+  if (!stages) return;
+  stages.querySelectorAll('[data-editor-stage-findings]').forEach((row) => row.remove());
+  const findings = (Array.isArray(options.findings) ? options.findings : [])
+    .filter((finding) => finding && finding.severity !== 'info');
+  status?.stages?.forEach((stage) => {
+    const tab = Array.from(stages.children).find((row) => (
+      Number(row.querySelector('.character-setup-page__tab-number')?.textContent || 0) === Number(stage.stage)
+    ));
+    if (!tab) return;
+    const rows = findings.filter((finding) => districtFindingStage(finding) === Number(stage.stage));
+    if (!rows.length) return;
+    const list = document.createElement('ul');
+    list.className = 'editor-page__stage-findings';
+    list.dataset.editorStageFindings = '';
+    rows.forEach((finding) => {
+      const item = document.createElement('li');
+      item.className = `editor-page__stage-finding editor-page__stage-finding--${finding.severity}`;
+      const text = document.createElement('span');
+      text.textContent = `${finding.severity === 'error' ? 'Error' : 'Warning'}: ${finding.message}`;
+      item.appendChild(text);
+      const warning = Object.entries(status.reviewable_warnings || {})
+        .find(([, row]) => String(row?.message || '') === String(finding.message || ''));
+      const action = document.createElement('button');
+      action.type = 'button';
+      action.className = 'btn btn-secondary btn-sm';
+      action.disabled = !!options.warningBusy;
+      if (finding.severity === 'warning' && warning) {
+        const [id, row] = warning;
+        action.dataset.editorWarningAction = '';
+        action.dataset.editorWarningId = id;
+        action.textContent = row.accepted ? 'Reopen warning' : 'Accept warning';
+        action.addEventListener('click', () => options.onWarningDecision?.(id, row.accepted, status));
+        item.appendChild(action);
+      }
+      else if (finding.severity === 'error') {
+        action.textContent = 'Report to GM';
+        action.addEventListener('click', () => options.onReportFinding?.(finding.message));
+        item.appendChild(action);
+      }
+      list.appendChild(item);
+    });
+    tab.appendChild(list);
+  });
 }
 
 /**
@@ -215,14 +287,16 @@ export function renderEditorDraftStatus(card, status, options = {}) {
     return [roomLink, details];
   });
   const reviewLink = page.querySelector('[data-editor-warning-review]');
-  renderInlineWarningReview(reviewLink, status, {
-    onWarningDecision: options.onWarningDecision,
-    disabled: options.warningBusy,
-    notice: options.warningNotice || (options.warningBusy
-      ? 'Waiting on the district editor to finish its current operation.'
-      : ''),
-    pendingWarningIds: options.pendingWarningIds,
-  });
+  if (options.inlineWarnings !== false) {
+    renderInlineWarningReview(reviewLink, status, {
+      onWarningDecision: options.onWarningDecision,
+      disabled: options.warningBusy,
+      notice: options.warningNotice || (options.warningBusy
+        ? 'Waiting on the district editor to finish its current operation.'
+        : ''),
+      pendingWarningIds: options.pendingWarningIds,
+    });
+  }
 
   if (!status) {
     part('percent').textContent = '0%';
@@ -248,17 +322,20 @@ export function renderEditorDraftStatus(card, status, options = {}) {
   part('stage').textContent = `${status.current_stage} of ${status.stages.length}: ${stage.label}`;
   part('name').textContent = status.name || `Unnamed ${thing}`;
   part('stages').replaceChildren(...status.stages.map((row) => stageRow(row, status.current_stage)));
+  renderStageFindings(page, status, options);
   listItems(part('missing'), status.missing_content, 'Nothing: minimum content is complete.');
   // A dungeon lists its rooms; a room lists the dungeons that use it.
   listItems(
     part('links'),
     status.rooms
-      ? status.rooms.map((room) => linkedEntity(
+      ? status.rooms.flatMap((room) => room.binding_key
+        ? roomBindingRows([room])
+        : [linkedEntity(
           room,
           `/dungeoncrawler/room-editor/${encodeURIComponent(room.room_id)}`,
           'room',
           options.onRevalidate,
-        ))
+        )])
       : (status.dungeons || []).map((dungeon) => link(
           `/dungeoncrawler/dungeon-editor/${encodeURIComponent(dungeon.dungeon_id)}`,
           dungeon.name,

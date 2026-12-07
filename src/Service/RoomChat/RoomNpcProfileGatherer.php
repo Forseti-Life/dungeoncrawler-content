@@ -63,8 +63,8 @@ final class RoomNpcProfileGatherer {
 
     foreach ($dungeon_data['entities'] ?? [] as $entity) {
       $ent_room = $entity['placement']['room_id'] ?? '';
-      $ent_type = $entity['entity_type'] ?? '';
-      if ($ent_room !== $room_id || $ent_type !== 'npc') {
+      $ent_type = $entity['entity_type'] ?? $entity['entity_ref']['content_type'] ?? '';
+      if ($ent_room !== $room_id || !in_array($ent_type, ['npc', 'creature'], TRUE)) {
         continue;
       }
 

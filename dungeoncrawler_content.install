@@ -718,7 +718,7 @@ function dungeoncrawler_content_schema() {
       'source_template_id' => ['source_template_id'],
     ],
   ];
-  $schema['dc_campaign_rooms'] = [
+  $schema['dc_campaign_districts'] = [
     'fields' => [
       'id' => [
         'type' => 'serial',
@@ -784,7 +784,7 @@ function dungeoncrawler_content_schema() {
       'source_room_id' => ['source_room_id'],
     ],
   ];
-  $schema['dc_campaign_dungeons'] = [
+  $schema['dc_campaign_maps'] = [
     'fields' => [
       'id' => [
         'type' => 'serial',
@@ -1411,6 +1411,12 @@ function dungeoncrawler_content_schema() {
         'size' => 'big',
         'not null' => FALSE,
       ],
+      'last_validation_run' => [
+        'type' => 'text',
+        'size' => 'big',
+        'not null' => FALSE,
+        'description' => 'Most recent explicit validation result for this actor revision.',
+      ],
       'default_character_data' => [
         'type' => 'text',
         'size' => 'big',
@@ -1752,7 +1758,7 @@ function dungeoncrawler_content_schema() {
       'template_id' => ['template_id'],
     ],
   ];
-  $schema['dc_campaign_room_states'] = [
+  $schema['dc_campaign_district_states'] = [
     'fields' => [
       'id' => [
         'type' => 'serial',
@@ -2556,6 +2562,7 @@ function dungeoncrawler_content_schema() {
       'version' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
       'schema_version' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
       'room_payload' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'last_validation_run' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
       'payload_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
       'catalog_version' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
       'publication_note' => ['type' => 'text', 'not null' => FALSE],
@@ -3094,42 +3101,6 @@ function dungeoncrawler_content_schema() {
     'primary key' => ['publication_id'],
     'indexes' => ['template_id' => ['template_id']],
   ];
-  $schema['dc_storyline_actor_source_bindings'] = [
-    'description' => 'Actor realization source bindings, not publication attestations.',
-    'fields' => [
-      'campaign_character_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
-      'actor_uuid' => ['type' => 'varchar', 'length' => 36, 'not null' => TRUE],
-      'campaign_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
-      'instance_id' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE],
-      'actor_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
-      'source_character_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
-      'source_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
-    ],
-    'primary key' => ['campaign_character_id'],
-    'unique keys' => ['actor_uuid' => ['actor_uuid']],
-    'indexes' => ['campaign_id' => ['campaign_id']],
-  ];
-  $schema['dc_storyline_quest_source_bindings'] = [
-    'description' => 'Quest realization source bindings, not publication attestations.',
-    'fields' => [
-      'campaign_quest_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
-      'campaign_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
-      'quest_id' => ['type' => 'varchar', 'length' => 100, 'not null' => TRUE],
-      'template_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
-      'template_version' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
-      'source_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
-      'instance_token' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
-      'instance_source_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
-      'captures_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
-      'institution_sources_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
-      'objective_type_source_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
-      'label_source_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
-      'goal_source_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
-    ],
-    'primary key' => ['campaign_quest_id'],
-    'unique keys' => ['instance_token' => ['instance_token']],
-    'indexes' => ['campaign_id' => ['campaign_id']],
-  ];
   $schema['dc_dungeon_connector_snapshots'] = [
     'description' => 'Connector projections captured with published dungeon versions.',
     'fields' => [
@@ -3433,8 +3404,6 @@ function dungeoncrawler_content_schema() {
       'storyline_data' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
       'variables' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
       'template_version' => ['type' => 'varchar', 'length' => 32, 'not null' => FALSE],
-      'revision' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 1],
-      'contract_hash' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
       'created_at' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
       'updated_at' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
       'activated_at' => ['type' => 'int', 'not null' => FALSE],
@@ -3449,7 +3418,6 @@ function dungeoncrawler_content_schema() {
       'campaign_primary' => ['campaign_id', 'is_primary'],
       'template_id' => ['template_id'],
       'template_version' => ['template_version'],
-      'contract_hash' => ['contract_hash'],
     ],
   ];
   $schema['dc_campaign_storyline_log'] = [
@@ -3669,8 +3637,6 @@ function dungeoncrawler_content_schema() {
       'objective_states' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
       'generated_rewards' => ['type' => 'text', 'not null' => TRUE],
       'template_version' => ['type' => 'varchar', 'length' => 32, 'not null' => FALSE],
-      'revision' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 1],
-      'contract_hash' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
       'status' => ['type' => 'varchar', 'length' => 50, 'not null' => TRUE, 'default' => 'available'],
       'giver_npc_id' => ['type' => 'int', 'not null' => FALSE],
       'location_id' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
@@ -3689,7 +3655,6 @@ function dungeoncrawler_content_schema() {
       'campaign_status' => ['campaign_id', 'status'],
       'source_template' => ['source_template_id'],
       'template_version' => ['template_version'],
-      'contract_hash' => ['contract_hash'],
       'location' => ['location_id'],
       'campaign_storyline' => ['campaign_id', 'storyline_id'],
       'storyline_chapter' => ['storyline_chapter_id'],
@@ -4355,6 +4320,7 @@ function dungeoncrawler_content_schema() {
       'version' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
       'schema_version' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
       'dungeon_payload' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'last_validation_run' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
       'payload_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
       'catalog_version' => ['type' => 'varchar', 'length' => 64, 'not null' => FALSE],
       'publication_note' => ['type' => 'text', 'not null' => FALSE],
@@ -4414,6 +4380,7 @@ function dungeoncrawler_content_schema() {
       'status' => ['type' => 'varchar', 'length' => 20, 'not null' => TRUE, 'default' => 'editing'],
       'active_storyline_key' => ['type' => 'varchar', 'length' => 64, 'not null' => FALSE],
       'draft_payload' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'last_validation_run' => ['type' => 'text', 'size' => 'big', 'not null' => FALSE],
       'payload_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
       'created_at' => ['type' => 'int', 'not null' => TRUE],
       'updated_at' => ['type' => 'int', 'not null' => TRUE],
@@ -4683,11 +4650,7 @@ function dungeoncrawler_content_update_10250(): string {
  * Installs durable actor realization source bindings.
  */
 function dungeoncrawler_content_update_10251(): string {
-  $schema = \Drupal::database()->schema();
-  if (!$schema->tableExists('dc_storyline_actor_source_bindings')) {
-    $schema->createTable('dc_storyline_actor_source_bindings', dungeoncrawler_content_schema()['dc_storyline_actor_source_bindings']);
-  }
-  return 'Installed storyline actor source binding storage.';
+  return 'Storyline actor source bindings are obsolete in campaign runtime.';
 }
 
 /**
@@ -4705,11 +4668,7 @@ function dungeoncrawler_content_update_10252(): string {
  * Installs durable quest realization source bindings.
  */
 function dungeoncrawler_content_update_10253(): string {
-  $schema = \Drupal::database()->schema();
-  if (!$schema->tableExists('dc_storyline_quest_source_bindings')) {
-    $schema->createTable('dc_storyline_quest_source_bindings', dungeoncrawler_content_schema()['dc_storyline_quest_source_bindings']);
-  }
-  return 'Installed storyline quest source binding storage.';
+  return 'Storyline quest source bindings are obsolete in campaign runtime.';
 }
 
 /**
@@ -6671,7 +6630,7 @@ function dungeoncrawler_content_update_10221(): string {
       ->execute();
   }
 
-  $campaign_rows = $database->select('dc_campaign_rooms', 'r')
+  $campaign_rows = $database->select('dc_campaign_districts', 'r')
     ->fields('r', ['id', 'layout_data'])
     ->condition('source_room_id', 'tpl_room_absalom_streets')
     ->execute()
@@ -6686,7 +6645,7 @@ function dungeoncrawler_content_update_10221(): string {
     }
     $layout['metadata'] = is_array($layout['metadata'] ?? NULL) ? $layout['metadata'] : [];
     $layout['metadata']['gateway'] = $gateway_metadata;
-    $database->update('dc_campaign_rooms')
+    $database->update('dc_campaign_districts')
       ->fields([
         'layout_data' => json_encode($layout, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
         'updated' => time(),
@@ -7891,7 +7850,7 @@ function dungeoncrawler_content_update_10237(): string {
 
   $district_campaigns = 0;
   if ($district_ids !== []) {
-    $campaign_rows = $database->select('dc_campaign_dungeons', 'd')
+    $campaign_rows = $database->select('dc_campaign_maps', 'd')
       ->fields('d', ['id', 'campaign_id', 'dungeon_id', 'dungeon_data'])
       ->condition('dungeon_id', $district_ids, 'IN')
       ->execute();
@@ -7921,7 +7880,7 @@ function dungeoncrawler_content_update_10237(): string {
       }
       $encoded = json_encode($dungeon_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
       if ($encoded !== $before) {
-        $database->update('dc_campaign_dungeons')
+        $database->update('dc_campaign_maps')
           ->fields(['dungeon_data' => $encoded, 'updated' => $now])
           ->condition('id', (int) $row->id)
           ->execute();
@@ -8186,6 +8145,7 @@ function dungeoncrawler_content_update_10277(): string {
   if ($schema->fieldExists($table, 'active_storyline_key') && $schema->indexExists($table, 'active_storyline_key')) {
     return 'Editable storyline identity index already exists.';
   }
+
   $rows = $database->select($table, 'd')
     ->fields('d', ['draft_id', 'draft_payload', 'payload_hash'])
     ->condition('status', 'editing')
@@ -8231,4 +8191,52 @@ function dungeoncrawler_content_update_10277(): string {
     $schema->addUniqueKey($table, 'active_storyline_key', ['active_storyline_key']);
   }
   return sprintf('Enforced unique editable storyline identities for %d drafts.', count($keys));
+}
+
+/**
+ * Removes obsolete revision/hash counters from editable campaign instances.
+ */
+function dungeoncrawler_content_update_10278(): string {
+  $schema = \Drupal::database()->schema();
+  foreach ([
+    'dc_campaign_storylines' => ['revision', 'contract_hash'],
+    'dc_campaign_quests' => ['revision', 'contract_hash'],
+  ] as $table => $fields) {
+    if ($schema->indexExists($table, 'contract_hash')) {
+      $schema->dropIndex($table, 'contract_hash');
+    }
+    foreach ($fields as $field) {
+      if ($schema->fieldExists($table, $field)) {
+        $schema->dropField($table, $field);
+      }
+    }
+  }
+  return 'Removed revision and contract-hash counters from campaign storylines and quests.';
+}
+
+/**
+ * Installs district-owned campaign surface and state tables.
+ */
+function dungeoncrawler_content_update_10279(): string {
+  $schema = \Drupal::database()->schema();
+  $definitions = dungeoncrawler_content_schema();
+  foreach (['dc_campaign_districts', 'dc_campaign_district_states', 'dc_campaign_maps'] as $table) {
+    if (!$schema->tableExists($table)) {
+      $schema->createTable($table, $definitions[$table]);
+    }
+  }
+  return 'Installed campaign map, district surface, and district state storage without migrating legacy campaigns.';
+}
+
+/**
+ * Drops obsolete campaign actor and quest source-binding storage.
+ */
+function dungeoncrawler_content_update_10280(): string {
+  $schema = \Drupal::database()->schema();
+  foreach (['dc_storyline_actor_source_bindings', 'dc_storyline_quest_source_bindings'] as $table) {
+    if ($schema->tableExists($table)) {
+      $schema->dropTable($table);
+    }
+  }
+  return 'Removed obsolete campaign source-binding tables.';
 }

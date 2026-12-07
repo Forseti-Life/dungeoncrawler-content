@@ -30,9 +30,9 @@ class NativeHexMovementServiceTest extends UnitTestCase {
   public function testMovementUsesLoadedSharedHexState(): void {
     $options = ['database' => ':memory:'];
     $database = new Connection(Connection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT, updated INTEGER)');
-    $database->query('CREATE TABLE {dc_campaign_room_states} (campaign_id INTEGER, room_id TEXT, fog_state TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_dungeons} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT, updated INTEGER)');
+    $database->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, fog_state TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
     $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, cell_role TEXT, h3_resolution INTEGER, source_q INTEGER, source_r INTEGER)');
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, location_type TEXT, location_ref TEXT, position_q INTEGER, position_r INTEGER, position_h3 TEXT, is_active INTEGER)');
     $a = '8e754e64992d6df';
@@ -52,13 +52,13 @@ class NativeHexMovementServiceTest extends UnitTestCase {
       'category' => 'door', 'passable' => FALSE, 'blocks_movement' => TRUE,
     ]])]];
     foreach (['district' => $district, 'room' => $room] as $id => $layout) {
-      $database->insert('dc_campaign_rooms')->fields([
+      $database->insert('dc_campaign_districts')->fields([
         'campaign_id' => 42,
         'room_id' => $id,
         'layout_data' => json_encode($layout, JSON_THROW_ON_ERROR),
       ])->execute();
     }
-    $database->insert('dc_campaign_dungeons')->fields([
+    $database->insert('dc_campaign_maps')->fields([
       'campaign_id' => 42, 'dungeon_id' => 'map', 'dungeon_data' => '{}',
     ])->execute();
     foreach ([['district', $a, 0], ['room', $b, 1]] as [$room_id, $cell, $q]) {
@@ -67,7 +67,7 @@ class NativeHexMovementServiceTest extends UnitTestCase {
         'cell_role' => 'room_hex', 'h3_resolution' => 14, 'source_q' => $q, 'source_r' => 0,
       ])->execute();
     }
-    $database->insert('dc_campaign_room_states')->fields([
+    $database->insert('dc_campaign_district_states')->fields([
       'campaign_id' => 42, 'room_id' => 'room',
       'fog_state' => json_encode(['visible_hex_ids' => [$b]], JSON_THROW_ON_ERROR),
     ])->execute();

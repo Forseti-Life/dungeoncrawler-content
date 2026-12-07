@@ -32,7 +32,7 @@ class DungeonStateService implements ObjectStateProviderInterface {
   }
 
   /**
-   * Retrieve current dungeon state from dc_campaign_dungeons.
+   * Retrieve current dungeon state from dc_campaign_maps.
    *
    * @param string $dungeon_id
    *   Dungeon/map identifier.
@@ -40,7 +40,7 @@ class DungeonStateService implements ObjectStateProviderInterface {
    *   Optional campaign scoping.
    */
   public function getState(string $dungeon_id, int $campaign_id): array {
-    $record = $this->database->select('dc_campaign_dungeons', 'd')
+    $record = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['dungeon_data', 'campaign_id', 'dungeon_id', 'created', 'updated', 'name', 'description', 'theme'])
       ->condition('dungeon_id', $dungeon_id)
       ->condition('campaign_id', $campaign_id)
@@ -76,7 +76,7 @@ class DungeonStateService implements ObjectStateProviderInterface {
   }
 
   /**
-   * Replace dungeon state with optimistic locking using dc_campaign_dungeons.
+   * Replace dungeon state with optimistic locking using dc_campaign_maps.
    */
   public function setState(string $dungeon_id, array $state, ?int $expected_version, int $campaign_id): array {
     $current = NULL;
@@ -100,7 +100,7 @@ class DungeonStateService implements ObjectStateProviderInterface {
 
     $state = $this->normalizeDungeonStatePayload($state);
     $this->assertValidDungeonStatePayload($state);
-    $query = $this->database->select('dc_campaign_dungeons', 'd')
+    $query = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['dungeon_data', 'campaign_id', 'name', 'description', 'theme'])
       ->condition('dungeon_id', $dungeon_id)
       ->condition('campaign_id', $campaign_id)
@@ -130,7 +130,7 @@ class DungeonStateService implements ObjectStateProviderInterface {
     $encoded = json_encode($dungeon_data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
 
     if ($record) {
-      $this->database->update('dc_campaign_dungeons')
+      $this->database->update('dc_campaign_maps')
         ->fields([
           'dungeon_data' => $encoded,
           'name' => $name,
@@ -143,7 +143,7 @@ class DungeonStateService implements ObjectStateProviderInterface {
         ->execute();
     }
     else {
-      $this->database->insert('dc_campaign_dungeons')
+      $this->database->insert('dc_campaign_maps')
         ->fields([
           'campaign_id' => $campaign_id,
           'dungeon_id' => $dungeon_id,

@@ -10,7 +10,7 @@ use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 use Drupal\dungeoncrawler_content\Service\ExitConnectorAuthorityService;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeCanonicalContentResolver;
-use Drupal\dungeoncrawler_content\Service\ItemStateService;
+use Drupal\dungeoncrawler_content\Service\CampaignItemDefinitionStorage;
 use Drupal\dungeoncrawler_content\Service\RelationshipManagerService;
 use Drupal\dungeoncrawler_content\Service\StorylineCampaignAttachmentService;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
@@ -227,11 +227,11 @@ class StorylineCampaignAttachmentServiceTest extends UnitTestCase {
 
   public function testExistingRoomExitIsNotOfferedAsNewGateway(): void {
     [$service, $database] = $this->createService();
-    $database->insert('dc_campaign_dungeons')->fields([
+    $database->insert('dc_campaign_maps')->fields([
       'id' => 1, 'campaign_id' => 1, 'dungeon_id' => 'dungeon', 'source_dungeon_id' => 'dungeon',
       'dungeon_data' => json_encode(['rooms' => [['room_id' => 'gateway']]], JSON_THROW_ON_ERROR), 'updated' => 1,
     ])->execute();
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->insert('dc_campaign_districts')->fields([
       'id' => 1, 'campaign_id' => 1, 'room_id' => 'gateway', 'name' => 'Gateway', 'source_room_id' => 'gateway',
       'environment_tags' => '[]', 'updated' => 1,
       'layout_data' => json_encode([
@@ -243,7 +243,7 @@ class StorylineCampaignAttachmentServiceTest extends UnitTestCase {
     $ports = $plan['campaign_options']['gateway_rooms'][0]['ports'];
     $this->assertNotContains('exit:0', array_column($ports, 'port_id'));
     $this->assertContains('boundary:1:0', array_column($ports, 'port_id'));
-    $database->update('dc_campaign_rooms')
+    $database->update('dc_campaign_districts')
       ->fields(['environment_tags' => '["changed"]'])
       ->condition('room_id', 'gateway')->execute();
     $this->assertNotSame($plan['plan_id'], $service->plan(1, 'story')['plan_id']);
@@ -486,7 +486,7 @@ class StorylineCampaignAttachmentServiceTest extends UnitTestCase {
       $this->assertSame('Campaign change', $payload['description']);
       $this->assertSame(['weatherproof', 'glowing'], $payload['traits']);
       $this->assertSame('L', $payload['bulk']);
-      $consumer_source = ItemStateService::loadCampaignItemSource($database, ['campaign_id' => 1, 'item_id' => 'lantern']);
+      $consumer_source = (new CampaignItemDefinitionStorage($database))->load(1, 'lantern');
       $this->assertSame($item['schema_data'], $consumer_source['schema_data']);
       $this->assertSame($instance, $database->select('dc_campaign_item_instances', 'i')->fields('i')->execute()->fetchAssoc());
     }
@@ -833,7 +833,7 @@ class StorylineCampaignAttachmentServiceTest extends UnitTestCase {
     $previous_container = $this->installApplyContainer($database);
     try {
       $plan = $service->plan(1, 'story', $decisions);
-      $before = $database->select('dc_campaign_rooms', 'r')->fields('r')->condition('room_id', 'gateway')->execute()->fetchAssoc();
+      $before = $database->select('dc_campaign_districts', 'r')->fields('r')->condition('room_id', 'gateway')->execute()->fetchAssoc();
       try {
         $service->apply(1, 'story', $plan['plan_id'], $decisions);
         $this->fail('Missing report recipient should reject attachment.');
@@ -842,7 +842,7 @@ class StorylineCampaignAttachmentServiceTest extends UnitTestCase {
         $this->assertStringContainsString('was not realized', $exception->getMessage());
       }
       $this->assertSame(0, (int) $database->select('dc_campaign_storylines', 's')->countQuery()->execute()->fetchField());
-      $this->assertSame($before, $database->select('dc_campaign_rooms', 'r')->fields('r')->condition('room_id', 'gateway')->execute()->fetchAssoc());
+      $this->assertSame($before, $database->select('dc_campaign_districts', 'r')->fields('r')->condition('room_id', 'gateway')->execute()->fetchAssoc());
     }
     finally {
       $previous_container ? \Drupal::setContainer($previous_container) : \Drupal::unsetContainer();
@@ -851,7 +851,7 @@ class StorylineCampaignAttachmentServiceTest extends UnitTestCase {
 
   public function testPreviewRejectsUnavailableRoomSnapshotAndExistingPlacement(): void {
     [$service, $database, $decisions] = $this->configureApplyFixture('npc_guide');
-    $database->delete('dc_campaign_dungeons')->condition('dungeon_id', 'story-instance')->execute();
+    $database->delete('dc_campaign_maps')->condition('dungeon_id', 'story-instance')->execute();
     $plan = $service->plan(1, 'story', $decisions);
     $codes = array_column($plan['findings'], 'code');
     $this->assertContains('published_room_definition_snapshot_unavailable', $codes, json_encode($plan['findings'], JSON_THROW_ON_ERROR));
@@ -863,14 +863,14 @@ class StorylineCampaignAttachmentServiceTest extends UnitTestCase {
     [$service, $database] = $this->configureApplyFixture('npc_guide');
     $previous_container = $this->installApplyContainer($database);
     try {
-      $before = $database->select('dc_campaign_rooms', 'r')->fields('r')
+      $before = $database->select('dc_campaign_districts', 'r')->fields('r')
         ->condition('room_id', 'gateway')->execute()->fetchAssoc();
       $plan = $service->plan(1, 'story');
       $this->assertTrue($plan['can_apply'], json_encode($plan['findings'], JSON_THROW_ON_ERROR));
       $this->assertNotContains('create_campaign_storyline_gateway', array_column($plan['operations'], 'operation'));
       $result = $service->apply(1, 'story', $plan['plan_id']);
       $this->assertTrue($result['applied']);
-      $this->assertSame($before, $database->select('dc_campaign_rooms', 'r')->fields('r')
+      $this->assertSame($before, $database->select('dc_campaign_districts', 'r')->fields('r')
         ->condition('room_id', 'gateway')->execute()->fetchAssoc());
       $this->assertSame(0, (int) $database->select('dc_campaign_connections', 'c')->countQuery()->execute()->fetchField());
     }
@@ -892,7 +892,7 @@ class StorylineCampaignAttachmentServiceTest extends UnitTestCase {
 
   public function testReusedSettingRejectsDifferentSourceVersion(): void {
     [$service, $database] = $this->configureApplyFixture('npc_guide');
-    $database->update('dc_campaign_dungeons')->fields([
+    $database->update('dc_campaign_maps')->fields([
       'dungeon_data' => json_encode([
         'source_version_id' => 'different-version',
         'rooms' => [['room_id' => 'story-placement']],
@@ -905,7 +905,7 @@ class StorylineCampaignAttachmentServiceTest extends UnitTestCase {
 
   public function testReusedSettingDoesNotChooseBetweenMultipleInstances(): void {
     [$service, $database] = $this->configureApplyFixture('npc_guide');
-    $database->insert('dc_campaign_dungeons')->fields([
+    $database->insert('dc_campaign_maps')->fields([
       'id' => 3, 'campaign_id' => 1, 'dungeon_id' => 'another-instance',
       'source_dungeon_id' => 'story-dungeon',
       'dungeon_data' => '{"source_version_id":"version-1","rooms":[]}', 'updated' => 1,
@@ -971,11 +971,11 @@ class StorylineCampaignAttachmentServiceTest extends UnitTestCase {
       }
       return $published;
     });
-    $db->insert('dc_campaign_dungeons')->fields([
+    $db->insert('dc_campaign_maps')->fields([
       'id' => 1, 'campaign_id' => 1, 'dungeon_id' => 'existing', 'source_dungeon_id' => 'existing',
       'dungeon_data' => json_encode(['rooms' => [['room_id' => 'gateway']]], JSON_THROW_ON_ERROR), 'updated' => 1,
     ])->execute();
-    $db->insert('dc_campaign_dungeons')->fields([
+    $db->insert('dc_campaign_maps')->fields([
       'id' => 2, 'campaign_id' => 1, 'dungeon_id' => 'story-instance', 'source_dungeon_id' => 'story-dungeon',
       'dungeon_data' => json_encode(['source_version_id' => 'version-1', 'rooms' => [['room_id' => 'story-placement']]], JSON_THROW_ON_ERROR), 'updated' => 1,
     ])->execute();
@@ -984,14 +984,14 @@ class StorylineCampaignAttachmentServiceTest extends UnitTestCase {
       $db->query("INSERT INTO {dungeoncrawler_content_dungeons} VALUES ('second-dungeon', 'version-1', 'published')");
       $db->query("INSERT INTO {dungeoncrawler_content_rooms} VALUES ('second-room', 'room-version-1', 'published')");
       $db->query("INSERT INTO {dungeoncrawler_content_room_versions} VALUES ('second-room', 'room-version-1', '1', 'hash')");
-      $db->insert('dc_campaign_dungeons')->fields([
+      $db->insert('dc_campaign_maps')->fields([
         'id' => 3, 'campaign_id' => 1, 'dungeon_id' => 'second-instance', 'source_dungeon_id' => 'second-dungeon',
         'dungeon_data' => json_encode(['source_version_id' => 'version-1', 'rooms' => [['room_id' => 'second-placement']]], JSON_THROW_ON_ERROR), 'updated' => 1,
       ])->execute();
       $rooms['second-placement'] = 'second-room';
     }
     foreach ($rooms as $room_id => $source_id) {
-      $db->insert('dc_campaign_rooms')->fields([
+      $db->insert('dc_campaign_districts')->fields([
         'campaign_id' => 1, 'room_id' => $room_id, 'name' => $room_id, 'source_room_id' => $source_id,
         'environment_tags' => '[]', 'updated' => 1,
         'layout_data' => json_encode([
@@ -1034,8 +1034,8 @@ class StorylineCampaignAttachmentServiceTest extends UnitTestCase {
       'dc_campaign_relationships' => 'id INTEGER PRIMARY KEY, campaign_id INTEGER, attitude TEXT',
       'dc_campaign_subject_registry' => 'id INTEGER PRIMARY KEY, campaign_id INTEGER',
       'dc_campaign_storylines' => 'id INTEGER PRIMARY KEY, campaign_id INTEGER, storyline_id TEXT, template_id TEXT, template_version TEXT, contract_hash TEXT, status TEXT, is_primary INTEGER, updated_at INTEGER',
-      'dc_campaign_dungeons' => 'id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, source_dungeon_id TEXT, dungeon_data TEXT, updated INTEGER',
-      'dc_campaign_rooms' => 'id INTEGER PRIMARY KEY, campaign_id INTEGER, room_id TEXT, name TEXT, source_room_id TEXT, environment_tags TEXT, layout_data TEXT, updated INTEGER',
+      'dc_campaign_maps' => 'id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, source_dungeon_id TEXT, dungeon_data TEXT, updated INTEGER',
+      'dc_campaign_districts' => 'id INTEGER PRIMARY KEY, campaign_id INTEGER, room_id TEXT, name TEXT, source_room_id TEXT, environment_tags TEXT, layout_data TEXT, updated INTEGER',
       'dc_campaign_connections' => 'id INTEGER PRIMARY KEY, campaign_id INTEGER, connection_id TEXT, dungeon_id TEXT, to_dungeon_id TEXT, from_room_id TEXT, to_room_id TEXT, from_hex_q INTEGER, from_hex_r INTEGER, to_hex_q INTEGER, to_hex_r INTEGER, updated INTEGER',
       'dc_campaign_content_registry' => 'id INTEGER PRIMARY KEY, campaign_id INTEGER, content_id TEXT, source_content_id TEXT, source_version TEXT, content_type TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, created INTEGER, updated INTEGER',
       'dc_canonical_item_publications' => 'item_id TEXT, version TEXT, source_data TEXT',

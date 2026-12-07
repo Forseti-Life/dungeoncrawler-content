@@ -34,6 +34,118 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
  */
 class StorylineManagerServiceTest extends UnitTestCase {
 
+  public function testCampaignQuestActorReferencesAreTranslatedAtCreation(): void {
+    $service = $this->buildService();
+    $method = new \ReflectionMethod(StorylineManagerService::class, 'translateQuestReferences');
+    $quest = [
+      'giver_npc_id' => 'guide',
+      'generated_objectives' => json_encode([['objectives' => [[
+        'entity_ref' => 'guide',
+        'npc_ref' => 'other',
+        'target' => 'guide',
+        'location_id' => 'north-pole',
+        'children' => [['entity_ref' => 'guide']],
+      ]]]], JSON_THROW_ON_ERROR),
+      'objective_states' => json_encode([['objectives' => [['npc_ref' => 'guide']]]], JSON_THROW_ON_ERROR),
+      'quest_data' => '{"target":{"entity_ref":"guide"}}',
+    ];
+    $translated = $method->invoke($service, $quest, ['guide' => 'npc_campaign_guide'], ['north-pole' => 'district-1']);
+    $this->assertSame('npc_campaign_guide', $translated['giver_npc_id']);
+    $objectives = json_decode($translated['generated_objectives'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertSame('npc_campaign_guide', $objectives[0]['objectives'][0]['entity_ref']);
+    $this->assertSame('other', $objectives[0]['objectives'][0]['npc_ref']);
+    $this->assertSame('npc_campaign_guide', $objectives[0]['objectives'][0]['target']);
+    $this->assertSame('district-1', $objectives[0]['objectives'][0]['location_id']);
+    $this->assertSame('npc_campaign_guide', $objectives[0]['objectives'][0]['children'][0]['entity_ref']);
+    $this->assertSame('npc_campaign_guide', json_decode($translated['objective_states'], TRUE, 512, JSON_THROW_ON_ERROR)[0]['objectives'][0]['npc_ref']);
+  }
+
+  public function testActorBranchContextUsesStorylineContactRuntimeIdentity(): void {
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_storylines} (campaign_id INTEGER, storyline_id TEXT, name TEXT, status TEXT, current_chapter_id TEXT, current_scene_id TEXT, storyline_data TEXT, variables TEXT, is_primary INTEGER, priority INTEGER)');
+    $service = new class(
+      $database, $this->buildLoggerFactory(), $this->createMock(UuidInterface::class),
+      $this->createMock(CampaignStateService::class), $this->buildStateValidationServiceMock()
+    ) extends StorylineManagerService {
+      protected function assertStorylineStorageReady(): void {}
+    };
+    foreach (['story-a' => 'npc_guide', 'story-b' => 'npc_scout'] as $storyline_id => $runtime_id) {
+      $data = [
+        'contacts' => [
+          ['entity_id' => 'guide', 'runtime_entity_id' => $runtime_id],
+          ['entity_id' => 'npc-guide'],
+        ],
+        'questline' => ['storyline_choices' => [[
+          'decision_id' => 'decision',
+          'choice_id' => 'choice',
+          'effects' => ['actors' => [
+            ['actor_id' => 'guide', 'state' => 'informed'],
+            ['actor_id' => 'npc-guide', 'state' => 'private'],
+          ]],
+        ]]],
+      ];
+      $database->insert('dc_campaign_storylines')->fields([
+        'campaign_id' => 4,
+        'storyline_id' => $storyline_id,
+        'name' => $storyline_id,
+        'status' => 'active',
+        'current_chapter_id' => '',
+        'current_scene_id' => '',
+        'storyline_data' => json_encode($data, JSON_THROW_ON_ERROR),
+        'variables' => json_encode([
+          'branch_choices' => ['decision' => 'choice'],
+          'actors' => ['guide' => ['informed' => TRUE], 'npc-guide' => ['private' => TRUE]],
+        ], JSON_THROW_ON_ERROR),
+        'is_primary' => 0,
+        'priority' => 0,
+      ])->execute();
+    }
+
+    $guide = $service->getCampaignStorylineBranchContext(4, '', ['npc_guide']);
+    $this->assertCount(1, $guide);
+    $this->assertSame('story-a', $guide[0]['storyline_id']);
+    $this->assertSame([['actor_id' => 'guide', 'state' => 'informed']], $guide[0]['resolved_choices'][0]['effects']['actors']);
+    $this->assertSame(['guide' => ['informed' => TRUE]], $guide[0]['actor_state']);
+    $scout = $service->getCampaignStorylineBranchContext(4, '', ['npc_scout']);
+    $this->assertSame('story-b', $scout[0]['storyline_id']);
+    $this->assertSame([], $service->getCampaignStorylineBranchContext(4, '', ['npc-guide']));
+    $this->assertCount(2, $service->getCampaignStorylineBranchContext(4));
+  }
+
+  public function testGeneratedQuestValidationUsesBundleRatherThanCanonicalRows(): void {
+    $service = $this->buildService();
+    $method = new \ReflectionMethod(StorylineManagerService::class, 'validateTaskContractsStage');
+    $storyline = ['linked_quests' => ['generated-quest' => ['quest_id' => 'generated-quest']]];
+    $phases = ['generated-quest' => [[
+      'objectives' => [['type' => 'composite', 'children' => []]],
+    ]]];
+
+    $errors = $method->invoke($service, $storyline, 'definition', $phases);
+    $this->assertStringContainsString('composite objectives must include children tasks', implode('; ', $errors));
+    $this->assertSame([], $method->invoke($service, $storyline, 'definition', []));
+  }
+
+  public function testPublishedQuestCollectionIncludesPrimaryAndNestedAssets(): void {
+    $service = $this->buildService();
+    $method = new \ReflectionMethod(StorylineManagerService::class, 'collectPublishedStorylineQuestIds');
+    $ids = $method->invoke($service, [
+      'questline' => ['primary_quest_id' => 'primary'],
+      'asset_references' => [['asset_type' => 'quest', 'asset_id' => 'top']],
+      'chapters' => [[
+        'asset_references' => [['asset_type' => 'quest', 'asset_id' => 'chapter']],
+        'scenes' => [[
+          'asset_references' => [
+            ['asset_type' => 'quest', 'asset_id' => 'scene'],
+            ['asset_type' => 'quest', 'asset_id' => 'top'],
+            ['asset_type' => 'item', 'asset_id' => 'item'],
+          ],
+        ]],
+      ]],
+    ]);
+    $this->assertSame(['primary', 'top', 'chapter', 'scene'], $ids);
+  }
+
   /**
    * A site-only storyline has no invented quest progression.
    */
@@ -195,7 +307,7 @@ class StorylineManagerServiceTest extends UnitTestCase {
     $options = ['database' => ':memory:'];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
     $database->query('CREATE TABLE {dc_campaign_storylines} (campaign_id INTEGER, storyline_id TEXT, storyline_data TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, source_room_id TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, source_room_id TEXT)');
     $database->query('CREATE TABLE {dc_campaigns} (id INTEGER PRIMARY KEY)');
     $database->insert('dc_campaigns')->fields(['id' => 4])->execute();
     $data = ['contacts' => [[
@@ -221,16 +333,16 @@ class StorylineManagerServiceTest extends UnitTestCase {
     \Drupal::setContainer($container);
     try {
       foreach ([NULL, 'room-1'] as $source) {
-        $database->delete('dc_campaign_rooms')->execute();
-        $database->insert('dc_campaign_rooms')->fields([
+        $database->delete('dc_campaign_districts')->execute();
+        $database->insert('dc_campaign_districts')->fields([
           'campaign_id' => 4, 'room_id' => 'room-1', 'source_room_id' => $source,
         ])->execute();
         $this->assertSame(['guide'], $service->ensureRoomRuntimeMaterializationContractsResolved(4, 'room-1'));
       }
       foreach (['other-room', NULL] as $wrong_source) {
-        $database->delete('dc_campaign_rooms')->execute();
+        $database->delete('dc_campaign_districts')->execute();
         if ($wrong_source !== NULL) {
-          $database->insert('dc_campaign_rooms')->fields([
+          $database->insert('dc_campaign_districts')->fields([
             'campaign_id' => 4, 'room_id' => 'room-1', 'source_room_id' => $wrong_source,
           ])->execute();
         }
@@ -389,10 +501,10 @@ class StorylineManagerServiceTest extends UnitTestCase {
     $this->assertSame('1.0.2', StorylineManagerService::capturedQuestVersion($state['storyline_data'], 'quest'));
   }
 
-  public function testStoryStateTaskUsesCapturedVersion(): void {
+  public function testStoryStateTaskUsesCampaignInstance(): void {
     $lifecycle = $this->createMock(StorylineQuestLifecycleService::class);
     $lifecycle->expects($this->once())->method('loadQuestByTemplate')
-      ->with(1, 'quest', '1.0.2', 'instance')
+      ->with(1, 'quest')
       ->willReturn(['quest_id' => 'instance', 'status' => 'superseded']);
     $service = new class(
       $this->createMock(Connection::class), $this->buildLoggerFactory(), $this->createMock(UuidInterface::class),
@@ -410,20 +522,18 @@ class StorylineManagerServiceTest extends UnitTestCase {
     ]]));
   }
 
-  public function testProgressionMaterializesTheCapturedQuestVersion(): void {
+  public function testProgressionUsesExistingCampaignQuest(): void {
     $generator = $this->createMock(QuestGeneratorService::class);
-    $generator->expects($this->once())->method('generateQuestFromTemplate')
-      ->with('quest', 1, $this->callback(static fn(array $context): bool => ($context['quest_template_version'] ?? NULL) === '1.0.2'))
-      ->willReturn(['quest_id' => 'quest-instance']);
+    $generator->expects($this->never())->method('generateQuestFromTemplate');
     $lifecycle = $this->createMock(StorylineQuestLifecycleService::class);
     $lifecycle->expects($this->exactly(2))->method('loadQuestByTemplate')
-      ->with(1, 'quest', '1.0.2', 'instance')->willReturnOnConsecutiveCalls(NULL, ['quest_id' => 'quest-instance']);
+      ->with(1, 'quest')->willReturnOnConsecutiveCalls(
+        ['quest_id' => 'quest-instance', 'status' => 'locked'],
+        ['quest_id' => 'quest-instance', 'status' => 'offered'],
+      );
     $lifecycle->expects($this->once())->method('ensureOfferedQuestFromTemplate')
-      ->with(1, 'quest', $this->isType('callable'), NULL, NULL, '1.0.2', 'instance')
-      ->willReturnCallback(static function (int $campaign_id, string $template_id, callable $factory): bool {
-        $factory();
-        return TRUE;
-      });
+      ->with(1, 'quest', $this->isType('callable'), NULL, NULL)
+      ->willReturn(FALSE);
     $lifecycle->expects($this->once())->method('attachStorylineReferenceToQuestRow')
       ->with(1, 'quest-instance', 'instance', 'chapter', 'scene');
     $service = new class(

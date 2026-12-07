@@ -289,7 +289,7 @@ class ExplorationPhaseHandlerRoomLookupTest extends UnitTestCase {
     $select->method('range')->willReturnSelf();
     $select->method('execute')->willReturn($statement);
     $database = $this->createMock(Connection::class);
-    $database->method('select')->with('dc_campaign_rooms', 'r')->willReturn($select);
+    $database->method('select')->with('dc_campaign_districts', 'r')->willReturn($select);
     (new \ReflectionProperty(ExplorationPhaseHandler::class, 'database'))->setValue($handler, $database);
     $targeting = $this->createMock(ActionTargetingService::class);
     $targeting->method('normalizeTargetRef')->willReturnCallback(static fn(?string $target): ?string => $target);

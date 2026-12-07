@@ -12,7 +12,8 @@ class UnifiedStateEffectEngine {
   public function __construct(
     CombatResolutionContractService $combat_resolution_contract_service,
     protected ?ConditionManager $conditionManager = NULL,
-    protected ?EffectInstanceService $effectInstances = NULL
+    protected ?EffectInstanceService $effectInstances = NULL,
+    protected ?CombatEffectModifierService $combatEffectModifier = NULL
   ) {
     $this->combatResolutionContractService = $combat_resolution_contract_service;
   }
@@ -84,6 +85,73 @@ class UnifiedStateEffectEngine {
     $value = isset($mutation['amount'])
       ? (int) $mutation['amount']
       : (int) ($mutation['value'] ?? 0);
+    if ($kind === 'condition_adjust') {
+      $current = (int) $this->conditionManager->getConditionValue(
+        $participant_id,
+        $condition,
+        $encounter_id
+      );
+      $adjusted = max(0, $current + $value);
+      if ($adjusted === 0) {
+        $removed = 0;
+        foreach ($this->conditionManager->getActiveConditions(
+          $participant_id,
+          $encounter_id
+        ) as $active) {
+          if (strtolower((string) (
+            $active['condition_type'] ?? ''
+          )) !== strtolower($condition)) {
+            continue;
+          }
+          $this->conditionManager->removeCondition(
+            $participant_id,
+            (int) ($active['id'] ?? 0),
+            $encounter_id
+          );
+          $removed++;
+        }
+        return [
+          'kind' => $kind,
+          'condition' => $condition,
+          'before' => $current,
+          'value' => 0,
+          'removed' => $removed,
+        ];
+      }
+      $this->conditionManager->setConditionValueExact(
+        $participant_id,
+        $condition,
+        $adjusted,
+        $mutation['duration'] ?? NULL,
+        $mutation['source'] ?? ($context['action_id'] ?? 'effect'),
+        $encounter_id
+      );
+      return [
+        'kind' => $kind,
+        'condition' => $condition,
+        'before' => $current,
+        'value' => $adjusted,
+      ];
+    }
+    $condition_adjustment = NULL;
+    if ($this->combatEffectModifier !== NULL
+      && $kind === 'condition_apply') {
+      $target_ref = (string) (
+        $target['entity_ref'] ?? $target['id'] ?? $participant_id
+      );
+      $condition_adjustment = $this->combatEffectModifier
+        ->resolveIncomingCondition(
+          $target_ref,
+          $condition,
+          $value,
+          strtolower((string) (
+            $mutation['resolved_degree']
+            ?? $mutation['degree']
+            ?? ''
+          ))
+        );
+      $value = (int) $condition_adjustment['value'];
+    }
     if (!empty($mutation['replace_value'])) {
       $this->conditionManager->setConditionValueExact(
         $participant_id,
@@ -123,6 +191,7 @@ class UnifiedStateEffectEngine {
       'kind' => $kind,
       'condition' => $condition,
       'value' => $value,
+      'incoming_condition_adjustment' => $condition_adjustment,
     ];
   }
 

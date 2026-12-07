@@ -9,6 +9,11 @@ namespace Drupal\dungeoncrawler_content\Service;
  */
 final class WitchRuntimeService {
 
+  public function __construct(
+    private readonly FocusSpellRuntimeService $focus =
+      new FocusSpellRuntimeService()
+  ) {}
+
   /**
    * @param array<string, mixed> $character_data
    *
@@ -41,7 +46,7 @@ final class WitchRuntimeService {
     ], is_array($character_data['witch_state'] ?? NULL)
       ? $character_data['witch_state']
       : []);
-    return $character_data;
+    return $this->focus->initialize($character_data);
   }
 
   /**
@@ -88,14 +93,20 @@ final class WitchRuntimeService {
     $spells[] = (string) $definition['granted_spell'];
     $character_data['witch_state']['familiar']['spells'] =
       array_values(array_unique($spells));
-    $character_data['resources'] = is_array(
-      $character_data['resources'] ?? NULL
-    ) ? $character_data['resources'] : [];
-    $character_data['resources']['focusPoints'] = [
-      'current' => 1,
-      'max' => 1,
-    ];
-    return $character_data;
+    $character_data = $this->focus->grant(
+      $character_data,
+      [(string) $definition['hex_cantrip']],
+      'focus',
+      'witch:' . $patron,
+      FALSE,
+      TRUE
+    );
+    return $this->focus->ensurePool(
+      $character_data,
+      1,
+      'witch:base',
+      TRUE
+    );
   }
 
   /**
@@ -129,14 +140,14 @@ final class WitchRuntimeService {
     $spells[] = $spell;
     $character_data['witch_state']['familiar']['spells'] =
       array_values(array_unique($spells));
-    $focus = (array) (
-      $character_data['resources']['focusPoints']
-      ?? ['current' => 0, 'max' => 0]
+    return $this->focus->grant(
+      $character_data,
+      [$hex],
+      'focus',
+      'witch:lesson:' . $lesson,
+      TRUE,
+      TRUE
     );
-    $focus['max'] = min(3, (int) ($focus['max'] ?? 0) + 1);
-    $focus['current'] = $focus['max'];
-    $character_data['resources']['focusPoints'] = $focus;
-    return $character_data;
   }
 
   /**
@@ -159,15 +170,10 @@ final class WitchRuntimeService {
       );
     }
     if (!$cantrip) {
-      $focus = (array) (
-        $character_data['resources']['focusPoints']
-        ?? ['current' => 0, 'max' => 0]
-      );
-      if ((int) ($focus['current'] ?? 0) <= 0) {
-        throw new \RuntimeException('Hex requires 1 Focus Point.');
-      }
-      $focus['current']--;
-      $character_data['resources']['focusPoints'] = $focus;
+      $character_data = $this->focus->spend(
+        $character_data,
+        strtolower(trim($hex))
+      )['state'];
     }
     $character_data['witch_state']['hex_cast_round'] = $round;
     $character_data['witch_state']['last_hex'] = strtolower(trim($hex));

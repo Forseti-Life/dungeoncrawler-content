@@ -272,8 +272,7 @@ class EncounterGeneratorService {
     ];
     $creatures = $this->definitions->publishedDefinitions('actor', $criteria);
     if ($creatures === [] && !empty($context['canonical_generation_wait'])) {
-      $this->generateRuntimeCreatureDefinition($context, $tags_tried, (int) $party_level);
-      $creatures = $this->definitions->publishedDefinitions('actor', $criteria);
+      $creatures = [$this->generateRuntimeCreatureDefinition($context, $tags_tried, (int) $party_level)];
     }
     if ($creatures === []) {
       throw $this->selectionFailed($context, $this->calculateXpBudget((int) $party_level, (int) ($context['party_size'] ?? 4), $difficulty), $level_band, $tags_tried, 'No schema-valid published canonical creature actor definitions matched the encounter criteria.');
@@ -290,6 +289,9 @@ class EncounterGeneratorService {
         // A definition that records no maximum starts at its maximum.
         'max_hp' => (int) ($state['max_hp'] ?? $state['hp_current']),
         'tags' => (array) ($definition['tags'] ?? []),
+        'campaign_generated_payload' => !empty($definition['campaign_generated'])
+          ? $definition['payload']
+          : NULL,
       ];
     }, $creatures);
   }
@@ -379,6 +381,7 @@ class EncounterGeneratorService {
         ],
         'max_hp' => $creature['max_hp'] ?? 20,
         'spawn_type' => 'permanent',
+        'campaign_generated_payload' => $creature['campaign_generated_payload'] ?? NULL,
       ];
 
       $current_xp += $creature['xp_value'];
@@ -396,6 +399,7 @@ class EncounterGeneratorService {
       'room_id' => (string) ($combatant['placement_plan']['room_id'] ?? ''),
       'hex' => $combatant['placement_plan']['hex'],
       'disposition' => (string) ($combatant['placement_plan']['disposition'] ?? 'hostile'),
+      'campaign_generated_payload' => $combatant['campaign_generated_payload'] ?? NULL,
     ], $combatants);
 
     return [
@@ -472,13 +476,7 @@ class EncounterGeneratorService {
       'limit' => 25,
     ]);
     if ($items === [] && !empty($context['canonical_generation_wait'])) {
-      $this->generateRuntimeItemDefinition($context, $tags_tried, $party_level);
-      $items = $this->definitions->publishedDefinitions('item', [
-        'level_min' => max(0, $party_level - 1),
-        'level_max' => $party_level + 1,
-        'tags_any' => $tags_tried,
-        'limit' => 25,
-      ]);
+      $items = [$this->generateRuntimeItemDefinition($context, $tags_tried, $party_level)];
     }
     if ($items === []) {
       throw $this->selectionFailed($context, $this->calculateXpBudget($party_level, (int) ($context['party_size'] ?? 4), (string) ($context['difficulty'] ?? 'moderate')), $this->levelBand($context), $tags_tried, 'No schema-valid published canonical item definitions matched the requested encounter item criteria.');
@@ -493,6 +491,9 @@ class EncounterGeneratorService {
       'room_id' => (string) ($context['room_id'] ?? ''),
       'hex' => $this->planHex($context, 0),
       'disposition' => 'loot',
+      'campaign_generated_payload' => !empty($item['campaign_generated'])
+        ? $item['payload']
+        : NULL,
     ]];
   }
 
@@ -525,7 +526,7 @@ class EncounterGeneratorService {
     ]], 422);
   }
 
-  protected function generateRuntimeCreatureDefinition(array $context, array $tags_tried, int $party_level): void {
+  protected function generateRuntimeCreatureDefinition(array $context, array $tags_tried, int $party_level): array {
     if (!$this->definitionGeneration) {
       throw new RuntimeGenerationException('runtime_generation_failed', [[
         'code' => 'runtime_generation_failed',
@@ -539,13 +540,24 @@ class EncounterGeneratorService {
       if ($prompt === '') {
         $prompt = sprintf('Create a level %d creature suitable for tags: %s.', $party_level, implode(', ', $tags_tried));
       }
-      $this->definitionGeneration->generateRuntimeDefinitionAndSave('actor', [
+      $generated = $this->definitionGeneration->generateRuntimeDefinition('actor', [
         'prompt' => $prompt,
         'level' => $party_level,
         'class' => CanonicalDefinitionService::CREATURE_CLASS,
         'role' => (string) ($context['role'] ?? 'encounter'),
         'seed' => isset($context['seed']) && is_int($context['seed']) ? $context['seed'] : NULL,
-      ], (int) ($context['requested_by_uid'] ?? 0));
+      ]);
+      $payload = $generated['payload'];
+      $state = $payload['state_data'];
+      return [
+        'definition_id' => (string) ($payload['actor_id'] ?? $generated['proposal_summary']['definition_id']),
+        'version' => (string) ($payload['version'] ?? '1.0.0'),
+        'label' => (string) ($payload['display_name'] ?? $generated['proposal_summary']['name']),
+        'level' => (int) ($state['level'] ?? $party_level),
+        'tags' => (array) ($state['spawn']['encounter_themes'] ?? []),
+        'payload' => $payload,
+        'campaign_generated' => TRUE,
+      ];
     }
     catch (CanonicalGenerationException $e) {
       throw new RuntimeGenerationException('runtime_generation_failed', $e->getFindings(), $e->httpStatus(), $e);
@@ -560,7 +572,7 @@ class EncounterGeneratorService {
     }
   }
 
-  protected function generateRuntimeItemDefinition(array $context, array $tags_tried, int $party_level): void {
+  protected function generateRuntimeItemDefinition(array $context, array $tags_tried, int $party_level): array {
     if (!$this->definitionGeneration) {
       throw new RuntimeGenerationException('runtime_generation_failed', [[
         'code' => 'runtime_generation_failed',
@@ -574,12 +586,22 @@ class EncounterGeneratorService {
       if ($prompt === '') {
         $prompt = sprintf('Create a level %d encounter item suitable for tags: %s.', $party_level, implode(', ', $tags_tried));
       }
-      $this->definitionGeneration->generateRuntimeDefinitionAndSave('item', [
+      $generated = $this->definitionGeneration->generateRuntimeDefinition('item', [
         'prompt' => $prompt,
         'level' => max(0, $party_level),
         'rarity' => (string) ($context['rarity'] ?? 'common'),
         'seed' => isset($context['seed']) && is_int($context['seed']) ? $context['seed'] : NULL,
-      ], (int) ($context['requested_by_uid'] ?? 0));
+      ]);
+      $payload = $generated['payload'];
+      return [
+        'definition_id' => (string) ($payload['item_id'] ?? $generated['proposal_summary']['definition_id']),
+        'version' => (string) ($payload['version'] ?? '1.0.0'),
+        'label' => (string) ($payload['name'] ?? $generated['proposal_summary']['name']),
+        'level' => (int) ($payload['level'] ?? $party_level),
+        'tags' => (array) ($payload['traits'] ?? []),
+        'payload' => $payload,
+        'campaign_generated' => TRUE,
+      ];
     }
     catch (CanonicalGenerationException $e) {
       throw new RuntimeGenerationException('runtime_generation_failed', $e->getFindings(), $e->httpStatus(), $e);

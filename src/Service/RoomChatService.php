@@ -305,6 +305,7 @@ class RoomChatService {
   // Decomposed method partitions (each file kept below 2k lines).
   use RoomChatServiceCoreFlowTrait;
   use RoomChatServiceGmPipelineTrait;
+  use RoomChatServiceSensoryScopeTrait;
   use RoomChatServiceChannelAndSessionTrait;
   use RoomChatServiceNpcInterjectionTrait;
   use RoomChatServiceIntentAndDeterminismTrait;

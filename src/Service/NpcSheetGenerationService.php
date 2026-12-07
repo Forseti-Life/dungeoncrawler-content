@@ -3,8 +3,11 @@
 namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Query\Merge;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
+use Drupal\Core\Session\AccountInterface;
 use Drupal\ai_conversation\Service\AIApiService;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalDefinitionGenerationService;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalGenerationException;
 use Drupal\dungeoncrawler_content\Service\Generation\Pf2eGenerationRules;
@@ -38,7 +41,7 @@ class NpcSheetGenerationService {
   }
 
   /**
-   * Enqueue NPC sheet generation and ensure library placeholders exist.
+   * Enqueue NPC sheet generation for an existing campaign actor.
    *
    * Legacy generation entrypoint frozen by ADR-GEN-06: no new callers; use
    * CanonicalGenerationService.
@@ -49,8 +52,7 @@ class NpcSheetGenerationService {
     int $campaign_id,
     string $content_id,
     array $seed_data,
-    bool $auto_start = TRUE,
-    bool $preserve_existing = FALSE
+    bool $auto_start = TRUE
   ): void {
     $content_id = trim($content_id);
     if ($campaign_id <= 0 || $content_id === '') {
@@ -58,45 +60,64 @@ class NpcSheetGenerationService {
     }
 
     $seed_data = $this->normalizeSeedData($campaign_id, $content_id, $seed_data);
-    $this->ensureNpcLibraryEntries($campaign_id, $content_id, $seed_data, $preserve_existing);
-
-    $existing = $this->database->select('dc_npc_sheet_generation_jobs', 'j')
-      ->fields('j', ['id', 'status'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('content_id', $content_id)
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
-
-    if ($existing && ($existing['status'] ?? '') === 'completed') {
-      return;
-    }
-
-    $this->database->merge('dc_npc_sheet_generation_jobs')
-      ->keys([
-        'campaign_id' => $campaign_id,
-        'content_id' => $content_id,
-      ])
-      ->fields([
-        'npc_name' => $seed_data['name'] ?? $content_id,
-        'status' => 'pending',
-        'attempts' => 0,
-        'payload_json' => json_encode([
-          'schema_version' => 'npc-sheet-canonical-r7',
+    $outer_transaction = $this->database->inTransaction();
+    $transaction = $this->database->startTransaction();
+    try {
+      $now = time();
+      $this->loadSheetReplacementTarget($campaign_id, $content_id, $seed_data);
+      $inserted = $this->database->merge('dc_npc_sheet_generation_jobs')
+        ->insertFields([
+          'npc_name' => $seed_data['name'] ?? $content_id,
+          'status' => 'pending',
+          'attempts' => 0,
+          'payload_json' => json_encode([
+            'schema_version' => 'npc-sheet-canonical-r7',
+            'campaign_id' => $campaign_id,
+            'content_id' => $content_id,
+            'seed_data' => $seed_data,
+          ], JSON_THROW_ON_ERROR),
+          'error_message' => '',
+          'started' => 0,
+          'finished' => 0,
+          'created' => $now,
+          'updated' => $now,
+        ])
+        ->keys([
           'campaign_id' => $campaign_id,
           'content_id' => $content_id,
-          'seed_data' => $seed_data,
-        ]),
-        'error_message' => '',
-        'started' => 0,
-        'finished' => 0,
-        'updated' => time(),
-      ])
-      ->expression('created', 'COALESCE(created, :created)', [':created' => time()])
-      ->execute();
+        ])
+        ->execute();
+      if ($inserted !== Merge::STATUS_INSERT) {
+        $this->database->update('dc_npc_sheet_generation_jobs')
+          ->fields(['status' => 'pending', 'error_message' => '', 'updated' => $now])
+          ->condition('campaign_id', $campaign_id)
+          ->condition('content_id', $content_id)
+          ->condition('status', 'failed')
+          ->execute();
+      }
+      $pending = $this->database->select('dc_npc_sheet_generation_jobs', 'j')
+        ->fields('j', ['status'])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('content_id', $content_id)
+        ->execute()->fetchField() === 'pending';
+    }
+    catch (\Throwable $e) {
+      $transaction->rollBack();
+      throw $e;
+    }
+    unset($transaction);
 
-    if ($auto_start) {
-      $this->launchDetachedWorker();
+    if ($auto_start && $pending) {
+      if ($outer_transaction) {
+        $this->database->transactionManager()->addPostTransactionCallback(function (bool $committed): void {
+          if ($committed) {
+            $this->launchDetachedWorker();
+          }
+        });
+      }
+      else {
+        $this->launchDetachedWorker();
+      }
     }
   }
 
@@ -592,7 +613,7 @@ class NpcSheetGenerationService {
   }
 
   /**
-   * Persist the generated sheet into libraries, campaign characters, and psychology.
+   * Persist the generated sheet into the campaign and its actor psychology.
    */
   protected function persistGeneratedSheet(int $campaign_id, string $content_id, array $sheet, array $seed_data): void {
     $transaction = $this->database->startTransaction();
@@ -606,10 +627,10 @@ class NpcSheetGenerationService {
     }
   }
 
-  private function loadSheetReplacementTarget(int $campaign_id, string $content_id, array $seed_data): ?array {
+  private function loadSheetReplacementTarget(int $campaign_id, string $content_id, array $seed_data): array {
     $instance_id = trim((string) ($seed_data['instance_id'] ?? $content_id));
     $actors = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'source_character_id', 'character_data', 'state_data'])
+      ->fields('c', ['id', 'uuid', 'type', 'source_character_id', 'character_data', 'state_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('instance_id', $instance_id)
       ->forUpdate()
@@ -618,172 +639,72 @@ class NpcSheetGenerationService {
       throw new \UnexpectedValueException('campaign_actor_instance_ambiguous:' . $instance_id);
     }
     if ($actors === []) {
-      return NULL;
+      throw new \UnexpectedValueException('campaign_actor_sheet_target_missing:' . $instance_id);
     }
     $actor = $actors[0];
-    if ((new StorylineActorSourceBindingStorage($this->database))
-      ->isBoundOrMarked((int) $actor['id'], $actor['state_data'] ?? NULL)) {
-      throw new \DomainException('storyline_actor_sheet_replacement_forbidden:' . $instance_id);
+    if (($actor['type'] ?? NULL) !== 'npc') {
+      throw new \DomainException('campaign_actor_sheet_target_not_npc:' . $instance_id);
     }
     $state = json_decode((string) ($actor['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
     $character = json_decode((string) ($actor['character_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
     if (!is_array($state) || !is_array($character)) {
       throw new \UnexpectedValueException('campaign_actor_identity_data_invalid:' . $instance_id);
     }
-    if ((int) ($actor['source_character_id'] ?? 0) > 0
-      || isset($state['_spawn']) || isset($state['source_canonical_actor_id'])
-      || isset($character['source_canonical_actor_id'])) {
-      throw new \DomainException('campaign_actor_sheet_replacement_forbidden:' . $instance_id);
-    }
     return $actor;
   }
 
-  private function writeGeneratedSheet(int $campaign_id, string $content_id, array $sheet, array $seed_data, ?array $actor): void {
-    $schema_data = json_encode($sheet);
-    $tags = json_encode(array_values(array_filter([
-      'npc',
-      $sheet['role'] ?? NULL,
-      'generated_sheet',
-      'ai_generated',
-    ])));
+  private function writeGeneratedSheet(int $campaign_id, string $content_id, array $sheet, array $seed_data, array $actor): void {
     $now = time();
     $instance_id = trim((string) ($seed_data['instance_id'] ?? $content_id));
 
-    $this->database->merge('dungeoncrawler_content_registry')
-      ->keys([
-        'content_type' => 'npc',
-        'content_id' => $content_id,
-      ])
-      ->fields([
-        'content_type' => 'npc',
-        'content_id' => $content_id,
-        'name' => $sheet['name'],
-        'level' => $sheet['level'],
-        'rarity' => 'common',
-        'tags' => $tags,
-        'schema_data' => $schema_data,
-        'source_file' => 'generated_npc_sheet',
-        'version' => '1.0',
-        'updated' => $now,
-      ])
-      ->expression('created', 'COALESCE(created, :created)', [':created' => $now])
-      ->execute();
-
-    $this->database->merge('dc_campaign_content_registry')
-      ->keys([
-        'campaign_id' => $campaign_id,
-        'content_type' => 'npc',
-        'content_id' => $content_id,
-      ])
-      ->fields([
-        'campaign_id' => $campaign_id,
-        'content_type' => 'npc',
-        'content_id' => $content_id,
-        'name' => $sheet['name'],
-        'level' => $sheet['level'],
-        'rarity' => 'common',
-        'tags' => $tags,
-        'schema_data' => $schema_data,
-        'source_content_id' => $content_id,
-        'updated' => $now,
-      ])
-      ->expression('created', 'COALESCE(created, :created)', [':created' => $now])
-      ->execute();
-
-    $character_payload = $this->buildCampaignCharacterPayload($sheet);
-    $state_payload = $this->buildCampaignStatePayload($sheet);
-    if ($actor !== NULL) {
-      $identity = \Drupal\dungeoncrawler_content\Service\Actor\CampaignActorIdentityResolver::class;
-      $character_payload = $identity::preserveRuntimeIdentity(
-        json_decode((string) ($actor['character_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR),
-        $character_payload
-      );
-      $state_payload = $identity::preserveRuntimeIdentity(
-        json_decode((string) ($actor['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR),
-        $state_payload
-      );
-    }
-    $this->database->update('dc_campaign_characters')
-      ->fields([
+    $this->actorCommandProcessor()->completeGeneratedCampaignSheet(
+      $campaign_id,
+      (string) $actor['uuid'],
+      [
         'name' => $sheet['name'],
         'level' => $sheet['level'],
         'ancestry' => $sheet['ancestry'],
         'class' => $sheet['class'],
         'role' => $sheet['role'],
-        'character_data' => json_encode($character_payload),
-        'state_data' => json_encode($state_payload),
+        'character_data' => json_encode($this->buildCampaignCharacterPayload($sheet), JSON_THROW_ON_ERROR),
+        'state_data' => json_encode($this->buildCampaignStatePayload($sheet), JSON_THROW_ON_ERROR),
         'hp_current' => $sheet['stats']['currentHp'],
         'hp_max' => $sheet['stats']['maxHp'],
         'armor_class' => $sheet['stats']['ac'],
         'updated' => $now,
-        'changed' => $now,
-      ])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('instance_id', $instance_id)
-      ->execute();
+      ],
+      $this->campaignOwner($campaign_id)
+    );
 
     if ($this->npcPsychologyService) {
-      $profile = $this->npcPsychologyService->getOrCreateProfile($campaign_id, $instance_id, $seed_data + [
-        'display_name' => $sheet['name'],
+      $current = $this->database->select('dc_campaign_characters', 'c')
+        ->fields('c', ['name', 'character_data'])->condition('id', $actor['id'])->execute()->fetchAssoc();
+      $character = json_decode((string) $current['character_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+      $traits = $character['personality_traits'] ?? [];
+      $this->npcPsychologyService->getOrCreateProfile($campaign_id, $instance_id, [
+        'display_name' => $current['name'],
         'creature_type' => $content_id,
-        'level' => $sheet['level'],
-        'description' => $sheet['description'],
-        'stats' => $sheet['stats'],
-        'role' => $sheet['role'],
-      ]);
-      if ($profile) {
-        $this->npcPsychologyService->updateProfile($campaign_id, $instance_id, [
-          'display_name' => $sheet['name'],
-          'character_sheet' => $sheet,
-          'personality_traits' => implode(', ', $sheet['personality_traits'] ?? []),
-          'motivations' => $sheet['motivations'] ?? '',
-          'fears' => $sheet['fears'] ?? '',
-          'bonds' => $sheet['bonds'] ?? '',
-        ]);
-      }
+        'personality_traits' => is_array($traits) ? implode(', ', $traits) : (string) $traits,
+      ] + $character + $seed_data);
     }
   }
 
-  /**
-   * Ensure the NPC exists in the library before the worker expands it.
-   */
-  protected function ensureNpcLibraryEntries(int $campaign_id, string $content_id, array $seed_data, bool $preserve_existing = FALSE): void {
-    $base_schema = $this->buildQueuedNpcSheetContract($content_id, $seed_data);
-    $schema_data = json_encode($base_schema);
-    $tags = json_encode(array_values(array_filter(['npc', $seed_data['role'] ?? NULL, 'ai_generated'])));
-    $now = time();
-
-    $keys = ['content_type' => 'npc', 'content_id' => $content_id];
-    $common = $keys + [
-      'name' => $base_schema['name'],
-      'level' => (int) ($seed_data['level'] ?? 1),
-      'rarity' => 'common',
-      'tags' => $tags,
-      'schema_data' => $schema_data,
-      'updated' => $now,
-    ];
-    $entries = [
-      'dungeoncrawler_content_registry' => [
-        'keys' => $keys,
-        'fields' => $common + ['source_file' => 'ai_generated', 'version' => '1.0'],
-      ],
-      'dc_campaign_content_registry' => [
-        'keys' => ['campaign_id' => $campaign_id] + $keys,
-        'fields' => ['campaign_id' => $campaign_id] + $common + ['source_content_id' => $content_id],
-      ],
-    ];
-    foreach ($entries as $table => $entry) {
-      if ($preserve_existing) {
-        $this->database->insert($table)->fields($entry['fields'] + ['created' => $now])->execute();
-      }
-      else {
-        $this->database->merge($table)
-          ->keys($entry['keys'])
-          ->fields($entry['fields'])
-          ->expression('created', 'COALESCE(created, :created)', [':created' => $now])
-          ->execute();
-      }
+  protected function actorCommandProcessor(): ActorCommandProcessor {
+    $processor = \Drupal::service('dungeoncrawler_content.actor_command_processor');
+    if (!$processor instanceof ActorCommandProcessor) {
+      throw new \RuntimeException('campaign_actor_command_processor_missing');
     }
+    return $processor;
+  }
+
+  protected function campaignOwner(int $campaign_id): AccountInterface {
+    $uid = (int) $this->database->select('dc_campaigns', 'c')->fields('c', ['uid'])
+      ->condition('id', $campaign_id)->execute()->fetchField();
+    $owner = $uid > 0 ? \Drupal\user\Entity\User::load($uid) : NULL;
+    if (!$owner instanceof AccountInterface) {
+      throw new \UnexpectedValueException('campaign_actor_sheet_owner_missing:' . $campaign_id);
+    }
+    return $owner;
   }
 
   /**
@@ -829,16 +750,6 @@ class NpcSheetGenerationService {
     }
 
     return $sheet;
-  }
-
-  /**
-   * Build a contract-valid queued NPC sheet placeholder.
-   */
-  protected function buildQueuedNpcSheetContract(string $content_id, array $seed_data): array {
-    $sheet = $this->generateFallbackNpcSheet(0, $content_id, $seed_data);
-    $sheet['generation_status'] = 'queued';
-    $sheet['source'] = 'ai_generated';
-    return $this->finalizeNpcSheetContract($sheet);
   }
 
   /**

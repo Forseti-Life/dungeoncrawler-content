@@ -715,10 +715,6 @@ class CraftingService {
       return ['success' => FALSE, 'error' => 'character_not_found', 'message' => "Character not found: {$character_id}"];
     }
 
-    if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked((int) $record['id'], $record['state_data'], TRUE)) {
-      throw new \DomainException('storyline_actor_crafting_currency_forbidden:' . $record['id']);
-    }
-
     $char_data = json_decode($record['character_data'] ?? '{}', TRUE) ?: [];
     $currency  = $char_data['character']['equipment']['currency']
       ?? $char_data['equipment']['currency']

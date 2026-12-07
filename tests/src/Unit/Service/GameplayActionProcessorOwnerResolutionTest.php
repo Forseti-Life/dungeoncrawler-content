@@ -74,14 +74,14 @@ final class GameplayActionProcessorOwnerResolutionTest extends UnitTestCase {
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, state_data TEXT, name TEXT, type TEXT, character_data TEXT, location_type TEXT, location_ref TEXT)');
-    $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, environment_tags TEXT, contents_data TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, environment_tags TEXT, contents_data TEXT)');
     $db->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_id TEXT, item_instance_id TEXT, quantity INTEGER, state_data TEXT, location_type TEXT, location_ref TEXT)');
     $db->insert('dc_campaign_characters')->fields([
       'id' => 17,
       'campaign_id' => 1,
       'state_data' => '{"storyline_actor_source_hash":"uncomposed"}',
     ])->execute();
-    $db->insert('dc_campaign_rooms')->fields([
+    $db->insert('dc_campaign_districts')->fields([
       'campaign_id' => 1,
       'room_id' => 'room',
       'name' => 'Room',

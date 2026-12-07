@@ -14,6 +14,14 @@ class FollowerSubsystemService {
   public const FOLLOWER_KIND_ANIMAL_COMPANION = 'animal_companion';
   public const FOLLOWER_KIND_CONSTRUCT_COMPANION = 'construct_companion';
   public const FOLLOWER_KIND_EIDOLON = 'eidolon';
+  public const FOLLOWER_ROLES = [
+    self::FOLLOWER_KIND_FAMILIAR,
+    self::FOLLOWER_KIND_ANIMAL_COMPANION,
+    self::FOLLOWER_KIND_CONSTRUCT_COMPANION,
+    self::FOLLOWER_KIND_EIDOLON,
+    'companion',
+    'follower',
+  ];
 
   public const FOLLOWER_STATUS_CONFIGURED = 'configured';
   public const FOLLOWER_STATUS_PENDING = 'pending';

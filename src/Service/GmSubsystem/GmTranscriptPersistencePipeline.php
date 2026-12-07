@@ -58,6 +58,23 @@ class GmTranscriptPersistencePipeline {
       'user_id' => 0,
       'gm_payload' => $gm_payload,
     ];
+    $latest_player_message = NULL;
+    for ($index = count($chat) - 1; $index >= 0; $index--) {
+      if (is_array($chat[$index] ?? NULL)
+        && strtolower((string) ($chat[$index]['type'] ?? '')) === 'player') {
+        $latest_player_message = $chat[$index];
+        break;
+      }
+    }
+    if (!is_array($latest_player_message)
+      || !is_array($latest_player_message['sensory_scope'] ?? NULL)) {
+      throw new \UnexpectedValueException(
+        'room_chat_sensory_scope_missing_for_gm_reply'
+      );
+    }
+    $gm_message['sensory_scope'] = $latest_player_message['sensory_scope'];
+    $gm_message['sensory_scope']['speaker_ref'] = 'Game Master';
+    $gm_message['sensory_scope']['speaker_character_id'] = NULL;
     if (!empty($checked_response['speaker_name'])) {
       $gm_message['speaker_name'] = (string) $checked_response['speaker_name'];
     }
@@ -90,7 +107,7 @@ class GmTranscriptPersistencePipeline {
     }
 
     $encoded = json_encode($dungeon_data, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
-    $this->database->update('dc_campaign_dungeons')
+    $this->database->update('dc_campaign_maps')
       ->fields([
         'dungeon_data' => $encoded,
         'updated' => time(),
@@ -102,7 +119,15 @@ class GmTranscriptPersistencePipeline {
     $player_msg_text = end($chat)['message'] ?? '';
     $this->sessionManager->appendMessage($session_key, $campaign_id, 'user', $player_msg_text);
     $this->sessionManager->appendMessage($session_key, $campaign_id, 'assistant', $visible_gm_narrative);
-    $bridge_gm_reply_to_session_system($campaign_id, $dungeon_id, $room_id, $visible_gm_narrative, $actions, $dice_rolls);
+    $bridge_gm_reply_to_session_system(
+      $campaign_id,
+      $dungeon_id,
+      $room_id,
+      $visible_gm_narrative,
+      $actions,
+      $dice_rolls,
+      $gm_message['sensory_scope']
+    );
 
     return [
       'gm_message' => $gm_message,

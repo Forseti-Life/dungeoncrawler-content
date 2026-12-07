@@ -229,6 +229,40 @@ class ActorActionAvailabilityServiceTest extends UnitTestCase {
     );
   }
 
+  public function testSelfAppliedDismissibleConditionAddsDismissSpell(): void {
+    $service = new ActorActionAvailabilityService();
+    $availability = $service->resolveEncounterAvailability(
+      [
+        'turn' => [
+          'entity' => 'vex',
+          'actions_remaining' => 0,
+        ],
+      ],
+      [
+        'entities' => [[
+          'entity_instance_id' => 'vex',
+          'state' => [
+            'conditions' => [[
+              'id' => 'vex-invisibility',
+              'name' => 'Invisible',
+              'condition_type' => 'invisible',
+              'source_spell_id' => 'invisibility',
+              'source_actor_id' => 'vex',
+              'self_applied' => TRUE,
+              'dismissible' => TRUE,
+            ]],
+          ],
+        ]],
+      ],
+      'vex'
+    );
+
+    $this->assertContains(
+      'dismiss_spell',
+      $availability['available_actions']
+    );
+  }
+
   public function testBaneRepeatAreaActionStartsOnFollowingTurn(): void {
     $service = new ActorActionAvailabilityService();
     $state = [

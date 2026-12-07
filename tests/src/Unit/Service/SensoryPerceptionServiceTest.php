@@ -16,6 +16,87 @@ use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
  */
 class SensoryPerceptionServiceTest extends UnitTestCase {
 
+  public function testRoomChatScopeUsesImmutableSpeechAudienceAndVisibility(): void {
+    $service = new SensoryPerceptionService();
+    $room = $this->sensoryChatRoom();
+    $speaker = $this->sensoryChatActor('pc-1', 42, 0);
+    $near = $this->sensoryChatActor('npc-near', 0, 1);
+    $far = $this->sensoryChatActor('npc-far', 0, 3);
+    $hidden = $this->sensoryChatActor('npc-hidden', 0, 1);
+    $hidden['state']['hidden'] = TRUE;
+    $entities = [$speaker, $near, $far, $hidden];
+
+    $scope = $service->captureRoomChatScope(
+      'pc-1',
+      $speaker,
+      $room,
+      $entities,
+      ['speech_volume' => 'relaxed']
+    );
+
+    $this->assertSame(
+      ['npc-hidden', 'npc-near', 'pc-1'],
+      $this->sortedStrings($scope['audience_actor_ids'])
+    );
+    $this->assertSame(
+      ['npc-far', 'npc-near', 'pc-1'],
+      $this->sortedStrings($scope['visible_actor_ids'])
+    );
+    $message = ['sensory_scope' => $scope];
+    $this->assertTrue($service->canReadRoomChat($message, 'npc-near'));
+    $this->assertFalse($service->canReadRoomChat($message, 'npc-far'));
+    $this->assertTrue($service->canReadRoomChat($message, '', 42));
+  }
+
+  public function testWhisperTargetBeyondSensoryRangeIsRejected(): void {
+    $service = new SensoryPerceptionService();
+    $speaker = $this->sensoryChatActor('pc-1', 42, 0);
+    $far = $this->sensoryChatActor('npc-far', 0, 3);
+
+    $this->expectException(\OutOfBoundsException::class);
+    $service->captureRoomChatScope(
+      'pc-1',
+      $speaker,
+      $this->sensoryChatRoom(),
+      [$speaker, $far],
+      [
+        'speech_volume' => 'whisper',
+        'delivery' => 'direct',
+        'direct_actor_refs' => ['npc-far'],
+        'requires_direct_sensory' => TRUE,
+      ]
+    );
+  }
+
+  public function testDeafenedActorDoesNotEnterSpeechAudience(): void {
+    $service = new SensoryPerceptionService();
+    $speaker = $this->sensoryChatActor('pc-1', 42, 0);
+    $listener = $this->sensoryChatActor('npc-near', 0, 1);
+    $listener['deafened'] = TRUE;
+
+    $scope = $service->captureRoomChatScope(
+      'pc-1',
+      $speaker,
+      $this->sensoryChatRoom(),
+      [$speaker, $listener]
+    );
+
+    $this->assertNotContains(
+      'npc-near',
+      $scope['audience_actor_ids']
+    );
+  }
+
+  public function testRoomChatWithoutStoredScopeHardFails(): void {
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('room_chat_sensory_scope_missing');
+    (new SensoryPerceptionService())->canReadRoomChat(
+      ['message' => 'legacy room text'],
+      'pc-1',
+      42
+    );
+  }
+
   public function testActorDefaultsAndZonesUseFiveFootHexIncrements(): void {
     $service = new SensoryPerceptionService();
     $profile = $service->normalizeActorProfile([]);
@@ -42,6 +123,46 @@ class SensoryPerceptionServiceTest extends UnitTestCase {
       5,
       $profile['emissions']['body_scent_radius_ft']
     );
+  }
+
+  private function sensoryChatRoom(): array {
+    return [
+      'room_id' => 'room-1',
+      'hexes' => [
+        ['q' => 0, 'r' => 0],
+        ['q' => 1, 'r' => 0],
+        ['q' => 2, 'r' => 0],
+        ['q' => 3, 'r' => 0],
+      ],
+      'obstacles' => [],
+    ];
+  }
+
+  private function sensoryChatActor(
+    string $ref,
+    int $character_id,
+    int $q
+  ): array {
+    $actor = [
+      'entity_instance_id' => $ref,
+      'entity_type' => 'npc',
+      'placement' => [
+        'room_id' => 'room-1',
+        'hex' => ['q' => $q, 'r' => 0],
+      ],
+      'state' => ['metadata' => []],
+    ];
+    if ($character_id > 0) {
+      $actor['entity_type'] = 'pc';
+      $actor['state']['metadata']['character_id'] = $character_id;
+    }
+    return $actor;
+  }
+
+  private function sortedStrings(array $values): array {
+    $values = array_values(array_map('strval', $values));
+    sort($values);
+    return $values;
   }
 
   public function testHearingAndMovementSoundUseOverlappingFiveFootRadii(): void {

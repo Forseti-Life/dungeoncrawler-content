@@ -11,6 +11,11 @@ final class DruidRuntimeService {
 
   public const ORDERS = ['animal', 'leaf', 'storm', 'wild'];
 
+  public function __construct(
+    private readonly FocusSpellRuntimeService $focus =
+      new FocusSpellRuntimeService()
+  ) {}
+
   /**
    * @param array<string, mixed> $character_data
    *
@@ -41,7 +46,7 @@ final class DruidRuntimeService {
     ], is_array($character_data['druid_state'] ?? NULL)
       ? $character_data['druid_state']
       : []);
-    return $character_data;
+    return $this->focus->initialize($character_data);
   }
 
   /**
@@ -77,16 +82,20 @@ final class DruidRuntimeService {
       CharacterRulesCatalog::CLASSES['druid']['order']['focus_pool_start'][$order]
       ?? 1
     );
-    $character_data['resources'] = is_array(
-      $character_data['resources'] ?? NULL
-    ) ? $character_data['resources'] : [];
-    $character_data['resources']['focusPoints'] = [
-      'current' => $focus_count,
-      'max' => min(
-        3,
-        $focus_count
-      ),
-    ];
+    $character_data = $this->focus->grant(
+      $character_data,
+      [(string) $options[$order]['order_spell']],
+      'druid',
+      'druid:order:' . $order,
+      FALSE,
+      TRUE
+    );
+    $character_data = $this->focus->ensurePool(
+      $character_data,
+      $focus_count,
+      'druid:base',
+      TRUE
+    );
     $grants = (array) ($options[$order]['granted_feats'] ?? []);
     if ($grants !== []) {
       $character_data['features']['feats'] = is_array(
@@ -172,17 +181,10 @@ final class DruidRuntimeService {
         = $now + 3600;
     }
     else {
-      $focus = (array) (
-        $character_data['resources']['focusPoints']
-        ?? ['current' => 0, 'max' => 0]
-      );
-      if ((int) ($focus['current'] ?? 0) <= 0) {
-        throw new \RuntimeException(
-          'Wild Shape requires 1 Focus Point.'
-        );
-      }
-      $focus['current']--;
-      $character_data['resources']['focusPoints'] = $focus;
+      $character_data = $this->focus->spend(
+        $character_data,
+        'wild-shape'
+      )['state'];
     }
     $character_data['druid_state']['wild_shape'] = array_replace(
       (array) $character_data['druid_state']['wild_shape'],
@@ -192,7 +194,7 @@ final class DruidRuntimeService {
         'expires_at' => $now + 60,
       ]
     );
-    return $character_data;
+    return $this->focus->initialize($character_data);
   }
 
   /**

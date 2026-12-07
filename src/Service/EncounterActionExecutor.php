@@ -41,6 +41,7 @@ class EncounterActionExecutor {
   protected ?SummonedCreatureService $summonedCreatures = NULL;
   protected ?CachedActorPlacementService $cachedActors = NULL;
   protected ?DismantledItemService $dismantledItems = NULL;
+  protected ?GmSpellAdjudicationService $gmSpellAdjudication = NULL;
 
   public function __construct(
     CombatEncounterStore $encounter_store,
@@ -73,7 +74,8 @@ class EncounterActionExecutor {
     ?CombatEffectModifierService $combat_effect_modifier = NULL,
     ?SummonedCreatureService $summoned_creatures = NULL,
     ?CachedActorPlacementService $cached_actors = NULL,
-    ?DismantledItemService $dismantled_items = NULL
+    ?DismantledItemService $dismantled_items = NULL,
+    ?GmSpellAdjudicationService $gm_spell_adjudication = NULL
   ) {
     $this->encounterStore = $encounter_store;
     $this->combatEngine = $combat_engine;
@@ -103,6 +105,7 @@ class EncounterActionExecutor {
     $this->summonedCreatures = $summoned_creatures;
     $this->cachedActors = $cached_actors;
     $this->dismantledItems = $dismantled_items;
+    $this->gmSpellAdjudication = $gm_spell_adjudication;
     $this->actionTargetingService = $action_targeting_service ?? new ActionTargetingService();
     $this->unifiedDamageEngine = $unified_damage_engine ?? new UnifiedDamageEngine(
       $encounter_store,
@@ -1905,6 +1908,69 @@ class EncounterActionExecutor {
     callable $sync_canonical_spellcasting_projection,
     callable $normalize_spell_resource_error_message
   ): array {
+    try {
+      $result = $this->processCanonicalCastSpell(
+        $encounter_id,
+        $actor_id,
+        $target_id,
+        $params,
+        $game_state,
+        $dungeon_data,
+        $campaign_id,
+        $prepared_spell_list_contains_spell,
+        $apply_canonical_state_after_spell_consume,
+        $sync_canonical_spellcasting_projection,
+        $normalize_spell_resource_error_message
+      );
+      if (!empty($result['gm_fallback'])) {
+        return $result;
+      }
+      if (!empty($result['fallback_to_gm']) || (
+        !empty($result['error'])
+        && $this->isGmFallbackSpellError((string) $result['error'])
+      )) {
+        return $this->adjudicateSpellFallback(
+          $encounter_id,
+          $actor_id,
+          $target_id,
+          $params,
+          $game_state,
+          $dungeon_data,
+          $campaign_id,
+          (string) ($result['error'] ?? 'Canonical spell execution failed.'),
+          NULL
+        );
+      }
+      return $result;
+    }
+    catch (\Throwable $exception) {
+      return $this->adjudicateSpellFallback(
+        $encounter_id,
+        $actor_id,
+        $target_id,
+        $params,
+        $game_state,
+        $dungeon_data,
+        $campaign_id,
+        $exception->getMessage(),
+        $exception
+      );
+    }
+  }
+
+  protected function processCanonicalCastSpell(
+    int $encounter_id,
+    string $actor_id,
+    ?string $target_id,
+    array $params,
+    array &$game_state,
+    array &$dungeon_data,
+    int $campaign_id,
+    callable $prepared_spell_list_contains_spell,
+    callable $apply_canonical_state_after_spell_consume,
+    callable $sync_canonical_spellcasting_projection,
+    callable $normalize_spell_resource_error_message
+  ): array {
     \Drupal::logger('dungeoncrawler_targeting')->debug(
       'cast_spell start encounter=@encounter actor=@actor target=@target spell=@spell mode=@mode min=@min max=@max dup=@dup targets=@targets',
       [
@@ -1993,7 +2059,13 @@ class EncounterActionExecutor {
     $spell_tradition = $params['spell_tradition'] ?? NULL;
     $spell_contract = $this->spellCatalog->getSpell($spell_id !== '' ? $spell_id : (string) $spell_name);
     if ($spell_contract === NULL) {
-      return ['cast' => FALSE, 'error' => "Spell '{$spell_name}' is not present in the canonical spell registry.", 'mutations' => [], 'narration' => NULL];
+      return [
+        'cast' => FALSE,
+        'fallback_to_gm' => TRUE,
+        'error' => "Spell '{$spell_name}' is not present in the canonical spell registry.",
+        'mutations' => [],
+        'narration' => NULL,
+      ];
     }
     $spell_contract = $this->materializeSpellCastVariant(
       $spell_contract,
@@ -2008,7 +2080,13 @@ class EncounterActionExecutor {
       max(1, $cast_at_level)
     );
     if ($this->rulesDataValidator === NULL) {
-      return ['cast' => FALSE, 'error' => 'Canonical spell contract validator is unavailable.', 'mutations' => [], 'narration' => NULL];
+      return [
+        'cast' => FALSE,
+        'fallback_to_gm' => TRUE,
+        'error' => 'Canonical spell contract validator is unavailable.',
+        'mutations' => [],
+        'narration' => NULL,
+      ];
     }
     $contract_validation = $this->rulesDataValidator->validateSpellDefinition(
       $spell_contract,
@@ -2017,10 +2095,23 @@ class EncounterActionExecutor {
     if (empty($contract_validation['valid'])) {
       return [
         'cast' => FALSE,
+        'fallback_to_gm' => TRUE,
         'error' => sprintf(
           "Spell '%s' has an invalid canonical execution contract: %s",
           (string) ($spell_contract['id'] ?? $spell_name),
           implode('; ', (array) ($contract_validation['errors'] ?? []))
+        ),
+        'mutations' => [],
+        'narration' => NULL,
+      ];
+    }
+    if ($this->spellCatalog->requiresGmAdjudication($spell_contract)) {
+      return [
+        'cast' => FALSE,
+        'fallback_to_gm' => TRUE,
+        'error' => sprintf(
+          "Spell '%s' has no canonical execution consumer.",
+          (string) ($spell_contract['id'] ?? $spell_name)
         ),
         'mutations' => [],
         'narration' => NULL,
@@ -2031,6 +2122,19 @@ class EncounterActionExecutor {
     $spell_level = (int) ($spell_contract['rank'] ?? $spell_contract['level'] ?? $spell_level);
     $is_cantrip = !empty($spell_contract['is_cantrip']) || strtolower((string) ($spell_contract['spell_type'] ?? '')) === 'cantrip';
     $is_focus_spell = strtolower((string) ($spell_contract['spell_type'] ?? '')) === 'focus';
+    $focus_consumed_by_class_runtime = FALSE;
+    if ($is_focus_spell && is_array($canonical_state)) {
+      $focus_rank = $this->spellCatalog->computeFocusSpellEffectiveRank(
+        max(1, (int) (
+          $canonical_state['basicInfo']['level']
+          ?? $canonical_state['level']
+          ?? 1
+        ))
+      );
+      $spell_level = $focus_rank;
+      $cast_at_level = $focus_rank;
+      $params['cast_at_level'] = $focus_rank;
+    }
     $is_witch_hex = in_array(
       'hex',
       array_map(
@@ -2065,6 +2169,8 @@ class EncounterActionExecutor {
           $canonical_instance_id
         );
         $canonical_state = $hex['state'];
+        $focus_consumed_by_class_runtime =
+          $is_focus_spell && empty($params['is_hex_cantrip']);
         $sync_canonical_spellcasting_projection(
           $encounter_id,
           $actor_id,
@@ -2598,6 +2704,7 @@ class EncounterActionExecutor {
           )
         );
         $canonical_state = $composition['state'];
+        $focus_consumed_by_class_runtime = $is_focus_spell && !$is_cantrip;
         if (!is_array($pending_metamagic_result)
           || empty($pending_metamagic_result['spend_focus_point'])) {
           $sync_canonical_spellcasting_projection(
@@ -2953,7 +3060,13 @@ class EncounterActionExecutor {
             ]
         );
         if (!empty($effect_resolution['error'])) {
-          return ['cast' => FALSE, 'error' => (string) $effect_resolution['error'], 'mutations' => [], 'narration' => NULL];
+          return [
+            'cast' => FALSE,
+            'fallback_to_gm' => TRUE,
+            'error' => (string) $effect_resolution['error'],
+            'mutations' => [],
+            'narration' => NULL,
+          ];
         }
         $this->registerTurnActionReplayContracts(
           $game_state,
@@ -3050,7 +3163,13 @@ class EncounterActionExecutor {
       $focus_remaining = NULL;
       $canonical_consumed = FALSE;
 
-      if ($has_canonical_sheet) {
+      if ($focus_consumed_by_class_runtime) {
+        $focus_remaining = (int) (
+          $canonical_state['resources']['focusPoints']['current'] ?? 0
+        );
+        $canonical_consumed = TRUE;
+      }
+      elseif ($has_canonical_sheet) {
         try {
           $consume_result = $this->characterStateService->castSpell(
             $canonical_character_id,
@@ -3149,6 +3268,7 @@ class EncounterActionExecutor {
         if (!empty($damage_resolution['error'])) {
           return [
             'cast' => FALSE,
+            'fallback_to_gm' => TRUE,
             'error' => (string) $damage_resolution['error'],
             'mutations' => [],
             'narration' => NULL,
@@ -3415,6 +3535,7 @@ class EncounterActionExecutor {
       if (!empty($damage_resolution['error'])) {
         return [
           'cast' => FALSE,
+          'fallback_to_gm' => TRUE,
           'error' => (string) $damage_resolution['error'],
           'mutations' => [],
           'narration' => NULL,
@@ -3662,9 +3783,43 @@ class EncounterActionExecutor {
         ? $target_result['target']
         : [];
       foreach ((array) ($target_result['mutations'] ?? []) as $mutation) {
-        if (!is_array($mutation)
-          || strtolower((string) ($mutation['kind'] ?? ''))
-            !== 'temporary_hp') {
+        if (!is_array($mutation)) {
+          continue;
+        }
+        if (strtolower((string) ($mutation['kind'] ?? '')) === 'damage') {
+          foreach ((array) ($mutation['damage_results'] ?? [])
+            as $damage_result) {
+            $transfer = is_array(
+              $damage_result['temporary_hp_transfer'] ?? NULL
+            ) ? $damage_result['temporary_hp_transfer'] : [];
+            if (empty($transfer['applied'])) {
+              continue;
+            }
+            $target_id = trim((string) (
+              $transfer['entity_ref'] ?? ''
+            ));
+            if ($target_id === '') {
+              continue;
+            }
+            $game_state['temporary_hp_expirations']
+              [$source_actor_id][] = [
+                'target_id' => $target_id,
+                'participant_id' => (int) (
+                  $transfer['participant_id'] ?? 0
+                ),
+                'amount' => max(0, (int) (
+                  $transfer['temp_hp_after'] ?? 0
+                )),
+                'expires_at_round' => (int) (
+                  $game_state['round'] ?? 1
+                ) + max(1, (int) (
+                  $transfer['expires_after_rounds'] ?? 1
+                )),
+              ];
+          }
+        }
+        if (strtolower((string) ($mutation['kind'] ?? ''))
+          !== 'temporary_hp') {
           continue;
         }
         $result = is_array(
@@ -3966,6 +4121,223 @@ class EncounterActionExecutor {
       }
     }
     return FALSE;
+  }
+
+  private function isGmFallbackSpellError(string $error): bool {
+    $error = strtolower($error);
+    return str_contains($error, 'canonical spell effect resolver')
+      || str_contains($error, 'canonical spell contract')
+      || str_contains($error, 'canonical execution contract')
+      || str_contains($error, 'canonical execution consumer')
+      || str_contains($error, 'canonical spell registry');
+  }
+
+  protected function adjudicateSpellFallback(
+    int $encounter_id,
+    string $actor_id,
+    ?string $target_id,
+    array $params,
+    array &$game_state,
+    array $dungeon_data,
+    int $campaign_id,
+    string $reason,
+    ?\Throwable $previous
+  ): array {
+    if ($this->gmSpellAdjudication === NULL) {
+      throw new \RuntimeException(
+        'GM spell adjudication fallback is unavailable.',
+        0,
+        $previous
+      );
+    }
+    $encounter = $this->encounterStore->loadEncounter($encounter_id);
+    if (!is_array($encounter)) {
+      throw new \RuntimeException(
+        "GM spell adjudication encounter {$encounter_id} is unavailable.",
+        0,
+        $previous
+      );
+    }
+    $actor = $this->findEncounterParticipantByEntityId(
+      $encounter,
+      $actor_id
+    );
+    $target = $target_id !== NULL
+      ? $this->findEncounterParticipantByEntityId(
+        $encounter,
+        $target_id
+      )
+      : NULL;
+    $target = is_array($target) ? $target : $actor;
+    if (!is_array($actor) || !is_array($target)) {
+      throw new \RuntimeException(
+        'GM spell adjudication actor or target is unavailable.',
+        0,
+        $previous
+      );
+    }
+    $actor_entity = is_string($actor['entity_ref'] ?? NULL)
+      ? json_decode((string) $actor['entity_ref'], TRUE)
+      : [];
+    $actor_entity = is_array($actor_entity) ? $actor_entity : [];
+    $actor_dungeon_index = $this->canonicalProjectionService
+      ->findDungeonEntityIndexByInstanceId($dungeon_data, $actor_id);
+    $dungeon_actor = $actor_dungeon_index !== NULL
+      ? ($dungeon_data['entities'][$actor_dungeon_index] ?? NULL)
+      : NULL;
+    $identity = is_array($dungeon_actor)
+      ? $this->canonicalProjectionService
+        ->resolveCanonicalCharacterIdentity($dungeon_actor)
+      : $this->canonicalProjectionService
+        ->resolveCanonicalCharacterIdentityFromParticipantEntityRef(
+          $actor_entity,
+          $actor_id
+        );
+    $character_id = (int) ($identity['character_id'] ?? 0);
+    if ($character_id <= 0) {
+      throw new \RuntimeException(
+        'GM spell adjudication requires canonical actor identity.',
+        0,
+        $previous
+      );
+    }
+    $resource_consumed = FALSE;
+    $resource_result = [];
+    if ($this->gmFallbackRequiresResourceSpend($reason)) {
+      $is_cantrip = !empty($params['is_cantrip']);
+      $is_focus = !empty($params['is_focus_spell']);
+      $spell_rank = max(0, (int) (
+        $params['cast_at_level']
+        ?? $params['spell_level']
+        ?? 0
+      ));
+      if (!$is_cantrip && ($is_focus || $spell_rank > 0)) {
+        $resource_result = $this->characterStateService->castSpell(
+          (string) $character_id,
+          (string) (
+            $params['spell_id']
+            ?? $params['spell_name']
+            ?? 'gm-adjudicated-spell'
+          ),
+          $is_focus ? 0 : $spell_rank,
+          $is_focus,
+          $campaign_id > 0 ? $campaign_id : NULL,
+          is_string($identity['instance_id'] ?? NULL)
+            ? $identity['instance_id']
+            : NULL
+        );
+        $resource_consumed = TRUE;
+      }
+    }
+    $spell_id = strtolower(trim((string) (
+      $params['spell_id'] ?? $params['spell_name'] ?? 'spell'
+    )));
+    $spell_name = trim((string) (
+      $params['spell_name'] ?? $params['spell_id'] ?? 'Spell'
+    ));
+    $room_id = trim((string) (
+      $dungeon_data['active_room_id']
+      ?? $dungeon_data['current_room_id']
+      ?? ''
+    ));
+    $description = trim((string) (
+      $params['spell_description']
+      ?? $params['description']
+      ?? ''
+    ));
+    $prompt = sprintf(
+      'Adjudicate the requested spell in the current room. Spell: %s. '
+      . 'Declared description: %s. Canonical execution did not complete: %s. '
+      . 'State what happens plainly and identify any missing player or GM '
+      . 'choice; do not invent a successful mechanical mutation.',
+      $spell_name,
+      $description !== '' ? $description : 'No description supplied.',
+      $reason
+    );
+    $adjudication = $this->gmSpellAdjudication->adjudicate(
+      [
+        'scope' => 'participant',
+        'id' => (string) (
+          $target['entity_id'] ?? $target_id ?? $actor_id
+        ),
+        'participant_id' => (int) ($target['id'] ?? 0),
+        'entity_ref' => (string) (
+          $target['entity_id'] ?? $target_id ?? $actor_id
+        ),
+      ],
+      [
+        'kind' => 'gm_adjudication',
+        'value_payload' => [
+          'adjudication_type' => 'spell_execution_fallback',
+          'gm_prompt' => $prompt,
+        ],
+      ],
+      [
+        'campaign_id' => $campaign_id,
+        'room_id' => $room_id,
+        'spell_id' => $spell_id,
+        'spell_name' => $spell_name,
+        'cast_rank' => max(1, (int) (
+          $params['cast_at_level']
+          ?? $params['spell_level']
+          ?? 1
+        )),
+        'source' => [
+          'scope' => 'participant',
+          'id' => $actor_id,
+          'entity_ref' => $actor_id,
+          'participant_id' => (int) ($actor['id'] ?? 0),
+        ],
+        'runtime_context' => [
+          'actor_id' => $actor_id,
+          'actor_name' => (string) (
+            $actor_entity['name']
+            ?? $actor_entity['basicInfo']['name']
+            ?? $actor['name']
+            ?? $actor_id
+          ),
+          'character_id' => $character_id,
+          'room_id' => $room_id,
+          'target_hex' => $params['target_hex'] ?? NULL,
+          'dungeon_data' => $dungeon_data,
+        ],
+      ]
+    );
+    $game_state['spell_cast_sequence'][$actor_id] = max(
+      0,
+      (int) ($game_state['spell_cast_sequence'][$actor_id] ?? 0)
+    );
+    return [
+      'cast' => TRUE,
+      'spell' => $spell_name,
+      'gm_fallback' => TRUE,
+      'fallback_reason' => $reason,
+      'resource_consumed' => $resource_consumed,
+      'focus_points_remaining' => !empty($params['is_focus_spell'])
+        ? (int) ($resource_result['remaining'] ?? 0)
+        : NULL,
+      'slots_remaining' => empty($params['is_focus_spell'])
+        ? (int) ($resource_result['remaining'] ?? 0)
+        : NULL,
+      'target_id' => $target_id,
+      'narration' => (string) (
+        $adjudication['narration'] ?? ''
+      ),
+      'gm_adjudications' => [$adjudication],
+      'mutations' => [],
+      'effect_contract' => [
+        'description' => $description,
+        'outcomes' => [],
+      ],
+    ];
+  }
+
+  private function gmFallbackRequiresResourceSpend(string $reason): bool {
+    $reason = strtolower($reason);
+    return str_contains($reason, 'not present in the canonical spell registry')
+      || str_contains($reason, 'canonical execution consumer')
+      || str_contains($reason, 'canonical spell contract validator')
+      || str_contains($reason, 'invalid canonical execution contract');
   }
 
   /**

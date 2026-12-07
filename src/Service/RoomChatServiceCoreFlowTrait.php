@@ -13,8 +13,29 @@ trait RoomChatServiceCoreFlowTrait {
     ?int $character_id = NULL,
     ?string $map_id = NULL
   ): array {
+    if ($character_id === NULL) {
+      throw new \InvalidArgumentException(
+        'Sensory-scoped room chat history requires a character id.',
+        400
+      );
+    }
     $dungeon_snapshot = $this->loadLatestDungeonSnapshot($campaign_id, $room_id, $map_id, TRUE);
     $dungeon_data = $dungeon_snapshot['dungeon_data'];
+    if ($character_id !== NULL) {
+      $room_index = $this->roomLocator->findRoomIndex(
+        is_array($dungeon_data['rooms'] ?? NULL) ? $dungeon_data['rooms'] : [],
+        $room_id
+      );
+      if ($room_index !== NULL
+        && is_array($dungeon_data['rooms'][$room_index]['chat'] ?? NULL)) {
+        $dungeon_data['rooms'][$room_index]['chat'] =
+          $this->filterRoomChatForObserver(
+            $dungeon_data['rooms'][$room_index]['chat'],
+            $dungeon_data,
+            $character_id
+          );
+      }
+    }
     return $this->roomChatHistoryProjector->projectHistory(
       $dungeon_data,
       $room_id,
@@ -54,7 +75,18 @@ trait RoomChatServiceCoreFlowTrait {
       return ['acknowledged' => FALSE, 'reason' => 'room_not_found'];
     }
 
-    $room_npcs = $this->gatherRoomNpcsWithProfiles($campaign_id, $room_id, $dungeon_data);
+    $room_npcs_dungeon_data = $character_id !== NULL
+      ? $this->scopeRoomDungeonForObserver(
+        $dungeon_data,
+        $room_id,
+        $character_id
+      )
+      : $dungeon_data;
+    $room_npcs = $this->gatherRoomNpcsWithProfiles(
+      $campaign_id,
+      $room_id,
+      $room_npcs_dungeon_data
+    );
     if ($room_npcs === []) {
       return ['acknowledged' => FALSE, 'reason' => 'no_room_npcs'];
     }
@@ -187,16 +219,12 @@ trait RoomChatServiceCoreFlowTrait {
     }
 
     $history = $this->getChatHistory($campaign_id, $room_id, $channel, $character_id);
-    $session_key = $this->sessionManager->roomChatSessionKey($campaign_id, $room_id);
-    $session_context = $this->buildCompactSessionContext($session_key, $campaign_id, 4, 1200, 400, TRUE);
+    $session_context = '';
     $character_context = $this->buildPlayerAutomationCharacterContext($character_data);
     $quest_context = $this->buildPlayerAutomationQuestContext($campaign_id, $character_id);
     $conversation_context = $this->buildRoomConversationTranscript($history, self::PLAYER_AUTOMATION_ROOM_CHAT_LIMIT);
 
     $prompt = '';
-    if ($session_context !== '') {
-      $prompt .= "=== CAMPAIGN CHAT HISTORY ===\n{$session_context}\n\n---\n";
-    }
     $prompt .= "=== RECENT ROOM CHAT ===\n{$conversation_context}\n\n";
     if ($quest_context !== '') {
       $prompt .= "=== ACTIVE QUEST OBJECTIVES ===\n{$quest_context}\n\n";
@@ -293,8 +321,7 @@ trait RoomChatServiceCoreFlowTrait {
     }
 
     $history = $this->getChatHistory($campaign_id, $room_id, 'room', $character_id);
-    $session_key = $this->sessionManager->roomChatSessionKey($campaign_id, $room_id);
-    $session_context = $this->buildCompactSessionContext($session_key, $campaign_id, 4, 1200, 400, TRUE);
+    $session_context = '';
     $character_context = $this->buildPlayerAutomationCharacterContext($character_data);
     $quest_context = $this->buildPlayerAutomationQuestContext($campaign_id, $character_id);
     $conversation_context = $this->buildRoomConversationTranscript($history, self::PLAYER_AUTOMATION_ROOM_CHAT_LIMIT);
@@ -617,6 +644,11 @@ trait RoomChatServiceCoreFlowTrait {
       'character_id' => $character_id,
       'user_id' => (int) $this->currentUser->id(),
     ];
+    $new_message = $this->decorateMessageWithSensoryScope(
+      $new_message,
+      $dungeon_data,
+      $room_id
+    );
 
     $stage_started_at = hrtime(true);
     $dungeon_data['rooms'][$room_index]['chat'][] = $new_message;
@@ -662,7 +694,10 @@ trait RoomChatServiceCoreFlowTrait {
     $stage_started_at = hrtime(true);
     $this->bridgeToSessionSystem(
       $campaign_id, $dungeon_id, $room_id, $dungeon_data, $room_index,
-      $speaker, $message, $type, $character_id, $channel
+      $speaker, $message, $type, $character_id, $channel,
+      is_array($new_message['sensory_scope'] ?? NULL)
+        ? $new_message['sensory_scope']
+        : []
     );
     $this->recordDebugStage('bridge_to_session_system', $stage_started_at);
     $this->reportProgress($progress_callback, 'conversation_bridged', [

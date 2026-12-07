@@ -154,7 +154,20 @@ class CombatEngine {
         // Perception modifier is stored in entity_ref JSON or defaults to 0.
         $perception_mod = $this->resolvePerceptionModifier($participant);
         $roll = $this->numberGeneration->rollPathfinderDie(20);
-        $initiative = $roll + $perception_mod;
+        $initiative_effect_modifier = 0;
+        if ($this->combatEffectModifier !== NULL) {
+          $initiative_effect_modifier = (int) (
+            $this->combatEffectModifier->resolve(
+              (string) (
+                $participant['entity_id'] ?? $participant['id'] ?? ''
+              ),
+              'initiative'
+            )['value'] ?? 0
+          );
+        }
+        $initiative = $roll
+          + $perception_mod
+          + $initiative_effect_modifier;
         $this->store->updateParticipant($pid, [
           'initiative' => $initiative,
           'initiative_roll' => $roll,
@@ -876,9 +889,6 @@ class CombatEngine {
       if ($fate === $before) {
         continue;
       }
-      if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked((int) $actor['id'], $actor['state_data'], TRUE)) {
-        throw new \DomainException('storyline_actor_encounter_fate_unavailable:' . $actor['id']);
-      }
       if ($fate === '') {
         unset($state['fate']);
       }
@@ -1491,6 +1501,14 @@ class CombatEngine {
     $attack_bonus = (int) ($weapon['attack_bonus'] ?? 0)
       + $temporary_attack_bonus
       + $this->resolveRageTurnStartAttackBonus($attacker_entity_data);
+    if (!empty(
+      $roll_options['ignore_circumstance_attack_penalties']
+    )) {
+      $attack_bonus += max(
+        0,
+        -(int) ($weapon['circumstance_attack_penalty'] ?? 0)
+      );
+    }
     $target_ac = (int) ($target['ac'] ?? 10);
     $target_ac += $this->resolveActiveTargetArmorClassModifier(
       $attacker,
@@ -1739,23 +1757,27 @@ class CombatEngine {
     // REQ 2276: Hidden target is flat-footed; attacker rolls DC 11 flat check.
     if ($effective_state === self::DETECTION_STATE_HIDDEN) {
       $target_ac -= 2;
-      $hidden_flat = $this->rollFlatCheck((int) ($weapon['hidden_flat_check_dc'] ?? 11));
-      $detection_info['flat_check'] = $hidden_flat;
-      if (!$hidden_flat['success']) {
-        return [
-          'roll'          => $natural_roll,
-          'attack_bonus'  => $attack_bonus,
-          'map_penalty'   => $map_penalty,
-          'total'         => $total,
-          'target_ac'     => $target_ac,
-          'degree'        => 'failure',
-          'damage_dealt'  => NULL,
-          'damage_result' => NULL,
-          'flanking'      => $flanking,
-          'cover'         => $cover['tier'] ?? 'none',
-          'detection'     => $detection_info,
-          'error'         => 'Attack misses: DC 11 flat check failed for hidden target.',
-        ];
+      if (empty(
+        $roll_options['ignore_concealed_hidden_flat_checks']
+      )) {
+        $hidden_flat = $this->rollFlatCheck((int) ($weapon['hidden_flat_check_dc'] ?? 11));
+        $detection_info['flat_check'] = $hidden_flat;
+        if (!$hidden_flat['success']) {
+          return [
+            'roll'          => $natural_roll,
+            'attack_bonus'  => $attack_bonus,
+            'map_penalty'   => $map_penalty,
+            'total'         => $total,
+            'target_ac'     => $target_ac,
+            'degree'        => 'failure',
+            'damage_dealt'  => NULL,
+            'damage_result' => NULL,
+            'flanking'      => $flanking,
+            'cover'         => $cover['tier'] ?? 'none',
+            'detection'     => $detection_info,
+            'error'         => 'Attack misses: DC 11 flat check failed for hidden target.',
+          ];
+        }
       }
     }
 
@@ -1775,6 +1797,7 @@ class CombatEngine {
     }
     $vision_impaired = $vision_impairment_active;
     if (empty($weapon['ignore_concealed'])
+      && empty($roll_options['ignore_concealed_hidden_flat_checks'])
       && ($detection_info['light_level'] === self::LIGHT_DIM
         || $vision_impaired)
       && $effective_state === self::DETECTION_STATE_OBSERVED

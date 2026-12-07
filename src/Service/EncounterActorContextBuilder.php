@@ -33,16 +33,16 @@ class EncounterActorContextBuilder {
    */
   protected function normalizeContextTeam(?string $team, string $entity_id = ''): string {
     $normalized = strtolower(trim((string) $team));
-    if ($normalized === 'player' || $normalized === 'party' || $normalized === 'pc') {
+    if (in_array($normalized, ['player', 'player_character', 'party', 'pc', 'adventurer', 'hero'], TRUE)) {
       return 'player';
     }
-    if ($normalized === 'ally' || $normalized === 'allied' || $normalized === 'companion' || $normalized === 'follower') {
+    if (in_array($normalized, ['ally', 'allied', 'friendly', 'companion', 'follower'], TRUE)) {
       return 'ally';
     }
     if ($normalized === 'enemy' || $normalized === 'hostile' || $normalized === 'foe') {
       return 'enemy';
     }
-    if ($normalized === 'neutral') {
+    if ($normalized === 'neutral' || $normalized === 'indifferent') {
       return 'neutral';
     }
 
@@ -78,6 +78,7 @@ class EncounterActorContextBuilder {
     $actor = NULL;
     $allies = [];
     $threats = [];
+    $neutral = [];
 
     $actor_team = NULL;
     foreach ($initiative_order as $combatant) {
@@ -114,6 +115,13 @@ class EncounterActorContextBuilder {
           'ac' => (int) ($combatant['ac'] ?? 10),
         ];
       }
+      elseif ($actor_team === 'neutral' || $team === 'neutral') {
+        $neutral[] = [
+          'entity_id' => $cid,
+          'name' => $combatant['name'] ?? $cid,
+          'hp_ratio' => $this->hpRatio($combatant),
+        ];
+      }
       else {
         $allies[] = [
           'entity_id' => $cid,
@@ -123,21 +131,13 @@ class EncounterActorContextBuilder {
       }
     }
 
-    $context_game_state = $game_state;
-    if (!is_array($context_game_state['turn'] ?? NULL)) {
-      $context_game_state['turn'] = [];
-    }
-    if (trim((string) ($context_game_state['turn']['entity'] ?? '')) === '') {
-      $context_game_state['turn']['entity'] = $entity_id;
-    }
-    if (!is_numeric($context_game_state['turn']['actions_remaining'] ?? NULL)) {
-      $context_game_state['turn']['actions_remaining'] = 3;
-    }
-    if (!array_key_exists('reaction_available', $context_game_state['turn'])) {
-      $context_game_state['turn']['reaction_available'] = FALSE;
+    if (!is_array($game_state['turn'] ?? NULL)
+      || trim((string) ($game_state['turn']['entity'] ?? '')) === ''
+      || !is_numeric($game_state['turn']['actions_remaining'] ?? NULL)) {
+      throw new \UnexpectedValueException('actor_context_turn_invalid:' . $entity_id);
     }
 
-    $availability = $this->actionAvailability->resolveEncounterAvailability($context_game_state, $dungeon_data, $entity_id);
+    $availability = $this->actionAvailability->resolveEncounterAvailability($game_state, $dungeon_data, $entity_id);
     $allowed_actions = $availability['available_actions'];
     $action_contract = $availability['action_contract'];
     $actions_available_to_me_this_turn = $availability['availability_envelope'];
@@ -162,12 +162,15 @@ class EncounterActorContextBuilder {
         'ac' => (int) ($actor['ac'] ?? 12),
         'position_q' => (int) ($actor['position_q'] ?? 0),
         'position_r' => (int) ($actor['position_r'] ?? 0),
-        'actions_remaining' => (int) ($game_state['turn']['actions_remaining'] ?? 3),
+        'actions_remaining' => $game_state['turn']['entity'] === $entity_id
+          ? (int) $game_state['turn']['actions_remaining']
+          : 0,
       ] : ['entity_id' => $entity_id, 'entity_ref' => $resolved_entity_ref],
       'current_actor_profile' => $psychology_context['decision_profile'],
       'participants' => $initiative_order,
       'allies' => $allies,
       'threats' => $threats,
+      'neutral' => $neutral,
       'allowed_actions' => $allowed_actions,
       'action_contract' => $action_contract,
       'action_contract_hash' => $action_contract_hash,
@@ -215,11 +218,7 @@ class EncounterActorContextBuilder {
       if (!is_array($participant) || !empty($participant['is_defeated'])) {
         continue;
       }
-      $candidate = trim((string) (
-        $participant['entity_ref']
-        ?? $participant['entity_id']
-        ?? ''
-      ));
+      $candidate = trim((string) ($participant['entity_id'] ?? ''));
       if ($candidate === '') {
         continue;
       }
@@ -252,14 +251,14 @@ class EncounterActorContextBuilder {
   }
 
   /**
-   * Resolve canonical combatant entity_ref for downstream compatibility users.
+   * Resolve the campaign actor identity for downstream consumers.
    */
   public function resolveActorEntityRef(string $entity_id, array $game_state): string {
-    return $this->resolveCombatantEntityRef($entity_id, $game_state);
+    return $entity_id;
   }
 
   /**
-   * Load psychology profile for a combatant with canonical fallback semantics.
+   * Load the campaign actor's psychology profile.
    */
   public function loadActorProfile(string $entity_id, array $game_state): ?array {
     $campaign_id = (int) ($game_state['campaign_id'] ?? 0);
@@ -292,7 +291,7 @@ class EncounterActorContextBuilder {
    */
   protected function buildUnifiedPsychologyContext(string $entity_id, array $game_state): array {
     $campaign_id = (int) ($game_state['campaign_id'] ?? 0);
-    $entity_ref = $this->resolveCombatantEntityRef($entity_id, $game_state);
+    $entity_ref = $entity_id;
     $live_entity = $this->resolveLiveCombatantSnapshot($entity_id, $game_state);
     $context = $this->psychologyService->buildUnifiedActorContext($campaign_id, $entity_ref, $live_entity);
     if ($campaign_id <= 0 || !$this->actorContextProjectionService || $entity_ref === '') {
@@ -341,54 +340,15 @@ class EncounterActorContextBuilder {
   }
 
   /**
-   * Load psychology profile for a combatant using entity_ref first, then entity_id.
+   * Load psychology using the campaign actor identity.
    */
   protected function loadCombatantPsychologyProfile(string $entity_id, array $game_state, int $campaign_id): ?array {
     if ($campaign_id <= 0) {
       return NULL;
     }
 
-    $entity_ref = $this->resolveCombatantEntityRef($entity_id, $game_state);
-    $profile = $this->psychologyService->loadProfile($campaign_id, $entity_ref);
-    if (!$profile && $entity_ref !== $entity_id) {
-      $profile = $this->psychologyService->loadProfile($campaign_id, $entity_id);
-    }
+    $profile = $this->psychologyService->loadProfile($campaign_id, $entity_id);
     return $profile ?: NULL;
-  }
-
-  protected function resolveCombatantEntityRef(string $entity_id, array $game_state): string {
-    foreach (($game_state['initiative_order'] ?? []) as $combatant) {
-      if (($combatant['entity_id'] ?? '') === $entity_id) {
-        return $this->normalizeCombatantEntityRef($combatant['entity_ref'] ?? NULL, $combatant['entity_id'] ?? $entity_id);
-      }
-    }
-    return $entity_id;
-  }
-
-  /**
-   * Normalize encounter participant entity_ref payloads.
-   */
-  protected function normalizeCombatantEntityRef(mixed $entity_ref, string $fallback): string {
-    if (is_string($entity_ref)) {
-      $decoded = json_decode($entity_ref, TRUE);
-      if (is_array($decoded)) {
-        $content_id = trim((string) ($decoded['content_id'] ?? ''));
-        if ($content_id !== '') {
-          return $content_id;
-        }
-      }
-      $candidate = trim($entity_ref);
-      return $candidate !== '' ? $candidate : $fallback;
-    }
-
-    if (is_array($entity_ref)) {
-      $content_id = trim((string) ($entity_ref['content_id'] ?? ''));
-      if ($content_id !== '') {
-        return $content_id;
-      }
-    }
-
-    return $fallback;
   }
 
   protected function resolveActorGoals(?array $profile): array {

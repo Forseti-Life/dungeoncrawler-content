@@ -189,12 +189,16 @@ class InventoryContainerGuardTest extends TestCase {
    * Legacy container writes remain usable under their unscoped guard.
    */
   public function testUnboundLegacyContainerMutations(): void {
-    [, $db] = $this->fixture();
+    [$inventory, $db] = $this->fixture();
     $db->query('ALTER TABLE {dc_campaign_item_instances} ADD COLUMN id INTEGER');
     $db->query('ALTER TABLE {dc_campaign_item_instances} ADD COLUMN created INTEGER');
     $db->query('ALTER TABLE {dc_campaign_item_instances} ADD COLUMN updated INTEGER');
     $service = new ContainerManagementService($db);
     $this->assertTrue($service->createContainer('new', 'chest', 'Chest', [], 1)['success']);
+    $definition = $db->select('dc_campaign_content_registry', 'r')->fields('r', ['schema_data'])
+      ->condition('campaign_id', 1)->condition('content_id', 'new')->execute()->fetchField();
+    $this->assertSame(20, json_decode($definition, TRUE)['container_stats']['capacity']);
+    $this->assertSame(20.0, $inventory->getInventoryCapacity('new', 'container', 1));
     $this->assertTrue($service->lockContainer('inner', 17)['success']);
     $this->assertTrue($service->isLocked('inner'));
     $this->assertTrue($service->unlockContainer('inner')['success']);
@@ -381,9 +385,18 @@ class InventoryContainerGuardTest extends TestCase {
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, uuid TEXT, instance_id TEXT, source_character_id INTEGER, state_data TEXT)');
     $db->query('CREATE TABLE {dc_storyline_actor_source_bindings} (campaign_character_id INTEGER PRIMARY KEY, actor_uuid TEXT, campaign_id INTEGER, instance_id TEXT, actor_id TEXT, source_character_id INTEGER, source_hash TEXT)');
     $db->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT, item_id TEXT, location_type TEXT, location_ref TEXT, quantity INTEGER, state_data TEXT)');
-    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, source_content_id TEXT, source_version TEXT)');
-    $db->query('CREATE TABLE {dc_campaign_rooms} (room_id TEXT)');
-    $db->insert('dc_campaign_rooms')->fields(['room_id' => 'room'])->execute();
+    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, source_content_id TEXT, source_version TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, content_type, content_id))');
+    foreach ([1, 2] as $campaign) {
+      $db->insert('dc_campaign_content_registry')->fields([
+        'campaign_id' => $campaign,
+        'content_type' => 'item',
+        'content_id' => 'item',
+        'name' => 'Item',
+        'schema_data' => '{"item_type":"gear","bulk":"L"}',
+      ])->execute();
+    }
+    $db->query('CREATE TABLE {dc_campaign_districts} (room_id TEXT)');
+    $db->insert('dc_campaign_districts')->fields(['room_id' => 'room'])->execute();
     $db->insert('dc_campaign_characters')->fields([
       'id' => 1,
       'campaign_id' => 1,

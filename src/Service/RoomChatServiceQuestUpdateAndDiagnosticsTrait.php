@@ -475,8 +475,10 @@ trait RoomChatServiceQuestUpdateAndDiagnosticsTrait {
     if ($resolved_npc_ref === '') {
       $resolved_npc_ref = trim($npc_ref);
     }
-    $resolved_entity_ref = $hint_entity_ref !== '' ? $hint_entity_ref : trim($npc_ref);
-    if ($resolved_entity_ref === '') {
+    $resolved_entity_ref = $objective_type === 'interact'
+      ? trim($npc_ref)
+      : ($hint_entity_ref !== '' ? $hint_entity_ref : trim($npc_ref));
+    if ($resolved_entity_ref === '' && $objective_type !== 'interact') {
       $resolved_entity_ref = $resolved_npc_ref;
     }
     if ($resolved_npc_ref === '' && $resolved_entity_ref === '' && $objective_id === '') {
@@ -489,7 +491,12 @@ trait RoomChatServiceQuestUpdateAndDiagnosticsTrait {
 
     $matching_mode = strtolower(trim((string) ($quest_touchpoint_hint['matching_mode'] ?? '')));
     if ($matching_mode === '') {
-      $matching_mode = $objective_id !== '' ? 'typed_receipt' : 'direct_npc_dialogue';
+      $matching_mode = $objective_type === 'interact' || $objective_id === ''
+        ? 'direct_npc_dialogue'
+        : 'typed_receipt';
+    }
+    elseif ($objective_type === 'interact' && $matching_mode === 'typed_receipt') {
+      $matching_mode = 'direct_npc_dialogue';
     }
 
     $touchpoint_payload = [
@@ -906,7 +913,7 @@ trait RoomChatServiceQuestUpdateAndDiagnosticsTrait {
 
   protected function resolveRoomSlugForQuery(int $campaign_id, string $room_id, array $dungeon_data): ?string {
     // Try exact match first.
-    $exists = $this->database->select('dc_campaign_rooms', 'r')
+    $exists = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_id)
@@ -920,7 +927,7 @@ trait RoomChatServiceQuestUpdateAndDiagnosticsTrait {
     // Look up room name from dungeon_data and match by name.
     foreach ($dungeon_data['rooms'] ?? [] as $room) {
       if (($room['room_id'] ?? '') === $room_id && !empty($room['name'])) {
-        $slug = $this->database->select('dc_campaign_rooms', 'r')
+        $slug = $this->database->select('dc_campaign_districts', 'r')
           ->fields('r', ['room_id'])
           ->condition('campaign_id', $campaign_id)
           ->condition('name', $room['name'])
@@ -933,7 +940,7 @@ trait RoomChatServiceQuestUpdateAndDiagnosticsTrait {
     }
 
     // Some runtime dungeon payloads use generated UUID room ids and in-world room
-    // names (for example "The Gilded Tankard"), while dc_campaign_rooms stores the
+    // names (for example "The Gilded Tankard"), while dc_campaign_districts stores the
     // canonical campaign slug/name pair (for example tavern_entrance / Tavern
     // Entrance). Bridge those via the containing hex-map region when available.
     foreach (($dungeon_data['hex_map']['regions'] ?? []) as $region) {
@@ -947,7 +954,7 @@ trait RoomChatServiceQuestUpdateAndDiagnosticsTrait {
         continue;
       }
 
-      $slug = $this->database->select('dc_campaign_rooms', 'r')
+      $slug = $this->database->select('dc_campaign_districts', 'r')
         ->fields('r', ['room_id'])
         ->condition('campaign_id', $campaign_id)
         ->condition('name', $region_name)
@@ -987,7 +994,8 @@ trait RoomChatServiceQuestUpdateAndDiagnosticsTrait {
     string $room_id,
     string $speaker,
     string $message,
-    string $speaker_ref
+    string $speaker_ref,
+    array $sensory_scope = []
   ): void {
     if (!$this->chatSessionManager) {
       return;
@@ -1023,7 +1031,8 @@ trait RoomChatServiceQuestUpdateAndDiagnosticsTrait {
         $speaker_ref,
         $message,
         'dialogue',
-        'public'
+        'public',
+        ['sensory_scope' => $sensory_scope]
       );
       $this->recordDebugStage('npc.bridge_post_message', $stage_started_at, [
         'npc_entity' => $speaker_ref,
@@ -1035,13 +1044,14 @@ trait RoomChatServiceQuestUpdateAndDiagnosticsTrait {
       ]);
     }
     catch (\Throwable $e) {
-      $this->logger->warning('Failed to bridge NPC interjection to session system: @err', [
+      $this->logger->error('Failed to bridge NPC interjection to session system: @err', [
         '@err' => $e->getMessage(),
       ]);
       $this->recordDebugStage('npc.bridge_total', $bridge_stage_started_at, [
         'npc_entity' => $speaker_ref,
         'error' => $e->getMessage(),
       ]);
+      throw $e;
     }
   }
 

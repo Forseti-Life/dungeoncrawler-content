@@ -27,6 +27,24 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
  */
 final class StorylinePublicationStorageTest extends UnitTestCase {
 
+  public function testLatestPublishedIgnoresLegacyUnversionedPublicationRows(): void {
+    [$storage, $database] = $this->fixture();
+    $versioned = ['template_id' => 'story', 'metadata' => ['version' => '1.2.0']];
+    $storage->recordPublished('story', $versioned);
+    $legacy = ['template_id' => 'story', 'name' => 'Legacy'];
+    $encoded = json_encode($legacy, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    $database->insert('dc_canonical_storyline_versions')->fields([
+      'publication_id' => hash('sha256', $encoded),
+      'template_id' => 'story',
+      'template_data' => $encoded,
+      'created_at' => time() + 1,
+      'is_publication' => 1,
+    ])->execute();
+    $latest = $storage->loadLatestPublished('story');
+    $this->assertSame('1.2.0', $latest['version']);
+    $this->assertSame($versioned, $latest['template_data']);
+  }
+
   /**
    * Padded identities cannot enter or address a publication graph.
    */

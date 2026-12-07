@@ -336,6 +336,21 @@ Each panel must define:
 | Room View Panel | `/api/campaign/{campaign_id}/room/{room_id}/view-image` | room scene/image truth |
 | Merchant Panel | merchant context/search/transaction APIs | local merchant stock truth |
 
+### Room chat sensory scope
+
+`SensoryPerceptionService` owns the only room-chat perception calculation.
+Every persisted player-visible message records `room-chat-sensory-scope-v1`
+audience and visibility snapshots at utterance time. History projection,
+streaming/GM prompts, NPC turns, party chat, normalized session reads, and NPC
+session feeds require that snapshot; they do not recalculate old audiences
+after actors move and do not fall back to room-wide access. Campaign character
+rows provide actor position/sensory state when the visual map omits an actor.
+Whisper uses the actor's five-foot speech range, normal room speech uses its
+effective speaking range, direct spell channels use their channel contract,
+and narrator/system lines use an explicit broadcast policy. Hidden,
+out-of-range, deafened, or unpositioned targets fail closed or are excluded
+from the message/prompt.
+
 ### Action Rail correction
 
 Action Rail actor identity is API-owned:

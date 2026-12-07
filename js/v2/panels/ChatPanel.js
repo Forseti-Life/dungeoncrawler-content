@@ -14,7 +14,7 @@
  *   state transitions. Those are server-authoritative.
  */
 
-import { ChatSessionApi } from '../../ChatSessionApi.js';
+import { ChatSessionApi } from '../../ChatSessionApi.js?v=20261207-sensory-chat-2';
 import { escapeQuestHtml } from '../utils/quest-utils.js';
 import { describeResolutionOutcome } from '../utils/action-result-utils.js?v=20261204-effect-removal-summary-1';
 import { levelUpSheetHref } from '../utils/level-up-ui-utils.js';
@@ -4995,7 +4995,10 @@ export class ChatPanel {
 
       switch (view) {
         case 'party':
-          data = await api.getPartyChat({ limit: 50 });
+          data = await api.getPartyChat({
+            limit: 50,
+            characterId: context.characterId,
+          });
           break;
 
         case 'gm-private':

@@ -247,14 +247,15 @@ class GmTurnFinalizationService {
           $value_dice_rolls,
           $value_suppress_npc_interjections
         ),
-        function (int $value_campaign_id, int|string $value_dungeon_id, string $value_room_id, string $value_narrative, array $value_actions = [], array $value_dice_rolls = []) use ($callbacks): void {
+        function (int $value_campaign_id, int|string $value_dungeon_id, string $value_room_id, string $value_narrative, array $value_actions = [], array $value_dice_rolls = [], array $value_sensory_scope = []) use ($callbacks): void {
           $callbacks->bridgeGmReplyToSessionSystem(
             $value_campaign_id,
             $value_dungeon_id,
             $value_room_id,
             $value_narrative,
             $value_actions,
-            $value_dice_rolls
+            $value_dice_rolls,
+            $value_sensory_scope
           );
         }
       );

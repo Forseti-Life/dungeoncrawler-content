@@ -14,8 +14,24 @@ trait RoomChatServiceGmPipelineTrait {
   protected function generateGmReply(int $campaign_id, string $room_id, int|string $room_index, int|string $dungeon_id, array &$dungeon_data, ?int $character_id = NULL, ?string $encounter_prefix = NULL, string $channel = 'room', array $gm_context = []): ?array {
     $gm_started_at = hrtime(true);
     $chat = $dungeon_data['rooms'][$room_index]['chat'] ?? [];
+    $prompt_dungeon_data = $character_id !== NULL
+      ? $this->scopeRoomDungeonForObserver(
+        $dungeon_data,
+        $room_id,
+        $character_id
+      )
+      : $dungeon_data;
+    $prompt_room_meta = $this->findRoomChatRoom(
+      $prompt_dungeon_data,
+      $room_id
+    );
+    $prompt_chat = is_array($prompt_room_meta['chat'] ?? NULL)
+      ? $prompt_room_meta['chat']
+      : [];
+    $latest_player_scope_message =
+      $this->latestPlayerRoomChatMessage($prompt_room_meta);
     $is_room_entry = $this->isEffectiveRoomEntryTurn($chat);
-    $room_meta = $dungeon_data['rooms'][$room_index] ?? [];
+    $room_meta = $prompt_room_meta;
     $gm_response_cache_key = NULL;
     $checked_response = NULL;
     $response_source = 'unresolved';
@@ -26,11 +42,24 @@ trait RoomChatServiceGmPipelineTrait {
       $campaign_id,
       $room_id,
       $room_meta,
-      $dungeon_data,
-      $chat,
+      $prompt_dungeon_data,
+      $prompt_chat,
       $is_room_entry,
       new GmTurnCoordinatorCallbacks(
-        fn (int $callback_campaign_id, string $callback_room_id, array $callback_dungeon_data): array => $this->gatherRoomNpcsWithProfiles($callback_campaign_id, $callback_room_id, $callback_dungeon_data),
+        fn (int $callback_campaign_id, string $callback_room_id, array $callback_dungeon_data): array => is_array($latest_player_scope_message)
+          ? $this->scopeRoomNpcsByMessage(
+            $this->gatherRoomNpcsWithProfiles(
+              $callback_campaign_id,
+              $callback_room_id,
+              $callback_dungeon_data
+            ),
+            $latest_player_scope_message
+          )
+          : $this->gatherRoomNpcsWithProfiles(
+            $callback_campaign_id,
+            $callback_room_id,
+            $callback_dungeon_data
+          ),
         fn (array $callback_room_npcs, string $callback_latest_player_message): ?array => $channel === 'room' ? $this->resolveDirectlyAddressedNpc($callback_room_npcs, $callback_latest_player_message, FALSE) : NULL,
         fn (array $callback_room_meta, array $callback_room_npcs): ?array => $channel === 'room' ? $this->resolveExplicitRoomConversationNpc($callback_room_meta, $callback_room_npcs) : NULL,
         fn (array $callback_chat, array $callback_room_npcs): ?array => $channel === 'room' ? $this->resolveActiveDirectConversationNpc($callback_chat, $callback_room_npcs) : NULL,
@@ -68,7 +97,7 @@ trait RoomChatServiceGmPipelineTrait {
       $latest_player_message,
       $room_meta,
       $room_id,
-      $dungeon_data,
+      $prompt_dungeon_data,
       $is_room_entry,
       $char_data,
       $character_id
@@ -106,8 +135,18 @@ trait RoomChatServiceGmPipelineTrait {
       // Build read-only prompt context scoped to this room so prior-room
       // conversations and unrelated campaign notes do not bleed into this turn.
       $stage_started_at = hrtime(true);
-      $session_context = $this->buildCompactSessionContext($session_key, $campaign_id, 2, 900, 320, FALSE);
-      $actor_grounding = $this->buildRoomActorGroundingSummary($campaign_id, $room_id, $dungeon_data);
+      $session_context = '';
+      $actor_grounding = $this->buildRoomActorGroundingSummary(
+        $campaign_id,
+        $room_id,
+        $prompt_dungeon_data,
+        is_array($latest_player_scope_message['sensory_scope'] ?? NULL)
+          ? (array) (
+            $latest_player_scope_message['sensory_scope']['visible_actor_ids']
+            ?? []
+          )
+          : []
+      );
       $room_quest_context = $this->buildRoomQuestbookPromptContext($campaign_id, $room_id, $character_id);
       $storyline_branch_context = $this->buildGmStorylineBranchPromptContext($campaign_id);
       if ($storyline_branch_context !== '') {
@@ -134,7 +173,7 @@ trait RoomChatServiceGmPipelineTrait {
       $prompt = (string) ($prompt_artifact_payload['prompt'] ?? '');
       $speaker_actor = $this->resolveSensoryPromptActor(
         $character_id,
-        $dungeon_data
+        $prompt_dungeon_data
       );
       if (is_array($speaker_actor)) {
         $actor_ref = (string) (
@@ -147,7 +186,7 @@ trait RoomChatServiceGmPipelineTrait {
           . $this->sensoryPerception->promptContext(
             $actor_ref,
             $speaker_actor,
-            $dungeon_data,
+            $prompt_dungeon_data,
             ['utterance' => $latest_player_message]
           )
           . "\n</sensory_interaction_context>";
@@ -182,7 +221,7 @@ trait RoomChatServiceGmPipelineTrait {
 
       // Build full room inventory for GM awareness.
       $room_inventory = $this->actionProcessor->buildRoomInventory(
-        $campaign_id, $room_id, $room_meta, $dungeon_data
+        $campaign_id, $room_id, $room_meta, $prompt_dungeon_data
       );
       $this->recordDebugStage('gm.room_inventory', $stage_started_at, [
         'summary' => $this->summarizeRoomInventory($room_inventory),
@@ -195,7 +234,7 @@ trait RoomChatServiceGmPipelineTrait {
           $char_data,
           $room_meta,
           $room_inventory,
-          $dungeon_data,
+          $prompt_dungeon_data,
           $room_index,
           $action_availability
         );
@@ -320,7 +359,23 @@ trait RoomChatServiceGmPipelineTrait {
         },
         fn (string $callback_narrative, array $callback_actions = [], ?array $callback_state_diff = NULL, ?array $callback_navigation_result = NULL): string => $this->buildVisibleGmNarrative($callback_narrative, $callback_actions, $callback_state_diff, $callback_navigation_result),
         fn (string $callback_narrative, array $callback_actions = [], array $callback_dice_rolls = [], bool $callback_suppress_npc_interjections = FALSE): array => $this->buildGmRoomResponsePayload($callback_narrative, $callback_actions, $callback_dice_rolls, $callback_suppress_npc_interjections),
-        fn (int $callback_campaign_id, string $callback_room_id, string $callback_content, string $callback_speaker): ?array => $this->bridgeGmReplyToSessionSystem($callback_campaign_id, $callback_room_id, $callback_content, $callback_speaker)
+        fn (
+          int $callback_campaign_id,
+          int|string $callback_dungeon_id,
+          string $callback_room_id,
+          string $callback_narrative,
+          array $callback_actions = [],
+          array $callback_dice_rolls = [],
+          array $callback_sensory_scope = []
+        ) => $this->bridgeGmReplyToSessionSystem(
+          $callback_campaign_id,
+          $callback_dungeon_id,
+          $callback_room_id,
+          $callback_narrative,
+          $callback_actions,
+          $callback_dice_rolls,
+          $callback_sensory_scope
+        )
       ),
       self::MAX_MESSAGES_PER_ROOM
     );
@@ -628,7 +683,7 @@ trait RoomChatServiceGmPipelineTrait {
     $decoded_record_data = NULL;
     $preferred_dungeon_id = trim((string) $preferred_dungeon_id);
     if ($preferred_dungeon_id !== '') {
-      $preferred_record = $this->database->select('dc_campaign_dungeons', 'd')
+      $preferred_record = $this->database->select('dc_campaign_maps', 'd')
         ->fields('d', ['dungeon_id', 'dungeon_data', 'updated'])
         ->condition('campaign_id', $campaign_id)
         ->condition('dungeon_id', $preferred_dungeon_id)
@@ -662,7 +717,7 @@ trait RoomChatServiceGmPipelineTrait {
       }
     }
 
-    $records = $this->database->select('dc_campaign_dungeons', 'd')
+    $records = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['dungeon_id', 'updated'])
       ->condition('campaign_id', $campaign_id)
       ->orderBy('updated', 'DESC')
@@ -680,7 +735,7 @@ trait RoomChatServiceGmPipelineTrait {
       $active_room_match = NULL;
       $active_room_match_data = NULL;
       foreach ($records as $candidate) {
-        $candidate_record = $this->database->select('dc_campaign_dungeons', 'd')
+        $candidate_record = $this->database->select('dc_campaign_maps', 'd')
           ->fields('d', ['dungeon_id', 'dungeon_data', 'updated'])
           ->condition('campaign_id', $campaign_id)
           ->condition('dungeon_id', (string) ($candidate['dungeon_id'] ?? ''))
@@ -725,7 +780,7 @@ trait RoomChatServiceGmPipelineTrait {
       }
       if ($matched_record === NULL) {
         if ($allow_room_absent) {
-          $latest_record = $this->database->select('dc_campaign_dungeons', 'd')
+          $latest_record = $this->database->select('dc_campaign_maps', 'd')
             ->fields('d', ['dungeon_id', 'dungeon_data', 'updated'])
             ->condition('campaign_id', $campaign_id)
             ->orderBy('updated', 'DESC')
@@ -747,7 +802,7 @@ trait RoomChatServiceGmPipelineTrait {
       }
     }
     else {
-      $latest_record = $this->database->select('dc_campaign_dungeons', 'd')
+      $latest_record = $this->database->select('dc_campaign_maps', 'd')
         ->fields('d', ['dungeon_id', 'dungeon_data', 'updated'])
         ->condition('campaign_id', $campaign_id)
         ->orderBy('updated', 'DESC')

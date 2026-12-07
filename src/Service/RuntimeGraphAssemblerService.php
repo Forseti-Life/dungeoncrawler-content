@@ -8,7 +8,7 @@ use Drupal\Core\Database\Connection;
  * Builds runtime dungeon graph payloads from campaign room and connector tables.
  *
  * This service is the first cutover step away from taking graph truth from
- * dc_campaign_dungeons.dungeon_data. It still accepts an existing server-side
+ * dc_campaign_maps.dungeon_data. It still accepts an existing server-side
  * snapshot as input so non-graph delivery state can remain compatible while the
  * graph is rebuilt from authoritative campaign tables.
  */
@@ -110,7 +110,7 @@ class RuntimeGraphAssemblerService {
     }
     if ($active_room_id !== '' && !isset($campaign_room_meta[$active_room_id])) {
       throw new \RuntimeException(sprintf(
-        'Runtime graph assembly contract violation: active room %s is missing from dc_campaign_rooms for campaign %d.',
+        'Runtime graph assembly contract violation: active room %s is missing from dc_campaign_districts for campaign %d.',
         $active_room_id,
         $campaign_id
       ));
@@ -310,7 +310,7 @@ class RuntimeGraphAssemblerService {
       return [];
     }
 
-    $rows = $this->database->select('dc_campaign_rooms', 'r')
+    $rows = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id', 'name', 'description', 'environment_tags', 'layout_data', 'contents_data', 'source_room_id'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', array_values(array_unique($room_ids)), 'IN')
@@ -347,7 +347,7 @@ class RuntimeGraphAssemblerService {
       return [];
     }
 
-    $rows = $this->database->select('dc_campaign_rooms', 'r')
+    $rows = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id', 'name'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', array_values(array_unique($room_ids)), 'IN')
@@ -379,7 +379,7 @@ class RuntimeGraphAssemblerService {
       return [];
     }
 
-    $rows = $this->database->select('dc_campaign_rooms', 'r')
+    $rows = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id'])
       ->condition('campaign_id', $campaign_id)
       ->execute()

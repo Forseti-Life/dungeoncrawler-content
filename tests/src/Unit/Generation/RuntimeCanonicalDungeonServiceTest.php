@@ -16,6 +16,49 @@ use PHPUnit\Framework\TestCase;
  */
 final class RuntimeCanonicalDungeonServiceTest extends TestCase {
 
+  public function testRuntimeDungeonBuildsCampaignAggregateWithoutPublishing(): void {
+    $draft_id = '11111111-1111-4111-8111-111111111111';
+    $draft = [
+      'draft_id' => $draft_id,
+      'revision' => 2,
+      'dungeon' => [
+        'dungeon_id' => 'runtime-map',
+        'name' => 'Runtime map',
+        'room_placements' => [],
+        'metadata' => [],
+      ],
+    ];
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('createDraft')->willReturn($draft);
+    $editor->method('roomLibrary')->willReturn([]);
+    $editor->method('applyCommand')->willReturn(['draft' => $draft]);
+    $editor->method('getDraft')->willReturn($draft);
+    $editor->method('validateDraft')->willReturn(['findings' => []]);
+    $editor->expects($this->never())->method('publish');
+    $editor->expects($this->once())->method('discardRuntimeDraft')->with($draft_id);
+    $planner = $this->createMock(CanonicalDungeonLayoutPlanService::class);
+    $planner->method('generateDungeonLayoutPlan')->willReturn([
+      'command_plan' => ['base_revision' => 2, 'steps' => []],
+      'preview_summary' => ['placements' => 0],
+    ]);
+    $service = new RuntimeCanonicalDungeonService(
+      NULL,
+      $editor,
+      $planner,
+      $this->createMock(CampaignInitializationService::class),
+      $this->createMock(UuidInterface::class)
+    );
+    $result = $service->buildRuntimeGeneratedDungeon([
+      'campaign_id' => 7,
+      'theme' => 'sewer',
+      'room_count' => 3,
+      'seed' => 42,
+      'canonical_generation_wait' => TRUE,
+    ]);
+    $this->assertSame('runtime-map', $result['dungeon_id']);
+    $this->assertSame(7, $result['generated_by']['campaign_id']);
+  }
+
   public function testProviderFailureReturnsRuntimeReceiptAndWritesNoCampaignRows(): void {
     $editor = $this->createMock(DungeonEditorService::class);
     $editor->expects($this->once())

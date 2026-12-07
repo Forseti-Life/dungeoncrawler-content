@@ -1544,12 +1544,18 @@ trait RoomChatServiceIntentAndDeterminismTrait {
       $live_entity
     );
 
-    // Build NPC session context (conversation memory).
-    $session_key = $this->sessionManager->npcSessionKey($campaign_id, $entity_ref);
-    $session_context = $this->buildCompactSessionContext($session_key, $campaign_id, 3, 900, 320);
+    // Room dialogue is grounded only in audience-scoped chat. The shared NPC
+    // session may contain older room-wide observations and cannot establish
+    // what this NPC perceived on the current turn.
+    $session_context = '';
 
     // Get recent room chat for conversational flow.
-    $chat = $dungeon_data['rooms'][$room_index]['chat'] ?? [];
+    $chat = $this->filterRoomChatForActor(
+      is_array($dungeon_data['rooms'][$room_index]['chat'] ?? NULL)
+        ? $dungeon_data['rooms'][$room_index]['chat']
+        : [],
+      $entity_ref
+    );
     $recent = array_slice($chat, -4);
     $history_lines = [];
     foreach ($recent as $msg) {

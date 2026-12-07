@@ -87,71 +87,6 @@ class CharacterCreationStepFormTest extends UnitTestCase {
   /**
    * @dataProvider equipmentWrites
    */
-  public function testEquipmentWritesRejectUncomposedActorsBeforeSaving(string $method): void {
-    $options = ['database' => ':memory:'];
-    $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, state_data TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_item_instances} (item_instance_id TEXT)');
-    $database->insert('dc_campaign_characters')->fields([
-      'id' => 1,
-      'campaign_id' => 1,
-      'state_data' => '{"storyline_actor_source_hash":"unverified"}',
-    ])->execute();
-    $database->insert('dc_campaign_item_instances')->fields(['item_instance_id' => 'existing'])->execute();
-    $form = (new \ReflectionClass(CharacterCreationStepForm::class))->newInstanceWithoutConstructor();
-    (new \ReflectionProperty(CharacterCreationStepForm::class, 'database'))->setValue($form, $database);
-    $args = $method === 'persistSubmittedDraft'
-      ? [new FormState(), [], 7, 1, 1, 1, FALSE, [['id' => 'new']]]
-      : [1, 1, [['id' => 'new']]];
-    try {
-      (new \ReflectionMethod($form, $method))->invokeArgs($form, $args);
-      $this->fail('Equipment writes must not bypass source composition.');
-    }
-    catch (\LogicException $exception) {
-      $this->assertSame('storyline_actor_inventory_composition_unavailable:1', $exception->getMessage());
-    }
-    $this->assertSame('existing', $database->query('SELECT item_instance_id FROM {dc_campaign_item_instances}')->fetchField());
-  }
-
-  public static function equipmentWrites(): array {
-    return [['persistSubmittedDraft'], ['createCampaignItemInstances']];
-  }
-
-  /**
-   * Gear replacement rechecks actor composition inside its transaction.
-   */
-  public function testEquipmentReplacementRechecksActor(): void {
-    $options = ['database' => ':memory:'];
-    $database = new class(SqliteConnection::open($options), $options) extends SqliteConnection {
-
-      /**
-       * Simulates an actor becoming marked after preflight.
-       */
-      public function startTransaction($name = '') {
-        $this->update('dc_campaign_characters')->fields([
-          'state_data' => '{"storyline_actor_source_hash":"unverified"}',
-        ])->condition('id', 1)->execute();
-        return parent::startTransaction($name);
-      }
-
-    };
-    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, state_data TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_item_instances} (item_instance_id TEXT)');
-    $database->insert('dc_campaign_characters')->fields(['id' => 1, 'campaign_id' => 1, 'state_data' => '{}'])->execute();
-    $database->insert('dc_campaign_item_instances')->fields(['item_instance_id' => 'existing'])->execute();
-    $form = (new \ReflectionClass(CharacterCreationStepForm::class))->newInstanceWithoutConstructor();
-    (new \ReflectionProperty(CharacterCreationStepForm::class, 'database'))->setValue($form, $database);
-    try {
-      (new \ReflectionMethod($form, 'createCampaignItemInstances'))->invoke($form, 1, 1, [['id' => 'new']]);
-      $this->fail('A newly marked actor must block gear replacement.');
-    }
-    catch (\LogicException $exception) {
-      $this->assertSame('storyline_actor_inventory_composition_unavailable:1', $exception->getMessage());
-    }
-    $this->assertSame('existing', $database->query('SELECT item_instance_id FROM {dc_campaign_item_instances}')->fetchField());
-    $this->assertFalse($database->inTransaction());
-  }
-
   /**
    * A failed gear batch restores the previously persisted instances.
    */
@@ -160,6 +95,13 @@ class CharacterCreationStepFormTest extends UnitTestCase {
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, state_data TEXT)');
     $database->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT, item_id TEXT, location_type TEXT, location_ref TEXT, quantity INTEGER, state_data TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, item_instance_id))');
+    $database->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, source_content_id TEXT, source_version TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, created INTEGER, updated INTEGER, PRIMARY KEY (campaign_id, content_type, content_id))');
+    $database->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, version TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, source_file TEXT)');
+    $database->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item', 'content_id' => 'new', 'version' => '1.0.0',
+      'name' => 'New', 'schema_data' => '{"item_type":"gear"}',
+      'source_file' => 'definition_editor',
+    ])->execute();
     $database->insert('dc_campaign_characters')->fields(['id' => 1, 'campaign_id' => 1, 'state_data' => '{}'])->execute();
     $database->insert('dc_campaign_item_instances')->fields([
       'campaign_id' => 1,
@@ -649,31 +591,25 @@ class CharacterCreationStepFormTest extends UnitTestCase {
       ->method('loadCharacter')
       ->with(77)
       ->willReturn((object) [
+        'id' => 77,
+        'uuid' => 'pc-uuid',
         'campaign_id' => $campaign_id,
+        'character_id' => $campaign_id > 0 ? 12 : 0,
         'instance_id' => 'pc-meris-77',
+        'lifecycle_state' => $campaign_id > 0 ? 'campaign_runtime' : 'draft_library',
       ]);
 
     $database = $this->createMock(Connection::class);
     $database->method('startTransaction')->willReturn(new class() {
       public function rollBack(): void {}
     });
-    $update = new class() {
-        public array $fields = [];
-        public function fields(array $fields): self {
-          $this->fields = $fields;
-          return $this;
-        }
-        public function condition(string $field, mixed $value): self {
-          return $this;
-        }
-        public function execute(): int {
-          return 1;
-        }
-      };
-    $database->expects($this->once())
-      ->method('update')
-      ->with('dc_campaign_characters')
-      ->willReturn($update);
+    $database->expects($this->never())->method('update');
+    $written_fields = [];
+    $character_manager->expects($this->once())->method('commitPreparedActorWrite')
+      ->willReturnCallback(static function (string $uuid, int $version, string $type, array $fields) use (&$written_fields): array {
+        $written_fields = $fields;
+        return ['committed' => TRUE];
+      });
 
     $institution_membership = $this->createMock(InstitutionMembershipService::class);
     $institution_membership->expects($campaign_id > 0 ? $this->once() : $this->never())
@@ -705,14 +641,14 @@ class CharacterCreationStepFormTest extends UnitTestCase {
     $saved_character_id = $method->invoke($form, 77, $schema_data, 4, $campaign_id);
 
     $this->assertSame(77, $saved_character_id);
-    $this->assertSame($complete ? 1 : 0, $update->fields['status']);
+    $this->assertSame($complete ? 1 : 0, $written_fields['status']);
     $this->assertSame(
       $campaign_id > 0
-        ? ($complete ? 'campaign_runtime' : 'campaign_draft')
+        ? 'campaign_runtime'
         : ($complete ? 'ready_library' : 'draft_library'),
-      $update->fields['lifecycle_state']
+      $written_fields['lifecycle_state']
     );
-    $persisted = json_decode($update->fields['character_data'], TRUE);
+    $persisted = json_decode($written_fields['character_data'], TRUE);
     $this->assertSame($complete, $persisted['wizard_complete']);
     $this->assertSame($complete, $persisted['wizard']['wizard_complete']);
   }
@@ -749,8 +685,10 @@ class CharacterCreationStepFormTest extends UnitTestCase {
       ->method('loadCharacter')
       ->with(77)
       ->willReturn((object) [
+        'uuid' => 'pc-uuid',
         'campaign_id' => 70,
         'instance_id' => 'pc-meris-77',
+        'lifecycle_state' => 'campaign_runtime',
       ]);
 
     $database = $this->createMock(Connection::class);
@@ -762,14 +700,7 @@ class CharacterCreationStepFormTest extends UnitTestCase {
           public function rollBack(): void {}
         };
       });
-    $database->expects($this->once())
-      ->method('update')
-      ->with('dc_campaign_characters')
-      ->willReturn(new class() {
-        public function fields(array $fields): self { return $this; }
-        public function condition(string $field, mixed $value): self { return $this; }
-        public function execute(): int { return 1; }
-      });
+    $character_manager->expects($this->once())->method('commitPreparedActorWrite');
 
     $registry = $this->createMock(CampaignSubjectRegistryService::class);
     $registry->expects($this->once())
@@ -825,19 +756,17 @@ class CharacterCreationStepFormTest extends UnitTestCase {
       ->method('loadCharacter')
       ->with(77)
       ->willReturn((object) [
+        'uuid' => 'pc-uuid',
         'campaign_id' => 70,
         'instance_id' => 'pc-meris-77',
+        'lifecycle_state' => 'campaign_runtime',
       ]);
 
     $database = $this->createMock(Connection::class);
     $database->method('startTransaction')->willReturn(new class() {
       public function rollBack(): void {}
     });
-    $database->method('update')->willReturn(new class() {
-      public function fields(array $fields): self { return $this; }
-      public function condition(string $field, mixed $value): self { return $this; }
-      public function execute(): int { return 1; }
-    });
+    $character_manager->expects($this->once())->method('commitPreparedActorWrite');
 
     $registry = $this->createMock(CampaignSubjectRegistryService::class);
     $registry->expects($this->once())
@@ -846,7 +775,7 @@ class CharacterCreationStepFormTest extends UnitTestCase {
         70,
         $this->callback(static function (array $request): bool {
           return ($request['display_name'] ?? NULL) === 'Moon Harbor'
-            && ($request['source_asset_id'] ?? NULL) === '77';
+            && ($request['metadata']['created_by_character_id'] ?? NULL) === 77;
         })
       )
       ->willReturn(['subject_id' => 'institution_settlement_moon-harbor']);
@@ -880,7 +809,7 @@ class CharacterCreationStepFormTest extends UnitTestCase {
   /**
    * @covers ::saveCharacter
    */
-  public function testSaveCharacterUsesRequestedCampaignForUnboundDraftStructuredAffiliations(): void {
+  public function testSaveCharacterRejectsMovingLibraryDraftIntoCampaign(): void {
     $character_manager = $this->createMock(CharacterManager::class);
     $character_manager->method('canonicalizeCharacterData')
       ->willReturnCallback(static fn(array $input): array => $input);
@@ -898,35 +827,11 @@ class CharacterCreationStepFormTest extends UnitTestCase {
         'instance_id' => 'pc-meris-77',
       ]);
 
-    $update_query = new class() {
-      public array $fields = [];
-      public function fields(array $fields): self {
-        $this->fields = $fields;
-        return $this;
-      }
-      public function condition(string $field, mixed $value): self {
-        return $this;
-      }
-      public function execute(): int {
-        return 1;
-      }
-    };
     $database = $this->createMock(Connection::class);
-    $database->method('startTransaction')->willReturn(new class() {
-      public function rollBack(): void {}
-    });
-    $database->method('update')->with('dc_campaign_characters')->willReturn($update_query);
+    $database->expects($this->never())->method('startTransaction');
 
     $registry = $this->createMock(CampaignSubjectRegistryService::class);
-    $registry->expects($this->once())
-      ->method('resolveOrCreateInstitutionSubject')
-      ->with(
-        70,
-        $this->callback(static function (array $request): bool {
-          return ($request['display_name'] ?? NULL) === 'Moon Harbor';
-        })
-      )
-      ->willReturn(['subject_id' => 'institution_settlement_moon-harbor']);
+    $registry->expects($this->never())->method('resolveOrCreateInstitutionSubject');
 
     $form = $this->buildFormObject(
       $character_manager,
@@ -946,6 +851,7 @@ class CharacterCreationStepFormTest extends UnitTestCase {
 
     $method = new \ReflectionMethod($form, 'saveCharacter');
     $method->setAccessible(TRUE);
+    $this->expectException(\Symfony\Component\HttpKernel\Exception\BadRequestHttpException::class);
     $method->invoke($form, 77, [
       'name' => 'Meris',
       'level' => 1,
@@ -953,7 +859,6 @@ class CharacterCreationStepFormTest extends UnitTestCase {
       'position' => ['q' => 0, 'r' => 0, 'room_id' => ''],
     ], 4, 70, $form_state, 6);
 
-    $this->assertSame(70, $update_query->fields['campaign_id'] ?? NULL);
   }
 
   /**
@@ -1015,14 +920,13 @@ class CharacterCreationStepFormTest extends UnitTestCase {
   /**
    * @covers ::resolveEffectiveCampaignId
    */
-  public function testResolveEffectiveCampaignIdUsesRequestForUnboundDraft(): void {
+  public function testResolveEffectiveCampaignIdRejectsCampaignForLibraryDraft(): void {
     $form = $this->buildFormObject($this->createMock(CharacterManager::class), NULL, NULL, 12);
     $method = new \ReflectionMethod($form, 'resolveEffectiveCampaignId');
     $method->setAccessible(TRUE);
 
-    $resolved = $method->invoke($form, (object) ['campaign_id' => 0], 12);
-
-    $this->assertSame(12, $resolved);
+    $this->expectException(\Symfony\Component\HttpKernel\Exception\BadRequestHttpException::class);
+    $method->invoke($form, (object) ['campaign_id' => 0], 12);
   }
 
   /**
@@ -1121,114 +1025,6 @@ class CharacterCreationStepFormTest extends UnitTestCase {
     $this->assertSame(8, $result['wizard']['step']);
     $this->assertSame('human', $result['wizard']['ancestry']);
     $this->assertArrayNotHasKey('stale_only', $result['wizard']);
-  }
-
-  /**
-   * @covers ::ensureCampaignCharacterHasCanonicalSource
-   */
-  public function testEnsureCampaignCharacterHasCanonicalSourceReplacesSelfLinkWithLibraryRow(): void {
-    $runtime = (object) [
-      'id' => 77,
-      'uid' => 9,
-      'campaign_id' => 12,
-      'character_id' => 77,
-      'source_character_id' => 77,
-      'instance_id' => 'pc-self-77',
-      'role' => 'player',
-      'type' => 'pc',
-      'status' => 0,
-      'portrait' => '/images/burasco.png',
-      'default_locations' => json_encode(['room' => 'starter-room'], JSON_UNESCAPED_UNICODE),
-      'location_type' => 'global',
-      'location_ref' => '',
-      'character_data' => json_encode([
-        'name' => 'Burasco',
-        'level' => 8,
-        'step' => 8,
-        'ancestry' => 'human',
-        'class' => 'wizard',
-      ]),
-    ];
-    $library = (object) [
-      'id' => 101,
-      'uid' => 9,
-      'campaign_id' => 0,
-      'character_id' => 0,
-      'source_character_id' => NULL,
-      'lifecycle_state' => 'ready_library',
-    ];
-    $character_manager = $this->createMock(CharacterManager::class);
-    $character_manager->expects($this->exactly(2))
-      ->method('loadCharacter')
-      ->willReturnCallback(static fn(int $id) => $id === 77 ? $runtime : $library);
-    $character_manager->method('canonicalizeCharacterData')
-      ->willReturnCallback(static fn(array $input): array => $input);
-    $character_manager->method('extractHotColumnsFromData')
-      ->willReturn([
-        'hp_current' => 8,
-        'hp_max' => 8,
-        'armor_class' => 15,
-      ]);
-
-    $runtime_resolver = $this->createMock(CampaignCharacterRuntimeResolverService::class);
-    $runtime_resolver->expects($this->once())
-      ->method('upsertRuntimeRecord')
-      ->with(12, $runtime, $library)
-      ->willReturn(['id' => 77, 'instance_id' => 'pc-12-101']);
-    $runtime_resolver->expects($this->once())
-      ->method('ensureCanonicalLibraryFollowerDataset')
-      ->with(101);
-
-    $insert_builder = NULL;
-    $database = $this->createMock(Connection::class);
-    $database->method('insert')
-      ->willReturnCallback(static function (string $table) use (&$insert_builder): object {
-        $insert_builder = new class() {
-          public array $fields = [];
-
-          public function fields(array $fields): self {
-            $this->fields = $fields;
-            return $this;
-          }
-
-          public function execute(): int {
-            return 101;
-          }
-        };
-
-        return $insert_builder;
-      });
-    $database->expects($this->never())->method('update');
-
-    $time = $this->createMock(TimeInterface::class);
-    $time->method('getRequestTime')->willReturn(1700000000);
-    $uuid = $this->createMock(UuidInterface::class);
-    $uuid->method('generate')->willReturn('library-instance-uuid');
-
-    $form = $this->buildFormObject(
-      $character_manager,
-      NULL,
-      $database,
-      12,
-      NULL,
-      NULL,
-      NULL,
-      NULL,
-      $runtime_resolver,
-      $time,
-      $uuid
-    );
-
-    $method = new \ReflectionMethod($form, 'ensureCampaignCharacterHasCanonicalSource');
-    $method->setAccessible(TRUE);
-    $method->invoke($form, 77, 12);
-
-    $this->assertSame('library-instance-uuid', $insert_builder->fields['uuid'] ?? NULL);
-    $this->assertSame(0, $insert_builder->fields['campaign_id'] ?? NULL);
-    $this->assertArrayHasKey('source_character_id', $insert_builder->fields);
-    $this->assertNull($insert_builder->fields['source_character_id']);
-    $this->assertSame('/images/burasco.png', $insert_builder->fields['portrait'] ?? NULL);
-    $this->assertSame('{"room":"starter-room"}', $insert_builder->fields['default_locations'] ?? NULL);
   }
 
   private function buildFormObject(CharacterManager $character_manager, ?FeatLibraryService $feat_library = NULL, ?Connection $database = NULL, int $campaign_id = 70, ?CampaignSubjectRegistryService $campaign_subject_registry = NULL, ?InstitutionNormalizationService $institution_normalization = NULL, ?FactionGenerationService $faction_generation = NULL, ?InstitutionMembershipService $institution_membership = NULL, ?CampaignCharacterRuntimeResolverService $runtime_resolver = NULL, ?TimeInterface $time = NULL, ?UuidInterface $uuid = NULL): CharacterCreationStepForm {

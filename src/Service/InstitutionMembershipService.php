@@ -236,11 +236,26 @@ class InstitutionMembershipService {
       throw new \RuntimeException('Campaign relationship storage is not installed.');
     }
 
+    $transaction = $this->database->startTransaction();
+    try {
+      $count = $this->syncPreparedMemberships($campaign_id, $source_type, $source_id, $institution_inputs, $preserve_existing);
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+    unset($transaction);
+    return $count;
+  }
+
+  /**
+   * Synchronizes membership subjects, relationships and sentiments together.
+   */
+  private function syncPreparedMemberships(int $campaign_id, string $source_type, string $source_id, array $institution_inputs, bool $preserve_existing): int {
     $prepared_memberships = $this->withInheritedMemberships(
       $campaign_id,
       $this->prepareMembershipSyncInputs($campaign_id, $institution_inputs)
     );
-    $this->database->startTransaction();
 
     $active_subject_ids = [];
     $desired_membership_ids = [];
@@ -251,7 +266,7 @@ class InstitutionMembershipService {
       $input = $prepared_membership['input'];
       $subject = is_array($prepared_membership['subject'] ?? NULL)
         ? $prepared_membership['subject']
-        : $this->campaignSubjectRegistry->resolveOrCreateInstitutionSubject($campaign_id, $input, $preserve_existing);
+        : $this->campaignSubjectRegistry->resolveOrCreateInstitutionSubject($campaign_id, $input, TRUE);
 
       $resolved_subject_id = trim((string) ($subject['subject_id'] ?? ''));
       $resolved_domain = trim((string) ($subject['subject_domain'] ?? ($prepared_membership['normalized']['domain'] ?? '')));
@@ -740,7 +755,7 @@ class InstitutionMembershipService {
         $resolved_domain = trim((string) ($resolved_subject['subject_domain'] ?? ''));
         $resolved_display_name = trim((string) ($resolved_subject['display_name'] ?? ''));
         if ($resolved_subject_id === '' || $resolved_domain === '' || $resolved_display_name === '') {
-          $resolved_subject = $this->campaignSubjectRegistry->resolveOrCreateInstitutionSubject($campaign_id, $subject_input);
+          $resolved_subject = $this->campaignSubjectRegistry->resolveOrCreateInstitutionSubject($campaign_id, $subject_input, TRUE);
         }
 
         $resolved_subject_id = trim((string) ($resolved_subject['subject_id'] ?? ''));
@@ -1032,7 +1047,7 @@ class InstitutionMembershipService {
             'seed_source' => 'actor_sentiment_seed',
             'sentiment_domain' => 'ancestry',
           ],
-        ]);
+        ], TRUE);
         $subject_id = trim((string) ($subject['subject_id'] ?? ''));
         if ($subject_id !== '') {
           $subjects[$subject_id] = [
@@ -1065,7 +1080,7 @@ class InstitutionMembershipService {
             'seed_source' => 'actor_sentiment_seed',
             'sentiment_domain' => 'class',
           ],
-        ]);
+        ], TRUE);
         $subject_id = trim((string) ($subject['subject_id'] ?? ''));
         if ($subject_id !== '') {
           $subjects[$subject_id] = [
@@ -1601,10 +1616,17 @@ class InstitutionMembershipService {
       return $npc_data;
     }
 
-    $owner_row = $this->database->select('dc_campaign_characters', 'c')
+    $query = $this->database->select('dc_campaign_characters', 'c')
       ->fields('c', ['ancestry', 'class', 'character_data'])
       ->condition('campaign_id', $campaign_id)
+      ->condition('type', 'pc');
+    $query->condition($query->orConditionGroup()
+      ->condition('id', $owner_character_id)
       ->condition('character_id', $owner_character_id)
+      ->condition('source_character_id', $owner_character_id));
+    $query->addExpression('CASE WHEN c.id = :owner_id THEN 0 ELSE 1 END', 'owner_rank', [':owner_id' => $owner_character_id]);
+    $owner_row = $query
+      ->orderBy('owner_rank')
       ->orderBy('id', 'DESC')
       ->range(0, 1)
       ->execute()
@@ -1632,7 +1654,7 @@ class InstitutionMembershipService {
    * Resolve owning campaign character id from familiar/NPC payload context.
    */
   protected function resolveNpcOwnerCharacterId(int $campaign_id, string $npc_entity_ref, array $npc_data): int {
-    $candidate = $this->extractPositiveInt($npc_data, ['source_character_id', 'owner_character_id']);
+    $candidate = $this->extractPositiveInt($npc_data, ['owner_character_id']);
     if ($candidate > 0) {
       return $candidate;
     }
@@ -1648,8 +1670,9 @@ class InstitutionMembershipService {
     }
 
     $row = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['source_character_id', 'character_id'])
+      ->fields('c', ['source_character_id', 'state_data'])
       ->condition('campaign_id', $campaign_id)
+      ->condition('type', 'npc')
       ->condition('instance_id', trim($npc_entity_ref))
       ->orderBy('id', 'DESC')
       ->range(0, 1)
@@ -1658,13 +1681,11 @@ class InstitutionMembershipService {
     if (!is_array($row)) {
       return 0;
     }
-    $source_character_id = isset($row['source_character_id']) && is_numeric($row['source_character_id'])
-      ? (int) $row['source_character_id']
-      : 0;
-    if ($source_character_id > 0) {
-      return $source_character_id;
+    $state = $this->decodeJsonColumn($row['state_data'] ?? NULL);
+    if (($state['_campaign_identity']['source_character_id_role'] ?? NULL) === 'owner') {
+      return (int) ($row['source_character_id'] ?? 0);
     }
-    return isset($row['character_id']) && is_numeric($row['character_id']) ? (int) $row['character_id'] : 0;
+    return 0;
   }
 
   /**

@@ -469,6 +469,13 @@ final class ParticipantEffectTargetAdapter implements EffectTargetAdapterInterfa
         $context
       );
     }
+    if ($kind === 'condition_adjust') {
+      return $this->stateEngine->applyConditionMutation(
+        $participant_id,
+        $mutation,
+        $context
+      );
+    }
     if ($kind === 'condition_remove') {
       $name = (string) ($mutation['condition'] ?? '');
       if ($name === '') {

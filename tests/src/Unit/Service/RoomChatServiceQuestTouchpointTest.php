@@ -20,7 +20,22 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
  */
 class RoomChatServiceQuestTouchpointTest extends UnitTestCase {
 
-  public function testBrokerOfferUsesCampaignStorylineQuestVersion(): void {
+  public function testActivationResolvesLinkedCampaignQuestToSourceIdentity(): void {
+    $service = new class extends RoomChatService {
+      public function __construct() {}
+      public function ids(array $storyline): array {
+        return $this->getStorylineQuestTemplateIdsForActivation($storyline);
+      }
+    };
+    $link = ['instance' => ['source_template_id' => 'source']];
+    $this->assertSame(['source'], $service->ids(['linked_quests' => $link]));
+    $this->assertSame(['source'], $service->ids([
+      'linked_quests' => $link,
+      'chapters' => [['chapter_id' => 'chapter', 'scenes' => [['scene_id' => 'scene', 'quest_ids' => ['instance']]]]],
+    ]));
+  }
+
+  public function testBrokerOfferUsesExistingCampaignQuest(): void {
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaign_storylines} (campaign_id INTEGER, storyline_id TEXT, storyline_data TEXT)');
@@ -35,16 +50,11 @@ class RoomChatServiceQuestTouchpointTest extends UnitTestCase {
       ]], JSON_THROW_ON_ERROR),
     ])->execute();
     $generator = $this->createMock(QuestGeneratorService::class);
-    $generator->expects($this->once())->method('generateQuestFromTemplate')
-      ->with('quest', 1, $this->callback(static fn(array $context): bool => ($context['quest_template_version'] ?? NULL) === '1.0.2' && ($context['storyline_id'] ?? NULL) === 'instance'))
-      ->willReturn(['quest_id' => 'quest-instance']);
+    $generator->expects($this->never())->method('generateQuestFromTemplate');
     $lifecycle = $this->createMock(StorylineQuestLifecycleService::class);
     $lifecycle->expects($this->once())->method('ensureOfferedQuestFromTemplate')
-      ->with(1, 'quest', $this->isType('callable'), NULL, NULL, '1.0.2', 'instance')
-      ->willReturnCallback(static function (int $campaign_id, string $template_id, callable $factory): bool {
-        $factory();
-        return TRUE;
-      });
+      ->with(1, 'quest', $this->isType('callable'), NULL)
+      ->willReturn(FALSE);
     $service = new class extends RoomChatService {
       public function __construct() {}
       public function offer(): void {
@@ -86,7 +96,7 @@ class RoomChatServiceQuestTouchpointTest extends UnitTestCase {
     }
   }
 
-  public function testBrokeredQuestUsesPublishedVersionAndPropagatesFailure(): void {
+  public function testBrokeredQuestUsesCampaignInstanceAndFailsWhenMissing(): void {
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaign_storylines} (campaign_id INTEGER, storyline_id TEXT, template_id TEXT, storyline_data TEXT)');
@@ -109,21 +119,11 @@ class RoomChatServiceQuestTouchpointTest extends UnitTestCase {
       ]], JSON_THROW_ON_ERROR),
     ])->execute();
     $generator = $this->createMock(QuestGeneratorService::class);
-    $calls = 0;
-    $generator->expects($this->exactly(2))->method('generateQuestFromTemplate')
-      ->with('quest', 1, $this->callback(static fn(array $context): bool => ($context['quest_template_version'] ?? NULL) === '1.0.2' && ($context['storyline_id'] ?? NULL) === 'instance'))
-      ->willReturnCallback(static function () use (&$calls): array {
-        $calls++;
-        if ($calls === 2) {
-          throw new \RuntimeException('published quest unavailable');
-        }
-        return ['quest_id' => 'quest-instance'];
-      });
+    $generator->expects($this->never())->method('generateQuestFromTemplate');
     $lifecycle = $this->createMock(StorylineQuestLifecycleService::class);
-    $lifecycle->method('loadQuestByTemplate')->with(1, 'quest', '1.0.2', 'instance')->willReturn(NULL);
-    $lifecycle->method('ensureOfferedQuestFromTemplateAndLoad')
-      ->with(1, 'quest', $this->isType('callable'), '1.0.2', 'instance')
-      ->willReturnCallback(static fn(int $campaign_id, string $template_id, callable $factory): array => $factory());
+    $lifecycle->expects($this->exactly(2))->method('loadQuestByTemplate')
+      ->with(1, 'quest')->willReturnOnConsecutiveCalls(['quest_id' => 'quest-instance'], NULL);
+    $lifecycle->expects($this->never())->method('ensureOfferedQuestFromTemplateAndLoad');
     $service = new class extends RoomChatService {
       public function __construct() {}
       public function broker(): array {
@@ -145,8 +145,37 @@ class RoomChatServiceQuestTouchpointTest extends UnitTestCase {
     $this->setProtectedProperty($service, 'questGenerator', $generator);
     $this->setProtectedProperty($service, 'storylineQuestLifecycleService', $lifecycle);
     $this->assertSame([['quest_id' => 'quest-instance']], $service->broker());
-    $this->expectExceptionMessage('published quest unavailable');
+    $this->expectExceptionMessage('Campaign quest quest is missing from campaign 1.');
     $service->broker();
+  }
+
+  public function testInitiativeMatchesCampaignActorBeforeSameNamedNpc(): void {
+    $service = new class extends RoomChatService {
+      public function __construct() {}
+
+      public function matchParticipant(array $npcs, array $participant): ?array {
+        return $this->matchRoomNpcFromInitiativeParticipant($npcs, $participant, 'district');
+      }
+
+      public function matchTurn(array $npcs, string $actor_id): ?array {
+        return $this->findRoomNpcMatchingActorTurn($npcs, $actor_id);
+      }
+    };
+    $npcs = [
+      ['entity_ref' => 'actor-1', 'profile' => ['display_name' => 'Guard']],
+      ['entity_ref' => 'actor-2', 'profile' => ['display_name' => 'Guard']],
+    ];
+
+    $this->assertSame($npcs[1], $service->matchParticipant($npcs, [
+      'entity_id' => 'actor-2',
+      'entity_ref' => ['content_id' => 'shared-guard'],
+      'name' => 'Guard',
+    ]));
+    $this->assertNull($service->matchParticipant($npcs, ['entity_id' => 'actor-3', 'name' => 'Guard']));
+    $this->assertNull($service->matchParticipant($npcs, ['name' => 'Guard']));
+    $this->assertSame($npcs[0], $service->matchParticipant([$npcs[0]], ['name' => 'Guard']));
+    $this->assertSame($npcs[1], $service->matchTurn($npcs, 'actor-2'));
+    $this->assertNull($service->matchTurn($npcs, 'npc-actor-2'));
   }
 
   /**
@@ -168,7 +197,7 @@ class RoomChatServiceQuestTouchpointTest extends UnitTestCase {
           'room_id' => 'crossroads',
           'confidence' => 'high',
           'quantity' => 1,
-          'matching_mode' => 'typed_receipt',
+          'matching_mode' => 'direct_npc_dialogue',
         ],
       ])
       ->willReturn([
@@ -198,7 +227,8 @@ class RoomChatServiceQuestTouchpointTest extends UnitTestCase {
       [
         'objective_type' => 'interact',
         'objective_id' => 'escort_to_safety_runtime_1',
-        'entity_ref' => 'npc-guard',
+        'entity_ref' => 'npc-someone-else',
+        'matching_mode' => 'typed_receipt',
       ]
     );
   }

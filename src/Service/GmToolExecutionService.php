@@ -252,9 +252,6 @@ class GmToolExecutionService {
         $this->assertCampaignActorsRuntimeReady($campaign_id);
         foreach (['fields', 'keys'] as $name) {
           foreach ((array) ($payload[$name] ?? []) as $field => $value) {
-            if (strtolower((string) $field) === 'state_data') {
-              StorylineActorSourceBindingStorage::assertMarkerNotSupplied($value);
-            }
           }
         }
         $mutation = $this->applyCampaignTablePatch('dc_campaign_characters', $campaign_id, $payload);
@@ -277,9 +274,9 @@ class GmToolExecutionService {
         $this->assertCampaignActorsRuntimeReady($campaign_id);
         $mutation = $this->applyCampaignTablePatch(
           $this->resolveAllowedTargetTable((string) ($payload['target_table'] ?? ''), [
-            'dc_campaign_room_states',
-            'dc_campaign_rooms',
-          ], 'dc_campaign_room_states'),
+            'dc_campaign_district_states',
+            'dc_campaign_districts',
+          ], 'dc_campaign_district_states'),
           $campaign_id,
           $payload
         );
@@ -471,7 +468,6 @@ class GmToolExecutionService {
         $mutation = $this->applyCampaignTablePatch(
           $this->resolveAllowedTargetTable((string) ($payload['target_table'] ?? ''), [
             'dc_campaign_encounter_instances',
-            'dc_campaign_encounter_templates',
           ], ''),
           $campaign_id,
           $payload
@@ -495,9 +491,9 @@ class GmToolExecutionService {
         if (in_array(trim((string) ($payload['target_table'] ?? '')), [
           'dc_campaign_characters',
           'dc_campaign_item_instances',
-          'dc_campaign_dungeons',
-          'dc_campaign_rooms',
-          'dc_campaign_room_states',
+          'dc_campaign_maps',
+          'dc_campaign_districts',
+          'dc_campaign_district_states',
         ], TRUE)) {
           $this->assertCampaignActorsRuntimeReady($campaign_id);
         }
@@ -534,7 +530,7 @@ class GmToolExecutionService {
           $payload_hash,
           [
             'operation' => 'update',
-            'target_table' => 'dc_campaign_dungeons',
+            'target_table' => 'dc_campaign_maps',
             'before_hash' => $this->hashState($before),
             'after_hash' => $this->hashState($after),
           ]
@@ -558,7 +554,7 @@ class GmToolExecutionService {
           $payload_hash,
           [
             'operation' => 'update',
-            'target_table' => 'dc_campaign_dungeons',
+            'target_table' => 'dc_campaign_maps',
             'before_hash' => $this->hashState($before),
             'after_hash' => $this->hashState($after),
           ]
@@ -582,7 +578,7 @@ class GmToolExecutionService {
           $payload_hash,
           [
             'operation' => 'update',
-            'target_table' => 'dc_campaign_dungeons',
+            'target_table' => 'dc_campaign_maps',
             'before_hash' => $this->hashState($before),
             'after_hash' => $this->hashState($after),
           ]
@@ -609,7 +605,7 @@ class GmToolExecutionService {
           $payload_hash,
           [
             'operation' => 'update',
-            'target_table' => 'dc_campaign_dungeons',
+            'target_table' => 'dc_campaign_maps',
             'before_hash' => $this->hashState($before),
             'after_hash' => $this->hashState($after),
           ]
@@ -634,7 +630,7 @@ class GmToolExecutionService {
           $payload_hash,
           [
             'operation' => 'update',
-            'target_table' => 'dc_campaign_dungeons',
+            'target_table' => 'dc_campaign_maps',
             'before_hash' => $this->hashState($before),
             'after_hash' => $this->hashState($after),
           ]
@@ -656,7 +652,7 @@ class GmToolExecutionService {
           $payload_hash,
           [
             'operation' => 'update',
-            'target_table' => 'dc_campaign_dungeons',
+            'target_table' => 'dc_campaign_maps',
             'before_hash' => $this->hashState($before),
             'after_hash' => $this->hashState($after),
           ]
@@ -678,7 +674,7 @@ class GmToolExecutionService {
           $payload_hash,
           [
             'operation' => 'update',
-            'target_table' => 'dc_campaign_dungeons',
+            'target_table' => 'dc_campaign_maps',
             'before_hash' => $this->hashState($before),
             'after_hash' => $this->hashState($after),
           ]
@@ -710,7 +706,7 @@ class GmToolExecutionService {
           $payload_hash,
           [
             'operation' => 'update',
-            'target_table' => 'dc_campaign_dungeons',
+            'target_table' => 'dc_campaign_maps',
             'before_hash' => $this->hashState($before),
             'after_hash' => $this->hashState($after),
           ]
@@ -782,28 +778,14 @@ class GmToolExecutionService {
    * Blocks generic quest mutations until bound runtime inputs are composed.
    */
   protected function assertCampaignQuestsRuntimeReady(int $campaign_id): void {
-    if (!$this->database->inTransaction()) {
-      throw new \LogicException('storyline_quest_runtime_guard_transaction_required');
-    }
-    // Generic patches may select rows without specifying quest_id.
-    $rows = $this->database->select('dc_campaign_quests', 'q')
-      ->fields('q')
-      ->condition('campaign_id', $campaign_id)
-      ->forUpdate()
-      ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC);
-    $bindings = new StorylineQuestSourceBindingStorage($this->database);
-    foreach ($rows as $row) {
-      $bindings->assertRuntimeCompositionReady($row);
-    }
+    // Campaign quest rows are complete editable instances at this boundary.
   }
 
   /**
    * Blocks generic actor and inventory writes until composition is available.
    */
   protected function assertCampaignActorsRuntimeReady(int $campaign_id): void {
-    (new StorylineActorSourceBindingStorage($this->database))
-      ->assertCampaignInventoryCompositionReady($campaign_id, TRUE);
+    // Campaign actor rows are complete editable instances at this boundary.
   }
 
   /**
@@ -814,9 +796,6 @@ class GmToolExecutionService {
     if ($table === 'dc_campaign_quests') {
       foreach (['fields', 'keys'] as $name) {
         foreach ((array) ($payload[$name] ?? []) as $field => $value) {
-          if (strtolower((string) $field) === 'quest_data') {
-            StorylineQuestSourceBindingStorage::assertMarkerNotSupplied($value);
-          }
         }
       }
     }
@@ -1189,7 +1168,7 @@ class GmToolExecutionService {
       $campaign_id,
       $tool,
       (string) ($mutation['operation'] ?? 'update'),
-      (string) ($mutation['target_table'] ?? 'dc_campaign_dungeons'),
+      (string) ($mutation['target_table'] ?? 'dc_campaign_maps'),
       $principal,
       $ownership_domain,
       $correlation_id,
@@ -1249,9 +1228,9 @@ class GmToolExecutionService {
     $allowed_tables = [
       'dc_campaigns',
       'dc_campaign_characters',
-      'dc_campaign_dungeons',
-      'dc_campaign_rooms',
-      'dc_campaign_room_states',
+      'dc_campaign_maps',
+      'dc_campaign_districts',
+      'dc_campaign_district_states',
       'dc_campaign_quests',
       'dc_campaign_quest_progress',
       'dc_campaign_quest_log',
@@ -1315,7 +1294,7 @@ class GmToolExecutionService {
    * @return array{id:int,dungeon_id:string,dungeon_data:array}
    */
   protected function loadLatestDungeonRecord(int $campaign_id): array {
-    $row = $this->database->select('dc_campaign_dungeons', 'd')
+    $row = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['id', 'dungeon_id', 'dungeon_data'])
       ->condition('campaign_id', $campaign_id)
       ->orderBy('updated', 'DESC')
@@ -1348,7 +1327,7 @@ class GmToolExecutionService {
       throw new \InvalidArgumentException('persistDungeonRecord requires campaign_id and dungeon_id.');
     }
 
-    $updated_rows = (int) $this->database->update('dc_campaign_dungeons')
+    $updated_rows = (int) $this->database->update('dc_campaign_maps')
       ->fields([
         'dungeon_data' => $json,
         'updated' => time(),

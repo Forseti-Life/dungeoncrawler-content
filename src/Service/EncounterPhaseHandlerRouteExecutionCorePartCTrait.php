@@ -64,6 +64,12 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
       $game_state['entities'][$actor_id]['cover_active'] = FALSE;
     }
     $game_state['turn']['last_stride_ft'] = (int) ($result['distance_ft'] ?? $params['distance_ft'] ?? 25);
+    $movement_type = strtolower((string) (
+      $params['movement_type'] ?? 'stride'
+    ));
+    $game_state['turn']['movement_actions'][$actor_id][
+      $movement_type === 'land' ? 'stride' : $movement_type
+    ] = TRUE;
 
     $movement_execution_request = $this->requireOptionalContractPayload(
       $result['execution_request'] ?? NULL,
@@ -2026,6 +2032,15 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
         $participant = $encounter_row ? $this->findEncounterParticipantByEntityId($encounter_row, $actor_id) : NULL;
         $participant_id = (int) ($participant['id'] ?? 0);
         if ($participant_id > 0) {
+          $npc_mutations = array_merge(
+            $npc_mutations,
+            $this->applyEndTurnMovementRequirements(
+              $participant_id,
+              (string) $actor_id,
+              (int) $encounter_id,
+              $game_state
+            )
+          );
           $this->conditionManager->tickConditions($participant_id, (int) $encounter_id);
           $this->applyActiveConditionFloors(
             $participant_id,
@@ -2371,6 +2386,88 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
     ];
   }
 
+  protected function applyEndTurnMovementRequirements(
+    int $participant_id,
+    string $actor_id,
+    int $encounter_id,
+    array &$game_state
+  ): array {
+    if ($this->combatEffectModifier === NULL) {
+      return [];
+    }
+    $movement_actions = array_filter(
+      (array) (
+        $game_state['turn']['movement_actions'][$actor_id] ?? []
+      )
+    );
+    $results = [];
+    foreach ($this->combatEffectModifier->activeTargetPayloads(
+      $actor_id,
+      'end_turn_movement_requirement'
+    ) as $payload) {
+      $required_actions = array_map(
+        'strtolower',
+        array_map('strval', (array) (
+          $payload['movement_actions'] ?? []
+        ))
+      );
+      if ($required_actions === []
+        || array_intersect(
+          array_keys($movement_actions),
+          $required_actions
+        ) !== []) {
+        continue;
+      }
+      if (!preg_match(
+        '/^(?<count>\d+)d(?<sides>\d+)$/i',
+        strtolower(trim((string) (
+          $payload['damage_formula'] ?? ''
+        ))),
+        $formula
+      )) {
+        throw new \RuntimeException(
+          'End-turn movement requirement has an invalid damage formula.'
+        );
+      }
+      $cast_rank = max(1, (int) ($payload['cast_rank'] ?? 1));
+      $base_rank = max(1, (int) ($payload['base_rank'] ?? 1));
+      $step_ranks = max(1, (int) (
+        $payload['heightened_step_ranks'] ?? 1
+      ));
+      $dice_steps = (int) floor(
+        max(0, $cast_rank - $base_rank) / $step_ranks
+      );
+      $dice = max(1, (int) $formula['count'])
+        + ($dice_steps
+          * max(0, (int) ($payload['heightened_dice'] ?? 0)));
+      $damage = 0;
+      for ($index = 0; $index < $dice; $index++) {
+        $damage += $this->numberGenerationService
+          ->rollPathfinderDie((int) $formula['sides']);
+      }
+      $results[] = [
+        'kind' => 'end_turn_movement_requirement',
+        'actor_id' => $actor_id,
+        'damage' => $this->hpManager->applyDamage(
+          $participant_id,
+          $damage,
+          (string) ($payload['damage_type'] ?? 'mental'),
+          [
+            'action_id' => (string) (
+              $payload['source_action_id']
+              ?? 'spell:end-turn-movement-requirement'
+            ),
+            'actor_id' => $actor_id,
+          ],
+          $encounter_id,
+          !empty($payload['nonlethal']),
+          FALSE
+        ),
+      ];
+    }
+    return $results;
+  }
+
   protected function applyActiveConditionFloors(
     int $participant_id,
     string $target_entity_ref,
@@ -2490,9 +2587,12 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
   protected function buildRestrictedActionPoolsForActor(
     string $actor_id,
     array $dungeon_data,
-    int $campaign_id
+    int $campaign_id,
+    bool $start_turn = TRUE
   ): array {
-    $this->actionAvailability->startMindControlledTurn($actor_id);
+    if ($start_turn) {
+      $this->actionAvailability->startMindControlledTurn($actor_id);
+    }
     $index = $this->findDungeonEntityIndexByInstanceId($dungeon_data, $actor_id);
     if ($index === NULL) {
       return [];

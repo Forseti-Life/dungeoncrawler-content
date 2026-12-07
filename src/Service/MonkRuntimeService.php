@@ -11,6 +11,11 @@ final class MonkRuntimeService {
 
   public const SAVES = ['fortitude', 'reflex', 'will'];
 
+  public function __construct(
+    private readonly FocusSpellRuntimeService $focus =
+      new FocusSpellRuntimeService()
+  ) {}
+
   /**
    * @param array<string, mixed> $character_data
    *
@@ -33,7 +38,12 @@ final class MonkRuntimeService {
     ], $state);
     $state['level'] = $level;
     $character_data['monk_state'] = $state;
-    return $character_data;
+    return $this->focus->ensurePool(
+      $character_data,
+      1,
+      'monk:base',
+      FALSE
+    );
   }
 
   /**
@@ -49,24 +59,14 @@ final class MonkRuntimeService {
     if ($spell_id === '') {
       throw new \RuntimeException('Ki spell ID is required.');
     }
-    $spells = array_values((array) $character_data['monk_state']['ki_spells']);
-    if (!in_array($spell_id, $spells, TRUE)) {
-      $spells[] = $spell_id;
-      $maximum = min(
-        3,
-        (int) ($character_data['monk_state']['focus_pool']['maximum'] ?? 1) + 1
-      );
-      $current = min(
-        $maximum,
-        (int) ($character_data['monk_state']['focus_pool']['current'] ?? 1) + 1
-      );
-      $character_data['monk_state']['focus_pool'] = [
-        'current' => $current,
-        'maximum' => $maximum,
-      ];
-    }
-    $character_data['monk_state']['ki_spells'] = $spells;
-    return $character_data;
+    return $this->focus->grant(
+      $character_data,
+      [$spell_id],
+      'monk',
+      'monk:' . $spell_id,
+      TRUE,
+      TRUE
+    );
   }
 
   /**
@@ -115,22 +115,10 @@ final class MonkRuntimeService {
   public function spendFocusPoint(array $character_data, string $spell_id): array {
     $character_data = $this->initialize($character_data);
     $spell_id = strtolower(trim($spell_id));
-    if (!in_array(
-      $spell_id,
-      array_map('strtolower', (array) $character_data['monk_state']['ki_spells']),
-      TRUE
-    )) {
-      throw new \RuntimeException("Ki spell '{$spell_id}' is not known.");
-    }
-    $current = (int) $character_data['monk_state']['focus_pool']['current'];
-    if ($current <= 0) {
-      throw new \RuntimeException('Monk Focus Pool is empty.');
-    }
-    $character_data['monk_state']['focus_pool']['current'] = $current - 1;
-    $character_data['monk_state']['focus_points_spent_since_refocus'] =
-      (int) ($character_data['monk_state']['focus_points_spent_since_refocus'] ?? 0)
-      + 1;
-    return $character_data;
+    return $this->focus->spend(
+      $character_data,
+      $spell_id
+    )['state'];
   }
 
   /**
@@ -147,7 +135,9 @@ final class MonkRuntimeService {
   ): array {
     $character_data = $this->initialize($character_data);
     $spent = (int) (
-      $character_data['monk_state']['focus_points_spent_since_refocus'] ?? 0
+      $character_data['focus_state']['spent_since_refocus']
+      ?? $character_data['monk_state']['focus_points_spent_since_refocus']
+      ?? 0
     );
     $recovery = 1;
     if ($meditative_wellspring && $spent >= 3) {
@@ -156,14 +146,7 @@ final class MonkRuntimeService {
     elseif ($meditative_focus && $spent >= 2) {
       $recovery = 2;
     }
-    $maximum = (int) $character_data['monk_state']['focus_pool']['maximum'];
-    $current = (int) $character_data['monk_state']['focus_pool']['current'];
-    $character_data['monk_state']['focus_pool']['current'] = min(
-      $maximum,
-      $current + $recovery
-    );
-    $character_data['monk_state']['focus_points_spent_since_refocus'] = 0;
-    return $character_data;
+    return $this->focus->refocus($character_data, $recovery);
   }
 
   /**

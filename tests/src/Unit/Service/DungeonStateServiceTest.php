@@ -24,7 +24,7 @@ class DungeonStateServiceTest extends UnitTestCase {
     $database = $this->createMock(Connection::class);
     $database->expects($this->once())
       ->method('select')
-      ->with('dc_campaign_dungeons', 'd')
+      ->with('dc_campaign_maps', 'd')
       ->willReturn($this->buildSelectQueryMock([
         'dungeon_data' => json_encode(['state' => []]),
         'campaign_id' => 42,
@@ -59,7 +59,7 @@ class DungeonStateServiceTest extends UnitTestCase {
     $database = $this->createMock(Connection::class);
     $database->expects($this->exactly(2))
       ->method('select')
-      ->with('dc_campaign_dungeons', 'd')
+      ->with('dc_campaign_maps', 'd')
       ->willReturnOnConsecutiveCalls(
         $this->buildSelectQueryMock([
           'dungeon_data' => json_encode(['state' => []]),
@@ -81,7 +81,7 @@ class DungeonStateServiceTest extends UnitTestCase {
       );
     $database->expects($this->once())
       ->method('update')
-      ->with('dc_campaign_dungeons')
+      ->with('dc_campaign_maps')
       ->willReturn($this->buildWriteQueryMock($captured_fields));
 
     $service = new DungeonStateService(

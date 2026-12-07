@@ -9,6 +9,11 @@ namespace Drupal\dungeoncrawler_content\Service;
  */
 final class ClericRuntimeService {
 
+  public function __construct(
+    private readonly FocusSpellRuntimeService $focus =
+      new FocusSpellRuntimeService()
+  ) {}
+
   public const DOCTRINES = ['cloistered_cleric', 'warpriest'];
   public const FONTS = ['heal', 'harm'];
 
@@ -168,23 +173,18 @@ final class ClericRuntimeService {
       'advanced_spell' => strtolower(trim((string) $advanced_spell_id)),
     ];
     $character_data['cleric_state']['domains'] = $domains;
-    $spells = (array) $character_data['cleric_state']['focus_spells'];
-    $spells[] = $initial_spell_id;
-    if ($advanced_spell_id !== NULL && trim($advanced_spell_id) !== '') {
-      $spells[] = strtolower(trim($advanced_spell_id));
-    }
-    $character_data['cleric_state']['focus_spells'] =
-      array_values(array_unique($spells));
-    $focus = is_array($character_data['resources']['focusPoints'] ?? NULL)
-      ? $character_data['resources']['focusPoints']
-      : ['current' => 0, 'max' => 0];
-    $focus['max'] = min(3, (int) ($focus['max'] ?? 0) + 1);
-    $focus['current'] = $focus['max'];
-    $character_data['resources'] = is_array(
-      $character_data['resources'] ?? NULL
-    ) ? $character_data['resources'] : [];
-    $character_data['resources']['focusPoints'] = $focus;
-    return $character_data;
+    $spells = array_filter([
+      $initial_spell_id,
+      strtolower(trim((string) $advanced_spell_id)),
+    ]);
+    return $this->focus->grant(
+      $character_data,
+      $spells,
+      'cleric',
+      'cleric:domain:' . $domain_id,
+      TRUE,
+      TRUE
+    );
   }
 
   /**

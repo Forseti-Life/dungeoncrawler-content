@@ -2,6 +2,8 @@
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\Core\Database\Connection;
+
 /**
  * Shared actor-scoped action-availability resolver.
  *
@@ -13,7 +15,8 @@ class ActorActionAvailabilityService {
   public function __construct(
     protected ?SpellCatalogService $spellCatalog = NULL,
     protected ?CombatEffectModifierService $combatEffectModifier = NULL,
-    protected ?MindControlSubsystemService $mindControl = NULL
+    protected ?MindControlSubsystemService $mindControl = NULL,
+    protected ?Connection $database = NULL
   ) {}
 
   /**
@@ -473,10 +476,10 @@ class ActorActionAvailabilityService {
         ],
       ];
     }
-    if ($actions_remaining === 0 && $has_restricted_strike) {
+    if ($is_active_turn_actor && $actions_remaining === 0 && $has_restricted_strike) {
       $available_actions[] = 'strike';
     }
-    if ($actions_remaining === 0) {
+    if ($is_active_turn_actor && $actions_remaining === 0) {
       foreach (['stride', 'step'] as $restricted_scope) {
         if (TurnActionPoolService::canSpend(
           $turn,
@@ -512,6 +515,15 @@ class ActorActionAvailabilityService {
           || ($entry['dismissible'] ?? empty($entry['repeat_action']))
         )
     ) !== [];
+    $has_dismissible_actor_spell = $this->actorHasDismissibleSpellCondition(
+      $effective_actor_id,
+      $dungeon_data,
+      (int) (
+        $game_state['campaign_id']
+        ?? $dungeon_data['campaign_id']
+        ?? 0
+      )
+    );
     $has_repeat_aoe_action = array_filter(
       $active_spells,
       static fn(mixed $entry): bool =>
@@ -530,7 +542,7 @@ class ActorActionAvailabilityService {
       && ($room_scene || ($is_active_turn_actor && $actions_remaining > 0))) {
       $available_actions[] = 'repeat_aoe_action';
     }
-    if ($has_dismissible_spell) {
+    if ($has_dismissible_spell || $has_dismissible_actor_spell) {
       $available_actions[] = 'dismiss_spell';
     }
     if ($effective_actor_id !== NULL
@@ -1257,12 +1269,18 @@ class ActorActionAvailabilityService {
         ?? $metadata['level']
         ?? 0
       );
+      $is_focus = strtolower((string) (
+        $metadata['spell_type'] ?? ''
+      )) === 'focus';
       $effective_rank = !empty($metadata['is_cantrip'])
         || strtolower((string) (
           $metadata['spell_type'] ?? ''
         )) === 'cantrip'
         || $spell_rank === 0
-          ? max(1, (int) ceil($character_level / 2))
+          ? ($is_focus
+            ? (new FocusSpellRuntimeService())
+              ->effectiveRank($character_level)
+            : max(1, (int) ceil($character_level / 2)))
           : $spell_rank;
       $metadata['effective_rank'] = $effective_rank;
       foreach ((array) (
@@ -1947,6 +1965,73 @@ class ActorActionAvailabilityService {
     }
 
     return NULL;
+  }
+
+  private function actorHasDismissibleSpellCondition(
+    ?string $actor_id,
+    array $dungeon_data,
+    int $campaign_id = 0
+  ): bool {
+    if ($actor_id === NULL || trim($actor_id) === '') {
+      return FALSE;
+    }
+    foreach ((array) ($dungeon_data['entities'] ?? []) as $entity) {
+      if (!is_array($entity)) {
+        continue;
+      }
+      $entity_id = trim((string) (
+        $entity['entity_instance_id']
+        ?? $entity['instance_id']
+        ?? $entity['id']
+        ?? ''
+      ));
+      if ($entity_id !== $actor_id) {
+        continue;
+      }
+      $conditions = is_array($entity['state']['conditions'] ?? NULL)
+        ? $entity['state']['conditions']
+        : (is_array(
+          $entity['state']['character_data']['conditions'] ?? NULL
+        ) ? $entity['state']['character_data']['conditions'] : []);
+      foreach ($conditions as $condition) {
+        if (is_array($condition)
+          && trim((string) ($condition['source_spell_id'] ?? '')) !== ''
+          && !empty($condition['dismissible'])) {
+          return TRUE;
+        }
+      }
+      break;
+    }
+    if ($this->database === NULL
+      || $campaign_id <= 0
+      || $actor_id === NULL) {
+      return FALSE;
+    }
+    $row = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['state_data', 'character_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('instance_id', $actor_id)
+      ->condition('is_active', 1)
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    if (!is_array($row)) {
+      return FALSE;
+    }
+    foreach (['state_data', 'character_data'] as $column) {
+      $state = json_decode(
+        (string) ($row[$column] ?? '{}'),
+        TRUE
+      );
+      foreach ((array) ($state['conditions'] ?? []) as $condition) {
+        if (is_array($condition)
+          && trim((string) ($condition['source_spell_id'] ?? '')) !== ''
+          && !empty($condition['dismissible'])) {
+          return TRUE;
+        }
+      }
+    }
+    return FALSE;
   }
 
   /**

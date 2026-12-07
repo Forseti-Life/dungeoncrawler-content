@@ -299,3 +299,30 @@
 .editor-page__linked-status {
   color: rgba(255, 248, 230, 0.72);
 }
+.editor-page__stage-findings {
+  flex-basis: 100%;
+  margin: 0.5rem 0 0;
+  padding-left: 1rem;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+.editor-page__stage-finding {
+  display: grid;
+  gap: 0.35rem;
+  margin-bottom: 0.45rem;
+}
+
+.editor-page__stage-finding--error {
+  color: #fecaca;
+}
+
+.editor-page__stage-finding--warning {
+  color: #fde68a;
+}
+
+.editor-page__stage-finding .btn {
+  justify-self: start;
+  font-size: 0.72rem;
+}

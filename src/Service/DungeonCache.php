@@ -79,7 +79,7 @@ class DungeonCache {
 
     // Load from database.
     try {
-      $row = $this->database->select('dc_campaign_dungeons', 'd')
+      $row = $this->database->select('dc_campaign_maps', 'd')
         ->fields('d')
         ->condition('d.id', $dungeon_id)
         ->execute()
@@ -102,7 +102,7 @@ class DungeonCache {
       ];
 
       // Eagerly load rooms for this dungeon.
-      $rooms = $this->database->select('dc_campaign_rooms', 'r')
+      $rooms = $this->database->select('dc_campaign_districts', 'r')
         ->fields('r')
         ->condition('r.campaign_id', $row['campaign_id'])
         ->execute()
@@ -187,7 +187,7 @@ class DungeonCache {
           $room_id = $change['room_id'] ?? '';
           if ($room_id) {
             try {
-              $this->database->merge('dc_campaign_room_states')
+              $this->database->merge('dc_campaign_district_states')
                 ->keys([
                   'campaign_id' => $dungeon['campaign_id'],
                   'room_id' => $room_id,
@@ -227,7 +227,7 @@ class DungeonCache {
           $room_id = $change['room_id'] ?? '';
           if ($room_id) {
             try {
-              $this->database->merge('dc_campaign_room_states')
+              $this->database->merge('dc_campaign_district_states')
                 ->keys([
                   'campaign_id' => $dungeon['campaign_id'],
                   'room_id' => $room_id,

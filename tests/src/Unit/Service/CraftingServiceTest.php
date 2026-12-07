@@ -17,20 +17,12 @@ use Drupal\Tests\UnitTestCase;
  */
 class CraftingServiceTest extends UnitTestCase {
 
-  /**
-   * Bound and marked actors cannot be charged.
-   */
-  public function testCraftingCurrencyRejectsBoundAndMarkedActors(): void {
+  public function testCraftingCurrencyUsesCampaignActorForBoundAndMarkedRows(): void {
     foreach (['bound', 'marked'] as $kind) {
       [$service, $db] = $this->craftingFixture($kind);
-      try {
-        $service->beginCrafting('42', $this->item(), 1);
-        $this->fail('A bound or marked actor must not be charged.');
-      }
-      catch (\DomainException $exception) {
-        $this->assertSame('storyline_actor_crafting_currency_forbidden:42', $exception->getMessage());
-      }
-      $this->assertSame('{"currency":{"gp":10}}', $db->query('SELECT character_data FROM {dc_campaign_characters} WHERE id = 42')->fetchField());
+      $this->assertTrue($service->beginCrafting('42', $this->item(), 1)['success']);
+      $data = json_decode($db->query('SELECT character_data FROM {dc_campaign_characters} WHERE id = 42')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+      $this->assertSame(9, $data['currency']['gp']);
     }
   }
 
@@ -102,7 +94,7 @@ class CraftingServiceTest extends UnitTestCase {
       'crafting' => ['has_tools' => TRUE],
       'skills' => ['crafting' => 'trained'],
     ]);
-    $state->expects($kind === 'unbound' ? $this->once() : $this->never())
+    $state->expects($this->once())
       ->method('setState')
       ->willReturnCallback(static function () use ($fail_state_write): array {
         if ($fail_state_write) {

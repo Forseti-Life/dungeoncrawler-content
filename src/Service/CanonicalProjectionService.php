@@ -692,11 +692,11 @@ class CanonicalProjectionService {
   }
 
   public function restoreCanonicalFocusPoints(array &$character_state): void {
-    if (!is_array($character_state['resources']['focusPoints'] ?? NULL)) {
+    $restored = (new FocusSpellRuntimeService())->restore($character_state);
+    if (!is_array($restored['resources']['focusPoints'] ?? NULL)) {
       return;
     }
-    $max = (int) ($character_state['resources']['focusPoints']['max'] ?? 0);
-    $character_state['resources']['focusPoints']['current'] = $max;
+    $character_state = $restored;
   }
 
   public function applyCanonicalDailyPreparationConditionRecovery(array &$character_state): void {

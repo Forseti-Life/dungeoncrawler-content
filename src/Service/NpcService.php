@@ -358,18 +358,10 @@ class NpcService {
     }
 
     if (!empty($update)) {
-      if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked($npc_id, $existing_actor['state_data'] ?? NULL, TRUE)) {
-        throw new \DomainException('storyline_actor_npc_replacement_forbidden:' . $npc_id);
-      }
       $now = time();
       $merged = array_merge($existing, $update);
       $fields = $this->buildActorFieldsFromNpc($campaign_id, $merged, $now, $existing_actor);
-      $this->database->update('dc_campaign_characters')
-        ->fields($fields)
-        ->condition('id', $npc_id)
-        ->condition('campaign_id', $campaign_id)
-        ->condition('type', 'npc')
-        ->execute();
+      $this->writeCampaignNpcActor($campaign_id, $existing_actor, $fields);
     }
 
     return $this->getNpc($campaign_id, $npc_id) ?? $existing;
@@ -400,19 +392,20 @@ class NpcService {
     if ($actor === NULL) {
       throw new \InvalidArgumentException("NPC {$npc_id} not found", 404);
     }
-    if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked($npc_id, $actor['state_data'] ?? NULL, TRUE)) {
-      throw new \DomainException('storyline_actor_npc_deletion_forbidden:' . $npc_id);
-    }
 
     $this->database->delete('dc_actor_history')
       ->condition('campaign_character_id', $npc_id)
       ->condition('actor_type', 'npc')
       ->execute();
-    $this->database->delete('dc_campaign_characters')
-      ->condition('id', $npc_id)
-      ->condition('campaign_id', $campaign_id)
-      ->condition('type', 'npc')
-      ->execute();
+    $uuid = (string) ($actor['uuid'] ?? '');
+    if ($uuid === '') {
+      throw new \UnexpectedValueException('campaign_npc_actor_identity_invalid');
+    }
+    $authority = $this->actorCommands ?? \Drupal::service('dungeoncrawler_content.actor_command_processor');
+    if (!$authority instanceof ActorCommandProcessor) {
+      throw new \LogicException('campaign_npc_actor_authority_unavailable');
+    }
+    $authority->deleteCampaignNpc($campaign_id, $uuid, $this->currentUser);
   }
 
   // ── AC-002: Social mechanics ───────────────────────────────────────────────
@@ -488,18 +481,10 @@ class NpcService {
     }
 
     if ($attitude_changed) {
-      if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked($npc_id, $actor_row['state_data'] ?? NULL, TRUE)) {
-        throw new \DomainException('storyline_actor_npc_replacement_forbidden:' . $npc_id);
-      }
       $now = time();
       $npc['attitude'] = $new_attitude;
       $fields = $this->buildActorFieldsFromNpc($campaign_id, $npc, $now, $actor_row);
-      $this->database->update('dc_campaign_characters')
-        ->fields($fields)
-        ->condition('id', $npc_id)
-        ->condition('campaign_id', $campaign_id)
-        ->condition('type', 'npc')
-        ->execute();
+      $this->writeCampaignNpcActor($campaign_id, $actor_row, $fields);
 
       $trigger = sprintf('%s DC %d (rolled %d)%s',
         ucfirst($check_type), $dc, $result,
@@ -954,20 +939,12 @@ class NpcService {
     if ($actor_row === NULL) {
       throw new \InvalidArgumentException("NPC {$npc_id} not found in campaign {$campaign_id}", 404);
     }
-    if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked($npc_id, $actor_row['state_data'] ?? NULL, TRUE)) {
-      throw new \DomainException('storyline_actor_npc_replacement_forbidden:' . $npc_id);
-    }
     $npc = $this->mapActorRowToNpc($actor_row);
 
     $now = time();
     $npc['elite_weak_template'] = $template;
     $fields = $this->buildActorFieldsFromNpc($campaign_id, $npc, $now, $actor_row);
-    $this->database->update('dc_campaign_characters')
-      ->fields($fields)
-      ->condition('id', $npc_id)
-      ->condition('campaign_id', $campaign_id)
-      ->condition('type', 'npc')
-      ->execute();
+    $this->writeCampaignNpcActor($campaign_id, $actor_row, $fields);
 
     $updated = $this->getNpc($campaign_id, $npc_id);
     return $this->applyEliteWeakOverlay($updated ?? $npc);
@@ -1177,6 +1154,9 @@ class NpcService {
 
     $state_data = $this->buildActorStateDataFromNpc($npc, $existing_state_data);
     $character_data = $this->buildActorCharacterDataFromNpc($npc, $existing_character_data);
+    if ($existing_actor !== NULL && !array_key_exists('content_id', $existing_state_data)) {
+      unset($state_data['content_id']);
+    }
 
     $role = trim((string) ($npc['role'] ?? 'neutral'));
     if ($role === '') {
@@ -1233,11 +1213,20 @@ class NpcService {
         'version' => 1,
       ];
     }
-    else {
-      $fields['version'] = max(1, (int) ($existing_actor['version'] ?? 0) + 1);
-    }
-
     return $fields;
+  }
+
+  private function writeCampaignNpcActor(int $campaign_id, array $actor, array $fields): void {
+    $uuid = (string) ($actor['uuid'] ?? '');
+    if ($uuid === '') {
+      throw new \UnexpectedValueException('campaign_npc_actor_identity_invalid');
+    }
+    unset($fields['instance_id'], $fields['type'], $fields['changed']);
+    $authority = $this->actorCommands ?? \Drupal::service('dungeoncrawler_content.actor_command_processor');
+    if (!$authority instanceof ActorCommandProcessor) {
+      throw new \LogicException('campaign_npc_actor_authority_unavailable');
+    }
+    $authority->updateCampaignNpc($campaign_id, $uuid, $fields, $this->currentUser);
   }
 
   /**

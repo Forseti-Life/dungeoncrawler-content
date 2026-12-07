@@ -1,0 +1,285 @@
+{
+    "parser_version": "divine-mysteries-structured-v1",
+    "source": "Divine Mysteries",
+    "record_count": 2,
+    "needs_review_count": 0,
+    "records": [
+        {
+            "content_type": "spell",
+            "content_id": "acidic_burst",
+            "name": "Acidic Burst",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "acid",
+                "arcane",
+                "concentrate",
+                "manipulate",
+                "primal"
+            ],
+            "schema_data": {
+                "id": "acidic_burst",
+                "name": "Acidic Burst",
+                "rank": 1,
+                "is_cantrip": false,
+                "spell_type": "spell",
+                "school": "none",
+                "rarity": "common",
+                "traditions": [
+                    "arcane",
+                    "primal"
+                ],
+                "traits": [
+                    "acid",
+                    "concentrate",
+                    "manipulate"
+                ],
+                "cast": "[two-actions]",
+                "cast_actions": "2_actions",
+                "components": [],
+                "range": "none",
+                "area": "5-foot emanation",
+                "area_options": [
+                    {
+                        "shape": "emanation",
+                        "size_ft": 5,
+                        "include_origin": false
+                    }
+                ],
+                "include_origin": false,
+                "targeting": "self_area",
+                "target_selection_policy": {
+                    "mode": "all"
+                },
+                "targets": "each creature in the area",
+                "duration": "none",
+                "save": "basic Reflex",
+                "save_type": "basic_reflex",
+                "trigger": "none",
+                "requirements": "none",
+                "cost": "none",
+                "primary_check": "none",
+                "secondary_casters": "none",
+                "description": "An acidic shell bursts outward from the caster, damaging creatures in the area.",
+                "description_snippet": "A 5-foot emanation deals 2d6 acid damage with a basic Reflex save.",
+                "heightened": [
+                    {
+                        "label": "+1",
+                        "type": "step",
+                        "step": 1,
+                        "text": "The damage increases by 2d6."
+                    }
+                ],
+                "heightened_scaling": [
+                    {
+                        "label": "+1",
+                        "type": "step",
+                        "step": 1,
+                        "text": "The damage increases by 2d6."
+                    }
+                ],
+                "damage": [
+                    {
+                        "formula": "2d6",
+                        "type": "acid",
+                        "persistent": false
+                    }
+                ],
+                "damage_type": [
+                    "acid"
+                ],
+                "effects": {
+                    "description": "Each creature in the area takes 2d6 acid damage with a basic Reflex save.",
+                    "outcomes": []
+                },
+                "conditions_caused": [
+                    "none"
+                ],
+                "focus_class": "none",
+                "focus_domain": "none",
+                "summon_level_cap_table": "none",
+                "source_file": "Divine Mysteries pg. 256",
+                "source_line_start": 0,
+                "source_line_end": 0,
+                "raw_text_block": "none",
+                "extraction_confidence": "high",
+                "quarantine_reasons": [
+                    "none"
+                ]
+            },
+            "source_file": "intermediary/divine_mysteries_spells_intermediary.json",
+            "version": "divine-mysteries-structured-v1"
+        },
+        {
+            "content_type": "spell",
+            "content_id": "adapt_self",
+            "name": "Adapt Self",
+            "level": 1,
+            "rarity": "uncommon",
+            "tags": [
+                "cleric",
+                "change",
+                "concentrate",
+                "focus",
+                "manipulate",
+                "morph"
+            ],
+            "schema_data": {
+                "id": "adapt_self",
+                "name": "Adapt Self",
+                "rank": 1,
+                "is_cantrip": false,
+                "spell_type": "focus",
+                "school": "none",
+                "rarity": "uncommon",
+                "traditions": [],
+                "traits": [
+                    "cleric",
+                    "concentrate",
+                    "focus",
+                    "manipulate",
+                    "morph"
+                ],
+                "cast": "[two-actions]",
+                "cast_actions": "2_actions",
+                "components": [],
+                "range": "none",
+                "area": "none",
+                "targets": "self",
+                "duration": "1 minute; 10 minutes for severe temperature",
+                "save": "none",
+                "save_type": "none",
+                "trigger": "none",
+                "requirements": "Choose an adaptation supported by the current environment.",
+                "cost": "none",
+                "primary_check": "none",
+                "secondary_casters": "none",
+                "description": "The caster gains one context-appropriate environmental adaptation: movement and breathing in water, darkvision in darkness, or protection from severe heat or cold.",
+                "description_snippet": "Gain a temporary adaptation that lets the caster ignore the selected environmental condition.",
+                "heightened": [
+                    {
+                        "label": "none",
+                        "type": "none",
+                        "text": "No explicit heightened entry."
+                    }
+                ],
+                "heightened_scaling": [
+                    {
+                        "label": "none",
+                        "type": "none",
+                        "text": "No explicit heightened entry."
+                    }
+                ],
+                "damage": [
+                    {
+                        "formula": "none",
+                        "type": "none",
+                        "persistent": false
+                    }
+                ],
+                "damage_type": [
+                    "none"
+                ],
+                "effects": {
+                    "description": "Apply one temporary adapt-self condition carrying the selected environmental scope.",
+                    "outcomes": []
+                },
+                "conditions_caused": [
+                    "adapt_self"
+                ],
+                "mutations": [
+                    {
+                        "kind": "gm_adjudication",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "application_policy": {
+                            "apply_to_source": true
+                        },
+                        "value_payload": {
+                            "adjudication_type": "adapt_self_cosmetic",
+                            "gm_prompt": "Describe only the cosmetic body adaptation for the selected environmental option. Do not decide, repeat, or override the mechanical condition."
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "application_policy": {
+                            "apply_to_source": true
+                        },
+                        "runtime_values": {
+                            "adapt_self_option": [
+                                "swim",
+                                "water_breathing",
+                                "darkvision"
+                            ]
+                        },
+                        "condition": "adapt_self",
+                        "value": 1,
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "source": {
+                            "action_id": "spell:adapt_self",
+                            "mechanic": "ignore_matching_environment"
+                        },
+                        "value_payload": {
+                            "kind": "environmental_adaptation",
+                            "runtime_bindings": {
+                                "adaptation": "adapt_self_option"
+                            }
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "application_policy": {
+                            "apply_to_source": true
+                        },
+                        "runtime_values": {
+                            "adapt_self_option": [
+                                "severe_heat",
+                                "severe_cold"
+                            ]
+                        },
+                        "condition": "adapt_self",
+                        "value": 1,
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 600
+                        },
+                        "source": {
+                            "action_id": "spell:adapt_self",
+                            "mechanic": "ignore_matching_environment"
+                        },
+                        "value_payload": {
+                            "kind": "environmental_adaptation",
+                            "runtime_bindings": {
+                                "adaptation": "adapt_self_option"
+                            }
+                        }
+                    }
+                ],
+                "focus_class": "cleric",
+                "focus_domain": "change",
+                "summon_level_cap_table": "none",
+                "source_file": "Divine Mysteries pg. 262",
+                "source_line_start": 0,
+                "source_line_end": 0,
+                "raw_text_block": "none",
+                "extraction_confidence": "high",
+                "quarantine_reasons": [
+                    "none"
+                ]
+            },
+            "source_file": "intermediary/divine_mysteries_spells_intermediary.json",
+            "version": "divine-mysteries-structured-v1"
+        }
+    ],
+    "needs_review": []
+}

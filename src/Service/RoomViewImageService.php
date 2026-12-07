@@ -1304,7 +1304,7 @@ class RoomViewImageService {
    * Fill missing room fields from the persisted campaign-room record.
    *
    * The active dungeon payload may not carry the full authored description even
-   * when dc_campaign_rooms does. Use the persisted room record as the first
+   * when dc_campaign_districts does. Use the persisted room record as the first
    * source of truth before falling back to generation.
    */
   protected function hydrateRoomFromCampaignRecord(int $campaign_id, string $cache_object_id, array $room): array {
@@ -1312,7 +1312,7 @@ class RoomViewImageService {
       return $room;
     }
 
-    $record = $this->database->select('dc_campaign_rooms', 'r')
+    $record = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['name', 'description'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $cache_object_id)
@@ -1342,7 +1342,7 @@ class RoomViewImageService {
    *   Latest dungeon record or NULL.
    */
   protected function loadLatestDungeonRecord(int $campaign_id): ?array {
-    $record = $this->database->select('dc_campaign_dungeons', 'd')
+    $record = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['dungeon_id', 'dungeon_data'])
       ->condition('campaign_id', $campaign_id)
       ->orderBy('updated', 'DESC')
@@ -1368,7 +1368,7 @@ class RoomViewImageService {
       return NULL;
     }
 
-    $rows = $this->database->select('dc_campaign_dungeons', 'd')
+    $rows = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['dungeon_id', 'dungeon_data', 'updated', 'id'])
       ->condition('campaign_id', $campaign_id)
       ->orderBy('updated', 'DESC')
@@ -1508,7 +1508,7 @@ class RoomViewImageService {
       return NULL;
     }
 
-    $record = $this->database->select('dc_campaign_rooms', 'r')
+    $record = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', [
         'room_id',
         'source_room_id',
@@ -1677,7 +1677,7 @@ class RoomViewImageService {
    * Resolve the campaign-room slug used for persisted room-view cache rows.
    */
   protected function resolveCampaignRoomCacheObjectId(int $campaign_id, string $room_id, array $room, array $dungeon_data): string {
-    $exact = $this->database->select('dc_campaign_rooms', 'r')
+    $exact = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_id)
@@ -1691,7 +1691,7 @@ class RoomViewImageService {
 
     $room_name = trim((string) ($room['name'] ?? ''));
     if ($room_name !== '') {
-      $by_name = $this->database->select('dc_campaign_rooms', 'r')
+      $by_name = $this->database->select('dc_campaign_districts', 'r')
         ->fields('r', ['room_id'])
         ->condition('campaign_id', $campaign_id)
         ->condition('name', $room_name)
@@ -1714,7 +1714,7 @@ class RoomViewImageService {
 
     $payload_room_index = array_search($room_id, $payload_room_ids, TRUE);
     if ($payload_room_index !== FALSE) {
-      $ordered_room_ids = $this->database->select('dc_campaign_rooms', 'r')
+      $ordered_room_ids = $this->database->select('dc_campaign_districts', 'r')
         ->fields('r', ['room_id'])
         ->condition('campaign_id', $campaign_id)
         ->orderBy('id', 'ASC')
@@ -1800,7 +1800,7 @@ class RoomViewImageService {
 
     foreach ($object_ids as $object_id) {
       $rows = $this->generatedImageRepository->loadImagesForObject(
-        'dc_campaign_rooms',
+        'dc_campaign_districts',
         $object_id,
         $campaign_id,
         'room_view',
@@ -1814,7 +1814,7 @@ class RoomViewImageService {
       }
 
       $rows = $this->generatedImageRepository->loadImagesForObject(
-        'dc_campaign_rooms',
+        'dc_campaign_districts',
         $object_id,
         $campaign_id,
         'room_view',
@@ -1828,7 +1828,7 @@ class RoomViewImageService {
       }
 
       $rows = $this->generatedImageRepository->loadImagesForObject(
-        'dc_campaign_rooms',
+        'dc_campaign_districts',
         $object_id,
         $campaign_id,
         NULL,
@@ -1863,7 +1863,7 @@ class RoomViewImageService {
       : [
         'scope_type' => 'campaign',
         'campaign_id' => $campaign_id,
-        'table_name' => 'dc_campaign_rooms',
+        'table_name' => 'dc_campaign_districts',
         'object_id' => $cache_object_id,
         'slot' => 'room_view',
         'variant' => 'establishing',
@@ -1908,7 +1908,7 @@ class RoomViewImageService {
     ])));
 
     foreach ($candidate_ids as $candidate_id) {
-      $source_room_id = $this->database->select('dc_campaign_rooms', 'r')
+      $source_room_id = $this->database->select('dc_campaign_districts', 'r')
         ->fields('r', ['source_room_id'])
         ->condition('campaign_id', $campaign_id)
         ->condition('room_id', $candidate_id)

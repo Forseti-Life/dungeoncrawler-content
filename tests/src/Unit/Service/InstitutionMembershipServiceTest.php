@@ -18,6 +18,97 @@ use Drupal\Tests\UnitTestCase;
  */
 class InstitutionMembershipServiceTest extends UnitTestCase {
 
+  public function testMembershipSyncRollsBackPreparationAndRelationshipWrites(): void {
+    $options = ['database' => ':memory:'];
+    $db = new \Drupal\sqlite\Driver\Database\sqlite\Connection(
+      \Drupal\sqlite\Driver\Database\sqlite\Connection::open($options),
+      $options,
+    );
+    $db->query('CREATE TABLE {membership_sync_writes} (kind TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_relationships} (id INTEGER, campaign_id INTEGER, relationship_id TEXT, source_type TEXT, source_id TEXT, target_type TEXT, target_id TEXT, relationship_type TEXT, status TEXT, relationship_state TEXT)');
+
+    $registry = $this->createMock(CampaignSubjectRegistryService::class);
+    $registry->method('isSubjectRegistryReady')->willReturn(TRUE);
+    $registry->method('loadInstitutionSubject')->willReturn([]);
+    $registry->method('loadInstitutionAncestorIds')->willReturn([]);
+    $registry->method('resolveOrCreateInstitutionSubject')->willReturnCallback(
+      static function (int $campaign_id, array $input) use ($db): array {
+        $db->insert('membership_sync_writes')->fields(['kind' => 'subject'])->execute();
+        return [
+          'subject_id' => $input['subject_id'],
+          'subject_domain' => 'organization',
+          'display_name' => 'Guild',
+        ];
+      }
+    );
+    $relationships = $this->createMock(RelationshipManagerService::class);
+    $relationships->method('isRelationshipStorageReady')->willReturn(TRUE);
+    $relationships->method('upsertRuntimeRelationship')->willReturnCallback(
+      static function (int $campaign_id, array $relationship) use ($db): int {
+        $db->insert('membership_sync_writes')->fields(['kind' => 'membership'])->execute();
+        return 1;
+      }
+    );
+    $service = new class($db, $registry, new InstitutionNormalizationService(), $relationships) extends InstitutionMembershipService {
+      public bool $fail = TRUE;
+
+      protected function seedActorFactionSentiments(int $campaign_id, string $source_type, string $source_id, array $resolved_memberships, bool $preserve_existing = FALSE): void {
+        $this->database->insert('membership_sync_writes')->fields(['kind' => 'sentiment'])->execute();
+        if ($this->fail) {
+          throw new \RuntimeException('sentiment failed');
+        }
+      }
+    };
+    $inputs = [['subject_id' => 'institution_organization_guild']];
+
+    try {
+      $service->syncMemberships(1, 'campaign_npc', 'npc', $inputs);
+      $this->fail('A failed sentiment write must fail the sync.');
+    }
+    catch (\RuntimeException $exception) {
+      $this->assertSame('sentiment failed', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {membership_sync_writes}')->fetchField());
+
+    $service->fail = FALSE;
+    $this->assertSame(1, $service->syncMemberships(1, 'campaign_npc', 'npc', $inputs));
+    $this->assertSame(['subject', 'membership', 'sentiment'], $db->query('SELECT kind FROM {membership_sync_writes} ORDER BY rowid')->fetchCol());
+  }
+
+  public function testFollowerContextUsesCampaignOwnerWithoutTreatingNpcSourceAsOwner(): void {
+    $options = ['database' => ':memory:'];
+    $db = new \Drupal\sqlite\Driver\Database\sqlite\Connection(
+      \Drupal\sqlite\Driver\Database\sqlite\Connection::open($options),
+      $options,
+    );
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, type TEXT, instance_id TEXT, character_id INTEGER, source_character_id INTEGER, ancestry TEXT, class TEXT, state_data TEXT, character_data TEXT)');
+    foreach ([
+      [12, 42, 'pc', 'owner', NULL, NULL, 'Elf', 'Wizard', '{}', '{}'],
+      [99, 42, 'pc', 'other', 12, 12, 'Dwarf', 'Fighter', '{}', '{}'],
+      [100, 42, 'npc', 'follower', NULL, 12, NULL, NULL, '{"_campaign_identity":{"source_character_id_role":"owner"}}', '{}'],
+      [101, 42, 'npc', 'ordinary', NULL, 12, NULL, NULL, '{}', '{}'],
+    ] as $values) {
+      $db->insert('dc_campaign_characters')->fields([
+        'id', 'campaign_id', 'type', 'instance_id', 'character_id',
+        'source_character_id', 'ancestry', 'class', 'state_data', 'character_data',
+      ])->values($values)->execute();
+    }
+    $service = new class(
+      $db,
+      $this->createMock(CampaignSubjectRegistryService::class),
+      new InstitutionNormalizationService(),
+      $this->createMock(RelationshipManagerService::class),
+    ) extends InstitutionMembershipService {
+      public function context(int $campaign_id, string $instance_id, array $data): array {
+        return $this->enrichNpcInstitutionInputsFromCampaignContext($campaign_id, $instance_id, $data);
+      }
+    };
+    $this->assertSame(['ancestry' => 'Elf', 'class' => 'Wizard'], $service->context(42, 'follower', []));
+    $this->assertSame(['ancestry' => 'Goblin', 'class' => 'Wizard'], $service->context(42, 'follower', ['ancestry' => 'Goblin']));
+    $this->assertSame([], $service->context(42, 'ordinary', []));
+    $this->assertSame([], $service->context(43, 'follower', []));
+  }
+
   /**
    * Previewed source seeds use the same contact data as runtime membership.
    */
@@ -911,7 +1002,10 @@ class InstitutionMembershipServiceTest extends UnitTestCase {
     $registry->method('isSubjectRegistryReady')->willReturn(TRUE);
     $registry->expects($this->exactly(2))
       ->method('resolveOrCreateInstitutionSubject')
-      ->willReturnCallback(static function (int $campaign_id, array $input): array {
+      ->willReturnCallback(static function (int $campaign_id, array $input, bool $preserve_existing): array {
+        if (!$preserve_existing) {
+          throw new \LogicException('Campaign membership must preserve existing institutions.');
+        }
         return match ((string) ($input['display_name'] ?? '')) {
           'The Wharf Consortium' => [
             'subject_id' => 'institution_organization_wharf-consortium',

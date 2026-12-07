@@ -6269,8 +6269,35 @@
                     "outcomes": []
                 },
                 "conditions_caused": [
-                    "concealed",
-                    "hidden"
+                    "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-true-strike",
+                        "effect_name": "True Strike",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true,
+                            "consume_on_use": true
+                        },
+                        "value_payload": {
+                            "kind": "roll_fortune_effect",
+                            "grants_fortune": true,
+                            "check_kinds": [
+                                "attack"
+                            ],
+                            "ignore_circumstance_attack_penalties": true,
+                            "ignore_concealed_hidden_flat_checks": true,
+                            "uses": 1
+                        }
+                    }
                 ],
                 "focus_class": "cleric",
                 "focus_domain": "darkness",
@@ -13076,6 +13103,33 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-physical-boost",
+                        "effect_name": "Physical Boost",
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true,
+                            "consume_on_use": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [],
+                            "value": 2,
+                            "modifier_type": "status",
+                            "runtime_bindings": {
+                                "stats": "physical_boost_stats"
+                            }
+                        }
+                    }
+                ],
                 "focus_class": "wizard",
                 "focus_domain": "none",
                 "summon_level_cap_table": "none",
@@ -13602,6 +13656,9 @@
                 "duration": "1 minute",
                 "save": "Fortitude",
                 "save_type": "fortitude",
+                "requires_attack_roll": true,
+                "save_after_successful_attack": true,
+                "critical_attack_worsens_save_one_degree": true,
                 "trigger": "none",
                 "requirements": "none",
                 "cost": "none",
@@ -16617,6 +16674,46 @@
                 },
                 "conditions_caused": [
                     "frightened"
+                ],
+                "mutations": [
+                    {
+                        "kind": "condition_adjust",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "application_policy": {
+                            "apply_to_source": true
+                        },
+                        "condition": "frightened",
+                        "value": -1
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-veil-of-confidence",
+                        "effect_name": "Veil of Confidence",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "condition_value_adjustment",
+                            "condition": "frightened",
+                            "delta": -1,
+                            "degree_adjustments": {
+                                "critical_failure": {
+                                    "delta": 1,
+                                    "expire_effect": true
+                                }
+                            }
+                        }
+                    }
                 ],
                 "focus_class": "cleric",
                 "focus_domain": "confidence",

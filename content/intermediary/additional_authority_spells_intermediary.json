@@ -1,0 +1,1071 @@
+{
+    "parser_version": "additional-authority-structured-v1",
+    "source": "Pinned authority spell mechanics",
+    "record_count": 7,
+    "needs_review_count": 0,
+    "records": [
+        {
+            "content_type": "spell",
+            "content_id": "admonishing_ray",
+            "name": "Admonishing Ray",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "arcane",
+                "attack",
+                "divine",
+                "necromancy",
+                "nonlethal"
+            ],
+            "schema_data": {
+                "id": "admonishing_ray",
+                "name": "Admonishing Ray",
+                "rank": 1,
+                "is_cantrip": false,
+                "spell_type": "spell",
+                "school": "necromancy",
+                "rarity": "common",
+                "traditions": [
+                    "arcane",
+                    "divine"
+                ],
+                "traits": [
+                    "attack",
+                    "necromancy",
+                    "nonlethal"
+                ],
+                "cast": "[two-actions] somatic, verbal",
+                "cast_actions": "2_actions",
+                "components": [
+                    "somatic",
+                    "verbal"
+                ],
+                "range": "60 feet",
+                "range_ft": 60,
+                "area": "none",
+                "targeting": "explicit",
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1
+                },
+                "targets": "1 creature",
+                "duration": "none",
+                "save": "none",
+                "save_type": "none",
+                "trigger": "none",
+                "requirements": "none",
+                "cost": "none",
+                "primary_check": "none",
+                "secondary_casters": "none",
+                "requires_attack_roll": true,
+                "description": "A ranged spell attack deals nonlethal bludgeoning damage without lasting harm.",
+                "description_snippet": "A ranged spell attack deals 2d6 nonlethal bludgeoning damage.",
+                "heightened": [
+                    {
+                        "label": "+1",
+                        "type": "step",
+                        "step": 1,
+                        "text": "The damage increases by 2d6."
+                    }
+                ],
+                "heightened_scaling": [
+                    {
+                        "label": "+1",
+                        "type": "step",
+                        "step": 1,
+                        "text": "The damage increases by 2d6."
+                    }
+                ],
+                "damage": [
+                    {
+                        "formula": "2d6",
+                        "type": "bludgeoning",
+                        "persistent": false,
+                        "nonlethal": true
+                    }
+                ],
+                "damage_type": [
+                    "bludgeoning"
+                ],
+                "effects": {
+                    "description": "On a successful spell attack, the target takes full nonlethal damage; on a critical success it takes double damage.",
+                    "outcomes": {
+                        "Critical Success": "The target takes double damage.",
+                        "Success": "The target takes full damage."
+                    }
+                },
+                "conditions_caused": [
+                    "none"
+                ],
+                "focus_class": "none",
+                "focus_domain": "none",
+                "summon_level_cap_table": "none",
+                "source_file": "Pathfinder #158: Sixty Feet Under pg. 76",
+                "source_line_start": 0,
+                "source_line_end": 0,
+                "raw_text_block": "none",
+                "extraction_confidence": "high",
+                "quarantine_reasons": [
+                    "none"
+                ]
+            },
+            "source_file": "intermediary/additional_authority_spells_intermediary.json",
+            "version": "additional-authority-structured-v1"
+        },
+        {
+            "content_type": "spell",
+            "content_id": "agitate",
+            "name": "Agitate",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "arcane",
+                "concentrate",
+                "manipulate",
+                "mental",
+                "nonlethal",
+                "occult"
+            ],
+            "schema_data": {
+                "id": "agitate",
+                "name": "Agitate",
+                "rank": 1,
+                "is_cantrip": false,
+                "spell_type": "spell",
+                "school": "none",
+                "rarity": "common",
+                "traditions": [
+                    "arcane",
+                    "occult"
+                ],
+                "traits": [
+                    "concentrate",
+                    "manipulate",
+                    "mental",
+                    "nonlethal"
+                ],
+                "cast": "[two-actions]",
+                "cast_actions": "2_actions",
+                "components": [],
+                "range": "30 feet",
+                "range_ft": 30,
+                "area": "none",
+                "targets": "1 creature",
+                "duration": "varies by saving throw",
+                "save": "Will",
+                "save_type": "will",
+                "trigger": "none",
+                "requirements": "none",
+                "cost": "none",
+                "primary_check": "none",
+                "secondary_casters": "none",
+                "description": "The target must move each turn or take nonlethal mental damage at the end of that turn.",
+                "description_snippet": "Move at least once each turn or take rank-scaled mental damage.",
+                "heightened": [
+                    {
+                        "label": "+1",
+                        "type": "step",
+                        "step": 1,
+                        "text": "The damage increases by 2d8."
+                    }
+                ],
+                "heightened_scaling": [
+                    {
+                        "label": "+1",
+                        "type": "step",
+                        "step": 1,
+                        "text": "The damage increases by 2d8."
+                    }
+                ],
+                "damage": [
+                    {
+                        "formula": "2d8",
+                        "type": "mental",
+                        "persistent": false
+                    }
+                ],
+                "damage_type": [
+                    "mental"
+                ],
+                "effects": {
+                    "description": "At the end of each affected turn without Stride, Fly, or Swim, the target takes 2d8 nonlethal mental damage.",
+                    "outcomes": {
+                        "Critical Success": "The spell has no effect.",
+                        "Success": "The effect lasts 1 round.",
+                        "Failure": "The effect lasts 2 rounds.",
+                        "Critical Failure": "The effect lasts 4 rounds."
+                    }
+                },
+                "conditions_caused": [
+                    "agitate"
+                ],
+                "mutations": [
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "degree": "success",
+                        "condition": "agitate",
+                        "value": 1,
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 1
+                        },
+                        "source": {
+                            "action_id": "spell:agitate"
+                        },
+                        "value_payload": {
+                            "kind": "end_turn_movement_requirement",
+                            "movement_actions": [
+                                "stride",
+                                "fly",
+                                "swim"
+                            ],
+                            "damage_formula": "2d8",
+                            "damage_type": "mental",
+                            "nonlethal": true,
+                            "base_rank": 1,
+                            "heightened_step_ranks": 1,
+                            "heightened_dice": 2,
+                            "source_action_id": "spell:agitate",
+                            "bind_cast_rank": true
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "degree": "failure",
+                        "condition": "agitate",
+                        "value": 2,
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 2
+                        },
+                        "source": {
+                            "action_id": "spell:agitate"
+                        },
+                        "value_payload": {
+                            "kind": "end_turn_movement_requirement",
+                            "movement_actions": [
+                                "stride",
+                                "fly",
+                                "swim"
+                            ],
+                            "damage_formula": "2d8",
+                            "damage_type": "mental",
+                            "nonlethal": true,
+                            "base_rank": 1,
+                            "heightened_step_ranks": 1,
+                            "heightened_dice": 2,
+                            "source_action_id": "spell:agitate",
+                            "bind_cast_rank": true
+                        }
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "degree": "critical_failure",
+                        "condition": "agitate",
+                        "value": 4,
+                        "duration": {
+                            "type": "rounds",
+                            "remaining": 4
+                        },
+                        "source": {
+                            "action_id": "spell:agitate"
+                        },
+                        "value_payload": {
+                            "kind": "end_turn_movement_requirement",
+                            "movement_actions": [
+                                "stride",
+                                "fly",
+                                "swim"
+                            ],
+                            "damage_formula": "2d8",
+                            "damage_type": "mental",
+                            "nonlethal": true,
+                            "base_rank": 1,
+                            "heightened_step_ranks": 1,
+                            "heightened_dice": 2,
+                            "source_action_id": "spell:agitate",
+                            "bind_cast_rank": true
+                        }
+                    }
+                ],
+                "focus_class": "none",
+                "focus_domain": "none",
+                "summon_level_cap_table": "none",
+                "source_file": "Divine Mysteries pg. 256",
+                "source_line_start": 0,
+                "source_line_end": 0,
+                "raw_text_block": "none",
+                "extraction_confidence": "high",
+                "quarantine_reasons": [
+                    "none"
+                ]
+            },
+            "source_file": "intermediary/additional_authority_spells_intermediary.json",
+            "version": "additional-authority-structured-v1"
+        },
+        {
+            "content_type": "spell",
+            "content_id": "airburst",
+            "name": "Airburst",
+            "level": 1,
+            "rarity": "uncommon",
+            "tags": [
+                "air",
+                "arcane",
+                "evocation",
+                "primal"
+            ],
+            "schema_data": {
+                "id": "airburst",
+                "name": "Airburst",
+                "rank": 1,
+                "is_cantrip": false,
+                "spell_type": "spell",
+                "school": "evocation",
+                "rarity": "uncommon",
+                "traditions": [
+                    "arcane",
+                    "primal"
+                ],
+                "traits": [
+                    "air"
+                ],
+                "cast": "[one-action] verbal",
+                "cast_actions": "1_action",
+                "components": [
+                    "verbal"
+                ],
+                "range": "none",
+                "area": "5-foot emanation",
+                "area_options": [
+                    {
+                        "shape": "emanation",
+                        "size_ft": 5,
+                        "include_origin": false
+                    }
+                ],
+                "include_origin": false,
+                "targeting": "self_area",
+                "target_selection_policy": {
+                    "mode": "automatic",
+                    "allowed_scopes": [
+                        "participant",
+                        "item"
+                    ]
+                },
+                "targets": "all creatures and unattended objects in the area",
+                "duration": "until the end of the caster turn",
+                "save": "Fortitude",
+                "save_type": "fortitude",
+                "trigger": "none",
+                "requirements": "none",
+                "cost": "none",
+                "primary_check": "none",
+                "secondary_casters": "none",
+                "description": "A burst of wind pushes nearby movable objects and disrupts creatures in a 5-foot emanation.",
+                "description_snippet": "Push movable objects and creatures while penalizing or blocking reactions.",
+                "heightened": [
+                    {
+                        "label": "4th",
+                        "type": "fixed_rank",
+                        "rank": 4,
+                        "text": "The area and push distance increase to 10 feet."
+                    }
+                ],
+                "heightened_scaling": [
+                    {
+                        "label": "4th",
+                        "type": "fixed_rank",
+                        "rank": 4,
+                        "text": "The area and push distance increase to 10 feet."
+                    }
+                ],
+                "area_rank_overrides": [
+                    {
+                        "minimum_rank": 4,
+                        "area": "10-foot emanation",
+                        "area_options": [
+                            {
+                                "shape": "emanation",
+                                "size_ft": 10,
+                                "include_origin": false
+                            }
+                        ]
+                    }
+                ],
+                "damage": [
+                    {
+                        "formula": "none",
+                        "type": "none",
+                        "persistent": false
+                    }
+                ],
+                "damage_type": [
+                    "none"
+                ],
+                "effects": {
+                    "description": "Creatures save against reaction penalties and forced movement; eligible unattended objects are pushed without a save.",
+                    "outcomes": {
+                        "Critical Success": "Unaffected.",
+                        "Success": "Take a -2 status penalty to reaction checks until the end of the caster turn.",
+                        "Failure": "Take the reaction penalty and are pushed 5 feet away.",
+                        "Critical Failure": "Are pushed 5 feet and cannot use reactions until the end of the caster turn."
+                    }
+                },
+                "conditions_caused": [
+                    "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "degree": "success",
+                        "definition_id": "spell-airburst-reaction-penalty",
+                        "effect_name": "Airburst reaction penalty",
+                        "duration": {
+                            "type": "turn_end",
+                            "remaining": 1
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "reaction"
+                            ],
+                            "value": -2,
+                            "modifier_type": "status"
+                        }
+                    },
+                    {
+                        "kind": "modifier_effect",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "degree": "failure",
+                        "definition_id": "spell-airburst-reaction-penalty",
+                        "effect_name": "Airburst reaction penalty",
+                        "duration": {
+                            "type": "turn_end",
+                            "remaining": 1
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "reaction"
+                            ],
+                            "value": -2,
+                            "modifier_type": "status"
+                        }
+                    },
+                    {
+                        "kind": "forced_movement",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "degree": "failure",
+                        "direction": "away_from_source",
+                        "distance_ft": 5,
+                        "max_distance_ft": 5,
+                        "rank_overrides": [
+                            {
+                                "minimum_rank": 4,
+                                "distance_ft": 10,
+                                "max_distance_ft": 10
+                            }
+                        ]
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "degree": "critical_failure",
+                        "definition_id": "spell-airburst-block-reactions",
+                        "effect_name": "Airburst blocks reactions",
+                        "duration": {
+                            "type": "turn_end",
+                            "remaining": 1
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "action_restriction",
+                            "blocks_reactions": true
+                        }
+                    },
+                    {
+                        "kind": "forced_movement",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "degree": "critical_failure",
+                        "direction": "away_from_source",
+                        "distance_ft": 5,
+                        "max_distance_ft": 5,
+                        "rank_overrides": [
+                            {
+                                "minimum_rank": 4,
+                                "distance_ft": 10,
+                                "max_distance_ft": 10
+                            }
+                        ]
+                    },
+                    {
+                        "kind": "forced_movement",
+                        "target_scopes": [
+                            "item"
+                        ],
+                        "direction": "away_from_source",
+                        "distance_ft": 5,
+                        "max_distance_ft": 5,
+                        "max_bulk": 1,
+                        "rank_overrides": [
+                            {
+                                "minimum_rank": 4,
+                                "distance_ft": 10,
+                                "max_distance_ft": 10
+                            }
+                        ]
+                    }
+                ],
+                "focus_class": "none",
+                "focus_domain": "none",
+                "summon_level_cap_table": "none",
+                "source_file": "Pathfinder #169: Kindled Magic pg. 76",
+                "source_line_start": 0,
+                "source_line_end": 0,
+                "raw_text_block": "none",
+                "extraction_confidence": "high",
+                "quarantine_reasons": [
+                    "none"
+                ]
+            },
+            "source_file": "intermediary/additional_authority_spells_intermediary.json",
+            "version": "additional-authority-structured-v1"
+        },
+        {
+            "content_type": "spell",
+            "content_id": "all_encompassing_hunger",
+            "name": "All-Encompassing Hunger",
+            "level": 1,
+            "rarity": "uncommon",
+            "tags": [
+                "death",
+                "focus",
+                "manipulate",
+                "void",
+                "wizard"
+            ],
+            "schema_data": {
+                "id": "all_encompassing_hunger",
+                "name": "All-Encompassing Hunger",
+                "rank": 1,
+                "is_cantrip": false,
+                "spell_type": "focus",
+                "school": "none",
+                "rarity": "uncommon",
+                "traditions": [],
+                "traits": [
+                    "death",
+                    "focus",
+                    "manipulate",
+                    "void",
+                    "wizard"
+                ],
+                "cast": "[one-action]",
+                "cast_actions": "1_action",
+                "components": [],
+                "range": "30 feet",
+                "range_ft": 30,
+                "area": "none",
+                "targeting": "explicit",
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1
+                },
+                "targets": "1 living creature",
+                "duration": "none",
+                "save": "basic Fortitude",
+                "save_type": "basic_fortitude",
+                "trigger": "none",
+                "requirements": "none",
+                "cost": "none",
+                "primary_check": "none",
+                "secondary_casters": "none",
+                "death_effect": true,
+                "transfer_damage_as_temporary_hp_to_source": true,
+                "transfer_only_if_target_dead": true,
+                "temporary_hp_duration_rounds": 10,
+                "description": "The target takes void damage; if reduced to 0 Hit Points it dies and the caster gains temporary Hit Points equal to the damage dealt.",
+                "description_snippet": "Deal void damage and devour a target reduced to 0 HP for temporary Hit Points.",
+                "heightened": [
+                    {
+                        "label": "+1",
+                        "type": "step",
+                        "step": 1,
+                        "text": "The damage increases by 1d6."
+                    }
+                ],
+                "heightened_scaling": [
+                    {
+                        "label": "+1",
+                        "type": "step",
+                        "step": 1,
+                        "text": "The damage increases by 1d6."
+                    }
+                ],
+                "damage": [
+                    {
+                        "formula": "1d6",
+                        "type": "void",
+                        "persistent": false,
+                        "excluded_target_traits": [
+                            "undead",
+                            "construct"
+                        ]
+                    }
+                ],
+                "damage_type": [
+                    "void"
+                ],
+                "effects": {
+                    "description": "Basic Fortitude void damage; a slain living target transfers the damage dealt as temporary Hit Points to the caster for 1 minute.",
+                    "outcomes": []
+                },
+                "conditions_caused": [
+                    "none"
+                ],
+                "mutations": [],
+                "focus_class": "wizard",
+                "focus_domain": "gluttony",
+                "summon_level_cap_table": "none",
+                "source_file": "Rival Academies pg. 117",
+                "source_line_start": 0,
+                "source_line_end": 0,
+                "raw_text_block": "none",
+                "extraction_confidence": "high",
+                "quarantine_reasons": [
+                    "none"
+                ]
+            },
+            "source_file": "intermediary/additional_authority_spells_intermediary.json",
+            "version": "additional-authority-structured-v1"
+        },
+        {
+            "content_type": "spell",
+            "content_id": "ancestral_touch",
+            "name": "Ancestral Touch",
+            "level": 1,
+            "rarity": "uncommon",
+            "tags": [
+                "emotion",
+                "fear",
+                "focus",
+                "manipulate",
+                "mental",
+                "oracle"
+            ],
+            "schema_data": {
+                "id": "ancestral_touch",
+                "name": "Ancestral Touch",
+                "rank": 1,
+                "is_cantrip": false,
+                "spell_type": "focus",
+                "school": "none",
+                "rarity": "uncommon",
+                "traditions": [],
+                "traits": [
+                    "emotion",
+                    "fear",
+                    "focus",
+                    "manipulate",
+                    "mental",
+                    "oracle"
+                ],
+                "cast": "[one-action]",
+                "cast_actions": "1_action",
+                "components": [],
+                "range": "touch",
+                "range_ft": 5,
+                "area": "none",
+                "targeting": "explicit",
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1
+                },
+                "targets": "1 living creature",
+                "duration": "none",
+                "save": "Will",
+                "save_type": "will",
+                "trigger": "none",
+                "requirements": "none",
+                "cost": "none",
+                "primary_check": "none",
+                "secondary_casters": "none",
+                "description": "A touch exposes the target to the terror of surrounding ancestors.",
+                "description_snippet": "Deal mental damage and inflict frightened based on a Will save.",
+                "heightened": [
+                    {
+                        "label": "+1",
+                        "type": "step",
+                        "step": 1,
+                        "text": "The mental damage increases by 1d4."
+                    }
+                ],
+                "heightened_scaling": [
+                    {
+                        "label": "+1",
+                        "type": "step",
+                        "step": 1,
+                        "text": "The mental damage increases by 1d4."
+                    }
+                ],
+                "damage": [
+                    {
+                        "formula": "2d4",
+                        "type": "mental",
+                        "persistent": false,
+                        "excluded_target_traits": [
+                            "undead",
+                            "construct"
+                        ]
+                    }
+                ],
+                "damage_type": [
+                    "mental"
+                ],
+                "effects": {
+                    "description": "The target takes 2d4 mental damage under the Will-save outcomes.",
+                    "outcomes": {
+                        "Critical Success": "The target is unaffected.",
+                        "Success": "The target takes half damage.",
+                        "Failure": "The target is frightened 1 and takes full damage.",
+                        "Critical Failure": "The target is frightened 2 and takes double damage."
+                    }
+                },
+                "conditions_caused": [
+                    "frightened"
+                ],
+                "mutations": [
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "degree": "failure",
+                        "condition": "frightened",
+                        "value": 1
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "degree": "critical_failure",
+                        "condition": "frightened",
+                        "value": 2
+                    }
+                ],
+                "focus_class": "oracle",
+                "focus_domain": "ancestors",
+                "summon_level_cap_table": "none",
+                "source_file": "Player Core 2 pg. 258",
+                "source_line_start": 0,
+                "source_line_end": 0,
+                "raw_text_block": "none",
+                "extraction_confidence": "high",
+                "quarantine_reasons": [
+                    "none"
+                ]
+            },
+            "source_file": "intermediary/additional_authority_spells_intermediary.json",
+            "version": "additional-authority-structured-v1"
+        },
+        {
+            "content_type": "spell",
+            "content_id": "ancient_dust",
+            "name": "Ancient Dust",
+            "level": 1,
+            "rarity": "uncommon",
+            "tags": [
+                "arcane",
+                "cantrip",
+                "divine",
+                "necromancy",
+                "void"
+            ],
+            "schema_data": {
+                "id": "ancient_dust",
+                "name": "Ancient Dust",
+                "rank": 1,
+                "is_cantrip": true,
+                "spell_type": "cantrip",
+                "school": "necromancy",
+                "rarity": "uncommon",
+                "traditions": [
+                    "arcane",
+                    "divine"
+                ],
+                "traits": [
+                    "cantrip",
+                    "necromancy",
+                    "void"
+                ],
+                "cast": "[two-actions] somatic, verbal",
+                "cast_actions": "2_actions",
+                "components": [
+                    "somatic",
+                    "verbal"
+                ],
+                "range": "none",
+                "area": "15-foot cone",
+                "area_options": [
+                    {
+                        "shape": "cone",
+                        "size_ft": 15
+                    }
+                ],
+                "targeting": "self_area",
+                "target_selection_policy": {
+                    "mode": "automatic",
+                    "target_filter": "all"
+                },
+                "targets": "each creature in the area",
+                "duration": "none",
+                "save": "Fortitude",
+                "save_type": "fortitude",
+                "trigger": "none",
+                "requirements": "none",
+                "cost": "none",
+                "primary_check": "none",
+                "secondary_casters": "none",
+                "description": "A cone of grave dust deals void damage equal to the caster spellcasting modifier and can apply persistent void damage.",
+                "description_snippet": "Cone void damage with a Fortitude save and persistent void on failure.",
+                "heightened": [
+                    {
+                        "label": "+2",
+                        "type": "step",
+                        "step": 2,
+                        "text": "The initial negative damage increases by 1d6, and the persistent negative damage increases by 1."
+                    }
+                ],
+                "heightened_scaling": [
+                    {
+                        "label": "+2",
+                        "type": "step",
+                        "step": 2,
+                        "text": "The initial negative damage increases by 1d6, and the persistent negative damage increases by 1."
+                    }
+                ],
+                "damage": [
+                    {
+                        "formula": "0",
+                        "type": "void",
+                        "persistent": false,
+                        "ability_modifier": "spellcasting"
+                    },
+                    {
+                        "formula": "1",
+                        "type": "void",
+                        "persistent": true,
+                        "degrees": [
+                            "failure",
+                            "critical_failure"
+                        ]
+                    }
+                ],
+                "damage_type": [
+                    "void"
+                ],
+                "effects": {
+                    "description": "Degree-based initial and persistent void damage.",
+                    "outcomes": {
+                        "Critical Success": "Unaffected.",
+                        "Success": "Half initial damage and no persistent damage.",
+                        "Failure": "Full initial damage and persistent void damage.",
+                        "Critical Failure": "Double initial and persistent void damage."
+                    }
+                },
+                "conditions_caused": [
+                    "none"
+                ],
+                "mutations": [],
+                "focus_class": "none",
+                "focus_domain": "none",
+                "summon_level_cap_table": "none",
+                "source_file": "Pathfinder #186: Ghost King's Rage pg. 75",
+                "source_line_start": 0,
+                "source_line_end": 0,
+                "raw_text_block": "none",
+                "extraction_confidence": "high",
+                "quarantine_reasons": [
+                    "none"
+                ]
+            },
+            "source_file": "intermediary/additional_authority_spells_intermediary.json",
+            "version": "additional-authority-structured-v1"
+        },
+        {
+            "content_type": "spell",
+            "content_id": "anticipate_peril",
+            "name": "Anticipate Peril",
+            "level": 1,
+            "rarity": "common",
+            "tags": [
+                "arcane",
+                "concentrate",
+                "manipulate",
+                "occult",
+                "prediction"
+            ],
+            "schema_data": {
+                "id": "anticipate_peril",
+                "name": "Anticipate Peril",
+                "rank": 1,
+                "is_cantrip": false,
+                "spell_type": "spell",
+                "school": "none",
+                "rarity": "common",
+                "traditions": [
+                    "arcane",
+                    "occult"
+                ],
+                "traits": [
+                    "concentrate",
+                    "manipulate",
+                    "prediction"
+                ],
+                "cast": "[two-actions]",
+                "cast_actions": "2_actions",
+                "components": [],
+                "range": "30 feet",
+                "range_ft": 30,
+                "area": "none",
+                "targeting": "explicit",
+                "target_selection_policy": {
+                    "mode": "choose_exactly",
+                    "minimum": 1,
+                    "maximum": 1
+                },
+                "targets": "1 creature",
+                "duration": "10 minutes",
+                "save": "none",
+                "save_type": "none",
+                "trigger": "none",
+                "requirements": "none",
+                "cost": "none",
+                "primary_check": "none",
+                "secondary_casters": "none",
+                "description": "The target gains brief foresight for its next initiative roll.",
+                "description_snippet": "Add a status bonus to the next initiative roll, then end.",
+                "heightened": [
+                    {
+                        "label": "+2",
+                        "type": "fixed_rank",
+                        "rank": 3,
+                        "text": "The bonus increases by 1, to a maximum of +4 at 7th rank."
+                    }
+                ],
+                "heightened_scaling": [
+                    {
+                        "label": "+2",
+                        "type": "fixed_rank",
+                        "rank": 3,
+                        "text": "The bonus increases by 1, to a maximum of +4 at 7th rank."
+                    }
+                ],
+                "damage": [
+                    {
+                        "formula": "none",
+                        "type": "none",
+                        "persistent": false
+                    }
+                ],
+                "damage_type": [
+                    "none"
+                ],
+                "effects": {
+                    "description": "One initiative modifier status bonus is consumed on the next initiative roll.",
+                    "outcomes": []
+                },
+                "conditions_caused": [
+                    "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-anticipate-peril",
+                        "effect_name": "Anticipate Peril",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 600
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true,
+                            "consume_on_use": true
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [
+                                "initiative"
+                            ],
+                            "value": 1,
+                            "modifier_type": "status"
+                        },
+                        "rank_overrides": [
+                            {
+                                "minimum_rank": 3,
+                                "value_payload": {
+                                    "value": 2
+                                }
+                            },
+                            {
+                                "minimum_rank": 5,
+                                "value_payload": {
+                                    "value": 3
+                                }
+                            },
+                            {
+                                "minimum_rank": 7,
+                                "value_payload": {
+                                    "value": 4
+                                }
+                            }
+                        ]
+                    }
+                ],
+                "focus_class": "none",
+                "focus_domain": "none",
+                "summon_level_cap_table": "none",
+                "source_file": "Divine Mysteries pg. 256",
+                "source_line_start": 0,
+                "source_line_end": 0,
+                "raw_text_block": "none",
+                "extraction_confidence": "high",
+                "quarantine_reasons": [
+                    "none"
+                ]
+            },
+            "source_file": "intermediary/additional_authority_spells_intermediary.json",
+            "version": "additional-authority-structured-v1"
+        }
+    ],
+    "needs_review": []
+}

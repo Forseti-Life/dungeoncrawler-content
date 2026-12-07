@@ -23,7 +23,7 @@ final class CanonicalTemplateGenerationService {
   ) {}
 
   /**
-   * Generate, validate, and publish a runtime-generated storyline bundle.
+   * Generate a runtime storyline bundle for campaign-owned persistence.
    *
    * @return array<string,mixed>
    */
@@ -41,7 +41,7 @@ final class CanonicalTemplateGenerationService {
       'template_id' => $this->slug($this->firstNonEmpty([$request['template_id'] ?? '', $request['name'] ?? '', $request['prompt'] ?? '', 'generated-storyline']), $seed, 96),
       'entry_dungeon_id' => $this->slug($this->firstNonEmpty([$request['entry_dungeon_id'] ?? '', 'onboarding']), $seed, 96),
       'entry_room_id' => $this->slug($this->firstNonEmpty([$request['entry_room_id'] ?? '', 'tal-briefing-room']), $seed, 96),
-      'first_quest_id' => $this->slug($this->firstNonEmpty([$request['first_quest_id'] ?? '', 'r7-first-quest']), $seed, 96),
+      'first_quest_id' => $this->slug($this->firstNonEmpty([$request['first_quest_id'] ?? '', 'generated-quest-' . bin2hex(random_bytes(12))]), $seed, 80),
       'speaker_npc_id' => $this->slug($this->firstNonEmpty([$request['speaker_npc_id'] ?? '', $request['quest_giver_id'] ?? '', 'r7-quest-giver']), $seed, 96),
       'speaker_name' => trim((string) ($request['speaker_name'] ?? $request['quest_giver_name'] ?? 'Model-Named Guide')) ?: 'Model-Named Guide',
       'lead_location_id' => $this->slug($this->firstNonEmpty([$request['lead_location_id'] ?? '', $request['location_id'] ?? '', $request['entry_room_id'] ?? '', 'tal-briefing-room']), $seed, 96),
@@ -107,61 +107,15 @@ final class CanonicalTemplateGenerationService {
       $this->assertValid('quest_template', $quest_template);
     }
 
-    $transaction = $this->database->startTransaction();
-    try {
-      $published_quests = [];
-      $captures = [];
-      foreach ($quest_templates as $index => $quest_template) {
-        $source = $this->questTemplates->saveGeneratedQuestRecord($quest_template);
-        $published = $this->questTemplates->publishStorylineQuestVersion(
-          $quest_template['template_id'], $source['version'], $storyline['template_id'],
-        );
-        $published_quests[] = [
-          'template_id' => $published['template_id'],
-          'version' => $published['version'],
-          'name' => $quest_template['name'],
-        ];
-        $quest_templates[$index]['version'] = $published['version'];
-        $captures[] = [
-          'quest_id' => $published['template_id'],
-          'version' => $published['version'],
-        ];
-      }
-      $storyline_template['metadata']['quest_capture_contract'] = 'published-v1';
-      $storyline_template['metadata']['quest_source_captures'] = $captures;
-      $published_storyline = $this->publishStorylineTemplate($storyline_template);
-    }
-    catch (\Throwable $exception) {
-      $transaction->rollBack();
-      throw $exception;
-    }
-
     $runtime_storyline = $storyline;
     $runtime_storyline['schema_version'] = 'storyline-definition-v1';
-    $runtime_storyline['metadata']['version'] = $published_storyline['version'];
-    $runtime_storyline['metadata']['quest_capture_contract'] = 'published-v1';
-    $runtime_storyline['metadata']['quest_source_captures'] = $captures;
-    $runtime_storyline['metadata']['source_template'] = [
-      'template_id' => $storyline['template_id'],
-      'snapshot_id' => $published_storyline['publication_id'],
-      'version' => $published_storyline['version'],
-      'is_publication' => TRUE,
-    ];
     unset($runtime_storyline['version']);
     return [
       'storyline_definition' => $runtime_storyline,
       'quest_templates' => $quest_templates,
       'generation_source' => 'canonical_generation',
       'campaign_outline' => $runtime_storyline['metadata']['generated_outline'] ?? [],
-      'published_templates' => [
-        'storyline' => ['template_id' => $storyline['template_id'], 'version' => $published_storyline['version']],
-        'quests' => $published_quests,
-      ],
     ];
-  }
-
-  private function publishStorylineTemplate(array $template): array {
-    return $this->storylineManager->saveGeneratedTemplate($template);
   }
 
   private function buildStorylineDefinition(array $compact, array $quest_template, array $input, array $generated_by, bool $bootstrap): array {
@@ -326,7 +280,9 @@ final class CanonicalTemplateGenerationService {
       if (!is_array($template)) {
         continue;
       }
-      $template_id = $this->slug((string) ($template['template_id'] ?? $input['first_quest_id']), (int) $input['seed'] + $index, 96);
+      $template_id = $index === 0
+        ? $input['first_quest_id']
+        : $input['first_quest_id'] . '-' . ($index + 1);
       $objectives = is_array($template['objectives_schema'] ?? NULL) ? $template['objectives_schema'] : [];
       if ($objectives === []) {
         $objectives = [[
@@ -420,7 +376,7 @@ final class CanonicalTemplateGenerationService {
         'Create original project-authored content only.',
         'Return storyline_template and quest_templates.',
         'quest_templates must contain at least one quest template with objectives_schema phase/objective structure.',
-        'Do not create campaign rows. The server validates and publishes canonical templates, then realizes them.',
+        'Do not create campaign rows. The server creates campaign-owned instances from the generated bundle without publishing it.',
       ],
       'shape' => [
         'storyline_template' => ['template_id' => 'optional slug', 'name' => 'string', 'synopsis' => 'string', 'goal' => 'string', 'quest_giver_name' => 'string named by model', 'lead_text' => 'string'],

@@ -16,11 +16,18 @@ class RulesEngine {
   protected $database;
   protected $calculator;
   protected $losService;
+  protected ?CombatEffectModifierService $combatEffectModifier;
 
-  public function __construct(Connection $database, ?Calculator $calculator = NULL, ?LineOfEffectService $los_service = NULL) {
+  public function __construct(
+    Connection $database,
+    ?Calculator $calculator = NULL,
+    ?LineOfEffectService $los_service = NULL,
+    ?CombatEffectModifierService $combat_effect_modifier = NULL
+  ) {
     $this->database = $database;
     $this->calculator = $calculator;
     $this->losService = $los_service;
+    $this->combatEffectModifier = $combat_effect_modifier;
   }
 
   /**
@@ -499,7 +506,25 @@ class RulesEngine {
     // PF2E reqs 2103: hidden (DC 11) and concealed (DC 5) target flat checks.
     if ($this->calculator) {
       $target_conditions = $this->getActiveConditionTypes((int) $target_id, (int) $encounter_id);
-      if (in_array('hidden', $target_conditions, TRUE)) {
+      $ignore_concealed_hidden = !empty($weapon['ignore_concealed'])
+        || !empty($weapon['ignore_concealed_hidden_flat_checks']);
+      if ($this->combatEffectModifier !== NULL) {
+        $roll_policy = $this->combatEffectModifier->previewRollOptions(
+          (string) (
+            $attacker['entity_id']
+            ?? $attacker['id']
+            ?? 'participant'
+          ),
+          ['check_kind' => 'attack']
+        );
+        $ignore_concealed_hidden =
+          $ignore_concealed_hidden
+          || !empty(
+            $roll_policy['ignore_concealed_hidden_flat_checks']
+          );
+      }
+      if (in_array('hidden', $target_conditions, TRUE)
+        && !$ignore_concealed_hidden) {
         $flat = $this->calculator->rollFlatCheck(11);
         if (!$flat['success']) {
           return [
@@ -511,7 +536,7 @@ class RulesEngine {
         }
         $modifiers['hidden_flat_check'] = $flat;
       }
-      elseif (empty($weapon['ignore_concealed'])
+      elseif (!$ignore_concealed_hidden
         && in_array('concealed', $target_conditions, TRUE)) {
         $flat = $this->calculator->rollFlatCheck(5);
         if (!$flat['success']) {

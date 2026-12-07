@@ -509,7 +509,7 @@ class LocationGenerationController extends ControllerBase {
    * Loads the latest dungeon record for a campaign.
    */
   protected function loadLatestDungeonRecord(int $campaign_id): ?array {
-    $record = $this->database->select('dc_campaign_dungeons', 'd')
+    $record = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['dungeon_id', 'dungeon_data', 'theme'])
       ->condition('campaign_id', $campaign_id)
       ->orderBy('updated', 'DESC')
@@ -635,7 +635,7 @@ class LocationGenerationController extends ControllerBase {
    * Persist updated dungeon payload.
    */
   protected function persistDungeonPayload(int $campaign_id, string $dungeon_id, array $dungeon_data): void {
-    $updated_rows = (int) $this->database->update('dc_campaign_dungeons')
+    $updated_rows = (int) $this->database->update('dc_campaign_maps')
       ->fields([
         'dungeon_data' => json_encode($dungeon_data, JSON_UNESCAPED_UNICODE),
         'updated' => time(),

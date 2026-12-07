@@ -244,15 +244,12 @@ class CanonicalDefinitionService {
   public function campaignItemDefinitionRef(string $item_id, array $source): array {
     $data = self::decodeSnapshotRegistryPayload('item', $item_id, $source['schema_data']);
     $category = $data['category'] ?? $data['item_type'] ?? $data['type'] ?? 'item';
-    $entry = $this->normalizeDefinition('item', $item_id, $source['source_version'], $source['name'], (string) $category, $data, 'dc_campaign_content_registry');
     return [
       'definition_id' => $item_id,
-      'version' => $source['source_version'],
       'family' => 'item',
-      'label' => $entry['label'],
-      'category' => $entry['category'],
-      'source_table' => $entry['source_authority']['source_table'],
-      'source_hash' => $entry['source_authority']['source_hash'],
+      'label' => (string) $source['name'],
+      'category' => (string) $category,
+      'source_table' => 'dc_campaign_content_registry',
     ];
   }
 
@@ -915,6 +912,14 @@ class CanonicalDefinitionService {
       $transaction->rollBack();
       throw $exception;
     }
+  }
+
+  public function restoreAttachedCharacterSheet(string $actor_id, int $character_id): array {
+    return $this->actorLibrary()->restoreAttachedCharacterSheet(
+      $actor_id,
+      $character_id,
+      \Drupal::currentUser(),
+    );
   }
 
   /**

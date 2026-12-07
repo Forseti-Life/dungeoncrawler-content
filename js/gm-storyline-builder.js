@@ -8,7 +8,7 @@ import {
   shouldSubmitEditorGmKey,
 } from './v2/editor/EditorGmChatClient.js?v=20261118-format-5';
 import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117-review-2';
-import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/editor/EditorDraftStatusCard.js?v=20261207-district-warning-sidebar-1';
+import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/editor/EditorDraftStatusCard.js?v=20261207-district-tab-findings-1';
 
 (function (Drupal, once, drupalSettings) {
   'use strict';
@@ -18,6 +18,35 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
       .split('\n')
       .map((line) => line.trim())
       .filter((line) => line !== '');
+  }
+
+  function validationFindingsForStep(status, step) {
+    const stages = Array.isArray(status?.validation_stages) ? status.validation_stages : [];
+    const mapping = {
+      1: ['schema', 'definition_completeness'],
+      2: ['questline_progression', 'narrative_analysis', 'navigation_progression', 'objective_control_chain', 'task_contracts', 'objective_playability', 'authored_questline_edges'],
+      3: ['actor_character_sheets'],
+      4: ['actor_character_sheets'],
+      5: ['dungeon_room_contracts', 'authored_room_dungeon_bindings', 'dungeon_room_validation'],
+      6: ['world_placement'],
+      7: ['cross_references', 'entity_type_contracts', 'entity_linkage'],
+      8: stages.map((stage) => String(stage?.stage || '')),
+      9: stages.map((stage) => String(stage?.stage || '')),
+    };
+    const messages = [];
+    stages.filter((stage) => (mapping[step] || []).includes(String(stage?.stage || ''))).forEach((stage) => {
+      (stage.errors || []).forEach((message) => messages.push({ severity: 'error', message }));
+      (stage.warnings || []).forEach((message) => messages.push({ severity: 'warning', message }));
+    });
+    const filtered = Number(step) === 3
+      ? messages.filter(({ message }) => /institution/i.test(message))
+      : Number(step) === 4
+        ? messages.filter(({ message }) => !/institution/i.test(message))
+        : messages;
+    return Array.from(new Map(filtered.map((finding) => [
+      `${finding.severity}:${finding.message}`,
+      finding,
+    ])).values());
   }
 
   function renderCurrentState(status, elements) {
@@ -88,9 +117,51 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
         if (status) {
           status.textContent = stage
             ? `${Number(stage.completion_percent || 0)}% · ${complete ? 'Complete' : 'In progress'}`
-            : step === 8
+            : step === 9
               ? (current.canonical_valid ? 'Ready to review' : 'Review pending')
               : 'Not started';
+        }
+        let findingsList = copy?.querySelector('[data-step-tab-findings]');
+        const findings = validationFindingsForStep(current, step);
+        if (copy && findings.length && !findingsList) {
+          findingsList = document.createElement('ul');
+          findingsList.dataset.stepTabFindings = '';
+          findingsList.className = 'character-setup-page__tab-findings';
+          copy.appendChild(findingsList);
+        }
+        if (findingsList) {
+          findingsList.replaceChildren(...findings.map(({ severity, message }) => {
+            const item = document.createElement('li');
+            item.className = `character-setup-page__tab-finding character-setup-page__tab-finding--${severity}`;
+            const copy = document.createElement('span');
+            copy.textContent = `${severity === 'error' ? 'Error' : 'Warning'}: ${message}`;
+            item.appendChild(copy);
+            const action = document.createElement('button');
+            action.type = 'button';
+            action.className = 'btn btn-secondary btn-sm character-setup-page__tab-finding-action';
+            let hasAction = true;
+            if (severity === 'error') {
+              action.textContent = 'Report to GM';
+              action.addEventListener('click', () => elements.onReportFinding?.(message));
+            }
+            else {
+              const warning = Object.entries(current.reviewable_warnings || {})
+                .find(([, row]) => String(row?.message || '').trim() === String(message).trim());
+              if (warning) {
+                const [warningId, row] = warning;
+                action.textContent = row.accepted ? 'Reopen warning' : 'Accept warning';
+                action.addEventListener('click', () => elements.onWarningDecision?.(warningId, row.accepted, current));
+              }
+              else {
+                hasAction = false;
+              }
+            }
+            if (hasAction) {
+              item.appendChild(action);
+            }
+            return item;
+          }));
+          findingsList.hidden = findings.length === 0;
         }
       });
     }
@@ -107,6 +178,9 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
       });
     }
     elements.refreshSiteProgress?.();
+    elements.refreshValidationSections?.(current);
+    elements.refreshWorldStatus?.(current);
+    elements.refreshObjectLists?.();
   }
 
   function parseCommaList(raw) {
@@ -280,6 +354,7 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
             return warningAvailability();
           },
           onWarningDecision: (id, accepted, status) => decideWarning(id, accepted, status),
+          onReportFinding: (message) => askAssistant(`Fix this storyline validation error: ${message}`),
           percent: storylineStatusPercent,
           progress: storylineStatusProgress,
           validity: storylineStatusValidity,
@@ -288,6 +363,9 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
           counts: storylineStatusCounts,
           tabs: stepTabs,
           missing: storylineStatusMissing,
+          refreshObjectLists: () => refreshCompactObjectRows(),
+          refreshValidationSections: (status) => renderSectionValidation(status),
+          refreshWorldStatus: (status) => renderWorldPlacementStatus(status),
           refreshSiteProgress: () => refreshSiteProgress(true),
         };
 
@@ -398,9 +476,10 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
           3: 'Institutions',
           4: 'Actors Framework',
           5: 'Dungeons & Rooms Framework',
-          6: 'Items Framework',
-          7: 'Composition & Validation',
-          8: 'Review Storyline',
+          6: 'World Placement',
+          7: 'Items Framework',
+          8: 'Composition & Validation',
+          9: 'Review Storyline',
         };
 
         function setDraftStatus(text) {
@@ -775,25 +854,109 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
           const name = kind && Object.hasOwn(objectLabels[kind] || {}, id)
             ? String(objectLabels[kind][id] || '').trim()
             : id;
+          const bindingContext = collection === 'room_entries'
+            ? [
+              collectionCategoryValue(row, 'chapter_id'),
+              collectionCategoryValue(row, 'scene_id'),
+            ].filter(Boolean).join(' · ')
+            : '';
           const category = collectionCategoryValue(row, contract.category);
           headline.querySelector('.gm-storyline-wizard__row-category').textContent = category
             ? `${contract.label} · ${category}`
             : contract.label;
-          headline.querySelector('.gm-storyline-wizard__row-name').textContent = name || fallback;
-          updateCollectionObjectMedia(collection, row, name || fallback);
+          const displayName = `${name || fallback}${bindingContext ? ` · ${bindingContext}` : ''}`;
+          headline.querySelector('.gm-storyline-wizard__row-name').textContent = displayName;
+          updateCollectionObjectMedia(collection, row, displayName);
         }
 
         function updateCollectionObjectMedia(collection, row, fallbackLabel) {
-          if (!['actor_entries', 'dungeon_entries', 'room_entries', 'institution_entries'].includes(collection)) return;
+          if (!['actor_entries', 'dungeon_entries', 'room_entries', 'institution_entries', 'item_entries'].includes(collection)) return;
           const kind = collection === 'actor_entries'
             ? 'actor'
             : (collection === 'dungeon_entries'
               ? 'dungeon'
-              : (collection === 'room_entries' ? 'room' : 'institution'));
+              : (collection === 'room_entries'
+                ? 'room'
+                : (collection === 'item_entries' ? 'item' : 'institution')));
           const idField = kind === 'actor'
             ? 'actor_id'
-            : (kind === 'dungeon' ? 'dungeon_id' : (kind === 'room' ? 'room_id' : 'institution_id'));
+            : (kind === 'dungeon'
+              ? 'dungeon_id'
+              : (kind === 'room' ? 'room_id' : (kind === 'item' ? 'item_id' : 'institution_id')));
           const id = (row.querySelector(`[data-col-field="${idField}"]`)?.value || '').trim();
+          row.classList.add('gm-storyline-wizard__row--compact-object');
+          const compact = row.querySelector(':scope > .gm-storyline-wizard__compact-object')
+            || document.createElement('div');
+          compact.className = 'gm-storyline-wizard__compact-object';
+          const editorTemplate = String(objectEditorTemplates[kind] || '');
+          const compactHref = id && editorTemplate
+            ? (kind === 'dungeon' ? dungeonEditorHref(editorTemplate, id) : editorTemplate.replace('{object_id}', encodeURIComponent(id)))
+            : (kind === 'institution' && draftId
+              ? `/game-master/storyline-builder/institutions?draft_id=${encodeURIComponent(draftId)}`
+              : '');
+          const compactLabel = fallbackLabel || id || kind;
+          const compactPercent = bindingValidationPercent(kind, id, row);
+          const compactLink = document.createElement(compactHref ? 'a' : 'span');
+          compactLink.className = 'gm-storyline-wizard__compact-object-link';
+          if (compactHref) {
+            compactLink.href = compactHref;
+            compactLink.target = '_blank';
+            compactLink.rel = 'noopener';
+            compactLink.textContent = `Open ${compactLabel}`;
+          } else {
+            compactLink.textContent = compactLabel;
+          }
+          const compactScore = document.createElement('strong');
+          compactScore.className = 'gm-storyline-wizard__compact-object-score';
+          compactScore.textContent = `${compactPercent}%`;
+          compactScore.setAttribute('aria-label', `${compactPercent}% validation complete`);
+          const compactPreview = document.createElement('span');
+          compactPreview.className = 'gm-storyline-wizard__compact-object-preview';
+          const compactRowSource = rowSource.get(row) || {};
+          const previewUrl = kind === 'actor'
+            ? String(compactRowSource.portrait_url || '')
+            : String(compact.dataset.imageUrl || '');
+          if (previewUrl) {
+            const image = document.createElement('img');
+            image.src = previewUrl;
+            image.alt = `${compactLabel} ${kind === 'actor' ? 'portrait' : 'image'}`;
+            compactPreview.replaceChildren(image);
+          }
+          else if (kind !== 'actor' && id && objectImageUrlTemplate) {
+            const imageKey = `${kind}:${id}`;
+            if (compact.dataset.imageKey !== imageKey) {
+              compact.dataset.imageKey = imageKey;
+              delete compact.dataset.imageUrl;
+              const historyUrl = objectImageUrlTemplate
+                .replace('{draft_id}', encodeURIComponent(draftId))
+                .replace('{kind}', kind)
+                .replace('{object_id}', encodeURIComponent(id));
+              fetch(historyUrl, { credentials: 'same-origin' })
+                .then((response) => response.ok ? response.json() : null)
+                .then((body) => {
+                  if (!compact.isConnected || compact.dataset.imageKey !== imageKey) return;
+                  const url = String(body?.data?.preview_url || '');
+                  if (!url) return;
+                  compact.dataset.imageUrl = url;
+                  const image = document.createElement('img');
+                  image.src = url;
+                  image.alt = `${compactLabel} image`;
+                  compactPreview.replaceChildren(image);
+                })
+                .catch(() => {});
+            }
+          }
+          const unlink = document.createElement('button');
+          unlink.type = 'button';
+          unlink.className = 'btn btn-secondary btn-sm';
+          unlink.dataset.removeRow = '';
+          unlink.textContent = 'Unlink';
+          unlink.title = `Remove ${compactLabel} from this storyline without deleting the object.`;
+          compact.replaceChildren(compactPreview, compactLink, compactScore, unlink);
+          if (!compact.parentElement) {
+            row.insertBefore(compact, row.querySelector(':scope > .gm-storyline-wizard__row-headline')?.nextSibling || null);
+          }
+          return;
           let media = row.querySelector(':scope > .gm-storyline-wizard__object-media');
           if (!media) {
             media = document.createElement('div');
@@ -1000,12 +1163,143 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
                   label.textContent = `Institution image history failed: ${error.message}`;
                 });
             }
+
           }
           media.querySelectorAll('a').forEach((link) => {
             link.href = href || '#';
             link.setAttribute('aria-disabled', href ? 'false' : 'true');
             link.classList.toggle('is-disabled', !href);
           });
+        }
+
+        function objectValidationPercent(kind, id) {
+          const keys = {
+            actor: ['actors', 'actor_id'],
+            dungeon: ['dungeons', 'dungeon_id'],
+            room: ['rooms', 'room_id'],
+            item: ['items', 'item_id'],
+            institution: ['institutions', 'institution_id'],
+            task: ['tasks', 'task_id'],
+          };
+          const [group, field] = keys[kind] || [];
+          const row = (storylineWarningStatus?.hierarchy?.[group] || [])
+            .find((entry) => String(entry?.[field] || '') === id);
+          return row ? Number(row.completion_percent || 0) : 0;
+        }
+
+        function refreshCompactObjectRows() {
+          ['actor_entries', 'dungeon_entries', 'room_entries', 'institution_entries', 'item_entries'].forEach((collection) => {
+            const rows = wizard.querySelector(`[data-rows="${collection}"]`);
+            refreshCollectionHeadlines(rows, collection);
+          });
+          renderQuestOutline();
+        }
+
+        function bindingValidationPercent(kind, id, row) {
+          if (kind !== 'room') {
+            return objectValidationPercent(kind, id);
+          }
+          const binding = (storylineWarningStatus?.hierarchy?.rooms || []).find((entry) => (
+            String(entry?.room_id || '') === id
+            && String(entry?.binding_dungeon_id || '') === String(row.querySelector('[data-col-field="dungeon_id"]')?.value || '').trim()
+            && String(entry?.binding_chapter_id || '') === String(row.querySelector('[data-col-field="chapter_id"]')?.value || '').trim()
+            && String(entry?.binding_scene_id || '') === String(row.querySelector('[data-col-field="scene_id"]')?.value || '').trim()
+          ));
+          return binding ? Number(binding.completion_percent || 0) : objectValidationPercent(kind, id);
+        }
+
+        function renderSectionValidation(status) {
+          for (let step = 1; step <= 9; step += 1) {
+            const panel = wizard.querySelector(`[data-step-panel="${step}"]`);
+            if (!panel) continue;
+            let section = panel.querySelector(':scope > [data-section-validation]');
+            if (!section) {
+              section = document.createElement('aside');
+              section.dataset.sectionValidation = '';
+              section.className = 'gm-storyline-wizard__section-validation';
+              panel.insertBefore(section, panel.querySelector(':scope > .gm-storyline-wizard__actions'));
+            }
+            const unique = validationFindingsForStep(status, step);
+            section.replaceChildren();
+            section.hidden = unique.length === 0;
+            if (!unique.length) return;
+            const heading = document.createElement('strong');
+            heading.textContent = `${unique.length} validation ${unique.length === 1 ? 'finding' : 'findings'}`;
+            const list = document.createElement('ul');
+            unique.forEach(({ severity, message }) => {
+              const item = document.createElement('li');
+              item.className = `gm-storyline-wizard__section-validation-item gm-storyline-wizard__section-validation-item--${severity}`;
+              const label = document.createElement('strong');
+              label.textContent = severity === 'error' ? 'Error: ' : 'Warning: ';
+              item.append(label, document.createTextNode(String(message)));
+              list.appendChild(item);
+            });
+            section.append(heading, list);
+          }
+        }
+
+        function renderWorldPlacementStatus(status) {
+          const panel = wizard.querySelector('[data-storyline-world-status]');
+          if (!panel) return;
+          const world = status?.world || {};
+          const districts = Array.isArray(world.districts) ? world.districts : [];
+          panel.replaceChildren();
+          const heading = document.createElement('strong');
+          heading.textContent = `${Number(world.completion_percent || 0)}% world placement`;
+          panel.appendChild(heading);
+          const list = document.createElement('ul');
+          if (!districts.length) {
+            const item = document.createElement('li');
+            item.textContent = 'No districts are attached to this storyline.';
+            list.appendChild(item);
+          }
+          districts.forEach((district) => {
+            const item = document.createElement('li');
+            item.className = 'gm-storyline-wizard__world-row';
+            const preview = document.createElement('span');
+            preview.className = 'gm-storyline-wizard__world-preview';
+            const label = document.createElement('a');
+            label.className = 'gm-storyline-wizard__world-link';
+            const districtId = String(district.dungeon_id || '');
+            label.textContent = Object.hasOwn(objectLabels.dungeon || {}, districtId)
+              ? objectLabels.dungeon[districtId]
+              : districtId;
+            const editorTemplate = String(objectEditorTemplates.dungeon || '');
+            if (districtId && editorTemplate) {
+              label.href = dungeonEditorHref(editorTemplate, districtId);
+              label.target = '_blank';
+              label.rel = 'noopener';
+            }
+            const score = document.createElement('strong');
+            score.textContent = `${Number(district.completion_percent || 0)}%`;
+            const details = document.createElement('small');
+            details.textContent = district.placed
+              ? `${district.map_context_id || 'unmapped context'} · ${district.h3_cell || 'unmapped cell'}`
+              : 'Not placed';
+            item.append(preview, label, details, score);
+            if (district.conflicts?.length) {
+              item.appendChild(document.createTextNode(` · conflicts: ${district.conflicts.join(', ')}`));
+            }
+            if (districtId && objectImageUrlTemplate) {
+              const imageUrl = objectImageUrlTemplate
+                .replace('{draft_id}', encodeURIComponent(draftId))
+                .replace('{kind}', 'dungeon')
+                .replace('{object_id}', encodeURIComponent(districtId));
+              fetch(imageUrl, { credentials: 'same-origin' })
+                .then((response) => response.ok ? response.json() : null)
+                .then((body) => {
+                  const url = String(body?.data?.preview_url || '');
+                  if (!url || !item.isConnected) return;
+                  const image = document.createElement('img');
+                  image.src = url;
+                  image.alt = `${label.textContent} district image`;
+                  preview.replaceChildren(image);
+                })
+                .catch(() => {});
+            }
+            list.appendChild(item);
+          });
+          panel.appendChild(list);
         }
 
         function refreshCollectionHeadlines(container, collection) {
@@ -1612,7 +1906,7 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
               progress.dataset.storylineSiteProgress = object.id;
               item.appendChild(progress);
             }
-            appendStageLink(object.kind === 'dungeon' ? 5 : 6, item);
+            appendStageLink(object.kind === 'dungeon' ? 5 : 7, item);
           });
           refreshSiteProgress();
         }
@@ -3118,10 +3412,20 @@ import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/ed
             const questId = rowValue(questRow, 'task_id');
             const card = outlineEl('article', 'gm-storyline-wizard__outline-card');
             const header = document.createElement('header');
+            const validation = outlineEl(
+              'span',
+              'gm-storyline-wizard__compact-object-score',
+              `${objectValidationPercent('task', questId)}%`,
+            );
             header.append(
               outlineEl('strong', '', questId || '(new quest: give it an ID)'),
-              outlineEl('span', 'gm-storyline-wizard__outline-meta', [rowValue(questRow, 'chapter_id'), rowValue(questRow, 'scene_id')].filter(Boolean).join(' / ')),
-              outlineButton('All fields', () => showRow(questRow)),
+              validation,
+              outlineButton('Open quest editor', () => showRow(questRow)),
+              outlineButton('Unlink', () => {
+                questRow.remove();
+                markDraftDirty();
+                renderQuestOutline();
+              }, 'btn btn-secondary btn-sm'),
             );
             card.append(header);
 

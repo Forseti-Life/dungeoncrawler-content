@@ -9,6 +9,11 @@ namespace Drupal\dungeoncrawler_content\Service;
  */
 final class SummonerRuntimeService {
 
+  public function __construct(
+    private readonly FocusSpellRuntimeService $focus =
+      new FocusSpellRuntimeService()
+  ) {}
+
   /**
    * @param array<string, mixed> $character_data
    *
@@ -46,7 +51,7 @@ final class SummonerRuntimeService {
     $character_data['som_state']['eidolon']['level'] = $this->level(
       $character_data
     );
-    return $character_data;
+    return $this->focus->initialize($character_data);
   }
 
   /**

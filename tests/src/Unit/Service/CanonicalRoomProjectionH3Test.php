@@ -106,13 +106,29 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       $surface,
       [
         'instance_id' => $actor['instance_id'], 'content_id' => 'guide', 'position' => $actor['anchor_hex'],
+        'version' => '1.0.0',
         'definition_snapshot' => ['payload' => [
           'actor_type' => 'npc', 'display_name' => 'Guide',
-          'state_data' => ['level' => 1, 'hp_current' => 10, 'max_hp' => 10, 'ac' => 10],
+          'state_data' => [
+            'level' => 1,
+            'hp_current' => 10,
+            'max_hp' => 10,
+            'ac' => 10,
+            'portrait' => '/portrait.png',
+          ],
         ]],
       ]
     );
     $this->assertSame($actor['anchor_hex']['h3_index_res14'], $runtime_actor['position_h3']);
+    $this->assertSame('/portrait.png', $runtime_actor['portrait']);
+    $state = json_decode(
+      (string) $runtime_actor['state_data'],
+      TRUE,
+      512,
+      JSON_THROW_ON_ERROR
+    );
+    $this->assertSame('guide', $state['source_canonical_actor_id']);
+    $this->assertSame('1.0.0', $state['source_canonical_actor_version']);
   }
 
   /**
@@ -120,14 +136,14 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
    */
   public function testNativeMovementUsesRealScopeAcrossRoomHexes(): void {
     [, $database] = $this->fixture();
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT, contents_data TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_dungeons} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT, contents_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, type TEXT, is_active INTEGER, location_type TEXT, location_ref TEXT, last_room_id TEXT, position_q INTEGER, position_r INTEGER, position_h3 TEXT)');
     $first = H3SpatialHelper::projectDungeonLevelCell('site', 0, 0);
     $second = H3SpatialHelper::projectDungeonLevelCell('site', 1, 0);
     $metadata = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
     foreach (['room' => $first, 'neighbor' => $second] as $room_id => $cell) {
-      $database->insert('dc_campaign_rooms')->fields([
+      $database->insert('dc_campaign_districts')->fields([
         'campaign_id' => 1,
         'room_id' => $room_id,
         'contents_data' => '{}',
@@ -151,7 +167,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       'hex_map' => ['metadata' => ['canonical_metadata' => ['map_context_id' => 'world']]],
     ], JSON_THROW_ON_ERROR);
     foreach (['map' => $first, 'neighbor-map' => $second] as $map_id => $cell) {
-      $database->insert('dc_campaign_dungeons')->fields([
+      $database->insert('dc_campaign_maps')->fields([
         'campaign_id' => 1,
         'dungeon_id' => $map_id,
         'dungeon_data' => $context,
@@ -188,10 +204,10 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     );
     $transaction = $database->startTransaction();
     self::assertArrayHasKey('error', $movement->planMove(1, 'hero', $second['h3_index'], 5));
-    $room = json_decode((string) $database->select('dc_campaign_rooms', 'r')
+    $room = json_decode((string) $database->select('dc_campaign_districts', 'r')
       ->fields('r', ['layout_data'])->condition('room_id', 'neighbor')->execute()->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
     $room['hexes'][0]['objects'][0]['passable'] = TRUE;
-    $database->update('dc_campaign_rooms')->fields([
+    $database->update('dc_campaign_districts')->fields([
       'layout_data' => json_encode($room, JSON_THROW_ON_ERROR),
     ])->condition('room_id', 'neighbor')->execute();
     $result = $movement->planMove(1, 'hero', $second['h3_index'], 5);
@@ -211,7 +227,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     ])->execute();
     self::assertArrayHasKey('error', $movement->planMove(1, 'hero', $second['h3_index'], 5));
     $transaction->rollBack();
-    $room = json_decode((string) $database->select('dc_campaign_rooms', 'r')
+    $room = json_decode((string) $database->select('dc_campaign_districts', 'r')
       ->fields('r', ['layout_data'])->condition('room_id', 'neighbor')->execute()->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
     self::assertFalse($room['hexes'][0]['objects'][0]['passable']);
   }
@@ -289,8 +305,8 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
    */
   public function testNativeRoomMovesUpdateActorH3Atomically(): void {
     [, $database] = $this->fixture();
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_dungeons} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_maps} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, instance_id TEXT, type TEXT, character_id INTEGER, location_type TEXT, location_ref TEXT, last_room_id TEXT, position_q INTEGER, position_r INTEGER, position_h3 TEXT, state_data TEXT, updated INTEGER, is_active INTEGER)');
     $first = H3SpatialHelper::projectDungeonLevelCell('site', 0, 0);
     $second = H3SpatialHelper::projectDungeonLevelCell('site', 1, 0);
@@ -304,26 +320,26 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
         ['q' => 2, 'r' => 0, 'terrain_type' => 'stone_floor', 'h3_index_res14' => $outside['h3_index']],
       ],
     ];
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 1,
       'room_id' => 'room',
       'layout_data' => json_encode($layout, JSON_THROW_ON_ERROR),
     ])->execute();
-    $database->insert('dc_campaign_dungeons')->fields([
+    $database->insert('dc_campaign_maps')->fields([
       'id' => 1,
       'campaign_id' => 1,
       'dungeon_id' => 'runtime',
       'dungeon_data' => '{"rooms":{"room":{"hexes":[{"q":1,"r":0,"terrain":"lava"}]}}}',
       'updated' => 1,
     ])->execute();
-    $database->insert('dc_campaign_dungeons')->fields([
+    $database->insert('dc_campaign_maps')->fields([
       'id' => 3,
       'campaign_id' => 1,
       'dungeon_id' => 'newer-district',
       'dungeon_data' => '{"rooms":[]}',
       'updated' => time() + 100000,
     ])->execute();
-    $database->insert('dc_campaign_dungeons')->fields([
+    $database->insert('dc_campaign_maps')->fields([
       'id' => 2,
       'campaign_id' => 2,
       'dungeon_id' => 'other',
@@ -365,7 +381,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
         $second['h3_index'] => implode(':', [1, 0, $second_offset['q'], $second_offset['r']]),
       ]];
       $room_dungeons = ['room' => 'runtime'];
-      if ($database->select('dc_campaign_rooms', 'r')->condition('room_id', 'nested')->countQuery()->execute()->fetchField()) {
+      if ($database->select('dc_campaign_districts', 'r')->condition('room_id', 'nested')->countQuery()->execute()->fetchField()) {
         $cells['nested'] = [
           $second['h3_index'] => implode(':', [1, 0, $second_offset['q'], $second_offset['r']]),
         ];
@@ -408,7 +424,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       ->fields('c', ['position_q'])->condition('id', 1)->execute()->fetchField());
     $layout['hexes'][1]['objects'][0]['passable'] = TRUE;
     $layout['hexes'][1]['objects'][0]['blocks_movement'] = FALSE;
-    $database->update('dc_campaign_rooms')->fields(['layout_data' => json_encode($layout, JSON_THROW_ON_ERROR)])
+    $database->update('dc_campaign_districts')->fields(['layout_data' => json_encode($layout, JSON_THROW_ON_ERROR)])
       ->condition('campaign_id', 1)->condition('room_id', 'room')->execute();
     $response = $controller->moveEntity(1, 'hero', $move([
       'placement' => [
@@ -425,7 +441,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     ]));
     $this->assertSame(200, $response->getStatusCode(), $response->getContent());
     $this->assertSame('terrain:lava', json_decode($response->getContent(), TRUE)['data']['hazardEvents'][0]['instance_id']);
-    $this->assertSame('{"rooms":[]}', $database->select('dc_campaign_dungeons', 'd')
+    $this->assertSame('{"rooms":[]}', $database->select('dc_campaign_maps', 'd')
       ->fields('d', ['dungeon_data'])->condition('id', 3)->execute()->fetchField());
     $actor = $database->select('dc_campaign_characters', 'c')->fields('c')->condition('id', 1)->execute()->fetchAssoc();
     $this->assertSame($second['h3_index'], $actor['position_h3']);
@@ -469,7 +485,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       $this->assertSame($actor, $database->select('dc_campaign_characters', 'c')->fields('c')->condition('id', 1)->execute()->fetchAssoc());
     }
 
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 1,
       'room_id' => 'nested',
       'layout_data' => json_encode([
@@ -523,7 +539,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $this->assertSame(422, $controller->moveEntity(1, 'hero', $outside_request)->getStatusCode());
     $this->assertSame($actor, $database->select('dc_campaign_characters', 'c')->fields('c')->condition('id', 1)->execute()->fetchAssoc());
 
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 1,
       'room_id' => 'legacy',
       'layout_data' => '{}',
@@ -545,14 +561,14 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
    */
   public function testCombatStrideSynchronizesNativeH3AndRollsBackOnMissingMapping(): void {
     [, $database] = $this->fixture();
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_dungeons} (id INTEGER, campaign_id INTEGER, dungeon_id TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_maps} (id INTEGER, campaign_id INTEGER, dungeon_id TEXT)');
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, instance_id TEXT, state_data TEXT, last_room_id TEXT, location_type TEXT, location_ref TEXT, position_q INTEGER, position_r INTEGER, position_h3 TEXT, updated INTEGER)');
     $database->query('CREATE TABLE {combat_participants} (id INTEGER PRIMARY KEY, position_q INTEGER, position_r INTEGER)');
     $first = H3SpatialHelper::projectDungeonLevelCell('site', 0, 0);
     $second = H3SpatialHelper::projectDungeonLevelCell('site', 1, 0);
     $outside = H3SpatialHelper::projectDungeonLevelCell('site', 2, 0);
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 1,
       'room_id' => 'room',
       'layout_data' => json_encode([
@@ -564,7 +580,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
         ],
       ], JSON_THROW_ON_ERROR),
     ])->execute();
-    $database->insert('dc_campaign_dungeons')->fields(['id' => 1, 'campaign_id' => 1, 'dungeon_id' => 'runtime'])->execute();
+    $database->insert('dc_campaign_maps')->fields(['id' => 1, 'campaign_id' => 1, 'dungeon_id' => 'runtime'])->execute();
     $this->insertCell($database, 'runtime', 0, 0, $first['h3_index'], $first['latitude'], $first['longitude']);
     $this->insertCell($database, 'runtime', 1, 0, $second['h3_index'], $second['latitude'], $second['longitude']);
     $database->insert('dc_campaign_characters')->fields([
@@ -713,21 +729,21 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
 
   public function testNativeScopeFollowsActorWithinExplicitMapContext(): void {
     [, $database] = $this->fixture();
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_dungeons} (id INTEGER, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_maps} (id INTEGER, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, type TEXT, is_active INTEGER, location_type TEXT, location_ref TEXT, last_room_id TEXT, position_q INTEGER, position_r INTEGER)');
     $context = static fn(string $id): string => json_encode([
       'hex_map' => ['metadata' => ['canonical_metadata' => ['map_context_id' => $id]]],
     ], JSON_THROW_ON_ERROR);
     foreach (['old' => 'world', 'actual' => 'world', 'unrelated' => 'different'] as $map => $group) {
-      $database->insert('dc_campaign_dungeons')->fields([
+      $database->insert('dc_campaign_maps')->fields([
         'id' => $map === 'old' ? 1 : ($map === 'actual' ? 2 : 3),
         'campaign_id' => 1, 'dungeon_id' => $map, 'dungeon_data' => $context($group), 'updated' => 1,
       ])->execute();
     }
     $cell = H3SpatialHelper::projectDungeonLevelCell('actual', 1, 0, 'district');
     $chunk = H3SpatialHelper::h3CellCenterIndex($cell['h3_index'], 11);
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 1, 'room_id' => 'actor-room',
       'layout_data' => json_encode([
         'metadata' => ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']],
@@ -825,8 +841,8 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
    */
   public function testNativeChunkScopeUsesAuthorizedActorAndCombatPosition(): void {
     [, $database] = $this->fixture();
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT)');
-    $database->query("CREATE TABLE {dc_campaign_dungeons} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT DEFAULT '{}')");
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT)');
+    $database->query("CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT DEFAULT '{}')");
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, type TEXT, is_active INTEGER, location_type TEXT, location_ref TEXT, last_room_id TEXT, position_q INTEGER, position_r INTEGER)');
     $first = H3SpatialHelper::projectDungeonLevelCell('site', 0, 0);
     $origin = H3SpatialHelper::h3CellCenterIndex($first['h3_index'], 11);
@@ -838,9 +854,9 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $distant_center = H3SpatialHelper::h3CellCenter($distant);
     $distant_cell = H3SpatialHelper::latLngToH3Index($distant_center['latitude'], $distant_center['longitude'], 14);
     $this->assertSame($distant, H3SpatialHelper::h3CellCenterIndex($distant_cell, 11));
-    $database->insert('dc_campaign_dungeons')->fields(['campaign_id' => 1, 'dungeon_id' => 'runtime'])->execute();
-    $database->insert('dc_campaign_dungeons')->fields(['campaign_id' => 2, 'dungeon_id' => 'other'])->execute();
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->insert('dc_campaign_maps')->fields(['campaign_id' => 1, 'dungeon_id' => 'runtime'])->execute();
+    $database->insert('dc_campaign_maps')->fields(['campaign_id' => 2, 'dungeon_id' => 'other'])->execute();
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 1,
       'room_id' => 'room',
       'layout_data' => json_encode([
@@ -851,7 +867,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
         ],
       ], JSON_THROW_ON_ERROR),
     ])->execute();
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 1,
       'room_id' => 'neighbor',
       'name' => 'Neighbor',
@@ -982,7 +998,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     }
     $encounter['participants'][0]['position_r'] = 0;
 
-    $database->insert('dc_campaign_dungeons')->fields(['campaign_id' => 2, 'dungeon_id' => 'runtime'])->execute();
+    $database->insert('dc_campaign_maps')->fields(['campaign_id' => 2, 'dungeon_id' => 'runtime'])->execute();
     try {
       $scope->forActor(1, 'runtime', 10, 99);
       $this->fail('A dungeon ID shared across campaigns must be rejected.');
@@ -990,7 +1006,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     catch (\RuntimeException $exception) {
       $this->assertStringContainsString('missing or ambiguous', $exception->getMessage());
     }
-    $database->delete('dc_campaign_dungeons')->condition('campaign_id', 2)->condition('dungeon_id', 'runtime')->execute();
+    $database->delete('dc_campaign_maps')->condition('campaign_id', 2)->condition('dungeon_id', 'runtime')->execute();
 
     $extra_chunk = H3SpatialHelper::r11ChunkAndNeighbors($distant)[1];
     $extra_center = H3SpatialHelper::h3CellCenter($extra_chunk);
@@ -999,7 +1015,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $database->update('dungeoncrawler_content_h3_room_cells')
       ->fields(['room_id' => 'foreign', 'h3_chunk_res11' => $extra_chunk])
       ->condition('dungeon_id', 'runtime')->condition('h3_index', $extra_cell)->execute();
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 2,
       'room_id' => 'foreign',
       'layout_data' => '{}',
@@ -1014,7 +1030,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $database->update('dungeoncrawler_content_h3_room_cells')->fields(['room_id' => 'near'])
       ->condition('dungeon_id', 'runtime')->condition('h3_index', $extra_cell)->execute();
     foreach ([1, 2] as $copy) {
-      $database->insert('dc_campaign_rooms')->fields([
+      $database->insert('dc_campaign_districts')->fields([
         'campaign_id' => 1,
         'room_id' => 'near',
         'layout_data' => '{}',
@@ -1089,7 +1105,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     ];
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new Connection(Connection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT)');
     $database->query('CREATE TABLE {dungeoncrawler_content_rooms} (room_id TEXT, name TEXT)');
     $database->query('CREATE TABLE {dc_campaign_connections} (campaign_id INTEGER, connection_id TEXT, dungeon_id TEXT, to_dungeon_id TEXT, from_room_id TEXT, to_room_id TEXT, from_hex_q INTEGER, from_hex_r INTEGER, to_hex_q INTEGER, to_hex_r INTEGER, from_h3_index_res14 TEXT, to_h3_index_res14 TEXT, direction TEXT, kind TEXT, state TEXT, travel_cost INTEGER, is_discovered INTEGER, is_passable INTEGER, created INTEGER)');
     $room_cells = ['a' => $a, 'b' => $b, 'boundary-a' => $outside, 'boundary-b' => $outside, 'far' => $b];
@@ -1098,7 +1114,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       if ($id === 'a') {
         $hexes[] = ['q' => 1, 'r' => 0, 'h3_index_res14' => $outside];
       }
-      $database->insert('dc_campaign_rooms')->fields([
+      $database->insert('dc_campaign_districts')->fields([
         'campaign_id' => 1,
         'room_id' => $id,
         'name' => $id,
@@ -1201,8 +1217,8 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
 
   public function testNativePositionResolvesRotatedRoomToIndexedLevelFrame(): void {
     [$service, $database] = $this->fixture();
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_dungeons} (campaign_id INTEGER, dungeon_id TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT)');
     $placement = [
       'placement_id' => 'placed',
       'room_id' => 'room',
@@ -1218,8 +1234,8 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $service->persistPublishedCampaignSparseH3Mappings(
       'runtime', [$service->buildPublishedCampaignSparseH3Room($placement, $room)], 42
     );
-    $database->insert('dc_campaign_dungeons')->fields(['campaign_id' => 1, 'dungeon_id' => 'runtime'])->execute();
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->insert('dc_campaign_maps')->fields(['campaign_id' => 1, 'dungeon_id' => 'runtime'])->execute();
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 1, 'room_id' => 'placed',
       'layout_data' => json_encode($room, JSON_THROW_ON_ERROR),
     ])->execute();
@@ -1237,11 +1253,11 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $this->assertSame($transform, $positions->resolveLevelPlacement(1, 'placed'));
     $room['metadata']['campaign_source']['level_placement'] = $transform;
     $room['hexes'] = [$room['hexes'][0]];
-    $database->update('dc_campaign_rooms')->fields(['layout_data' => json_encode($room, JSON_THROW_ON_ERROR)])
+    $database->update('dc_campaign_districts')->fields(['layout_data' => json_encode($room, JSON_THROW_ON_ERROR)])
       ->condition('room_id', 'placed')->execute();
     $this->assertSame($transform, $positions->resolveLevelPlacement(1, 'placed'));
     unset($room['metadata']['campaign_source']['level_placement']);
-    $database->update('dc_campaign_rooms')->fields(['layout_data' => json_encode($room, JSON_THROW_ON_ERROR)])
+    $database->update('dc_campaign_districts')->fields(['layout_data' => json_encode($room, JSON_THROW_ON_ERROR)])
       ->condition('room_id', 'placed')->execute();
     $this->expectExceptionMessage('insufficient mapped cells to recover its level orientation');
     $positions->resolveLevelPlacement(1, 'placed');
@@ -1297,9 +1313,9 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
   public function testDistrictScopeUsesRealCampaignProjectionAndRollsBackFailure(): void {
     [$rooms, $database] = $this->fixture();
     $database->query('CREATE TABLE {dc_campaigns} (id INTEGER PRIMARY KEY)');
-    $database->query("CREATE TABLE {dc_campaign_dungeons} (campaign_id INTEGER, dungeon_id TEXT CHECK (dungeon_id != 'failure-runtime'), source_dungeon_id TEXT, name TEXT, description TEXT, theme TEXT, dungeon_data TEXT, created INTEGER, updated INTEGER)");
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
-    $database->query('CREATE TABLE {dc_campaign_room_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $database->query("CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT CHECK (dungeon_id != 'failure-runtime'), source_dungeon_id TEXT, name TEXT, description TEXT, theme TEXT, dungeon_data TEXT, created INTEGER, updated INTEGER)");
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $database->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, type TEXT, is_active INTEGER, location_type TEXT, location_ref TEXT, last_room_id TEXT, position_q INTEGER, position_r INTEGER)');
     $database->query('CREATE TABLE {dungeoncrawler_content_dungeons} (dungeon_id TEXT, published_version_id TEXT)');
     $database->query('CREATE TABLE {dungeoncrawler_content_dungeon_versions} (version_id TEXT, dungeon_payload TEXT)');
@@ -1311,11 +1327,11 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $origin = H3SpatialHelper::projectDungeonLevelCell('current', 0, 0, 'district');
     $chunk = H3SpatialHelper::h3CellCenterIndex($origin['h3_index'], 11);
     $context = ['map_context_id' => 'synthetic-world'];
-    $database->insert('dc_campaign_dungeons')->fields([
+    $database->insert('dc_campaign_maps')->fields([
       'campaign_id' => 1, 'dungeon_id' => 'current-runtime',
       'dungeon_data' => json_encode(['hex_map' => ['metadata' => ['canonical_metadata' => $context]]], JSON_THROW_ON_ERROR),
     ])->execute();
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 1, 'room_id' => 'current-room',
       'layout_data' => json_encode([
         'metadata' => ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']],
@@ -1398,7 +1414,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $this->assertArrayHasKey('neighbor-placement', $first['cells_by_room']);
     $neighbor_cell = H3SpatialHelper::projectDungeonLevelCell('neighbor', 1, 0, 'district')['h3_index'];
     $this->assertArrayHasKey($neighbor_cell, $first['cells_by_room']['neighbor-placement']);
-    $runtime_data = json_decode($database->query("SELECT dungeon_data FROM {dc_campaign_dungeons} WHERE dungeon_id = 'neighbor-runtime'")->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $runtime_data = json_decode($database->query("SELECT dungeon_data FROM {dc_campaign_maps} WHERE dungeon_id = 'neighbor-runtime'")->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertSame($context['map_context_id'], $runtime_data['hex_map']['metadata']['canonical_metadata']['map_context_id']);
     $this->assertSame($chunk, $database->query("SELECT h3_chunk_res11 FROM {dungeoncrawler_content_h3_room_cells} WHERE dungeon_id = 'neighbor-runtime'")->fetchField());
     $logger = $this->createMock(LoggerChannelFactoryInterface::class);
@@ -1439,12 +1455,12 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
         \Drupal::unsetContainer();
       }
     }
-    $database->update('dc_campaign_room_states')->fields(['is_cleared' => 1])
+    $database->update('dc_campaign_district_states')->fields(['is_cleared' => 1])
       ->condition('room_id', 'neighbor-placement')->execute();
     $second = $scope->forActor(1, 'current-runtime', 10, 99);
     $this->assertSame($first['cells_by_room'], $second['cells_by_room']);
-    $this->assertSame(1, (int) $database->query("SELECT COUNT(*) FROM {dc_campaign_dungeons} WHERE source_dungeon_id = 'neighbor'")->fetchField());
-    $this->assertSame(1, (int) $database->query("SELECT is_cleared FROM {dc_campaign_room_states} WHERE room_id = 'neighbor-placement'")->fetchField());
+    $this->assertSame(1, (int) $database->query("SELECT COUNT(*) FROM {dc_campaign_maps} WHERE source_dungeon_id = 'neighbor'")->fetchField());
+    $this->assertSame(1, (int) $database->query("SELECT is_cleared FROM {dc_campaign_district_states} WHERE room_id = 'neighbor-placement'")->fetchField());
     $this->assertSame('neighbor-runtime', $initialization->instantiateOrReusePublishedDungeonIntoCampaign(1, $sources['neighbor']['source']));
     try {
       $initialization->instantiatePublishedDungeonIntoCampaign(1, $sources['neighbor']['source'], 'duplicate-runtime');
@@ -1453,7 +1469,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     catch (RuntimeGenerationException $exception) {
       $this->assertSame('campaign_source_placement_id_conflict', $exception->getMessage());
     }
-    $this->assertSame(1, (int) $database->query("SELECT is_cleared FROM {dc_campaign_room_states} WHERE room_id = 'neighbor-placement'")->fetchField());
+    $this->assertSame(1, (int) $database->query("SELECT is_cleared FROM {dc_campaign_district_states} WHERE room_id = 'neighbor-placement'")->fetchField());
 
     $database->update('dungeoncrawler_content_h3_room_cells')->fields(['h3_chunk_res11' => $chunk])
       ->condition('dungeon_id', 'failure')->execute();
@@ -1464,11 +1480,11 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     catch (\Exception $exception) {
       $this->assertStringContainsString('CHECK constraint failed', $exception->getMessage());
     }
-    $this->assertSame(0, (int) $database->query("SELECT COUNT(*) FROM {dc_campaign_rooms} WHERE room_id = 'failure-placement'")->fetchField());
-    $this->assertSame(0, (int) $database->query("SELECT COUNT(*) FROM {dc_campaign_room_states} WHERE room_id = 'failure-placement'")->fetchField());
-    $this->assertSame(0, (int) $database->query("SELECT COUNT(*) FROM {dc_campaign_dungeons} WHERE dungeon_id = 'failure-runtime'")->fetchField());
+    $this->assertSame(0, (int) $database->query("SELECT COUNT(*) FROM {dc_campaign_districts} WHERE room_id = 'failure-placement'")->fetchField());
+    $this->assertSame(0, (int) $database->query("SELECT COUNT(*) FROM {dc_campaign_district_states} WHERE room_id = 'failure-placement'")->fetchField());
+    $this->assertSame(0, (int) $database->query("SELECT COUNT(*) FROM {dc_campaign_maps} WHERE dungeon_id = 'failure-runtime'")->fetchField());
     $this->assertSame(0, (int) $database->query("SELECT COUNT(*) FROM {dungeoncrawler_content_h3_room_anchors} WHERE dungeon_id = 'failure-runtime'")->fetchField());
-    $this->assertSame(1, (int) $database->query("SELECT is_cleared FROM {dc_campaign_room_states} WHERE room_id = 'neighbor-placement'")->fetchField());
+    $this->assertSame(1, (int) $database->query("SELECT is_cleared FROM {dc_campaign_district_states} WHERE room_id = 'neighbor-placement'")->fetchField());
   }
 
   /**
@@ -1484,11 +1500,11 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $service = new CanonicalRoomProjectionService($database, NULL, $inventory);
     $database->query('CREATE TABLE {dungeoncrawler_content_dungeons}
       (dungeon_id TEXT, published_version_id TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_rooms}
+    $database->query('CREATE TABLE {dc_campaign_districts}
       (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT,
        layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER,
        UNIQUE(campaign_id, room_id))');
-    $database->query('CREATE TABLE {dc_campaign_room_states}
+    $database->query('CREATE TABLE {dc_campaign_district_states}
       (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT,
        last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, state_data TEXT)');
@@ -1567,7 +1583,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     );
     $transaction = $database->startTransaction();
     $result = $service->instantiatePublishedDungeonCampaignRooms(1, $published, 42);
-    $layout = json_decode($database->query('SELECT layout_data FROM {dc_campaign_rooms}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $layout = json_decode($database->query('SELECT layout_data FROM {dc_campaign_districts}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertSame('native_h3_level_space', $layout['metadata']['campaign_source']['h3_normalization']);
     $this->assertSame('native_h3_level_space', $result['rooms'][0]['metadata']['campaign_source']['h3_normalization']);
     $transform = ['origin' => ['q' => 0, 'r' => 0], 'rotation_steps' => 0];
@@ -1586,18 +1602,18 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     ]);
     $this->assertSame($cell['h3_index'], $visual['topology']['rooms']['placed']['hexes'][0]['hex_id']);
 
-    $contents = json_decode($database->query('SELECT contents_data FROM {dc_campaign_rooms}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $contents = json_decode($database->query('SELECT contents_data FROM {dc_campaign_districts}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
     $room = $result['rooms'][0];
     $room['_layout_data'] = $layout;
     $room['_contents_data'] = $contents;
-    $database->update('dc_campaign_room_states')
+    $database->update('dc_campaign_district_states')
       ->fields(['is_cleared' => 1, 'fog_state' => '{"runtime_room_items_seeded":true,"discovered_hexes":["seen"]}'])
       ->condition('room_id', 'placed')->execute();
     $database->update('dc_campaign_item_instances')
       ->fields(['location_type' => 'carried', 'location_ref' => 'actor'])
       ->condition('item_instance_id', $item['item_instance_id'])->execute();
     $service->persistProjectedRoom(1, $room, 43);
-    $state = $database->select('dc_campaign_room_states', 's')->fields('s')
+    $state = $database->select('dc_campaign_district_states', 's')->fields('s')
       ->condition('room_id', 'placed')->execute()->fetchAssoc();
     $this->assertSame(1, (int) $state['is_cleared']);
     $this->assertSame(['runtime_room_items_seeded' => TRUE, 'discovered_hexes' => ['seen']], json_decode($state['fog_state'], TRUE));

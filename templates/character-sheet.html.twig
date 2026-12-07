@@ -29,13 +29,6 @@
           {# Only show Launch Campaign when viewing character IN a campaign context #}
           <a href="{{ launch_url }}" class="dc-btn dc-btn-success">▶️ Launch Campaign</a>
         {% endif %}
-        <button
-          type="button"
-          class="dc-btn dc-btn-secondary"
-          data-dc-save-library-button
-          data-character-id="{{ character.id }}"
-          data-campaign-id="{{ effective_campaign_id ?: (actor_identity.campaign_id ?? campaign_id ?? 0) }}"
-        >📚 Save to Library</button>
         <a href="{{ edit_url }}" class="dc-btn dc-btn-primary">✏️ Edit</a>
         <a href="{{ archive_url }}" class="dc-btn dc-btn-danger" onclick="return confirm('Archive this character? You can unarchive later.');">🗄️ Archive</a>
       </div>

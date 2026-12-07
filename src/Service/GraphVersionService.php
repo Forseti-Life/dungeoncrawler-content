@@ -68,7 +68,7 @@ class GraphVersionService {
 
     $room_scope = array_values(array_unique(array_filter(array_map('strval', $room_ids), static fn(string $id): bool => trim($id) !== '')));
 
-    $room_query = $this->database->select('dc_campaign_rooms', 'r')
+    $room_query = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id', 'updated'])
       ->condition('campaign_id', $campaign_id)
       ->orderBy('room_id', 'ASC');
@@ -130,7 +130,7 @@ class GraphVersionService {
     }
 
     if ($snapshot === NULL) {
-      $row = $this->database->select('dc_campaign_dungeons', 'd')
+      $row = $this->database->select('dc_campaign_maps', 'd')
         ->fields('d', ['dungeon_data'])
         ->condition('campaign_id', $campaign_id)
         ->condition('dungeon_id', $dungeon_id)

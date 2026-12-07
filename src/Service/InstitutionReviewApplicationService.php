@@ -171,10 +171,6 @@ class InstitutionReviewApplicationService {
     if (!is_array($actor_row)) {
       throw new \InvalidArgumentException(sprintf('Campaign runtime actor row %d was not found.', $actor_row_id));
     }
-    if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked($actor_row_id, $actor_row['state_data'] ?? NULL, TRUE)) {
-      throw new \DomainException('storyline_actor_institution_review_unavailable:' . $actor_row_id);
-    }
-
     $state_data = $this->decodeJsonArray($actor_row['state_data'] ?? NULL);
     $state_data[self::OVERRIDE_KEY] = $this->upsertOverrideCollection(
       $state_data[self::OVERRIDE_KEY] ?? [],

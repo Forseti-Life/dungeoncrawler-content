@@ -9,6 +9,11 @@ namespace Drupal\dungeoncrawler_content\Service;
  */
 final class OracleRuntimeService {
 
+  public function __construct(
+    private readonly FocusSpellRuntimeService $focus =
+      new FocusSpellRuntimeService()
+  ) {}
+
   /**
    * @param array<string, mixed> $character_data
    *
@@ -77,14 +82,23 @@ final class OracleRuntimeService {
         (array) $character_data['oracle_state']['revelations'],
         [$initial, strtolower(trim((string) $domain_spell))]
       ))));
-    $character_data['resources'] = is_array(
-      $character_data['resources'] ?? NULL
-    ) ? $character_data['resources'] : [];
-    $character_data['resources']['focusPoints'] = [
-      'current' => 2,
-      'max' => 2,
-    ];
-    return $character_data;
+    $character_data = $this->focus->grant(
+      $character_data,
+      array_filter([
+        $initial,
+        strtolower(trim((string) $domain_spell)),
+      ]),
+      'oracle',
+      'oracle:' . $mystery,
+      FALSE,
+      TRUE
+    );
+    return $this->focus->ensurePool(
+      $character_data,
+      2,
+      'oracle:' . $mystery,
+      TRUE
+    );
   }
 
   /**
@@ -119,13 +133,14 @@ final class OracleRuntimeService {
         "Oracle mystery '{$mystery}' has no {$tier} revelation."
       );
     }
-    $character_data['oracle_state']['revelations'] = array_values(
-      array_unique(array_merge(
-        (array) $character_data['oracle_state']['revelations'],
-        [$revelation]
-      ))
+    return $this->focus->grant(
+      $character_data,
+      [$revelation],
+      'oracle',
+      'oracle:' . $revelation,
+      FALSE,
+      TRUE
     );
-    return $character_data;
   }
 
   /**
@@ -141,26 +156,10 @@ final class OracleRuntimeService {
   ): array {
     $character_data = $this->initialize($character_data);
     $revelation = strtolower(trim($revelation));
-    if (!in_array(
-      $revelation,
-      (array) $character_data['oracle_state']['revelations'],
-      TRUE
-    )) {
-      throw new \RuntimeException(
-        "Oracle revelation '{$revelation}' is not known."
-      );
-    }
-    $focus = (array) (
-      $character_data['resources']['focusPoints']
-      ?? ['current' => 0, 'max' => 0]
-    );
-    if ((int) ($focus['current'] ?? 0) <= 0) {
-      throw new \RuntimeException(
-        'Revelation spell requires 1 Focus Point.'
-      );
-    }
-    $focus['current']--;
-    $character_data['resources']['focusPoints'] = $focus;
+    $character_data = $this->focus->spend(
+      $character_data,
+      $revelation
+    )['state'];
     $stage = (string) $character_data['oracle_state']['curse_stage'];
     $stages = $this->curseStages($character_data);
     $index = array_search($stage, $stages, TRUE);
@@ -183,15 +182,7 @@ final class OracleRuntimeService {
    */
   public function refocus(array $character_data): array {
     $character_data = $this->initialize($character_data);
-    $focus = (array) (
-      $character_data['resources']['focusPoints']
-      ?? ['current' => 0, 'max' => 0]
-    );
-    $focus['current'] = min(
-      (int) ($focus['max'] ?? 0),
-      (int) ($focus['current'] ?? 0) + 1
-    );
-    $character_data['resources']['focusPoints'] = $focus;
+    $character_data = $this->focus->refocus($character_data, 1);
     if (in_array(
       $character_data['oracle_state']['curse_stage'],
       ['moderate', 'major', 'extreme', 'overwhelmed'],
@@ -212,13 +203,7 @@ final class OracleRuntimeService {
   public function dailyReset(array $character_data): array {
     $character_data = $this->initialize($character_data);
     $character_data['oracle_state']['curse_stage'] = 'basic';
-    $focus = (array) (
-      $character_data['resources']['focusPoints']
-      ?? ['current' => 0, 'max' => 0]
-    );
-    $focus['current'] = (int) ($focus['max'] ?? 0);
-    $character_data['resources']['focusPoints'] = $focus;
-    return $character_data;
+    return $this->focus->restore($character_data);
   }
 
   /**

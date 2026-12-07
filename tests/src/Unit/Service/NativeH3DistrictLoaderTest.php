@@ -38,7 +38,7 @@ class NativeH3DistrictLoaderTest extends UnitTestCase {
     $this->source($db, 'different', 'other-world', 'near');
     $this->source($db, 'far', 'world', 'far');
     $this->source($db, 'not-district', 'world', 'near', 'dungeon');
-    $db->insert('dc_campaign_dungeons')->fields([
+    $db->insert('dc_campaign_maps')->fields([
       'campaign_id' => 1, 'source_dungeon_id' => 'existing', 'dungeon_id' => 'existing-instance',
     ])->execute();
     $initialization = $this->createMock(CampaignInitializationService::class);
@@ -49,12 +49,12 @@ class NativeH3DistrictLoaderTest extends UnitTestCase {
         $id = $source['dungeon_id'];
         $this->assertContains($id, ['existing', 'new']);
         $this->assertSame(['kind' => 'published_dungeon', 'dungeon_id' => $id], $source);
-        $existing = $db->select('dc_campaign_dungeons', 'd')->fields('d', ['dungeon_id'])
+        $existing = $db->select('dc_campaign_maps', 'd')->fields('d', ['dungeon_id'])
           ->condition('campaign_id', $campaign)->condition('source_dungeon_id', $id)->execute()->fetchField();
         if ($existing !== FALSE) {
           return $existing;
         }
-        $db->insert('dc_campaign_dungeons')->fields([
+        $db->insert('dc_campaign_maps')->fields([
           'campaign_id' => $campaign,
           'source_dungeon_id' => $id,
           'dungeon_id' => 'new-instance',
@@ -64,7 +64,7 @@ class NativeH3DistrictLoaderTest extends UnitTestCase {
     $loader = new NativeH3DistrictLoader($db, $initialization);
     $loader->load(1, 'world', ['near']);
     $loader->load(1, 'world', ['near']);
-    $this->assertSame(2, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_dungeons}')->fetchField());
+    $this->assertSame(2, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_maps}')->fetchField());
   }
 
   public function testFailedDistrictInstantiationRollsBackTheScopeLoad(): void {
@@ -77,7 +77,7 @@ class NativeH3DistrictLoaderTest extends UnitTestCase {
         if ($source['dungeon_id'] === 'second') {
           throw new \RuntimeException('district initialization failed');
         }
-        $db->insert('dc_campaign_dungeons')->fields([
+        $db->insert('dc_campaign_maps')->fields([
           'campaign_id' => $campaign,
           'source_dungeon_id' => $source['dungeon_id'],
           'dungeon_id' => 'first-instance',
@@ -91,25 +91,25 @@ class NativeH3DistrictLoaderTest extends UnitTestCase {
     catch (\RuntimeException $exception) {
       $this->assertSame('district initialization failed', $exception->getMessage());
     }
-    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_dungeons}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_maps}')->fetchField());
   }
 
   /**
-   * Reject a publication change between scope discovery and instantiation.
+   * Scope loading does not reject a publication change after discovery.
    */
-  public function testChangedPublicationStopsDistrictScopeLoad(): void {
+  public function testChangedPublicationDoesNotStopDistrictScopeLoad(): void {
     $db = $this->database();
     $this->source($db, 'first', 'world', 'near');
     $this->source($db, 'second', 'world', 'near');
     $initialization = $this->createMock(CampaignInitializationService::class);
-    $initialization->expects($this->once())->method('instantiateOrReusePublishedDistrictIntoCampaign')
-      ->willReturnCallback(function () use ($db): string {
-        $db->update('dungeoncrawler_content_dungeons')->fields(['published_version_id' => 'changed'])
-          ->condition('dungeon_id', 'second')->execute();
-        return 'first-instance';
+    $initialization->expects($this->exactly(2))->method('instantiateOrReusePublishedDistrictIntoCampaign')
+      ->willReturnCallback(function (int $campaign, array $source) use ($db): string {
+        if ($source['dungeon_id'] === 'first') {
+          $db->update('dungeoncrawler_content_dungeons')->fields(['published_version_id' => 'changed'])
+            ->condition('dungeon_id', 'second')->execute();
+        }
+        return $source['dungeon_id'] . '-instance';
       });
-    $this->expectException(\RuntimeException::class);
-    $this->expectExceptionMessage('District second publication changed during scope loading.');
     (new NativeH3DistrictLoader($db, $initialization))->load(1, 'world', ['near']);
   }
 
@@ -117,7 +117,7 @@ class NativeH3DistrictLoaderTest extends UnitTestCase {
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaigns} (id INTEGER PRIMARY KEY)');
-    $db->query('CREATE TABLE {dc_campaign_dungeons} (campaign_id INTEGER, source_dungeon_id TEXT, dungeon_id TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, source_dungeon_id TEXT, dungeon_id TEXT)');
     $db->query('CREATE TABLE {dungeoncrawler_content_dungeons} (dungeon_id TEXT, published_version_id TEXT)');
     $db->query('CREATE TABLE {dungeoncrawler_content_dungeon_versions} (version_id TEXT, dungeon_payload TEXT)');
     $db->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, h3_chunk_res11 TEXT, cell_role TEXT, h3_resolution INTEGER)');

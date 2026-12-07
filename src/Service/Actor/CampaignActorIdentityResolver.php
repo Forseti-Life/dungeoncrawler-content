@@ -14,7 +14,7 @@ final class CampaignActorIdentityResolver {
   public function __construct(private readonly Connection $database) {}
 
   public static function preserveRuntimeIdentity(array $current, array $incoming): array {
-    foreach (['content_id', 'source_canonical_actor_id', '_spawn', '_campaign_identity'] as $key) {
+    foreach (['content_id', 'source_canonical_actor_id', '_spawn', '_campaign_identity', '_campaign_owner_actor_id'] as $key) {
       if (array_key_exists($key, $incoming)
         && (!array_key_exists($key, $current) || $incoming[$key] !== $current[$key])) {
         throw new \DomainException('campaign_actor_identity_change_forbidden:' . $key);
@@ -84,15 +84,9 @@ final class CampaignActorIdentityResolver {
     if ($lock && !$this->database->inTransaction()) {
       throw new \LogicException('campaign_actor_identity_transaction_required');
     }
-    $source = $this->loadSource($actor_id, $lock);
-    if ($source === []) {
-      return NULL;
-    }
-
     $source_query = $this->database->select('dc_campaign_characters', 'c')->fields('c')
       ->condition('campaign_id', $campaign_id)
-      ->condition('type', $source['type'])
-      ->condition('source_character_id', (int) $source['id']);
+      ->condition('state_data', '%"source_canonical_actor_id"%', 'LIKE');
     if ($lock) {
       $source_query->forUpdate();
     }
@@ -104,6 +98,9 @@ final class CampaignActorIdentityResolver {
         throw new \UnexpectedValueException('campaign_actor_identity_state_invalid:' . $row['instance_id']);
       }
       if (($state['_campaign_identity']['explicit_clone'] ?? FALSE) === TRUE) {
+        continue;
+      }
+      if (($state['source_canonical_actor_id'] ?? NULL) !== $actor_id) {
         continue;
       }
       $matches[(int) $row['id']] = $row;
@@ -124,52 +121,26 @@ final class CampaignActorIdentityResolver {
     if (!$this->database->inTransaction()) {
       throw new \LogicException('campaign_actor_identity_transaction_required');
     }
-    $sources = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'instance_id'])
-      ->condition('campaign_id', 0)
-      ->condition('instance_id', $actor_id)
-      ->range(0, 2)->forUpdate()->execute()->fetchAll(\PDO::FETCH_ASSOC);
-    if (count($sources) > 1 || ($sources !== [] && $sources[0]['instance_id'] !== $actor_id)) {
-      throw new \UnexpectedValueException('campaign_actor_placement_source_ambiguous:' . $actor_id);
-    }
-    if ($sources === []) {
+    $row = $this->findBySource($campaign_id, $actor_id, TRUE);
+    if ($row === NULL || ($row['type'] ?? NULL) !== 'npc') {
       return NULL;
     }
-    $rows = $this->database->select('dc_campaign_characters', 'c')->fields('c')
-      ->condition('campaign_id', $campaign_id)
-      ->condition('source_character_id', (int) $sources[0]['id'])
-      ->condition('type', 'npc')
-      ->forUpdate()->execute()->fetchAll(\PDO::FETCH_ASSOC);
-    $matches = [];
-    foreach ($rows as $row) {
-      $state = json_decode((string) ($row['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
-      if (!is_array($state)) {
-        throw new \UnexpectedValueException('campaign_actor_placement_state_invalid:' . $row['instance_id']);
-      }
-      if (array_key_exists('_spawn', $state)) {
-        continue;
-      }
-      if (($state['_campaign_identity']['explicit_clone'] ?? FALSE) === TRUE) {
-        continue;
-      }
-      $location = trim((string) ($row['location_ref'] ?? ''));
-      if ($location !== '' && $location !== $room_id) {
-        continue;
-      }
-      if ((int) ($row['status'] ?? 0) === 2 || ($row['lifecycle_state'] ?? '') === 'archived'
-        || (int) ($row['is_active'] ?? 0) !== 1) {
-        throw new \DomainException('campaign_actor_placement_inactive:' . $actor_id);
-      }
-      if (($state['content_id'] ?? $actor_id) !== $actor_id
-        || ($state['source_canonical_actor_id'] ?? $actor_id) !== $actor_id) {
-        throw new \UnexpectedValueException('campaign_actor_placement_source_conflict:' . $actor_id);
-      }
-      $matches[] = $row;
+    $state = json_decode((string) ($row['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+    if (array_key_exists('_spawn', $state)) {
+      return NULL;
     }
-    if (count($matches) > 1) {
-      throw new \UnexpectedValueException('campaign_actor_placement_instance_ambiguous:' . $actor_id);
+    $location = trim((string) ($row['location_ref'] ?? ''));
+    if ($location !== '' && $location !== $room_id) {
+      return NULL;
     }
-    return $matches[0] ?? NULL;
+    if ((int) ($row['status'] ?? 0) === 2 || ($row['lifecycle_state'] ?? '') === 'archived'
+      || (int) ($row['is_active'] ?? 0) !== 1) {
+      throw new \DomainException('campaign_actor_placement_inactive:' . $actor_id);
+    }
+    if (($state['content_id'] ?? $actor_id) !== $actor_id) {
+      throw new \UnexpectedValueException('campaign_actor_placement_source_conflict:' . $actor_id);
+    }
+    return $row;
   }
 
 }

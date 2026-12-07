@@ -12,7 +12,6 @@ use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
 use Drupal\dungeoncrawler_content\Service\CampaignRuntimeStateStore;
 use Drupal\dungeoncrawler_content\Service\HazardService;
 use Drupal\dungeoncrawler_content\Service\NativeHexMovementService;
-use Drupal\dungeoncrawler_content\Service\StorylineActorSourceBindingStorage;
 use Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver;
 use Drupal\dungeoncrawler_content\Service\RoomStateService;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -471,13 +470,6 @@ class CampaignEntityController extends ControllerBase {
           ],
         ];
       }
-      $existing_state = json_decode((string) ($entity['state_data'] ?? ''), TRUE);
-      (new StorylineActorSourceBindingStorage($this->database))->validateStateMarkers(
-        (int) $entity['id'],
-        is_array($existing_state) ? $existing_state : [],
-        $new_state_data ?? [],
-        (string) $entity['id'],
-      );
       $update_fields = [
         'location_type' => $location_type,
         'location_ref' => $location_ref,
@@ -532,7 +524,7 @@ class CampaignEntityController extends ControllerBase {
           $native_position = (new NativeRoomPositionResolver($this->database))->resolveWithDungeon($campaign_id, $location_ref, $position['q'], $position['r']);
           if ($native_position !== NULL) {
             $room_state = $this->roomState->getState($campaign_id, $location_ref, FALSE);
-            $layout_data = $this->database->select('dc_campaign_rooms', 'r')
+            $layout_data = $this->database->select('dc_campaign_districts', 'r')
               ->fields('r', ['layout_data'])
               ->condition('campaign_id', $campaign_id)
               ->condition('room_id', $location_ref)
@@ -736,7 +728,7 @@ class CampaignEntityController extends ControllerBase {
       $transaction = $this->database->startTransaction();
       try {
         $rows = $this->database->select('dc_campaign_characters', 'c')
-          ->fields('c', ['id', 'instance_id', 'state_data'])
+          ->fields('c', ['id', 'uuid', 'instance_id', 'type'])
           ->condition('campaign_id', $campaign_id)
           ->condition('instance_id', $instance_id)
           ->range(0, 2)
@@ -749,13 +741,14 @@ class CampaignEntityController extends ControllerBase {
           return new JsonResponse(['success' => FALSE, 'error' => 'The entity identity is ambiguous or does not match exactly.'], 409);
         }
         $entity = $rows[0];
-        if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked((int) $entity['id'], $entity['state_data'] ?? NULL)) {
-          return new JsonResponse(['success' => FALSE, 'error' => 'This entity is linked to a storyline source and cannot be despawned yet.'], 409);
+        if (($entity['type'] ?? NULL) !== 'npc' || !$this->actorCommands instanceof ActorCommandProcessor) {
+          return new JsonResponse(['success' => FALSE, 'error' => 'This entity cannot be despawned through the actor authority.'], 409);
         }
-        $this->database->delete('dc_campaign_characters')
-          ->condition('id', (int) $entity['id'])
-          ->condition('campaign_id', $campaign_id)
-          ->execute();
+        $this->actorCommands->deleteCampaignNpc(
+          $campaign_id,
+          (string) $entity['uuid'],
+          $this->currentUser
+        );
         return new JsonResponse(['success' => TRUE, 'message' => 'Entity despawned successfully']);
       }
       catch (\Throwable $e) {
@@ -929,7 +922,7 @@ class CampaignEntityController extends ControllerBase {
    * Load the owning dungeon, or the latest dungeon for legacy movement.
    */
   private function loadCampaignDungeonRecord(int $campaign_id, ?string $dungeon_id): ?array {
-    $query = $this->database->select('dc_campaign_dungeons', 'd')
+    $query = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['id', 'dungeon_data'])
       ->condition('campaign_id', $campaign_id);
     if ($dungeon_id !== NULL) {
@@ -947,7 +940,7 @@ class CampaignEntityController extends ControllerBase {
    * Persist dungeon_data JSON after hazard-state mutation.
    */
   private function persistCampaignDungeonPayload(int $row_id, array $dungeon_data): void {
-    $this->database->update('dc_campaign_dungeons')
+    $this->database->update('dc_campaign_maps')
       ->fields([
         'dungeon_data' => json_encode($dungeon_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
         'updated' => time(),

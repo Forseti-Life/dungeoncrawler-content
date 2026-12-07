@@ -630,7 +630,7 @@ TWIG,
     return array_values($actors);
   }
 
-  /** The eight stage buttons of the left column. */
+  /** The nine stage buttons of the left column. */
   private const STAGE_TABS_MARKUP = '
         <div class="character-setup-page__tabs" data-gm-storyline-step-tabs>
           <button type="button" class="character-setup-page__tab is-active" data-step-tab="1" title="Define the storyline identity, premise, player hook, entry point, level range, and intended ending."><span class="character-setup-page__tab-number">1</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Title, Description, Premise</span><span class="character-setup-page__tab-description">Core identity and narrative premise.</span></span></button>
@@ -647,15 +647,19 @@ TWIG,
             <ul class="character-setup-page__quick-links gm-storyline-step__links" data-storyline-stage-links="4" aria-labelledby="storyline-step-4" hidden></ul>
           </div>
           <div class="gm-storyline-step">
-            <button type="button" class="character-setup-page__tab" id="storyline-step-5" data-step-tab="5" title="Open the World Editor and linked districts."><span class="character-setup-page__tab-number">5</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Districts</span><span class="character-setup-page__tab-description">Open the world and linked sites.</span></span></button>
+            <button type="button" class="character-setup-page__tab" id="storyline-step-5" data-step-tab="5" title="Build and validate linked district objects."><span class="character-setup-page__tab-number">5</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Districts</span><span class="character-setup-page__tab-description">Build and validate linked sites.</span></span></button>
             <ul class="character-setup-page__quick-links gm-storyline-step__links" data-storyline-stage-links="5" aria-labelledby="storyline-step-5" hidden></ul>
           </div>
           <div class="gm-storyline-step">
-            <button type="button" class="character-setup-page__tab" id="storyline-step-6" data-step-tab="6" title="Connect canonical items to scenes, quests, actors, acquisition requirements, prerequisites, and rewards."><span class="character-setup-page__tab-number">6</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Items Framework</span><span class="character-setup-page__tab-description">Generate/validate rewards and dependencies.</span></span></button>
+            <button type="button" class="character-setup-page__tab" id="storyline-step-6" data-step-tab="6" title="Place every district on the world map with one canonical identifier mapping."><span class="character-setup-page__tab-number">6</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">World Placement</span><span class="character-setup-page__tab-description">Canonical map placement for districts.</span></span></button>
             <ul class="character-setup-page__quick-links gm-storyline-step__links" data-storyline-stage-links="6" aria-labelledby="storyline-step-6" hidden></ul>
           </div>
-          <button type="button" class="character-setup-page__tab" data-step-tab="7" title="Generate the canonical definition, run structural and narrative validation, and inspect conflicts or continuity findings."><span class="character-setup-page__tab-number">7</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Composition & Validation</span><span class="character-setup-page__tab-description">Assemble canonical storyline contract.</span></span></button>
-          <button type="button" class="character-setup-page__tab" data-step-tab="8" title="Review story progression, choices, and validation before publishing."><span class="character-setup-page__tab-number">8</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Review Storyline</span><span class="character-setup-page__tab-description">Visual story review and publication.</span></span></button>
+          <div class="gm-storyline-step">
+            <button type="button" class="character-setup-page__tab" id="storyline-step-7" data-step-tab="7" title="Connect canonical items to scenes, quests, actors, acquisition requirements, prerequisites, and rewards."><span class="character-setup-page__tab-number">7</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Items Framework</span><span class="character-setup-page__tab-description">Generate/validate rewards and dependencies.</span></span></button>
+            <ul class="character-setup-page__quick-links gm-storyline-step__links" data-storyline-stage-links="7" aria-labelledby="storyline-step-7" hidden></ul>
+          </div>
+          <button type="button" class="character-setup-page__tab" data-step-tab="8" title="Generate the canonical definition, run structural and narrative validation, and inspect conflicts or continuity findings."><span class="character-setup-page__tab-number">8</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Composition & Validation</span><span class="character-setup-page__tab-description">Assemble canonical storyline contract.</span></span></button>
+          <button type="button" class="character-setup-page__tab" data-step-tab="9" title="Review story progression, choices, and validation before publishing."><span class="character-setup-page__tab-number">9</span><span class="character-setup-page__tab-copy"><span class="character-setup-page__tab-name">Review Storyline</span><span class="character-setup-page__tab-description">Visual story review and publication.</span></span></button>
         </div>';
 
   /** Compact current state for the combined process menu. */
@@ -1148,7 +1152,7 @@ HTML;
             <p class="gm-storyline-wizard__structured-eyebrow">Structured authoring, validation, and review</p>
             <h3 data-gm-storyline-active-step-title>Step 1 · Title, Description, Premise</h3>
           </div>
-          <p data-gm-storyline-active-step-meta>Step 1 of 8</p>
+          <p data-gm-storyline-active-step-meta>Step 1 of 9</p>
         </div>
         <section class="gm-storyline-wizard__step" data-step-panel="1">
           <h3>Step 1 · Title, Description, Premise</h3>
@@ -1483,10 +1487,8 @@ HTML;
 
         <section class="gm-storyline-wizard__step" data-step-panel="5" hidden>
           <h3>Step 5 · Districts</h3>
-          <div class="gm-storyline-wizard__link-chips" data-storyline-world-link>{$world_management}</div>
           <h4>Linked districts and sites</h4>
           <ul data-storyline-district-links><li>No districts or sites linked to this storyline.</li></ul>
-          <div hidden>
           <div class="gm-storyline-wizard__collection" data-collection="dungeon_entries">
             <div class="gm-storyline-wizard__collection-header"><h4>Dungeons</h4><button type="button" class="btn btn-secondary btn-sm" data-add-row="dungeon_entries">Add dungeon</button></div>
             <div class="gm-storyline-wizard__rows" data-rows="dungeon_entries"></div>
@@ -1510,12 +1512,11 @@ HTML;
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>
           </div>
-          </div>
           <div class="gm-storyline-wizard__actions"><button type="button" class="btn btn-secondary" data-step-back="4">Back</button></div>
         </section>
 
-        <section class="gm-storyline-wizard__step" data-step-panel="6" hidden>
-          <h3>Step 6 · Item Object Generation + Validation</h3>
+        <section class="gm-storyline-wizard__step" data-step-panel="7" hidden>
+          <h3>Step 7 · Item Object Generation + Validation</h3>
           <p>Define canonical items and validate their links to objectives/tasks/journal flow.</p>
           <div class="gm-storyline-wizard__tools"><strong>Canonical output:</strong> item acquisition, reward, prerequisite, quest, actor, and location associations.</div>
           <div class="gm-storyline-wizard__link-chips">{$item_library} {$editor_suite}</div>
@@ -1535,20 +1536,30 @@ HTML;
               <button type="button" class="btn btn-secondary btn-sm" data-remove-row>Remove</button>
             </div></template>
           </div>
-          <div class="gm-storyline-wizard__actions"><button type="button" class="btn btn-secondary" data-step-back="5">Back</button></div>
-        </section>
-
-        <section class="gm-storyline-wizard__step" data-step-panel="7" hidden>
-          <h3>Step 7 · Composition and Validation Orchestration</h3>
-          <p>Assemble sections into one canonical contract and define generation/validation run order.</p>
-          <div class="gm-storyline-wizard__tools"><strong>Canonical composition:</strong> assemble one canonical storyline object and run every contract stage without changing campaign state.</div>
-          <label>Generation orchestration steps (one per line)<textarea class="form-textarea" rows="5" data-field="generation_orchestration" placeholder="1. Save canonical template\n2. Validate contract stages\n3. Generate campaign storyline runtime"></textarea></label>
-          <label>Validation orchestration steps (one per line: stage | expected pass condition)<textarea class="form-textarea" rows="6" data-field="validation_orchestration" placeholder="entity_linkage | all actors/rooms/items are linked to at least one objective path"></textarea></label>
           <div class="gm-storyline-wizard__actions"><button type="button" class="btn btn-secondary" data-step-back="6">Back</button></div>
         </section>
 
         <section class="gm-storyline-wizard__step" data-step-panel="8" hidden>
-          <h3>Step 8 · Review Your Storyline</h3>
+          <h3>Step 8 · Composition and Validation Orchestration</h3>
+          <p>Assemble sections into one canonical contract and define generation/validation run order.</p>
+          <div class="gm-storyline-wizard__tools"><strong>Canonical composition:</strong> assemble one canonical storyline object and run every contract stage without changing campaign state.</div>
+          <label>Generation orchestration steps (one per line)<textarea class="form-textarea" rows="5" data-field="generation_orchestration" placeholder="1. Save canonical template\n2. Validate contract stages\n3. Generate campaign storyline runtime"></textarea></label>
+          <label>Validation orchestration steps (one per line: stage | expected pass condition)<textarea class="form-textarea" rows="6" data-field="validation_orchestration" placeholder="entity_linkage | all actors/rooms/items are linked to at least one objective path"></textarea></label>
+          <div class="gm-storyline-wizard__actions"><button type="button" class="btn btn-secondary" data-step-back="7">Back</button></div>
+        </section>
+
+        <section class="gm-storyline-wizard__step" data-step-panel="6" hidden>
+          <h3>Step 6 · World Placement</h3>
+          <p>Every district in this storyline must have one canonical H3 world placement. Reusing the same map-context cell for another district is a conflict.</p>
+          <div class="gm-storyline-wizard__link-chips" data-storyline-world-link>{$world_management}</div>
+          <section class="gm-storyline-wizard__section-validation" data-storyline-world-status aria-live="polite">
+            <p>Load a saved draft to inspect world placement.</p>
+          </section>
+          <div class="gm-storyline-wizard__actions"><button type="button" class="btn btn-secondary" data-step-back="5">Back</button></div>
+        </section>
+
+        <section class="gm-storyline-wizard__step" data-step-panel="9" hidden>
+          <h3>Step 9 · Review Your Storyline</h3>
           <p>Follow the story from scene to scene, inspect its choices, and review validation before publishing.</p>
           <section class="gm-storyline-wizard__review-summary" data-storyline-review-summary aria-label="Storyline overview"></section>
           <section class="gm-storyline-wizard__analysis" aria-labelledby="gm-storyline-analysis-title">
@@ -1562,7 +1573,7 @@ HTML;
             <summary>Validation details</summary>
             <ul class="gm-storyline-wizard__validation-list" data-gm-template-validation-list></ul>
           </details>
-          <div class="gm-storyline-wizard__actions"><button type="button" class="btn btn-secondary" data-step-back="7">Back</button><button type="button" class="btn btn-secondary" data-gm-template-validate>Revalidate storyline</button><button type="button" class="btn btn-primary" data-gm-template-publish>Publish storyline</button></div>
+          <div class="gm-storyline-wizard__actions"><button type="button" class="btn btn-secondary" data-step-back="8">Back</button><button type="button" class="btn btn-secondary" data-gm-template-validate>Revalidate storyline</button><button type="button" class="btn btn-primary" data-gm-template-publish>Publish storyline</button></div>
         </section>
 
       </div>

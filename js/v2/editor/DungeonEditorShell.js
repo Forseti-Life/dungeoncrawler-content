@@ -46,7 +46,7 @@ import {
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
 } from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
-import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261207-district-warning-sidebar-1';
+import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261207-district-tab-findings-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -1598,7 +1598,11 @@ export class DungeonEditorShell {
       this.bus.emit('map:link-preview', null);
     }
     if (this._dom.revision) {
-      this._dom.revision.textContent = `rev ${model.revision} · ${model.placements.length} rooms · ${(model.port_links || []).length} links`;
+      const streetHexCount = (model.placements || [])
+        .filter((placement) => placement?.room?.room_type === 'street')
+        .reduce((count, placement) => count + (placement.room?.hexes?.length || 0), 0);
+      const hexCount = streetHexCount || Object.keys(model.occupancy || {}).length;
+      this._dom.revision.textContent = `rev ${model.revision} · ${hexCount.toLocaleString()} hexes · ${model.placements.length} rooms · ${(model.port_links || []).length} links`;
     }
     if (this._dom.recenterBtn) {
       this._dom.recenterBtn.disabled = false;
@@ -2607,6 +2611,8 @@ export class DungeonEditorShell {
     const context = this._gm?.context;
     const status = context?.current_state ?? this.draft?.authoring_status ?? null;
     renderEditorDraftStatus(this._dom.gmStatus, status, {
+      inlineWarnings: false,
+      findings: this._gm.context?.validation_summary?.findings || status?.findings || [],
       warningBusy: this._warningNeedsRefresh || (this._busy && !this._warningQueueActive),
       warningNotice: this._warningNeedsRefresh
         ? 'The server may still be processing a warning decision. Reload the page before trying again.'
@@ -2615,6 +2621,7 @@ export class DungeonEditorShell {
           : ''),
       pendingWarningIds: this._pendingWarningIds,
       onWarningDecision: (id, accepted, snapshot) => this._decideWarning(id, accepted, snapshot),
+      onReportFinding: (message) => this._submitNaturalLanguageMessage(`Fix this district validation error: ${message}`),
       onRevalidate: async (kind, id) => {
         if (kind !== 'room') {
           return null;

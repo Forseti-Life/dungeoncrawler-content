@@ -8,10 +8,9 @@ use Drupal\dungeoncrawler_content\Service\Generation\CanonicalGenerationService;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeGenerationException;
 
 /**
- * Creates canonical library-backed factions from narrative-generation requests.
+ * Creates campaign-owned factions from narrative-generation requests.
  *
- * Validation pair: no dedicated validator service; request normalization and
- * canonical registry constraints are enforced inline.
+ * Request normalization is enforced before generation.
  */
 class FactionGenerationService {
 
@@ -32,8 +31,7 @@ class FactionGenerationService {
    * Returns whether faction-generation storage is ready.
    */
   public function isGenerationStorageReady(): bool {
-    return $this->database->schema()->tableExists('dc_library_institution_manifest')
-      && $this->campaignSubjectRegistry->isSubjectRegistryReady();
+    return $this->campaignSubjectRegistry->isSubjectRegistryReady();
   }
 
   /**
@@ -62,7 +60,7 @@ class FactionGenerationService {
     $method_tags = $this->parseTagList($request['methodTags'] ?? $request['method_tags'] ?? []);
     $role_in_story = trim((string) ($request['roleInStory'] ?? $request['role_in_story'] ?? ''));
     if ($public_face === '' && $hidden_face === '' && $ideology_tags === [] && $method_tags === [] && $role_in_story === '') {
-      throw new \InvalidArgumentException('Describe at least one faction characteristic before creating a new canonical faction.');
+      throw new \InvalidArgumentException('Describe at least one faction characteristic before creating a new campaign faction.');
     }
 
     $normalized = $this->institutionNormalization->normalizeInstitutionInput([
@@ -131,7 +129,7 @@ class FactionGenerationService {
           'requirements' => [
             'Return one JSON object only. No prose.',
             'Create an original project-authored faction draft using the exact required keys.',
-            'Do not create campaign rows; the server handles review/publication and campaign instantiation.',
+            'Do not create campaign rows; the server saves the generated faction in the campaign.',
           ],
           'required_keys' => ['canonicalLabel', 'summary', 'proxyRoles', 'membershipModel', 'seedProfile', 'requestedCharacteristics'],
           'prior_findings' => $prior_findings,
@@ -168,7 +166,7 @@ class FactionGenerationService {
   protected function normalizeCanonicalFactionDraft(array $decoded, array $normalized_request, array $provenance): array {
     $base = [
       'draftKey' => 'faction-draft-' . (string) ($normalized_request['canonical_slug'] ?? ''),
-      'canonicalLabel' => (string) ($decoded['canonicalLabel'] ?? $normalized_request['canonical_label'] ?? ''),
+      'canonicalLabel' => (string) ($normalized_request['canonical_label'] ?? ''),
       'canonicalSlug' => (string) ($normalized_request['canonical_slug'] ?? ''),
       'domain' => (string) ($normalized_request['domain'] ?? 'allegiance'),
       'librarySubjectId' => (string) ($normalized_request['library_subject_id'] ?? ''),
@@ -204,7 +202,6 @@ class FactionGenerationService {
           'tool' => (string) ($provenance['tool'] ?? 'generate_faction_definition'),
           'model' => (string) ($provenance['model'] ?? ''),
           'provider' => (string) ($provenance['provider'] ?? ''),
-          'prompt_hash' => (string) ($provenance['prompt_hash'] ?? ''),
           'seed' => (int) ($provenance['seed'] ?? 0),
           'generated_at' => (string) ($provenance['generated_at'] ?? ''),
         ],
@@ -214,10 +211,10 @@ class FactionGenerationService {
   }
 
   /**
-   * Creates or reuses a canonical faction, then instantiates it in the campaign.
+   * Creates or reuses a faction owned by the campaign.
    *
    * @return array<string, mixed>
-   *   Generation result, including canonical and campaign identifiers.
+   *   Generation result and campaign subject identifier.
    */
   public function createOrReuseFactionForNeed(int $campaign_id, array $request): array {
     if (!$this->isGenerationStorageReady()) {
@@ -225,66 +222,26 @@ class FactionGenerationService {
     }
 
     $normalized_request = $this->normalizeNarrativeNeedRequest($campaign_id, $request);
-    $draft = $this->generateFactionDraft($normalized_request);
-    $existing = $this->findExistingLibraryFactionBySlug((string) $draft['canonicalSlug']);
-
+    $existing = $this->campaignSubjectRegistry->findInstitutionByReference($campaign_id, (string) $normalized_request['library_subject_id']);
     if ($existing !== NULL) {
-      $campaign_subject = $this->instantiateCampaignFactionSubject($campaign_id, $draft);
       return [
         'status' => 'reused',
         'created' => FALSE,
-        'manifestId' => (int) ($existing['id'] ?? 0),
-        'canonicalSlug' => (string) $draft['canonicalSlug'],
-        'librarySubjectId' => (string) $draft['librarySubjectId'],
-        'campaignSubjectId' => (string) ($campaign_subject['subject_id'] ?? ''),
-        'draft' => $draft,
+        'campaignSubjectId' => (string) $existing['subject_id'],
       ];
     }
 
-    $near_matches = $this->findNearMatchLibraryFactions((string) $draft['canonicalSlug']);
-    $manifest_status = $near_matches !== [] ? self::MANIFEST_PENDING_STATUS : self::MANIFEST_STATUS;
-    $manifest_id = $this->upsertLibraryFactionManifest($draft, $manifest_status);
+    $draft = $this->generateFactionDraft($normalized_request);
     $campaign_subject = $this->instantiateCampaignFactionSubject($campaign_id, $draft);
-
-    if ($near_matches !== []) {
-      $this->createNearMatchReviewItem($manifest_id, $draft, $near_matches);
-    }
-
     return [
-      'status' => $manifest_status === self::MANIFEST_PENDING_STATUS ? 'pending_review' : 'created',
+      'status' => 'created',
       'created' => TRUE,
-      'manifestId' => $manifest_id,
-      'canonicalSlug' => (string) $draft['canonicalSlug'],
-      'librarySubjectId' => (string) $draft['librarySubjectId'],
       'campaignSubjectId' => (string) ($campaign_subject['subject_id'] ?? ''),
-      'nearMatches' => $near_matches,
-      'draft' => $draft,
     ];
   }
 
   /**
-   * Loads an existing canonical faction manifest row by stable slug.
-   *
-   * @return array<string, mixed>|null
-   *   Existing row or NULL when none exists.
-   */
-  protected function findExistingLibraryFactionBySlug(string $canonical_slug): ?array {
-    if ($canonical_slug === '') {
-      return NULL;
-    }
-
-    return (new InstitutionLibraryService($this->database))->loadRow($canonical_slug);
-  }
-
-  /**
-   * Writes or updates the canonical faction manifest row.
-   */
-  protected function upsertLibraryFactionManifest(array $draft, string $status = self::MANIFEST_STATUS): int {
-    return (new InstitutionLibraryService($this->database))->upsert($draft, $status);
-  }
-
-  /**
-   * Instantiates the canonical faction in the campaign registry.
+   * Saves the generated faction in the campaign registry.
    *
    * @return array<string, mixed>
    *   Resolved campaign subject row details.
@@ -294,114 +251,17 @@ class FactionGenerationService {
       'domain' => (string) ($draft['domain'] ?? 'allegiance'),
       'display_name' => (string) ($draft['canonicalLabel'] ?? ''),
       'parent_subject_id' => (string) ($draft['parentSubjectId'] ?? ''),
-      'source_asset_type' => InstitutionLibraryService::CAMPAIGN_SOURCE_ASSET_TYPE,
-      'source_asset_id' => (string) ($draft['canonicalSlug'] ?? ''),
       'metadata' => [
         'created_via' => 'faction_generation_service',
-        'draft_key' => (string) ($draft['draftKey'] ?? ''),
         'summary' => (string) ($draft['summary'] ?? ''),
+        'proxy_roles' => $draft['proxyRoles'] ?? [],
+        'membership_model' => $draft['membershipModel'] ?? [],
+        'seed_profile' => $draft['seedProfile'] ?? [],
         'seed_profile_key' => (string) (($draft['seedProfile']['profile_key'] ?? '')),
         'request_context' => $draft['requestContext'] ?? [],
         'requested_characteristics' => $draft['requestedCharacteristics'] ?? [],
       ],
-    ]);
-  }
-
-  /**
-   * Finds existing generated library factions that share meaningful slug tokens.
-   *
-   * @return array<int, array<string, mixed>>
-   *   Near-match candidates. Each entry has manifest_id, canonical_slug, shared_tokens.
-   */
-  protected function findNearMatchLibraryFactions(string $canonical_slug): array {
-    if ($canonical_slug === '') {
-      return [];
-    }
-
-    $rows = $this->database->select('dc_library_institution_manifest', 'm')
-      ->fields('m', ['id', 'source_asset_id'])
-      ->condition('source_table', self::MANIFEST_SOURCE_TABLE)
-      ->condition('source_asset_id', $canonical_slug, '<>')
-      ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC);
-
-    if (!is_array($rows) || $rows === []) {
-      return [];
-    }
-
-    $request_tokens = $this->extractMeaningfulSlugTokens($canonical_slug);
-    if ($request_tokens === []) {
-      return [];
-    }
-
-    $near_matches = [];
-    foreach ($rows as $row) {
-      $existing_tokens = $this->extractMeaningfulSlugTokens((string) ($row['source_asset_id'] ?? ''));
-      $shared = array_values(array_intersect($request_tokens, $existing_tokens));
-      if ($shared !== []) {
-        $near_matches[] = [
-          'manifest_id' => (int) ($row['id'] ?? 0),
-          'canonical_slug' => (string) ($row['source_asset_id'] ?? ''),
-          'shared_tokens' => $shared,
-        ];
-      }
-    }
-
-    return $near_matches;
-  }
-
-  /**
-   * Extracts meaningful tokens (4+ chars) from a normalized slug.
-   *
-   * @return array<int, string>
-   */
-  protected function extractMeaningfulSlugTokens(string $slug): array {
-    $tokens = explode('-', $slug);
-    $meaningful = array_filter($tokens, static fn(string $t): bool => strlen($t) >= 4);
-    return array_values(array_unique($meaningful));
-  }
-
-  /**
-   * Creates a near-match review queue item for a newly generated faction.
-   *
-   * @param array<int, array<string, mixed>> $near_matches
-   */
-  protected function createNearMatchReviewItem(int $manifest_id, array $draft, array $near_matches): void {
-    $now = time();
-
-    $draft_preview = [
-      'canonical_label' => (string) ($draft['canonicalLabel'] ?? ''),
-      'canonical_slug'  => (string) ($draft['canonicalSlug'] ?? ''),
-      'public_face'     => (string) ($draft['public_face'] ?? ''),
-      'hidden_face'     => (string) ($draft['hidden_face'] ?? ''),
-      'ideology_tags'   => (array) ($draft['ideology_tags'] ?? []),
-      'method_tags'     => (array) ($draft['method_tags'] ?? []),
-      'role_in_story'   => (string) ($draft['role_in_story'] ?? ''),
-    ];
-
-    $near_match_candidates = array_map(static fn(array $m): array => [
-      'manifest_id'    => (int) ($m['manifest_id'] ?? 0),
-      'slug'           => (string) ($m['canonical_slug'] ?? ''),
-      'label'          => (string) ($m['canonical_slug'] ?? ''),
-      'shared_tokens'  => (array) ($m['shared_tokens'] ?? []),
-    ], $near_matches);
-
-    $this->database->insert('dc_library_institution_review')
-      ->fields([
-        'manifest_id' => $manifest_id,
-        'source_table' => self::MANIFEST_SOURCE_TABLE,
-        'source_file' => self::MANIFEST_SOURCE_FILE,
-        'source_asset_id' => (string) ($draft['canonicalSlug'] ?? ''),
-        'review_reason' => self::NEAR_MATCH_REVIEW_REASON,
-        'details_json' => json_encode([
-          'draft' => $draft_preview,
-          'near_match_candidates' => $near_match_candidates,
-        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        'status' => 'open',
-        'created' => $now,
-        'changed' => $now,
-      ])
-      ->execute();
+    ], TRUE);
   }
 
   /**

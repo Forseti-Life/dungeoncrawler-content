@@ -73,7 +73,7 @@ class InventoryManagementController extends ControllerBase {
 
       // Calculate bulk and encumbrance
       $current_bulk = $this->inventoryService->calculateCurrentBulk($owner_id, $owner_type, $campaign_id);
-      $capacity = $this->inventoryService->getInventoryCapacity($owner_id, $owner_type);
+      $capacity = $this->inventoryService->getInventoryCapacity($owner_id, $owner_type, $campaign_id);
       $str_score = 10.0;
       if ($owner_type === 'character') {
         $char_state = $this->actorStateService->getState($owner_id);
@@ -407,7 +407,7 @@ class InventoryManagementController extends ControllerBase {
       $campaign_id = $request->query->get('campaign_id') ? (int) $request->query->get('campaign_id') : NULL;
 
       $current_bulk = $this->inventoryService->calculateCurrentBulk($owner_id, $owner_type, $campaign_id);
-      $capacity = $this->inventoryService->getInventoryCapacity($owner_id, $owner_type);
+      $capacity = $this->inventoryService->getInventoryCapacity($owner_id, $owner_type, $campaign_id);
       $str_score = 10.0;
       if ($owner_type === 'character') {
         $char_state = $this->actorStateService->getState($owner_id);

@@ -60,19 +60,16 @@ assert(
   'HexMapController launch flow uses the shared runtime resolver for record lookup and materialization'
 );
 
-// Creation finalization no longer calls the resolver inline; both paths now
-// delegate to CharacterWizardHardeningService, which owns the resolver call.
-// Assert the whole chain so the contract cannot be broken at either link.
 assert(
-  creationFormSource.includes('$this->wizardHardening->ensureCampaignCharacterHasCanonicalSource($character_id, $campaign_id)') &&
+  creationFormSource.includes('$this->wizardHardening->initializeCampaignCharacter((int) $character_id, (int) $campaign_id)') &&
   creationControllerSource.includes('$this->formBuilder()->submitForm(CharacterCreationStepForm::class'),
-  'Character creation transports use the form authority and shared canonical-source setup'
+  'Character creation transports use the form authority and campaign initialization'
 );
 
 assert(
-  wizardHardeningSource.includes('public function ensureCampaignCharacterHasCanonicalSource') &&
-  wizardHardeningSource.includes('$this->runtimeResolver->resolveStarterRoomIdForCampaign($campaign_id)'),
-  'Wizard hardening service uses the shared starter-room resolver when establishing the canonical source'
+  wizardHardeningSource.includes('public function initializeCampaignCharacter') &&
+  wizardHardeningSource.includes('$this->runtimeResolver->initializeCampaignCharacter($campaign_id, $character_id, $this->currentUser)'),
+  'Wizard hardening delegates campaign initialization to the runtime resolver'
 );
 
 console.log('OK runtime contract normalization contract');

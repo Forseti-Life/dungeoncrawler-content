@@ -840,7 +840,7 @@ trait EncounterNavigationTransitionCoordinatorTrait {
       throw new \InvalidArgumentException('Linked-room preseed queue contract violation: campaign_id, dungeon_id, and anchor_room_id are required.');
     }
 
-    $row = $this->database->select('dc_campaign_dungeons', 'd')
+    $row = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['id', 'dungeon_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('dungeon_id', $dungeon_id)
@@ -872,7 +872,7 @@ trait EncounterNavigationTransitionCoordinatorTrait {
       return;
     }
 
-    $this->database->update('dc_campaign_dungeons')
+    $this->database->update('dc_campaign_maps')
       ->fields([
         'dungeon_data' => json_encode($dungeon_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
         'updated' => time(),

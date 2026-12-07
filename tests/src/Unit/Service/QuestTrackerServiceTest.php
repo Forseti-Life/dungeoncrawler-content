@@ -11,6 +11,7 @@ use Drupal\dungeoncrawler_content\Service\CharacterStateService;
 use Drupal\dungeoncrawler_content\Service\DungeonPayloadStatePersistenceService;
 use Drupal\dungeoncrawler_content\Service\InventoryManagementService;
 use Drupal\dungeoncrawler_content\Service\ObjectiveTypeService;
+use Drupal\dungeoncrawler_content\Service\QuestInstitutionDispositionMutationService;
 use Drupal\dungeoncrawler_content\Service\QuestRewardContract;
 use Drupal\dungeoncrawler_content\Service\QuestTrackerService;
 use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
@@ -27,9 +28,270 @@ use Psr\Log\LoggerInterface;
 class QuestTrackerServiceTest extends UnitTestCase {
 
   /**
-   * Separate storyline instances and versions remain visible in the quest log.
+   * Goal resolution must remain retryable when quest completion fails.
    */
-  public function testQuestLogKeepsDistinctStorylineVersions(): void {
+  public function testGoalResolutionRollsBackWhenCompletionFails(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {quest_transition_test_state} (goal TEXT, event INTEGER)');
+    $db->query("INSERT INTO {quest_transition_test_state} VALUES ('unresolved', 0)");
+    $time = $this->createMock(TimeInterface::class);
+    $time->method('getRequestTime')->willReturn(100);
+    $service = new class($db, $time) extends QuestTrackerService {
+
+      public function __construct(Connection $database, TimeInterface $time) {
+        $this->database = $database;
+        $this->time = $time;
+      }
+
+      protected function loadCampaignQuest(int $campaign_id, string $quest_id): ?array {
+        return ['quest_id' => $quest_id, 'status' => 'active'];
+      }
+
+      public function loadQuestGoal(array $quest): ?array {
+        return ['resolved' => NULL, 'open_resolution' => TRUE, 'revealed' => [], 'approaches' => []];
+      }
+
+      protected function saveQuestGoal(int $campaign_id, string $quest_id, array $goal): void {
+        $this->database->update('quest_transition_test_state')->fields(['goal' => 'resolved'])->execute();
+      }
+
+      protected function logQuestEvent(int $campaign_id, string $quest_id, string $event_type, array $event_data, ?string $narrative_text = NULL, ?int $character_id = NULL): void {
+        $this->database->update('quest_transition_test_state')->fields(['event' => 1])->execute();
+      }
+
+      public function completeQuest(int $campaign_id, string $quest_id, ?int $character_id = NULL, string $outcome = 'success'): array {
+        $nested = $this->database->startTransaction();
+        $this->database->update('quest_transition_test_state')->fields(['event' => 2])->execute();
+        unset($nested);
+        throw new \RuntimeException('completion failed');
+      }
+
+    };
+
+    try {
+      $service->resolveQuestGoal(1, 'quest', 'other', 1, 'The party succeeded.');
+      $this->fail('Quest completion failure must propagate.');
+    }
+    catch (\RuntimeException $exception) {
+      $this->assertSame('completion failed', $exception->getMessage());
+    }
+    $state = $db->query('SELECT goal, event FROM {quest_transition_test_state}')->fetchAssoc();
+    $this->assertSame('unresolved', $state['goal']);
+    $this->assertSame(0, (int) $state['event']);
+  }
+
+  /**
+   * Objective progress and its goal changes roll back with failed completion.
+   */
+  public function testObjectiveProgressRollsBackWhenCompletionFails(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, state_data TEXT)');
+    $db->query('CREATE TABLE {quest_transition_test_state} (goal INTEGER, progress INTEGER, note INTEGER)');
+    $db->query('INSERT INTO {quest_transition_test_state} VALUES (0, 0, 0)');
+    $logger = $this->createMock(LoggerInterface::class);
+    $service = new class($db, $logger) extends QuestTrackerService {
+
+      public function __construct(Connection $database, LoggerInterface $logger) {
+        $this->database = $database;
+        $this->logger = $logger;
+      }
+
+      protected function loadProgress(int $campaign_id, string $quest_id, ?int $character_id): ?array {
+        return ['character_id' => 1, 'current_phase' => 1, 'objective_states' => '[]'];
+      }
+
+      protected function loadCampaignQuest(int $campaign_id, string $quest_id): ?array {
+        return ['quest_id' => $quest_id];
+      }
+
+      public function loadQuestGoal(array $quest): ?array {
+        return ['resolved' => NULL];
+      }
+
+      protected function applyObjectiveUpdate(array &$objective_states, int $current_phase, string $objective_id, int $progress): array {
+        return ['updated' => TRUE, 'objective_completed' => TRUE];
+      }
+
+      protected function advanceQuestGoalFromObjectives(int $campaign_id, array $quest, array $goal, array $objective_states, int $character_id): array {
+        $this->database->update('quest_transition_test_state')->fields(['goal' => 1])->execute();
+        return ['resolved' => ['approach_id' => 'other'], 'approaches' => []];
+      }
+
+      protected function transferTurnInCollectiblesForCompletedObjective(int $campaign_id, array $quest, array $objective_states, string $objective_id, ?int $character_id): void {}
+
+      protected function logQuestEvent(int $campaign_id, string $quest_id, string $event_type, array $event_data, ?string $narrative_text = NULL, ?int $character_id = NULL): void {}
+
+      protected function postQuestObjectiveCompletionNarratorNote(int $campaign_id, array $quest, string $objective_id, ?int $character_id, string $next_step = ''): string {
+        $this->database->update('quest_transition_test_state')->fields(['note' => 1])->execute();
+        return 'completed';
+      }
+
+      protected function saveProgressRecord(int $campaign_id, string $quest_id, ?int $character_id, ?int $party_id, array $objective_states, int $current_phase): void {
+        $this->database->update('quest_transition_test_state')->fields(['progress' => 1])->execute();
+      }
+
+      public function completeQuest(int $campaign_id, string $quest_id, ?int $character_id = NULL, string $outcome = 'success'): array {
+        throw new \RuntimeException('completion failed');
+      }
+
+    };
+
+    $result = $service->updateObjectiveProgress(1, 'quest', 'objective', 1, 1);
+    $this->assertFalse($result['success']);
+    $this->assertSame('completion failed', $result['error']);
+    $state = $db->query('SELECT goal, progress, note FROM {quest_transition_test_state}')->fetchAssoc();
+    $this->assertSame([0, 0, 0], array_map('intval', array_values($state)));
+  }
+
+  /**
+   * A standing failure must undo completion, turn-in and reward writes.
+   */
+  public function testQuestCompletionRollsBackWhenStandingFails(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, state_data TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, quest_id TEXT, status TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_quest_progress} (id INTEGER, campaign_id INTEGER, quest_id TEXT, character_id INTEGER, completed_at INTEGER, outcome TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_quest_rewards_claimed} (campaign_id INTEGER, quest_id TEXT, character_id INTEGER, reward_data TEXT, claimed_at INTEGER)');
+    $db->query('CREATE TABLE {quest_completion_test_state} (turn_in INTEGER, xp INTEGER)');
+    $db->insert('dc_campaign_characters')->fields(['id' => 1, 'campaign_id' => 1, 'state_data' => '{}'])->execute();
+    $db->query("INSERT INTO {dc_campaign_quests} VALUES (1, 'quest', 'active')");
+    $db->query("INSERT INTO {dc_campaign_quest_progress} VALUES (1, 1, 'quest', 1, NULL, NULL)");
+    $db->query('INSERT INTO {quest_completion_test_state} VALUES (0, 0)');
+    $time = $this->createMock(TimeInterface::class);
+    $time->method('getRequestTime')->willReturn(100);
+    $standing = $this->createMock(QuestInstitutionDispositionMutationService::class);
+    $standing->method('applyQuestCompletionStanding')->willThrowException(new \RuntimeException('missing campaign institution'));
+    $service = new class($db, $time, $standing) extends QuestTrackerService {
+
+      public function __construct(Connection $database, TimeInterface $time, QuestInstitutionDispositionMutationService $standing) {
+        $this->database = $database;
+        $this->time = $time;
+        $this->questStanding = $standing;
+      }
+
+      protected function loadProgress(int $campaign_id, string $quest_id, ?int $character_id): ?array {
+        return ['character_id' => 1, 'objective_states' => '[]'];
+      }
+
+      protected function loadCampaignQuest(int $campaign_id, string $quest_id): ?array {
+        return ['quest_id' => $quest_id, 'status' => 'active', 'generated_rewards' => '{"xp":10,"gold":0,"items":[]}'];
+      }
+
+      public function loadQuestGoal(array $quest): ?array {
+        return NULL;
+      }
+
+      protected function resolveQuestRewardCharacterTarget(int $campaign_id, int $character_id): ?array {
+        return ['row_id' => 1, 'campaign_id' => 1, 'instance_id' => 'actor'];
+      }
+
+      protected function transferQuestCompletionTurnInCollectibles(int $campaign_id, array $quest, array $objective_states, ?int $character_id): void {
+        $this->database->update('quest_completion_test_state')->fields(['turn_in' => 1])->execute();
+      }
+
+      protected function applyQuestRewardsToTarget(array $reward_target, array $rewards): array {
+        $this->database->update('quest_completion_test_state')->fields(['xp' => 10])->execute();
+        return ['xp' => 10];
+      }
+
+    };
+
+    try {
+      $service->completeQuest(1, 'quest', 1);
+      $this->fail('Quest completion must propagate the standing failure.');
+    }
+    catch (\RuntimeException $exception) {
+      $this->assertSame('missing campaign institution', $exception->getMessage());
+    }
+    $this->assertSame('active', $db->query('SELECT status FROM {dc_campaign_quests}')->fetchField());
+    $progress = $db->query('SELECT completed_at, outcome FROM {dc_campaign_quest_progress}')->fetchAssoc();
+    $this->assertNull($progress['completed_at']);
+    $this->assertNull($progress['outcome']);
+    $state = $db->query('SELECT turn_in, xp FROM {quest_completion_test_state}')->fetchAssoc();
+    $this->assertSame(0, (int) $state['turn_in']);
+    $this->assertSame(0, (int) $state['xp']);
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_quest_rewards_claimed}')->fetchField());
+  }
+
+  /**
+   * Storyline sync failure must not leave an already-completed quest.
+   */
+  public function testQuestCompletionRollsBackWhenStorylineSyncFails(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, state_data TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_quests} (campaign_id INTEGER, quest_id TEXT, status TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_quest_progress} (id INTEGER, campaign_id INTEGER, quest_id TEXT, character_id INTEGER, completed_at INTEGER, outcome TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_quest_rewards_claimed} (campaign_id INTEGER, quest_id TEXT, character_id INTEGER, reward_data TEXT, claimed_at INTEGER)');
+    $db->query('CREATE TABLE {quest_completion_test_state} (note INTEGER, storyline INTEGER)');
+    $db->query("INSERT INTO {dc_campaign_quests} VALUES (1, 'quest', 'active')");
+    $db->query("INSERT INTO {dc_campaign_quest_progress} VALUES (1, 1, 'quest', 1, NULL, NULL)");
+    $db->query('INSERT INTO {quest_completion_test_state} VALUES (0, 0)');
+    $time = $this->createMock(TimeInterface::class);
+    $time->method('getRequestTime')->willReturn(100);
+    $standing = $this->createMock(QuestInstitutionDispositionMutationService::class);
+    $standing->method('applyQuestCompletionStanding')->willReturn([]);
+    $service = new class($db, $time, $standing) extends QuestTrackerService {
+
+      public function __construct(Connection $database, TimeInterface $time, QuestInstitutionDispositionMutationService $standing) {
+        $this->database = $database;
+        $this->time = $time;
+        $this->questStanding = $standing;
+      }
+
+      protected function loadProgress(int $campaign_id, string $quest_id, ?int $character_id): ?array {
+        return ['character_id' => 1, 'objective_states' => '[]'];
+      }
+
+      protected function loadCampaignQuest(int $campaign_id, string $quest_id): ?array {
+        return ['quest_id' => $quest_id, 'status' => 'active', 'generated_rewards' => '{"xp":0,"gold":0,"items":[]}'];
+      }
+
+      public function loadQuestGoal(array $quest): ?array {
+        return NULL;
+      }
+
+      protected function resolveQuestRewardCharacterTarget(int $campaign_id, int $character_id): ?array {
+        return ['row_id' => 1, 'campaign_id' => 1, 'instance_id' => 'actor'];
+      }
+
+      protected function transferQuestCompletionTurnInCollectibles(int $campaign_id, array $quest, array $objective_states, ?int $character_id): void {}
+
+      protected function logQuestEvent(int $campaign_id, string $quest_id, string $event_type, array $event_data, ?string $narrative_text = NULL, ?int $character_id = NULL): void {}
+
+      protected function postQuestCompletionNarratorNote(int $campaign_id, array $quest, ?int $character_id): string {
+        $this->database->update('quest_completion_test_state')->fields(['note' => 1])->execute();
+        return 'completed';
+      }
+
+      protected function notifyStorylineManager(int $campaign_id, string $quest_id, string $event_type, ?int $character_id, array $event_data = []): void {
+        $this->database->update('quest_completion_test_state')->fields(['storyline' => 1])->execute();
+        throw new StorylineSyncContractException('sync failed');
+      }
+
+    };
+
+    try {
+      $service->completeQuest(1, 'quest', 1);
+      $this->fail('Storyline sync failure must propagate.');
+    }
+    catch (StorylineSyncContractException $exception) {
+      $this->assertSame('sync failed', $exception->getMessage());
+    }
+    $this->assertSame('active', $db->query('SELECT status FROM {dc_campaign_quests}')->fetchField());
+    $this->assertNull($db->query('SELECT completed_at FROM {dc_campaign_quest_progress}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_quest_rewards_claimed}')->fetchField());
+    $state = $db->query('SELECT note, storyline FROM {quest_completion_test_state}')->fetchAssoc();
+    $this->assertSame([0, 0], array_map('intval', array_values($state)));
+  }
+
+  /**
+   * A source quest has one campaign identity across storyline versions.
+   */
+  public function testQuestLogDeduplicatesByCampaignQuestSource(): void {
     $tracker = (new \ReflectionClass(QuestTrackerService::class))->newInstanceWithoutConstructor();
     $options = ['database' => ':memory:'];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
@@ -64,7 +326,7 @@ class QuestTrackerServiceTest extends UnitTestCase {
     $rows[] = ['campaign_id' => 1, 'quest_id' => 'legacy-a', 'source_template_id' => 'shared', 'storyline_id' => 'old-a', 'template_version' => '1', 'status' => 'offered'];
     $rows[] = ['campaign_id' => 1, 'quest_id' => 'legacy-b', 'source_template_id' => 'shared', 'storyline_id' => 'old-b', 'template_version' => '2', 'status' => 'lead'];
     $result = (new \ReflectionMethod($tracker, 'dedupeOpenQuestRowsByTemplate'))->invoke($tracker, $rows);
-    $this->assertSame(['a', 'b', 'c', 'legacy-a'], array_column($result, 'quest_id'));
+    $this->assertSame(['a'], array_column($result, 'quest_id'));
   }
 
   /**
@@ -442,64 +704,50 @@ class QuestTrackerServiceTest extends UnitTestCase {
     $this->assertSame('Talk to Marta.', $service->nextStepLabel($states, 1));
   }
 
-  /**
-   * Verifies destination contract validation checks destination identifiers, not boolean set values.
-   */
-  public function testQuestActivationDestinationValidationUsesDestinationKeys(): void {
-    $logger = $this->createMock(LoggerInterface::class);
-    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
-    $logger_factory->method('get')->willReturn($logger);
+  public function testQuestStartUsesSuppliedActorAndDistrictIds(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $service = new class($db, $this->createMock(LoggerInterface::class)) extends QuestTrackerService {
+      public array $savedObjectives = [];
 
-    $statement = $this->getMockBuilder(\stdClass::class)
-      ->addMethods(['fetchAllAssoc'])
-      ->getMock();
-    $statement->method('fetchAllAssoc')
-      ->with('room_id')
-      ->willReturn([
-        'tavern_entrance' => [
-          'room_id' => 'tavern_entrance',
-          'name' => 'The Gilded Tankard',
-          'source_room_id' => 'tavern_entrance',
-        ],
-      ]);
-
-    $select = $this->getMockBuilder(\stdClass::class)
-      ->addMethods(['fields', 'condition', 'execute'])
-      ->getMock();
-    $select->method('fields')->willReturnSelf();
-    $select->method('condition')->willReturnSelf();
-    $select->method('execute')->willReturn($statement);
-
-    $database = $this->createMock(Connection::class);
-    $database->expects($this->once())
-      ->method('select')
-      ->with('dc_campaign_rooms', 'r')
-      ->willReturn($select);
-
-    $service = new class(
-      $database,
-      $logger_factory,
-      $this->createMock(TimeInterface::class)
-    ) extends QuestTrackerService {
-      public function assertDestinationContractsForTest(int $campaign_id, array $quest, array $objective_phases): void {
-        $this->assertQuestActivationDestinationContracts($campaign_id, $quest, $objective_phases);
+      public function __construct(Connection $database, LoggerInterface $logger) {
+        $this->database = $database;
+        $this->logger = $logger;
+        $this->objectiveTypeService = new ObjectiveTypeService();
       }
+
+      protected function loadCampaignQuest(int $campaign_id, string $quest_id): ?array {
+        return [
+          'quest_id' => $quest_id,
+          'quest_name' => 'Quest',
+          'status' => 'active',
+          'generated_objectives' => json_encode([['phase' => 1, 'objectives' => [[
+            'objective_id' => 'speak', 'type' => 'interact',
+            'entity_ref' => 'actor-1', 'location_id' => 'district-1',
+          ]]]], JSON_THROW_ON_ERROR),
+        ];
+      }
+
+      protected function hasActiveProgress(int $campaign_id, string $quest_id, ?int $character_id, ?int $party_id): bool {
+        return FALSE;
+      }
+
+      protected function loadProgressByScope(int $campaign_id, string $quest_id, ?int $character_id, ?int $party_id): ?array {
+        return NULL;
+      }
+
+      protected function ensureProgressRecord(int $campaign_id, string $quest_id, ?int $character_id, ?int $party_id, array $objective_states, int $current_phase): void {
+        $this->savedObjectives = $objective_states;
+      }
+
+      protected function materializeCollectQuestItemsForActivePhase(int $campaign_id, array $quest, int $active_phase = 1): void {}
+
+      protected function logQuestEvent(int $campaign_id, string $quest_id, string $event_type, array $event_data, ?string $narrative_text = NULL, ?int $character_id = NULL): void {}
     };
 
-    $service->assertDestinationContractsForTest(
-      300,
-      ['quest_id' => 'tavern_storyline_leads_300'],
-      [[
-        'phase' => 1,
-        'objectives' => [[
-          'objective_id' => 'speak_to_eldric',
-          'type' => 'interact',
-          'location_id' => 'tavern_entrance',
-        ]],
-      ]]
-    );
-
-    $this->addToAssertionCount(1);
+    $this->assertTrue($service->startQuest(1, 'quest'));
+    $this->assertSame('actor-1', $service->savedObjectives[0]['objectives'][0]['entity_ref']);
+    $this->assertSame('district-1', $service->savedObjectives[0]['objectives'][0]['location_id']);
   }
 
   /**
@@ -816,11 +1064,17 @@ class QuestTrackerServiceTest extends UnitTestCase {
     $logger = $this->createMock(LoggerInterface::class);
     $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
     $logger_factory->method('get')->willReturn($logger);
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, state_data TEXT)');
 
     $service = new class(
-      $this->createMock(Connection::class),
+      $database,
       $logger_factory,
-      $this->createMock(TimeInterface::class)
+      $this->createMock(TimeInterface::class),
+      $this->createMock(DungeonPayloadStatePersistenceService::class),
+      NULL,
+      new ObjectiveTypeService(),
     ) extends QuestTrackerService {
       public array $saved = [];
 
@@ -860,6 +1114,10 @@ class QuestTrackerServiceTest extends UnitTestCase {
           'quest_name' => 'Gather Storyline Leads in the Tavern',
           'status' => 'active',
         ];
+      }
+
+      public function loadQuestGoal(array $quest): ?array {
+        return NULL;
       }
 
       protected function saveProgressRecord(int $campaign_id, string $quest_id, ?int $character_id, ?int $party_id, array $objective_states, int $current_phase): void {
@@ -1151,11 +1409,12 @@ class QuestTrackerServiceTest extends UnitTestCase {
     $service = new class(
       $this->createMock(Connection::class),
       $logger_factory,
-      $this->createMock(TimeInterface::class)
+      $this->createMock(TimeInterface::class),
+      $this->createMock(DungeonPayloadStatePersistenceService::class)
     ) extends QuestTrackerService {
       public array $lookup_calls = [];
 
-      protected function lookupNpcCharacterRowIdByReferences(int $campaign_id, array $raw_refs): ?int {
+      protected function lookupNpcCharacterRowIdByReferences(int $campaign_id, array $raw_refs, bool $exact = FALSE): ?int {
         $this->lookup_calls[] = array_values($raw_refs);
         if ($raw_refs === ['npc_missing_target']) {
           return NULL;
@@ -1182,114 +1441,55 @@ class QuestTrackerServiceTest extends UnitTestCase {
     $this->assertSame(['npc_missing_target', 'missing_target'], $service->lookup_calls[0]);
   }
 
-  /**
-   * Ensures activation contracts fail hard when interact actor targets do not resolve.
-   */
-  public function testQuestActivationContractsFailWhenInteractActorTargetMissing(): void {
-    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
-    $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
-
-    $service = new class(
-      $this->createMock(Connection::class),
-      $logger_factory,
-      $this->createMock(TimeInterface::class)
-    ) extends QuestTrackerService {
-      protected function lookupNpcCharacterRowIdByReferences(int $campaign_id, array $raw_refs): ?int {
-        return NULL;
-      }
-
-      public function assertActivationContractsForTest(int $campaign_id, array $quest, array $objective_phases): void {
-        $this->assertQuestActivationDestinationContracts($campaign_id, $quest, $objective_phases);
-      }
-    };
-
-    $this->expectException(\InvalidArgumentException::class);
-    $this->expectExceptionMessage('references actor target "ltba-grandmother"');
-
-    $service->assertActivationContractsForTest(
-      326,
-      ['quest_id' => 'ltba-accept-the-task_326_example'],
-      [[
-        'phase' => 1,
-        'objectives' => [[
-          'objective_id' => 'accept_request',
-          'type' => 'interact',
-          'target' => 'ltba-grandmother',
-          'depends_on' => [],
-        ]],
-      ]]
-    );
-  }
-
   public function testItemInteractionTargetIsNotMistakenForNpcActor(): void {
     $service = (new \ReflectionClass(QuestTrackerService::class))->newInstanceWithoutConstructor();
-    $collect = new \ReflectionMethod($service, 'collectObjectiveActorReferences');
-    $actor_refs = [];
-    $collect->invokeArgs($service, [[
+    $references = new \ReflectionMethod($service, 'objectiveActorReferences');
+    $actor_refs = $references->invoke($service, [
       'type' => 'interact',
       'target' => 'original-wayfinding-marker',
       'item' => 'original-wayfinding-marker',
-    ], &$actor_refs]);
+    ]);
     $this->assertSame([], $actor_refs);
 
-    $collect->invokeArgs($service, [[
+    $actor_refs = $references->invoke($service, [
       'type' => 'interact',
       'target' => 'island-guide',
       'item' => 'original-wayfinding-marker',
-    ], &$actor_refs]);
-    $this->assertSame(['island-guide' => TRUE], $actor_refs);
+    ]);
+    $this->assertSame(['island-guide'], $actor_refs);
   }
 
-  /**
-   * Quest inventory paths must fail before reading or mutating bound data.
-   *
-   * @dataProvider questInventoryOperations
-   */
-  public function testQuestInventoryPathsRejectBoundActor(string $operation, bool $marker_only): void {
-    [$service, $db] = $this->questInventoryFixture();
-    if ($marker_only) {
-      $db->update('dc_campaign_characters')->fields([
-        'state_data' => '{"storyline_actor_source_hash":"unverified"}',
-      ])->condition('id', 1)->execute();
-    }
-    else {
-      $db->insert('dc_storyline_actor_source_bindings')->fields([
-        'campaign_character_id' => 1,
-        'actor_uuid' => '11111111-1111-1111-1111-111111111111',
-        'campaign_id' => 1,
-        'instance_id' => 'actor',
-        'actor_id' => 'actor',
-        'source_character_id' => 10,
-        'source_hash' => str_repeat('a', 64),
-      ])->execute();
-    }
-    try {
-      match ($operation) {
-        'start' => $service->startQuest(1, 'quest'),
-        'progress' => $service->updateObjectiveProgress(1, 'quest', 'collect', 1),
-        'complete' => $service->completeQuest(1, 'quest', 1),
-        'reconcile' => $service->reconcileCarriedCollectObjectivesForCharacter(1, ['quest_id' => 'quest'], 1),
-        'materialize' => $service->materializeForTest(1, $this->collectQuestFixture()),
-        'turn-in' => $service->transferForTest(1),
-      };
-      $this->fail('Quest inventory access must fail closed.');
-    }
-    catch (\LogicException $exception) {
-      $this->assertSame('storyline_actor_inventory_composition_unavailable:1', $exception->getMessage());
-    }
-    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_item_instances}')->fetchField());
-  }
-
-  /**
-   * Inventory entry points and binding types.
-   */
-  public static function questInventoryOperations(): array {
-    $cases = [];
-    foreach (['start', 'progress', 'complete', 'reconcile', 'materialize', 'turn-in'] as $operation) {
-      $cases[] = [$operation, FALSE];
-      $cases[] = [$operation, TRUE];
-    }
-    return $cases;
+  public function testQuestTurnInUsesMaterializedCampaignActorIdentity(): void {
+    $options = ['database' => ':memory:'];
+    $db = new \Drupal\sqlite\Driver\Database\sqlite\Connection(
+      \Drupal\sqlite\Driver\Database\sqlite\Connection::open($options),
+      $options,
+    );
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, type TEXT, instance_id TEXT, character_id INTEGER)');
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 1, 'campaign_id' => 4, 'type' => 'npc', 'instance_id' => 'npc_guide_a',
+    ])->execute();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 2, 'campaign_id' => 4, 'type' => 'npc', 'instance_id' => 'guide_a',
+    ])->execute();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 3, 'campaign_id' => 4, 'type' => 'npc', 'instance_id' => 'guide_b',
+    ])->execute();
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
+    $service = new class($db, $logger_factory, $this->createMock(TimeInterface::class), $this->createMock(DungeonPayloadStatePersistenceService::class)) extends QuestTrackerService {
+      public function resolveTurnIn(int $campaign_id, array $quest, array $objective): ?int {
+        return $this->resolveTurnInTargetCharacterId($campaign_id, $quest, $objective);
+      }
+    };
+    $phases = [['objectives' => [[
+      'type' => 'interact',
+      'target' => 'Guide display name',
+      'npc_ref' => 'npc_guide_a',
+      'entity_ref' => 'npc_guide_a',
+      'completion_criteria' => ['target' => 'old display name'],
+    ]]]];
+    $this->assertSame(1, $service->resolveTurnIn(4, [], $phases[0]['objectives'][0]));
   }
 
   /**
@@ -1328,38 +1528,6 @@ class QuestTrackerServiceTest extends UnitTestCase {
     $service->materializeForTest(1, $quest);
     $after = $db->select('dc_campaign_item_instances', 'i')->fields('i')->execute()->fetchAssoc();
     $this->assertSame($before, $after);
-  }
-
-  /**
-   * Actor composition is rechecked in the collectible write transaction.
-   */
-  public function testQuestCollectibleMaterializationRechecksActor(): void {
-    [$service, $db] = $this->questInventoryFixture(TRUE);
-    try {
-      $service->materializeForTest(1, $this->collectQuestFixture());
-      $this->fail('A newly marked actor must block collectible creation.');
-    }
-    catch (StorylineSyncContractException $exception) {
-      $this->assertSame('storyline_actor_inventory_composition_unavailable:1', $exception->getPrevious()->getMessage());
-    }
-    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_item_instances}')->fetchField());
-    $this->assertFalse($db->inTransaction());
-  }
-
-  /**
-   * Quest start must surface a late collectible composition failure.
-   */
-  public function testQuestStartPropagatesCollectibleCompositionFailure(): void {
-    [$service, $db] = $this->questInventoryFixture(TRUE);
-    $service->activeQuest = $this->collectQuestFixture() + ['status' => 'active'];
-    try {
-      $service->startQuest(1, 'quest');
-      $this->fail('Quest start must not hide a collectible contract failure.');
-    }
-    catch (StorylineSyncContractException $exception) {
-      $this->assertStringContainsString('storyline_actor_inventory_composition_unavailable:1', $exception->getMessage());
-    }
-    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_item_instances}')->fetchField());
   }
 
   /**
@@ -1456,6 +1624,7 @@ class QuestTrackerServiceTest extends UnitTestCase {
     };
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, uuid TEXT, instance_id TEXT, source_character_id INTEGER, state_data TEXT)');
     $db->query('CREATE TABLE {dc_storyline_actor_source_bindings} (campaign_character_id INTEGER PRIMARY KEY, actor_uuid TEXT, campaign_id INTEGER, instance_id TEXT, actor_id TEXT, source_character_id INTEGER, source_hash TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, source_content_id TEXT, source_version TEXT, created INTEGER, updated INTEGER, UNIQUE (campaign_id, content_type, content_id))');
     $db->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT, item_id TEXT, location_type TEXT, location_ref TEXT, quantity INTEGER, state_data TEXT, created INTEGER, updated INTEGER, UNIQUE (campaign_id, item_instance_id))');
     $db->insert('dc_campaign_characters')->fields([
       'id' => 1,

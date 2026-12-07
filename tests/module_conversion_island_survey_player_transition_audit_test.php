@@ -14,7 +14,7 @@ try {
     1, 'Island player travel audit', 'island_exploration', 'normal',
     ['kind' => 'module_release', 'release_id' => $release_id]
   );
-  $dungeon_row = $database->select('dc_campaign_dungeons', 'd')
+  $dungeon_row = $database->select('dc_campaign_maps', 'd')
     ->fields('d', ['dungeon_id', 'dungeon_data'])
     ->condition('d.campaign_id', $campaign_id)->range(0, 1)->execute()->fetchAssoc();
   if (!is_array($dungeon_row)) {
@@ -298,7 +298,7 @@ try {
 finally {
   $transaction->rollBack();
 }
-foreach (['dc_campaigns' => 'id', 'dc_campaign_characters' => 'campaign_id', 'dc_campaign_room_states' => 'campaign_id', 'dc_campaign_runtime_state' => 'campaign_id'] as $table => $column) {
+foreach (['dc_campaigns' => 'id', 'dc_campaign_characters' => 'campaign_id', 'dc_campaign_district_states' => 'campaign_id', 'dc_campaign_runtime_state' => 'campaign_id'] as $table => $column) {
   if ((int) $database->select($table, 't')
     ->condition("t.{$column}", $campaign_id)
     ->countQuery()->execute()->fetchField() !== 0) {

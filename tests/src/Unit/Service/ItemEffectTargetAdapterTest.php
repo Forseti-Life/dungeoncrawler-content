@@ -50,7 +50,7 @@ class ItemEffectTargetAdapterTest extends UnitTestCase {
     $this->assertSame('item-44', $result['item_instance_id']);
   }
 
-  public function testMovesUnattendedCampaignItemWithinBulkAndDistanceLimits(): void {
+  public function testForceMovesUnattendedCampaignItemWithinBulkAndDistanceLimits(): void {
     $database = $this->fixture();
     $database->insert('dc_campaign_content_registry')->fields([
       'campaign_id' => 8,
@@ -69,6 +69,7 @@ class ItemEffectTargetAdapterTest extends UnitTestCase {
       'location_type' => 'room',
       'location_ref' => 'room-a',
       'state_data' => json_encode([
+        'bulk' => 3,
         'placement' => [
           'room_id' => 'room-a',
           'hex' => ['q' => 0, 'r' => 0],
@@ -83,7 +84,7 @@ class ItemEffectTargetAdapterTest extends UnitTestCase {
     $result = $adapter->applyMutation(
       ['scope' => 'item', 'id' => 'item-hand-target'],
       [
-        'kind' => 'movement',
+        'kind' => 'forced_movement',
         'to' => ['q' => 4, 'r' => 0],
         'max_distance_ft' => 20,
         'max_bulk' => 1,
@@ -122,7 +123,7 @@ class ItemEffectTargetAdapterTest extends UnitTestCase {
       'item_id' => 'heavy',
       'location_type' => 'room',
       'location_ref' => 'room-a',
-      'state_data' => '{"placement":{"room_id":"room-a","hex":{"q":0,"r":0}}}',
+      'state_data' => '{"bulk":"L","placement":{"room_id":"room-a","hex":{"q":0,"r":0}}}',
     ])->execute();
     $adapter = new ItemEffectTargetAdapter(
       $database,
@@ -142,7 +143,27 @@ class ItemEffectTargetAdapterTest extends UnitTestCase {
     );
   }
 
-  public function testReadAuraInspectsCurrentCanonicalItemDefinition(): void {
+  public function testMovesTransientCampaignItemUsingItsOwnBulk(): void {
+    $database = $this->fixture();
+    $database->insert('dc_campaign_item_instances')->fields([
+      'id' => 16,
+      'campaign_id' => 8,
+      'item_instance_id' => 'generated-item',
+      'item_id' => 'generated',
+      'location_type' => 'room',
+      'location_ref' => 'room-a',
+      'state_data' => '{"transient_campaign_item":{},"bulk":"L","placement":{"hex":{"q":0,"r":0}}}',
+    ])->execute();
+    $adapter = new ItemEffectTargetAdapter($database, $this->createMock(EffectInstanceService::class));
+    $result = $adapter->applyMutation(
+      ['scope' => 'item', 'id' => 'generated-item'],
+      ['kind' => 'movement', 'to' => ['q' => 1, 'r' => 0], 'max_distance_ft' => 5, 'max_bulk' => 1],
+      ['campaign_id' => 8]
+    );
+    $this->assertSame(['q' => 1, 'r' => 0], $result['state']['placement']['hex']);
+  }
+
+  public function testReadAuraInspectsCampaignItemDefinition(): void {
     $database = $this->fixture();
     $database->insert('dc_campaign_content_registry')->fields([
       'campaign_id' => 8,
@@ -174,21 +195,12 @@ class ItemEffectTargetAdapterTest extends UnitTestCase {
     );
 
     $this->assertTrue($result['magical']);
-    $this->assertSame('evocation', $result['school']);
+    $this->assertSame('illusion', $result['school']);
     $this->assertSame('wand', $result['item_id']);
   }
 
-  public function testDetectPoisonInspectsCanonicalItemWithoutMutation(): void {
+  public function testDetectPoisonInspectsTransientItemWithoutMutation(): void {
     $database = $this->fixture();
-    $database->insert('dc_campaign_content_registry')->fields([
-      'campaign_id' => 8,
-      'content_type' => 'item',
-      'content_id' => 'poisonous_cloak',
-      'source_content_id' => 'poisonous_cloak',
-      'source_version' => '1.0.0',
-      'name' => 'Poisonous Cloak',
-      'schema_data' => '{"poisons":["wyvern venom"]}',
-    ])->execute();
     $database->insert('dc_campaign_item_instances')->fields([
       'id' => 15,
       'campaign_id' => 8,
@@ -198,10 +210,7 @@ class ItemEffectTargetAdapterTest extends UnitTestCase {
       'location_ref' => 'caster',
       'state_data' => json_encode([
         'transient_campaign_item' => [],
-        'definition_payload' => [
-          'item_id' => 'poisonous_cloak',
-          'poisons' => ['wyvern venom'],
-        ],
+        'poisons' => ['wyvern venom'],
       ]),
     ])->execute();
     $adapter = new ItemEffectTargetAdapter(
@@ -224,10 +233,7 @@ class ItemEffectTargetAdapterTest extends UnitTestCase {
     $this->assertSame('cloak-1', $result['item_instance_id']);
   }
 
-  /**
-   * @dataProvider blockedMutations
-   */
-  public function testBoundActorsBlockItemMutation(string $kind, array $context): void {
+  public function testLegacyActorSourceMarkerDoesNotBlockItemEffects(): void {
     $database = $this->fixture();
     $database->insert('dc_campaign_characters')->fields([
       'id' => 1,
@@ -235,21 +241,14 @@ class ItemEffectTargetAdapterTest extends UnitTestCase {
       'state_data' => '{"storyline_actor_source_hash":"marker"}',
     ])->execute();
     $effects = $this->createMock(EffectInstanceService::class);
-    $effects->expects($this->never())->method('upsertTargetEffectInstance');
-    $effects->expects($this->never())->method('expireTargetEffectDefinition');
+    $effects->expects($this->once())->method('upsertTargetEffectInstance')->willReturn(['applied' => TRUE]);
     $adapter = new ItemEffectTargetAdapter($database, $effects);
-    $this->expectExceptionMessage('storyline_actor_inventory_composition_unavailable:1');
-    $adapter->applyMutation(['scope' => 'item', 'id' => 'item-44'], ['kind' => $kind], $context);
-  }
-
-  public static function blockedMutations(): array {
-    return [
-      ['damage', ['campaign_id' => 8]],
-      ['damage', []],
-      ['modifier_effect', ['campaign_id' => 9]],
-      ['effect_instance_upsert', ['campaign_id' => 9]],
-      ['effect_instance_remove', ['campaign_id' => 9]],
-    ];
+    $result = $adapter->applyMutation(
+      ['scope' => 'item', 'id' => 'item-44'],
+      ['kind' => 'modifier_effect'],
+      ['campaign_id' => 8],
+    );
+    $this->assertTrue($result['effect_instance']['applied']);
   }
 
   /**

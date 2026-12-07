@@ -634,6 +634,38 @@ final class CanonicalDefinitionCreatureTest extends TestCase {
   }
 
   /**
+   * Native library scaffolding is not part of a canonical actor definition.
+   */
+  public function testActorDefinitionProjectionDropsNativeSheetScaffolding(): void {
+    [$definitions, $database] = $this->actorDefinitionHistoryFixture();
+    $stored = json_decode(
+      (string) $database->select('dc_campaign_characters', 'c')
+        ->fields('c', ['character_data'])
+        ->condition('instance_id', 'guide')
+        ->execute()
+        ->fetchField(),
+      TRUE,
+      512,
+      JSON_THROW_ON_ERROR
+    );
+    $stored['basicInfo'] = ['ancestry' => 'elf'];
+    $stored['wizard'] = ['name' => 'Guide'];
+    $stored['step'] = 8;
+    $database->update('dc_campaign_characters')->fields([
+      'character_data' => json_encode(
+        $stored,
+        JSON_THROW_ON_ERROR
+      ),
+    ])->condition('instance_id', 'guide')->execute();
+
+    $payload = $definitions->definitionPayload('actor', 'guide');
+
+    $this->assertArrayNotHasKey('basicInfo', $payload['state_data']);
+    $this->assertArrayNotHasKey('wizard', $payload['state_data']);
+    $this->assertArrayNotHasKey('step', $payload['state_data']);
+  }
+
+  /**
    * One library actor record, as ActorDefinitionMirror reports it.
    */
   private function actor(string $id, string $class, int $level, array $state = []): array {

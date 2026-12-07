@@ -14,7 +14,7 @@ use Drupal\Core\Logger\LoggerChannelFactoryInterface;
  * before creating fresh content, matching by theme, room_type, size_category,
  * and party level range.
  *
- * Campaign rooms link back via dc_campaign_rooms.source_room_id → template_id.
+ * Campaign rooms link back via dc_campaign_districts.source_room_id → template_id.
  *
  * @see \Drupal\dungeoncrawler_content\Service\RoomGeneratorService
  * @see \Drupal\dungeoncrawler_content\Service\GeneratedImageRepository

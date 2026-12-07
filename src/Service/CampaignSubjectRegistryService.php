@@ -47,12 +47,19 @@ class CampaignSubjectRegistryService {
     $now = time();
     $source_asset_type = trim((string) ($input['source_asset_type'] ?? ''));
     $source_asset_id = trim((string) ($input['source_asset_id'] ?? ''));
-    $existing = $this->loadExistingInstitutionRegistryRow(
-      $campaign_id,
-      (string) $normalized['domain'],
-      (string) $normalized['normalized_label'],
-      $additive_metadata
-    );
+    $existing = NULL;
+    if ($preserve_existing && $source_asset_id !== ''
+      && in_array($source_asset_type, [InstitutionLibraryService::CAMPAIGN_SOURCE_ASSET_TYPE, 'storyline_institution'], TRUE)) {
+      $existing = $this->findInstitutionByReference($campaign_id, $source_asset_id, $additive_metadata, FALSE);
+    }
+    if ($existing === NULL) {
+      $existing = $this->loadExistingInstitutionRegistryRow(
+        $campaign_id,
+        (string) $normalized['domain'],
+        (string) $normalized['normalized_label'],
+        $additive_metadata
+      );
+    }
 
     if ($existing && $preserve_existing) {
       if ($additive_metadata) {
@@ -177,17 +184,6 @@ class CampaignSubjectRegistryService {
       $fields['created'] = (int) ($existing['created'] ?? $now);
     }
     else {
-      // Every institution in play is an instance of a record in the
-      // canonical institution library.
-      $slug = $this->institutionLibrary->ensureRecord(
-        (string) $normalized['domain'],
-        (string) $normalized['display_name'],
-        'campaign_runtime',
-      );
-      if ($fields['source_asset_type'] === NULL || $fields['source_asset_id'] === NULL) {
-        $fields['source_asset_type'] = InstitutionLibraryService::CAMPAIGN_SOURCE_ASSET_TYPE;
-        $fields['source_asset_id'] = $slug;
-      }
       $fields['created'] = $now;
       $fields['id'] = (int) $this->database->insert('dc_campaign_subject_registry')
         ->fields($fields)
@@ -199,15 +195,15 @@ class CampaignSubjectRegistryService {
     if (array_key_exists('parent_subject_id', $input)) {
       $this->syncInstitutionParentRelationship($campaign_id, (string) $fields['subject_id'], $normalized['parent_subject_id']);
     }
-    elseif (!$existing) {
-      // A new subject takes its place in the hierarchy from the library:
-      // the institution it sits inside is created with it, to the top.
-      $chain = $this->institutionLibrary->chain((string) $fields['subject_id']);
+    elseif (!$existing && $source_asset_type === InstitutionLibraryService::CAMPAIGN_SOURCE_ASSET_TYPE && $source_asset_id !== '') {
+      $chain = $this->institutionLibrary->chain($source_asset_id);
       if (isset($chain[1])) {
         $parent = $this->resolveOrCreateInstitutionSubject($campaign_id, [
           'domain' => (string) $chain[1]['domain'],
           'display_name' => (string) $chain[1]['canonicalLabel'],
-        ]);
+          'source_asset_type' => InstitutionLibraryService::CAMPAIGN_SOURCE_ASSET_TYPE,
+          'source_asset_id' => (string) $chain[1]['canonicalSlug'],
+        ], TRUE);
         $this->syncInstitutionParentRelationship($campaign_id, (string) $fields['subject_id'], (string) $parent['subject_id']);
         $normalized['parent_subject_id'] = (string) $parent['subject_id'];
       }
@@ -279,6 +275,43 @@ class CampaignSubjectRegistryService {
     }
 
     return $existing;
+  }
+
+  /**
+   * Finds a campaign institution by its subject ID or source reference.
+   */
+  public function findInstitutionByReference(int $campaign_id, string $reference, bool $for_update = FALSE, bool $include_label = TRUE): ?array {
+    if ($campaign_id <= 0 || $reference === '' || trim($reference) !== $reference) {
+      throw new \InvalidArgumentException('campaign_institution_reference_invalid');
+    }
+    $query = $this->database->select('dc_campaign_subject_registry', 'r')
+      ->fields('r')
+      ->condition('r.campaign_id', $campaign_id)
+      ->condition('r.subject_kind', 'institution');
+    $source_reference = $query->andConditionGroup()
+      ->condition('r.source_asset_type', [InstitutionLibraryService::CAMPAIGN_SOURCE_ASSET_TYPE, 'storyline_institution'], 'IN')
+      ->condition('r.source_asset_id', $reference);
+    $matches = $query->orConditionGroup()
+      ->condition('r.subject_id', $reference)
+      ->condition($source_reference);
+    if ($include_label) {
+      $matches->condition('r.normalized_label', $reference);
+    }
+    $query->condition($matches);
+    $query->addExpression('CASE WHEN r.subject_id = :institution_reference THEN 0 ELSE 1 END', 'reference_rank', [':institution_reference' => $reference]);
+    $query->orderBy('reference_rank')->range(0, 2);
+    if ($for_update) {
+      $query->forUpdate();
+    }
+    $rows = $query->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    if ($rows === []) {
+      return NULL;
+    }
+    if ($rows[0]['subject_id'] !== $reference && count($rows) > 1) {
+      throw new \UnexpectedValueException('campaign_institution_reference_ambiguous:' . $reference);
+    }
+    unset($rows[0]['reference_rank']);
+    return $rows[0];
   }
 
   /**

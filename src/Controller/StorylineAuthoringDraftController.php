@@ -54,8 +54,7 @@ class StorylineAuthoringDraftController extends ControllerBase {
   public function getDraft(string $draft_id): JsonResponse {
     try {
       $draft = $this->drafts->getDraftForViewing($draft_id);
-      $draft['current_state'] = $draft['current_state']
-        ?? $this->drafts->latestDraftStatus((string) $draft['draft_id'], (int) $draft['revision']);
+      $draft['current_state'] = $this->drafts->persistedDraftStatus((string) $draft['draft_id']);
       return new JsonResponse(['data' => $draft]);
     }
     catch (\Throwable $exception) {
@@ -166,7 +165,7 @@ class StorylineAuthoringDraftController extends ControllerBase {
           throw new \DomainException('storyline_draft_revision_conflict');
         }
       }
-      return new JsonResponse(['data' => $this->drafts->validateDraft($draft_id)]);
+      return new JsonResponse(['data' => $this->drafts->validateAndStoreDraft($draft_id)]);
     }
     catch (\Throwable $exception) {
       return $this->errorResponse($exception);

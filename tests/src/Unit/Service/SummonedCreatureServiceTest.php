@@ -76,7 +76,7 @@ final class SummonedCreatureServiceTest extends TestCase {
     $this->schema($database);
     $this->seedSourceEncounter($database);
     $definitions = $this->createMock(CanonicalDefinitionService::class);
-    $definitions->expects($this->exactly(2))
+    $definitions->expects($this->once())
       ->method('definitionPayload')
       ->with('actor', 'spell_animated_rope')
       ->willReturn([
@@ -194,6 +194,9 @@ final class SummonedCreatureServiceTest extends TestCase {
     }
     $this->assertSame(0, (int) $database->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
     $context['is_sustain_spell'] = TRUE;
+    $database->update('dc_campaign_characters')->fields([
+      'name' => 'Campaign Rope',
+    ])->condition('id', $spawned['actor_row_id'])->execute();
     $sustained = $service->spawnFromMutation(
       $mutation,
       'caster',
@@ -212,6 +215,7 @@ final class SummonedCreatureServiceTest extends TestCase {
       ->execute()
       ->fetchAssoc();
     $this->assertSame('creature', $actor['class']);
+    $this->assertSame('Campaign Rope', $actor['name']);
     $this->assertSame(200, (int) $actor['source_character_id']);
     $this->assertSame(0, (int) $actor['version']);
     $this->assertSame(4, (int) $actor['position_q']);

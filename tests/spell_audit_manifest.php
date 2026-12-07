@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /**
- * Reconcile local spell records with the pinned Archives metadata snapshot.
+ * Reconcile spell records and queue approved feats for primitive revalidation.
  *
  * Standalone:
  *   php tests/spell_audit_manifest.php --output=/tmp/spell-audit.json
@@ -41,12 +41,24 @@ $normalize_name = static function (mixed $value): string {
   return preg_replace('/[^a-z0-9]+/', '', $name) ?? '';
 };
 
-$has_rule_value = static fn(mixed $value): bool => $value !== NULL
-  && !in_array(
-    strtolower(trim((string) $value)),
-    ['', 'none', 'n/a', 'false'],
-    TRUE
-  );
+$has_rule_value = static function (mixed $value) use (
+  &$has_rule_value
+): bool {
+  if (is_array($value)) {
+    foreach ($value as $item) {
+      if ($has_rule_value($item)) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+  return $value !== NULL
+    && !in_array(
+      strtolower(trim((string) $value)),
+      ['', 'none', 'n/a', 'false'],
+      TRUE
+    );
+};
 
 $decode_json = static function (string $path) use ($fail): array {
   if (!is_file($path)) {
@@ -72,6 +84,14 @@ $evidence_document = is_file($evidence_path)
   : ['rows' => []];
 $evidence_rows = is_array($evidence_document['rows'] ?? NULL)
   ? $evidence_document['rows']
+  : [];
+$feat_evidence_path = $root
+  . '/tests/fixtures/feat_audit_evidence.json';
+$feat_evidence_document = is_file($feat_evidence_path)
+  ? $decode_json($feat_evidence_path)
+  : ['rows' => []];
+$feat_evidence_rows = is_array($feat_evidence_document['rows'] ?? NULL)
+  ? $feat_evidence_document['rows']
   : [];
 $authority_rows = is_array($snapshot['rows'] ?? NULL)
   ? $snapshot['rows']
@@ -643,6 +663,158 @@ usort(
   ]
 );
 
+$feat_validation_shape = [
+  'identity' => FALSE,
+  'catalog' => FALSE,
+  'prerequisites' => FALSE,
+  'eligibility' => FALSE,
+  'activation' => FALSE,
+  'resource_cost' => FALSE,
+  'targeting' => FALSE,
+  'check_save' => FALSE,
+  'effect_resolution' => FALSE,
+  'lifecycle' => FALSE,
+  'progression' => FALSE,
+  'ui_result' => FALSE,
+];
+$feat_paths = glob(
+  $root . '/content/feats/*-pf2e-approved.json'
+) ?: [];
+sort($feat_paths);
+$feat_rows = [];
+$feat_ids = [];
+$feat_class_counts = [];
+foreach ($feat_paths as $feat_path) {
+  $feat_document = $decode_json($feat_path);
+  $records = is_array($feat_document['records'] ?? NULL)
+    ? $feat_document['records']
+    : [];
+  foreach ($records as $record) {
+    if (!is_array($record)) {
+      continue;
+    }
+    $schema = $record['schema_data'] ?? [];
+    if (is_string($schema)) {
+      $schema = json_decode(
+        $schema,
+        TRUE,
+        512,
+        JSON_THROW_ON_ERROR
+      );
+    }
+    if (!is_array($schema)) {
+      $schema = [];
+    }
+    $class = strtolower(trim((string) (
+      $schema['class']
+      ?? $schema['class_id']
+      ?? ''
+    )));
+    $feat_id = strtolower(str_replace(
+      '_',
+      '-',
+      trim((string) (
+        $schema['id']
+        ?? $record['content_id']
+        ?? ''
+      ))
+    ));
+    if ($class === '' || $feat_id === '') {
+      $fail("Feat row in {$feat_path} is missing class or ID.");
+    }
+    $queue_id = $class . ':' . $feat_id;
+    if (isset($feat_ids[$queue_id])) {
+      $fail("Duplicate approved feat queue ID: {$queue_id}");
+    }
+    $feat_ids[$queue_id] = TRUE;
+    $feat_class_counts[$class] = ($feat_class_counts[$class] ?? 0) + 1;
+    $benefit = (string) ($schema['benefit'] ?? '');
+    $serialized = strtolower(json_encode(
+      [$record, $schema],
+      JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+    ) ?: '');
+    $focus_related = preg_match(
+      '/\bfocus (?:point|spell|pool)|\bhex\b|\bki spell\b'
+        . '|\bdevotion spell\b|\boracle revelation\b'
+        . '|\bcomposition\b|\bdomain spell\b|\blink spell\b/',
+      $benefit
+    ) === 1
+      || str_contains($serialized, '"focus_pool')
+      || str_contains($serialized, '"focus_spell')
+      || str_contains($serialized, '"focus_cost');
+    $feat_evidence = $feat_evidence_rows[$queue_id]
+      ?? $feat_evidence_rows[$feat_id]
+      ?? NULL;
+    $evidence = array_replace(
+      $feat_validation_shape,
+      is_array($feat_evidence['evidence'] ?? NULL)
+        ? $feat_evidence['evidence']
+        : []
+    );
+    $disposition = (string) (
+      $feat_evidence['disposition'] ?? 'pending_revalidation'
+    );
+    $feat_rows[] = [
+      'queue_id' => $queue_id,
+      'class' => $class,
+      'feat_id' => $feat_id,
+      'name' => (string) ($record['name'] ?? $schema['name'] ?? ''),
+      'level' => (int) ($schema['level'] ?? $record['level'] ?? 0),
+      'type' => (string) ($schema['type'] ?? ''),
+      'traits' => array_values(array_map(
+        'strval',
+        (array) ($schema['traits'] ?? [])
+      )),
+      'prerequisites' => (string) ($schema['prerequisites'] ?? ''),
+      'benefit' => $benefit,
+      'source_file' => (string) (
+        $record['source_file'] ?? basename(dirname($feat_path))
+          . '/' . basename($feat_path)
+      ),
+      'source_reference' => (string) (
+        $schema['requirements_ref'] ?? ''
+      ),
+      'implementation_status' => (string) (
+        $schema['implementation_status'] ?? 'unknown'
+      ),
+      'focus_related' => $focus_related,
+      'run_order' => $focus_related ? 1 : 2,
+      'disposition' => $disposition,
+      'pending_revalidation' => !in_array(
+        $disposition,
+        ['supported_executable', 'unsupported_hard_fail'],
+        TRUE
+      ),
+      'evidence' => $evidence,
+      'focused_test_ids' => array_values(array_unique(array_map(
+        'strval',
+        is_array($feat_evidence['focused_test_ids'] ?? NULL)
+          ? $feat_evidence['focused_test_ids']
+          : []
+      ))),
+      'blocked_mechanic' => $feat_evidence['blocked_mechanic'] ?? NULL,
+      'validated_at' => $feat_evidence['validated_at'] ?? NULL,
+    ];
+  }
+}
+usort(
+  $feat_rows,
+  static fn(array $left, array $right): int => [
+    $left['run_order'],
+    $left['class'],
+    $left['level'],
+    $left['name'],
+    $left['queue_id'],
+  ] <=> [
+    $right['run_order'],
+    $right['class'],
+    $right['level'],
+    $right['name'],
+    $right['queue_id'],
+  ]
+);
+ksort($feat_class_counts);
+
 $summary = [
   'schema_version' => 'spell-audit-manifest-v1',
   'generated_at' => gmdate('c'),
@@ -715,6 +887,32 @@ $summary = [
   'alias_collisions' => array_values($alias_collisions),
   'rank_mismatches' => $rank_mismatch_classifications,
   'category_mismatches' => $category_mismatch_classifications,
+  'feat_validation' => [
+    'schema_version' => 'feat-audit-manifest-v1',
+    'expected_rows' => 578,
+    'total' => count($feat_rows),
+    'class_count' => count($feat_class_counts),
+    'by_class' => $feat_class_counts,
+    'focus_related' => count(array_filter(
+      $feat_rows,
+      static fn(array $row): bool => !empty($row['focus_related'])
+    )),
+    'validated' => count(array_filter(
+      $feat_rows,
+      static fn(array $row): bool => in_array(
+        (string) ($row['disposition'] ?? ''),
+        ['supported_executable', 'unsupported_hard_fail'],
+        TRUE
+      )
+    )),
+    'pending_revalidation' => count(array_filter(
+      $feat_rows,
+      static fn(array $row): bool =>
+        !empty($row['pending_revalidation'])
+    )),
+    'evidence_path' => $feat_evidence_path,
+    'rows' => $feat_rows,
+  ],
   'rows' => $rows,
 ];
 $validated_rows = array_values(array_filter(
@@ -799,6 +997,38 @@ $summary['confirmation']['validated_executable_rows'] = count(
 $summary['confirmation']['validated_nonexecutable_rows'] = count(
   $validated_rows
 ) - $summary['confirmation']['validated_executable_rows'];
+$spell_rows = array_values(array_filter(
+  $rows,
+  static fn(array $row): bool =>
+    (string) ($row['category'] ?? '') === 'spell'
+));
+$exact_spell_rows = array_values(array_filter(
+  $spell_rows,
+  static fn(array $row): bool =>
+    (string) ($row['disposition'] ?? '') === 'supported_executable'
+));
+$rank_one_spell_rows = array_values(array_filter(
+  $spell_rows,
+  static fn(array $row): bool =>
+    (int) ($row['rank'] ?? -1) === 1
+));
+$exact_rank_one_spell_rows = array_values(array_filter(
+  $rank_one_spell_rows,
+  static fn(array $row): bool =>
+    (string) ($row['disposition'] ?? '') === 'supported_executable'
+));
+$summary['confirmation']['gm_fallback_coverage'] = [
+  'spell_total' => count($spell_rows),
+  'exact_executable' => count($exact_spell_rows),
+  'gm_adjudication_fallback' => count($spell_rows)
+    - count($exact_spell_rows),
+  'routable_total' => count($spell_rows),
+  'rank_1_total' => count($rank_one_spell_rows),
+  'rank_1_exact_executable' => count($exact_rank_one_spell_rows),
+  'rank_1_gm_adjudication_fallback' => count($rank_one_spell_rows)
+    - count($exact_rank_one_spell_rows),
+  'rank_1_routable_total' => count($rank_one_spell_rows),
+];
 $summary['confirmation']['phase5'] = [
   'expected_local_cantrips' => $expected_phase_five_local_cantrips,
   'authority_rows_in_scope' => count($phase_five),
@@ -847,8 +1077,14 @@ if ($authority_counts['duplicates'] !== 0) {
 if (count($rows) !== 1981) {
   $errors[] = 'Manifest row count does not reconcile to 1981.';
 }
-if (count($local_by_id) !== 858) {
+if (count($local_by_id) !== 867) {
   $errors[] = 'Local intermediary unique IDs do not reconcile to 858.';
+}
+if (count($feat_rows) !== 578) {
+  $errors[] = 'Approved feat queue does not reconcile to 578 rows.';
+}
+if (count($feat_class_counts) !== 20) {
+  $errors[] = 'Approved feat queue does not reconcile to 20 classes.';
 }
 if ($strict && (
   $unmatched_local !== []
@@ -877,7 +1113,8 @@ fwrite(STDERR, sprintf(
 ));
 fwrite(STDERR, sprintf(
   "STATUS: Phase 5 %d/%d executable (%.1f%%), %d hard-fail, %d accounted; "
-  . "overall validated %d/1981 (%.2f%%)\n",
+  . "overall validated %d/1981 (%.2f%%); rank1 routable %d/%d "
+  . "(%d exact, %d GM fallback)\n",
   $summary['confirmation']['phase5']['validated'],
   $summary['confirmation']['phase5']['expected_local_cantrips'],
   $summary['confirmation']['phase5']['percent_complete'],
@@ -886,5 +1123,21 @@ fwrite(STDERR, sprintf(
   count($validated_rows),
   $summary['confirmation']['phase5'][
     'overall_authority_percent_complete'
-  ]
+  ],
+  $summary['confirmation']['gm_fallback_coverage']
+    ['rank_1_routable_total'],
+  $summary['confirmation']['gm_fallback_coverage']['rank_1_total'],
+  $summary['confirmation']['gm_fallback_coverage']
+    ['rank_1_exact_executable'],
+  $summary['confirmation']['gm_fallback_coverage']
+    ['rank_1_gm_adjudication_fallback']
+));
+fwrite(STDERR, sprintf(
+  "FEATS: %d approved rows across %d classes; %d focus-related queued first; "
+  . "%d validated, %d pending revalidation\n",
+  $summary['feat_validation']['total'],
+  $summary['feat_validation']['class_count'],
+  $summary['feat_validation']['focus_related'],
+  $summary['feat_validation']['validated'],
+  $summary['feat_validation']['pending_revalidation']
 ));

@@ -813,6 +813,7 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
       if (
         $actor_id && $current_entity && $actor_id !== $current_entity
         && !$has_reaction_window
+        && $type !== 'dismiss_spell'
         && !($type === 'party_recovery' && $this->isPlayerPartyDefeated($game_state))
       ) {
         return [
@@ -858,7 +859,7 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
     // player-controlled combatant will ever naturally receive a turn again
     // in that state, so this exemption is what makes recovery reachable).
     if (
-      !in_array($type, ['reaction'], TRUE)
+      !in_array($type, ['reaction', 'dismiss_spell'], TRUE)
       && !($type === 'party_recovery' && $this->isPlayerPartyDefeated($game_state))
     ) {
       $actor_id = $intent['actor'] ?? NULL;

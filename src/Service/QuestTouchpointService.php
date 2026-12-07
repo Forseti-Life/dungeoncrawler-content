@@ -65,6 +65,7 @@ class QuestTouchpointService {
       $touchpoint,
       'interact',
       $this->time->getRequestTime(),
+      $campaign_id,
     ) !== [];
   }
 
@@ -114,11 +115,11 @@ class QuestTouchpointService {
     }
 
     $active_quests = $this->questTracker->getActiveQuests($campaign_id, $character_id);
-    $candidates = $this->findObjectiveCandidates($active_quests, $touchpoint, $objective_type, $occurred_at);
+    $candidates = $this->findObjectiveCandidates($active_quests, $touchpoint, $objective_type, $occurred_at, $campaign_id);
     if ($candidates === []) {
       if ($room_id !== '') {
         $open_quests = $this->loadOpenRoomQuests($campaign_id, $room_id);
-        $open_candidates = $this->findObjectiveCandidates($open_quests, $touchpoint, $objective_type, $occurred_at);
+        $open_candidates = $this->findObjectiveCandidates($open_quests, $touchpoint, $objective_type, $occurred_at, $campaign_id);
         if ($open_candidates !== []) {
           $started_quest_ids = $this->activateOpenQuestCandidates($campaign_id, $character_id, $open_candidates);
           if ($started_quest_ids === []) {
@@ -136,7 +137,7 @@ class QuestTouchpointService {
 
           if ($candidates !== []) {
             $active_quests = $this->questTracker->getActiveQuests($campaign_id, $character_id);
-            $active_candidates = $this->findObjectiveCandidates($active_quests, $touchpoint, $objective_type, $occurred_at);
+            $active_candidates = $this->findObjectiveCandidates($active_quests, $touchpoint, $objective_type, $occurred_at, $campaign_id);
             if ($active_candidates !== []) {
               $candidates = $active_candidates;
             }
@@ -498,7 +499,7 @@ class QuestTouchpointService {
   /**
    * Find objective candidates that match the touchpoint.
    */
-  protected function findObjectiveCandidates(array $active_quests, array $touchpoint, string $objective_type, int $occurred_at = 0): array {
+  protected function findObjectiveCandidates(array $active_quests, array $touchpoint, string $objective_type, int $occurred_at = 0, int $campaign_id = 0): array {
     $matches = [];
     $objective_id_hint = (string) ($touchpoint['objective_id'] ?? '');
     $item_ref = $this->normalizeToken((string) ($touchpoint['item_ref'] ?? $touchpoint['entity_ref'] ?? ''));
@@ -552,13 +553,31 @@ class QuestTouchpointService {
           }
         }
 
+        $explicit_actor = trim((string) ($objective['entity_ref'] ?? ''));
+        if ($explicit_actor === '') {
+          $explicit_actor = trim((string) ($objective['npc_ref'] ?? ''));
+        }
+        $actor_dialogue = $objective_type === 'interact'
+          && in_array($touchpoint['matching_mode'] ?? NULL, ['direct_npc_dialogue', 'request_granted'], TRUE)
+          && $explicit_actor !== '';
+        if ($actor_dialogue) {
+          if ($campaign_id <= 0) {
+            throw new \LogicException('Quest dialogue actor matching requires a campaign.');
+          }
+          $runtime_actor = strtolower(trim($explicit_actor));
+          $touchpoint_actor = strtolower(trim((string) ($touchpoint['entity_ref'] ?? '')));
+          if ($runtime_actor === '' || $runtime_actor !== $touchpoint_actor) {
+            continue;
+          }
+        }
+
         if ($objective_id_hint === '' || $objective_id_hint !== $candidate_objective_id) {
           $target_item = $this->normalizeToken((string) ($objective['item'] ?? ''));
           $target_npc = $this->normalizeToken((string) ($objective['target'] ?? ''));
           $npc_aliases = $this->buildNpcObjectiveAliases($objective);
 
           $item_match = $item_ref === '' || $target_item === '' || str_contains($item_ref, $target_item) || str_contains($target_item, $item_ref);
-          $npc_match = $npc_tokens === [] || $this->matchesAnyNpcAlias($npc_tokens, $target_npc, $npc_aliases);
+          $npc_match = $actor_dialogue || $npc_tokens === [] || $this->matchesAnyNpcAlias($npc_tokens, $target_npc, $npc_aliases);
 
           if (!$item_match || !$npc_match) {
             continue;

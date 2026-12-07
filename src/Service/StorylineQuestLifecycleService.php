@@ -70,7 +70,6 @@ class StorylineQuestLifecycleService {
             }
           }
         }
-        $this->ensureObjectiveDestinationRoomsMaterializedForQuestRow($campaign_id, $existing);
         return FALSE;
       }
 
@@ -83,9 +82,6 @@ class StorylineQuestLifecycleService {
         ));
       }
 
-      if ($template_version !== NULL && ($quest_data['template_version'] ?? NULL) !== $template_version) {
-        throw new \UnexpectedValueException('storyline_quest_version_mismatch:' . $normalized_template_id);
-      }
       if ($storyline_id !== NULL) {
         $quest_data['storyline_id'] = $storyline_id;
       }
@@ -95,16 +91,11 @@ class StorylineQuestLifecycleService {
       if (trim((string) ($quest_data['status'] ?? '')) === '') {
         $quest_data['status'] = 'offered';
       }
-      StorylineQuestSourceBindingStorage::assertMarkerNotSupplied($quest_data['quest_data'] ?? NULL);
       if ($this->hasQuestLogEntryForTemplate($campaign_id, (string) $quest_data['source_template_id'], $template_version, $storyline_id)) {
         $this->logger->info('Quest template {template_id} already exists in campaign {campaign_id} quest log; suppressing duplicate insert.', [
           'template_id' => (string) $quest_data['source_template_id'],
           'campaign_id' => $campaign_id,
         ]);
-        $this->ensureObjectiveDestinationRoomsMaterializedForQuestRow(
-          $campaign_id,
-          $this->loadQuestByTemplate($campaign_id, (string) $quest_data['source_template_id'], $template_version, $storyline_id)
-        );
         return FALSE;
       }
 
@@ -132,8 +123,6 @@ class StorylineQuestLifecycleService {
           ));
         }
       }
-      $this->ensureObjectiveDestinationRoomsMaterializedForQuestRow($campaign_id, $quest_data);
-
       return TRUE;
     });
   }
@@ -151,20 +140,9 @@ class StorylineQuestLifecycleService {
       ->fields('q')
       ->condition('campaign_id', $campaign_id)
       ->condition('source_template_id', $normalized_template_id);
-    if ($template_version !== NULL) {
-      $query->condition('template_version', $template_version);
-    }
-    if ($storyline_id !== NULL) {
-      $query->condition('storyline_id', $storyline_id);
-    }
     $completed = $query->execute()->fetchAll(\PDO::FETCH_ASSOC);
-    if ($storyline_id === NULL) {
-      $completed = $this->excludeVersionedStorylineQuests($campaign_id, $completed);
-    }
-    $bindings = new StorylineQuestSourceBindingStorage($this->database);
     $found = FALSE;
     foreach ($completed as $row) {
-      $bindings->assertRuntimeCompositionReady($row);
       $found = $found || (
         trim((string) ($row['quest_id'] ?? '')) !== ''
         && in_array(strtolower(trim((string) ($row['status'] ?? ''))), StorylineManagerService::SETTLED_QUEST_STATUSES, TRUE)
@@ -193,64 +171,24 @@ class StorylineQuestLifecycleService {
   }
 
   /**
-   * Reconciles template rows that have already been locked and checked.
+   * Promotes an existing campaign instance without replacing it.
    */
   private function promoteUnboundTemplateRows(int $campaign_id, string $normalized_template_id, array $existing_rows): bool {
     if ($existing_rows === []) {
       return FALSE;
     }
-
-    $has_existing_template_row = FALSE;
-    $open_statuses = ['active', 'ready_for_turn_in', 'offered', 'lead', 'available'];
-    $open_rows = [];
-    foreach ($existing_rows as $existing_row) {
-      if (!is_array($existing_row) || empty($existing_row['quest_id'])) {
-        continue;
-      }
-      $has_existing_template_row = TRUE;
-      $status = strtolower(trim((string) ($existing_row['status'] ?? ''))) ?: 'offered';
-      if (in_array($status, $open_statuses, TRUE)) {
-        $open_rows[] = [
-          'id' => (int) ($existing_row['id'] ?? 0),
-          'quest_id' => (string) $existing_row['quest_id'],
-          'status' => $status,
-          'created_at' => (int) ($existing_row['created_at'] ?? 0),
-          'template_version' => (string) ($existing_row['template_version'] ?? ''),
-          'storyline_id' => (string) ($existing_row['storyline_id'] ?? ''),
-        ];
-      }
+    if (count($existing_rows) > 1) {
+      throw new \UnexpectedValueException('campaign_quest_source_instance_ambiguous:' . $normalized_template_id);
     }
 
-    $rows_by_version = [];
-    foreach ($open_rows as $open_row) {
-      $rows_by_version[$open_row['template_version']][$open_row['storyline_id']][] = $open_row;
+    $quest_id = trim((string) ($existing_rows[0]['quest_id'] ?? ''));
+    if ($quest_id === '') {
+      throw new \UnexpectedValueException('campaign_quest_identity_missing:' . $normalized_template_id);
     }
-    foreach ($rows_by_version as $storyline_rows) {
-      foreach ($storyline_rows as $version_rows) {
-        if (count($version_rows) > 1) {
-          $this->collapseDuplicateOpenTemplateRows($campaign_id, $normalized_template_id, $version_rows);
-        }
-        $rank = ['active' => 0, 'ready_for_turn_in' => 1, 'offered' => 2, 'lead' => 3, 'available' => 4];
-        usort($version_rows, static function (array $a, array $b) use ($rank): int {
-          $rank_cmp = ($rank[$a['status']] ?? 99) <=> ($rank[$b['status']] ?? 99);
-          if ($rank_cmp !== 0) {
-            return $rank_cmp;
-          }
-          $created_cmp = ((int) ($b['created_at'] ?? 0)) <=> ((int) ($a['created_at'] ?? 0));
-          if ($created_cmp !== 0) {
-            return $created_cmp;
-          }
-          return ((int) ($b['id'] ?? 0)) <=> ((int) ($a['id'] ?? 0));
-        });
-
-        $keeper = $version_rows[0];
-        if (($keeper['status'] ?? '') === 'lead') {
-          (new CampaignQuestStorage($this->database))->updateQuest($campaign_id, (string) $keeper['quest_id'], ['status' => 'offered']);
-        }
-      }
+    if (in_array(strtolower(trim((string) ($existing_rows[0]['status'] ?? ''))), ['lead', 'locked'], TRUE)) {
+      (new CampaignQuestStorage($this->database))->updateQuest($campaign_id, $quest_id, ['status' => 'offered']);
     }
-
-    return $has_existing_template_row;
+    return TRUE;
   }
 
   /**
@@ -346,24 +284,13 @@ class StorylineQuestLifecycleService {
       ->fields('q')
       ->condition('campaign_id', $campaign_id)
       ->condition('source_template_id', $normalized_template_id);
-    if ($template_version !== NULL) {
-      $query->condition('template_version', $template_version);
-    }
-    if ($storyline_id !== NULL) {
-      $query->condition('storyline_id', $storyline_id);
-    }
     $rows = $query->execute()->fetchAll(\PDO::FETCH_ASSOC);
-    if ($storyline_id === NULL) {
-      $rows = $this->excludeVersionedStorylineQuests($campaign_id, $rows);
-    }
 
     if (!is_array($rows) || $rows === []) {
       return NULL;
     }
-
-    $bindings = new StorylineQuestSourceBindingStorage($this->database);
-    foreach ($rows as $row) {
-      $bindings->assertRuntimeCompositionReady($row);
+    if (count($rows) > 1) {
+      throw new \UnexpectedValueException('campaign_quest_source_instance_ambiguous:' . $normalized_template_id);
     }
 
     $rank = [
@@ -421,10 +348,6 @@ class StorylineQuestLifecycleService {
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
 
-    $bindings = new StorylineQuestSourceBindingStorage($this->database);
-    foreach ($rows as $row) {
-      $bindings->assertRuntimeCompositionReady($row);
-    }
     $row = $rows[0] ?? NULL;
     return is_array($row) ? $row : NULL;
   }
@@ -464,11 +387,8 @@ class StorylineQuestLifecycleService {
     }
 
     $this->withUnboundQuestRow($campaign_id, $normalized_quest_id, function (array $row) use ($campaign_id, $normalized_quest_id, $normalized_storyline_id, $storyline_chapter_id, $storyline_scene_id, $preserve_existing): bool {
-      if ($preserve_existing && ($row['storyline_id'] ?? NULL) !== NULL && $row['storyline_id'] !== '') {
+      if (($row['storyline_id'] ?? '') !== '' && $row['storyline_id'] !== $normalized_storyline_id) {
         return FALSE;
-      }
-      if (($row['storyline_id'] ?? '') !== $normalized_storyline_id && $this->isVersionedStorylineQuest($campaign_id, $row)) {
-        throw new \UnexpectedValueException('storyline_quest_owned_by_another_storyline:' . $normalized_quest_id);
       }
       return (new CampaignQuestStorage($this->database))->updateQuest($campaign_id, $normalized_quest_id, [
         'storyline_id' => $normalized_storyline_id,
@@ -491,10 +411,6 @@ class StorylineQuestLifecycleService {
         ->forUpdate()
         ->execute()
         ->fetchAll(\PDO::FETCH_ASSOC);
-      $bindings = new StorylineQuestSourceBindingStorage($this->database);
-      foreach ($rows as $row) {
-        $bindings->assertRuntimeCompositionReady($row);
-      }
       $result = $rows !== [] && $operation($rows[0]);
       unset($transaction);
       return $result;
@@ -518,20 +434,7 @@ class StorylineQuestLifecycleService {
         ->orderBy('created_at', 'DESC')
         ->orderBy('id', 'DESC')
         ->forUpdate();
-      if ($template_version !== NULL) {
-        $query->condition('template_version', $template_version);
-      }
-      if ($storyline_id !== NULL) {
-        $query->condition('storyline_id', $storyline_id);
-      }
       $rows = $query->execute()->fetchAll(\PDO::FETCH_ASSOC);
-      if ($storyline_id === NULL) {
-        $rows = $this->excludeVersionedStorylineQuests($campaign_id, $rows);
-      }
-      $bindings = new StorylineQuestSourceBindingStorage($this->database);
-      foreach ($rows as $row) {
-        $bindings->assertRuntimeCompositionReady($row);
-      }
       $result = $operation($rows);
       unset($transaction);
       return $result;
@@ -540,37 +443,6 @@ class StorylineQuestLifecycleService {
       $transaction->rollBack();
       throw $exception;
     }
-  }
-
-  /**
-   * Keep versioned storyline instances out of campaign-wide legacy reuse.
-   */
-  private function excludeVersionedStorylineQuests(int $campaign_id, array $rows): array {
-    return array_values(array_filter($rows, fn(array $row): bool => !$this->isVersionedStorylineQuest($campaign_id, $row)));
-  }
-
-  /**
-   * Determine whether a quest belongs to a versioned storyline capture.
-   */
-  private function isVersionedStorylineQuest(int $campaign_id, array $row): bool {
-    $storyline_id = trim((string) ($row['storyline_id'] ?? ''));
-    $template_id = trim((string) ($row['source_template_id'] ?? ''));
-    if ($storyline_id === '' || $template_id === '') {
-      return FALSE;
-    }
-    $json = $this->database->select('dc_campaign_storylines', 's')
-      ->fields('s', ['storyline_data'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('storyline_id', $storyline_id)
-      ->execute()->fetchField();
-    if ($json === FALSE) {
-      return FALSE;
-    }
-    $data = json_decode((string) $json, TRUE, 512, JSON_THROW_ON_ERROR);
-    if (!is_array($data)) {
-      throw new \UnexpectedValueException('storyline_runtime_data_invalid:' . $storyline_id);
-    }
-    return StorylineManagerService::capturedQuestVersion($data, $template_id) !== NULL;
   }
 
   /**
@@ -597,75 +469,6 @@ class StorylineQuestLifecycleService {
     finally {
       $this->lock->release($lock_name);
     }
-  }
-
-  /**
-   * Collapse duplicate open rows for one template to a single canonical row.
-   *
-   * @param array<int, array{id:int,quest_id:string,status:string,created_at:int}> $open_rows
-   */
-  protected function collapseDuplicateOpenTemplateRows(int $campaign_id, string $template_id, array $open_rows): void {
-    if (count($open_rows) <= 1) {
-      return;
-    }
-
-    $rank = ['active' => 0, 'ready_for_turn_in' => 1, 'offered' => 2, 'lead' => 3, 'available' => 4];
-    usort($open_rows, static function (array $a, array $b) use ($rank): int {
-      $rank_cmp = ($rank[$a['status']] ?? 99) <=> ($rank[$b['status']] ?? 99);
-      if ($rank_cmp !== 0) {
-        return $rank_cmp;
-      }
-      $created_cmp = ((int) ($b['created_at'] ?? 0)) <=> ((int) ($a['created_at'] ?? 0));
-      if ($created_cmp !== 0) {
-        return $created_cmp;
-      }
-      return ((int) ($b['id'] ?? 0)) <=> ((int) ($a['id'] ?? 0));
-    });
-
-    $keeper_quest_id = (string) ($open_rows[0]['quest_id'] ?? '');
-    if ($keeper_quest_id === '') {
-      throw new \RuntimeException(sprintf(
-        'Quest lifecycle contract violation: unable to resolve canonical quest row for campaign %d template %s.',
-        $campaign_id,
-        $template_id
-      ));
-    }
-
-    foreach (array_slice($open_rows, 1) as $duplicate_row) {
-      $duplicate_quest_id = (string) ($duplicate_row['quest_id'] ?? '');
-      if ($duplicate_quest_id === '' || $duplicate_quest_id === $keeper_quest_id) {
-        continue;
-      }
-      (new CampaignQuestStorage($this->database))->updateQuest($campaign_id, $duplicate_quest_id, ['status' => 'superseded']);
-    }
-  }
-
-  /**
-   * Enforce quest-destination room materialization from persisted objectives.
-   *
-   * @param array<string, mixed>|null $quest_row
-   *   Existing quest row payload.
-   */
-  protected function ensureObjectiveDestinationRoomsMaterializedForQuestRow(int $campaign_id, ?array $quest_row): void {
-    if ($campaign_id <= 0 || !is_array($quest_row) || $quest_row === []) {
-      return;
-    }
-    $this->resolveQuestGeneratorService()
-      ->ensureQuestObjectiveDestinationRoomsMaterialized($campaign_id, $quest_row);
-  }
-
-  /**
-   * Resolve quest generator service from lifecycle context.
-   */
-  protected function resolveQuestGeneratorService(): QuestGeneratorService {
-    if (!\Drupal::hasService('dungeoncrawler_content.quest_generator')) {
-      throw new \RuntimeException('QuestGeneratorService is required for quest destination room materialization.');
-    }
-    $service = \Drupal::service('dungeoncrawler_content.quest_generator');
-    if (!($service instanceof QuestGeneratorService)) {
-      throw new \RuntimeException('Quest generator service does not implement QuestGeneratorService.');
-    }
-    return $service;
   }
 
 }

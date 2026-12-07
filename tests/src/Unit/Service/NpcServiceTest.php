@@ -277,49 +277,47 @@ class NpcServiceTest extends TestCase {
     $state = json_decode($db->query('SELECT state_data FROM {dc_campaign_characters} WHERE id = 123')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertSame('friendly', $state['npc_profile']['attitude']);
     $this->assertSame('elite', $state['npc_profile']['elite_weak_template']);
+    $this->assertSame(1, (int) $db->query('SELECT version FROM {dc_campaign_characters} WHERE id = 123')->fetchField());
   }
 
-  /**
-   * Both source bindings and orphan markers block destructive NPC rewrites.
-   */
-  public function testBoundOrMarkedNpcCannotBeRewritten(): void {
-    foreach (['binding', 'marker'] as $kind) {
-      [$service, $db] = $this->npcMutationFixture();
-      if ($kind === 'binding') {
-        $db->insert('dc_storyline_actor_source_bindings')->fields([
-          'campaign_character_id' => 123,
-          'actor_uuid' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-          'campaign_id' => 88,
-          'instance_id' => 'npc-bell',
-          'actor_id' => 'bell',
-          'source_character_id' => 42,
-          'source_hash' => str_repeat('a', 64),
-        ])->execute();
-      }
-      else {
-        $db->update('dc_campaign_characters')
-          ->fields(['state_data' => '{"storyline_actor_source_hash":"unverified"}'])
-          ->condition('id', 123)->execute();
-      }
-      $before = $db->query('SELECT state_data FROM {dc_campaign_characters} WHERE id = 123')->fetchField();
-      foreach (['social', 'elite'] as $operation) {
-        try {
-          if ($operation === 'social') {
-            $service->applySocialCheck(88, 123, 'diplomacy', 10, 15);
-          }
-          else {
-            $service->setEliteWeakTemplate(88, 123, 'elite');
-          }
-          $this->fail('A bound or marked actor must not be rewritten.');
-        }
-        catch (\DomainException $exception) {
-          $this->assertSame('storyline_actor_npc_replacement_forbidden:123', $exception->getMessage());
-        }
-        $this->assertSame($before, $db->query('SELECT state_data FROM {dc_campaign_characters} WHERE id = 123')->fetchField());
-        $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_actor_history}')->fetchField());
-      }
-      $this->assertFalse($service->applySocialCheck(88, 123, 'diplomacy', 10, 1)['attitude_changed']);
-    }
+  public function testNpcMutationUsesRealCampaignActorAuthority(): void {
+    [, $db] = $this->npcMutationFixture();
+    $account = $this->createMock(AccountInterface::class);
+    $account->method('id')->willReturn(7);
+    $membership = $this->createMock(CampaignMembershipService::class);
+    $membership->method('isMember')->willReturn(TRUE);
+    $authorization = new \Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService($db, $membership);
+    $time = $this->createMock(\Drupal\Component\Datetime\TimeInterface::class);
+    $time->method('getRequestTime')->willReturn(100);
+    $uuid = $this->createMock(\Drupal\Component\Uuid\UuidInterface::class);
+    $uuid->method('generate')->willReturn('command');
+    $authority = new ActorCommandProcessor(
+      $db,
+      new \Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator(),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\ActorDocumentConverter::class),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\StateValidationService::class),
+      $time, $uuid, $authorization,
+    );
+    $service = new NpcService(
+      $db, $account, $this->createMock(NpcSheetGenerationService::class),
+      $this->createMock(InstitutionMembershipService::class),
+      $this->createMock(FactionGenerationService::class), NULL, $membership, $authority,
+    );
+    $service->updateNpc(88, 123, ['name' => 'Updated']);
+    $service->applySocialCheck(88, 123, 'diplomacy', 10, 15);
+    $service->setEliteWeakTemplate(88, 123, 'elite');
+    $row = $db->select('dc_campaign_characters', 'c')->fields('c')->condition('id', 123)->execute()->fetchAssoc();
+    $this->assertSame('Updated', $row['name']);
+    $this->assertSame(1, (int) $row['version']);
+    $state = json_decode($row['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertSame('friendly', $state['npc_profile']['attitude']);
+    $this->assertSame('elite', $state['npc_profile']['elite_weak_template']);
+    $this->assertArrayNotHasKey('content_id', $state);
+    $service->deleteNpc(88, 123);
+    $this->assertSame(0, (int) $db->select('dc_campaign_characters', 'c')
+      ->condition('id', 123)->countQuery()->execute()->fetchField());
+    $this->assertSame(0, (int) $db->select('dc_actor_history', 'h')
+      ->condition('campaign_character_id', 123)->countQuery()->execute()->fetchField());
   }
 
   /**
@@ -400,6 +398,16 @@ class NpcServiceTest extends TestCase {
           throw new \LogicException('Unexpected actor command.');
         }
         return ['actor_row_id' => (int) $db->insert('dc_campaign_characters')->fields($fields)->execute()];
+      }
+    );
+    $actor_commands->method('updateCampaignNpc')->willReturnCallback(
+      static function (int $campaign, string $uuid, array $fields) use ($db): array {
+        if (isset($fields['version']) || isset($fields['instance_id']) || isset($fields['type'])) {
+          throw new \LogicException('Campaign NPC identity and version are not mutable.');
+        }
+        $db->update('dc_campaign_characters')->fields($fields)
+          ->condition('campaign_id', $campaign)->condition('uuid', $uuid)->execute();
+        return ['committed' => TRUE];
       }
     );
     return [new NpcService(

@@ -11,6 +11,7 @@ use Drupal\Core\Session\AccountInterface;
 use Drupal\dungeoncrawler_content\Service\ActorDocumentConverter;
 use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
+use Drupal\dungeoncrawler_content\Service\FollowerSubsystemService;
 use Drupal\dungeoncrawler_content\Service\StateValidationService;
 use Drupal\dungeoncrawler_content\Service\StorylineAdditiveOverlayService;
 
@@ -70,7 +71,7 @@ class ActorCommandProcessor {
     ],
     'actor.template.import' => [
       'instance_id', 'type', 'role', 'name', 'level', 'ancestry', 'class', 'hp_current', 'hp_max', 'armor_class',
-      'character_data', 'status', 'lifecycle_state',
+      'experience_points', 'portrait', 'character_data', 'status', 'lifecycle_state',
     ],
     'actor.portrait.update' => ['portrait'],
   ];
@@ -453,6 +454,64 @@ class ActorCommandProcessor {
   }
 
   /**
+   * Completes a generated campaign actor sheet through the actor authority.
+   */
+  public function completeGeneratedCampaignSheet(int $campaign_id, string $actor_uuid, array $fields, AccountInterface $principal): array {
+    if ($campaign_id <= 0) {
+      throw new \InvalidArgumentException('campaign_actor_sheet_campaign_invalid');
+    }
+    return $this->commitPreparedWrite($actor_uuid, NULL, 'actor.campaign.sheet.complete', $fields, $principal, $campaign_id);
+  }
+
+  /**
+   * Initializes a campaign-created player character for gameplay.
+   */
+  public function initializeCampaignPc(int $campaign_id, string $actor_uuid, array $fields, AccountInterface $principal): array {
+    if ($campaign_id <= 0) {
+      throw new \InvalidArgumentException('campaign_actor_pc_campaign_invalid');
+    }
+    return $this->commitPreparedWrite($actor_uuid, NULL, 'actor.campaign.pc.initialize', $fields, $principal, $campaign_id);
+  }
+
+  /**
+   * Applies an NPC domain update to the campaign actor.
+   */
+  public function updateCampaignNpc(int $campaign_id, string $actor_uuid, array $fields, AccountInterface $principal): array {
+    if ($campaign_id <= 0) {
+      throw new \InvalidArgumentException('campaign_actor_npc_campaign_invalid');
+    }
+    return $this->commitPreparedWrite($actor_uuid, NULL, 'actor.campaign.npc.update', $fields, $principal, $campaign_id);
+  }
+
+  /**
+   * Removes a campaign NPC through the actor authority.
+   */
+  public function deleteCampaignNpc(int $campaign_id, string $actor_uuid, AccountInterface $principal): void {
+    $transaction = $this->database->startTransaction();
+    try {
+      $row = $this->database->select('dc_campaign_characters', 'c')->fields('c')
+        ->condition('uuid', $actor_uuid)->forUpdate()->execute()->fetchAssoc();
+      $authorization = $this->campaignAuthorization ?? \Drupal::service('dungeoncrawler_content.campaign_authorization');
+      if ($campaign_id <= 0 || (int) $principal->id() <= 0
+        || !$authorization instanceof CampaignAuthorizationService
+        || (!$authorization->canManageCampaign($campaign_id, (int) $principal->id())
+          && !$principal->hasPermission('administer dungeoncrawler content'))
+        || !$row || (int) $row['campaign_id'] !== $campaign_id || ($row['type'] ?? NULL) !== 'npc') {
+        throw new \InvalidArgumentException('actor_not_found', 404);
+      }
+      $deleted = $this->database->delete('dc_campaign_characters')
+        ->condition('id', (int) $row['id'])->condition('campaign_id', $campaign_id)->execute();
+      if ($deleted !== 1) {
+        throw new \RuntimeException('actor_delete_failed:' . $actor_uuid);
+      }
+    }
+    catch (\Throwable $e) {
+      $transaction->rollBack();
+      throw $e;
+    }
+  }
+
+  /**
    * Checks the actor document's scalar and scalar-list attribute contract.
    */
   public static function storylineAttributesAreValid(array|\stdClass $attributes): bool {
@@ -470,11 +529,28 @@ class ActorCommandProcessor {
     return TRUE;
   }
 
+  private static function fillMissingActorFields(array $generated, array $current): array {
+    foreach ($current as $key => $value) {
+      if (is_array($value) && $value !== [] && !array_is_list($value)
+        && isset($generated[$key]) && is_array($generated[$key])
+        && $generated[$key] !== [] && !array_is_list($generated[$key])) {
+        $generated[$key] = self::fillMissingActorFields($generated[$key], $value);
+      }
+      else {
+        $generated[$key] = $value;
+      }
+    }
+    return $generated;
+  }
+
   /**
    * Commits a prepared write, including strictly additive storyline details.
    */
   private function commitPreparedWrite(string $actor_uuid, ?int $expected_revision, string $type, array $fields, AccountInterface $principal, ?int $campaign_id = NULL, array $attributes = []): array {
     $storyline_add = $type === 'actor.storyline.add';
+    $sheet_complete = $type === 'actor.campaign.sheet.complete';
+    $npc_update = $type === 'actor.campaign.npc.update';
+    $pc_initialize = $type === 'actor.campaign.pc.initialize';
     $placement_bind = $type === 'actor.campaign.bind_placement';
     $summon_refresh = $type === 'actor.campaign.summon.refresh';
     $follower_refresh = in_array($type, ['actor.campaign.follower.refresh', 'actor.library.follower.refresh'], TRUE);
@@ -492,11 +568,17 @@ class ActorCommandProcessor {
         throw new \InvalidArgumentException('storyline_actor_attributes_invalid');
       }
     }
-    $allowed = $storyline_add ? self::STORYLINE_DETAILS : (($summon_refresh || $follower_refresh)
+    $allowed = $storyline_add ? self::STORYLINE_DETAILS : ($pc_initialize
+      ? ['position_q', 'position_r', 'position_h3', 'last_room_id', 'location_type', 'location_ref', 'state_data', 'is_active', 'joined', 'updated']
+      : ($npc_update
+      ? ['name', 'role', 'level', 'armor_class', 'hp_current', 'hp_max', 'character_data', 'state_data', 'lifecycle_state', 'updated', 'status']
+      : ($sheet_complete
+      ? ['name', 'level', 'ancestry', 'class', 'role', 'character_data', 'state_data', 'hp_current', 'hp_max', 'armor_class', 'updated']
+      : (($summon_refresh || $follower_refresh)
       ? ['name', 'level', 'ancestry', 'class', 'hp_current', 'hp_max', 'armor_class', 'experience_points', 'position_q', 'position_r', 'position_h3', 'last_room_id', 'character_data', 'default_character_data', 'default_locations', 'portrait', 'state_data', 'status', 'role', 'lifecycle_state', 'location_type', 'location_ref', 'is_active', 'joined', 'updated']
       : ($placement_bind
       ? ['position_q', 'position_r', 'position_h3', 'last_room_id', 'location_type', 'location_ref', 'state_data']
-      : (self::PREPARED_WRITES[$type] ?? NULL)));
+      : (self::PREPARED_WRITES[$type] ?? NULL))))));
     if ($allowed === NULL || ($unknown = array_diff(array_keys($fields), $allowed)) !== []) {
       throw new \LogicException('actor_prepared_write_invalid:' . $type . ':' . implode(',', $unknown ?? []));
     }
@@ -504,11 +586,19 @@ class ActorCommandProcessor {
     try {
       $row = $this->database->select('dc_campaign_characters', 'c')->fields('c')
         ->condition('uuid', $actor_uuid)->forUpdate()->execute()->fetchAssoc();
-      if ($storyline_add || $placement_bind || $summon_refresh || ($follower_refresh && $campaign_id > 0)) {
+      if ($storyline_add || $sheet_complete || $npc_update || $pc_initialize || $placement_bind || $summon_refresh || ($follower_refresh && $campaign_id > 0)) {
         $authorization = $this->campaignAuthorization ?? \Drupal::service('dungeoncrawler_content.campaign_authorization');
         if (!$authorization instanceof CampaignAuthorizationService
-          || !$authorization->canManageCampaign($campaign_id, (int) $principal->id())
+          || (($npc_update || $pc_initialize) && (int) $principal->id() <= 0)
+          || (!$authorization->canManageCampaign($campaign_id, (int) $principal->id())
+            && !(($npc_update || $pc_initialize) && (int) $principal->id() > 0 && $principal->hasPermission('administer dungeoncrawler content')))
           || !$row || (int) $row['campaign_id'] !== $campaign_id) {
+          throw new \InvalidArgumentException('actor_not_found', 404);
+        }
+        if (($npc_update || $sheet_complete) && ($row['type'] ?? NULL) !== 'npc') {
+          throw new \InvalidArgumentException('actor_not_found', 404);
+        }
+        if ($pc_initialize && (($row['type'] ?? NULL) !== 'pc' || !self::mayEdit($row, $principal))) {
           throw new \InvalidArgumentException('actor_not_found', 404);
         }
         if ($storyline_add) {
@@ -518,7 +608,58 @@ class ActorCommandProcessor {
       elseif (!$row || !self::mayEdit($row, $principal)) {
         throw new \InvalidArgumentException('actor_not_found', 404);
       }
+      if ($type === 'actor.creation.save') {
+        $row_campaign_id = (int) $row['campaign_id'];
+        if (isset($fields['campaign_id']) && (int) $fields['campaign_id'] !== $row_campaign_id) {
+          throw new \DomainException('actor_creation_scope_change_forbidden');
+        }
+        if ($row_campaign_id > 0) {
+          $authorization = $this->campaignAuthorization ?? \Drupal::service('dungeoncrawler_content.campaign_authorization');
+          if (!$authorization instanceof CampaignAuthorizationService || (int) $principal->id() <= 0
+            || (!$authorization->canManageCampaign($row_campaign_id, (int) $principal->id())
+              && !$principal->hasPermission('administer dungeoncrawler content'))) {
+            throw new \InvalidArgumentException('actor_not_found', 404);
+          }
+        }
+      }
       $campaign_instance = (int) $row['campaign_id'] > 0 || (int) ($fields['campaign_id'] ?? 0) > 0;
+      if ($pc_initialize) {
+        $state = json_decode((string) ($fields['state_data'] ?? ''), TRUE, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($state) || ($state['campaignId'] ?? NULL) !== (string) $campaign_id
+          || ($state['instanceId'] ?? NULL) !== (string) $row['instance_id']) {
+          throw new \UnexpectedValueException('campaign_actor_pc_identity_invalid:' . $actor_uuid);
+        }
+      }
+      if ($npc_update) {
+        foreach (['state_data', 'character_data'] as $column) {
+          $current = json_decode((string) ($row[$column] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+          $incoming = json_decode((string) ($fields[$column] ?? ''), TRUE, 512, JSON_THROW_ON_ERROR);
+          if (!is_array($current) || !is_array($incoming)) {
+            throw new \UnexpectedValueException('campaign_actor_identity_data_invalid:' . $row['instance_id']);
+          }
+          $fields[$column] = json_encode(CampaignActorIdentityResolver::preserveRuntimeIdentity($current, $incoming), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        }
+      }
+      if ($sheet_complete) {
+        $state = json_decode((string) ($row['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+        $character = json_decode((string) ($row['character_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+        $new_state = json_decode((string) ($fields['state_data'] ?? ''), TRUE, 512, JSON_THROW_ON_ERROR);
+        $new_character = json_decode((string) ($fields['character_data'] ?? ''), TRUE, 512, JSON_THROW_ON_ERROR);
+        $instance_id = (string) ($row['instance_id'] ?? '');
+        if (!is_array($state) || !is_array($character) || !is_array($new_state) || !is_array($new_character)) {
+          throw new \UnexpectedValueException('campaign_actor_identity_data_invalid:' . $instance_id);
+        }
+        $new_state = CampaignActorIdentityResolver::preserveRuntimeIdentity($state, $new_state);
+        $new_character = CampaignActorIdentityResolver::preserveRuntimeIdentity($character, $new_character);
+        $fields['state_data'] = json_encode(self::fillMissingActorFields($new_state, $state), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $fields['character_data'] = json_encode(self::fillMissingActorFields($new_character, $character), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        foreach (['name', 'level', 'ancestry', 'class', 'role', 'hp_current', 'hp_max', 'armor_class'] as $column) {
+          if (isset($row[$column])) {
+            unset($fields[$column]);
+          }
+        }
+      }
+
       if (!$campaign_instance && (int) $row['version'] !== $expected_revision) {
         throw new \RuntimeException('revision_conflict', 409);
       }
@@ -616,7 +757,7 @@ class ActorCommandProcessor {
         }
         $additions = [];
         foreach ($attributes as $key => $value) {
-          $present = FALSE;
+          $present = array_key_exists($key, $current_attributes);
           foreach ([$character_data, $state_data, $effective_defaults] as $container) {
             if (property_exists($container, (string) $key)) {
               $present = TRUE;
@@ -857,6 +998,20 @@ class ActorCommandProcessor {
         $fields['uid'] = (int) $principal->id();
         $fields['character_id'] = 0;
       }
+      elseif ($type === 'actor.draft.create' && (int) ($fields['campaign_id'] ?? 0) > 0) {
+        $campaign_id = (int) $fields['campaign_id'];
+        $authorization = $this->campaignAuthorization ?? \Drupal::service('dungeoncrawler_content.campaign_authorization');
+        if (!$authorization instanceof CampaignAuthorizationService || (int) $principal->id() <= 0
+          || (!$authorization->canManageCampaign($campaign_id, (int) $principal->id())
+            && !$principal->hasPermission('administer dungeoncrawler content'))) {
+          throw new \InvalidArgumentException('actor_not_found', 404);
+        }
+        (new CampaignActorIdentityResolver($this->database))->lockCampaign($campaign_id);
+        if (($fields['source_character_id'] ?? NULL) !== NULL
+          || ($fields['lifecycle_state'] ?? NULL) !== 'campaign_runtime') {
+          throw new \InvalidArgumentException('campaign_actor_creation_identity_invalid');
+        }
+      }
       elseif (in_array($type, ['actor.campaign.instantiate', 'actor.campaign.create', 'actor.campaign.follower.create'], TRUE)) {
         $campaign_id = (int) ($fields['campaign_id'] ?? 0);
         if ($placement && !isset($fields['instance_id'])) {
@@ -881,7 +1036,7 @@ class ActorCommandProcessor {
         $existing = $this->database->select('dc_campaign_characters', 'c')->fields('c', ['id'])
           ->condition('campaign_id', $campaign_id)->condition('instance_id', $instance_id)
           ->forUpdate()->execute()->fetchField();
-        if ($existing !== FALSE) {
+        if ($existing !== FALSE && !$placement) {
           throw new \DomainException('actor_campaign_instance_exists:' . $instance_id);
         }
         if ($type === 'actor.campaign.create') {
@@ -906,12 +1061,8 @@ class ActorCommandProcessor {
             return $bound;
           }
           $state = json_decode((string) $fields['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
-          $source = (new CampaignActorIdentityResolver($this->database))->loadSource((string) $state['content_id'], TRUE, TRUE);
-          if ($source === []) {
-            throw new \OutOfBoundsException('campaign_actor_source_missing:' . $state['content_id']);
-          }
           $existing_actor = (new CampaignActorIdentityResolver($this->database))
-            ->findBySource($campaign_id, (string) $source['instance_id'], TRUE);
+            ->findBySource($campaign_id, (string) $state['content_id'], TRUE);
           if ($existing_actor !== NULL) {
             return [
               'committed' => TRUE,
@@ -919,45 +1070,84 @@ class ActorCommandProcessor {
               'target' => ['scope' => 'campaign_instance', 'actor_uuid' => $existing_actor['uuid'], 'campaign_id' => $campaign_id],
             ];
           }
+          if ($existing !== FALSE) {
+            throw new \DomainException('actor_campaign_instance_exists:' . $instance_id);
+          }
+          $source = (new CampaignActorIdentityResolver($this->database))->loadSource((string) $state['content_id'], TRUE, TRUE);
+          if ($source === []) {
+            throw new \OutOfBoundsException('campaign_actor_source_missing:' . $state['content_id']);
+          }
           $fields['source_character_id'] = (int) $source['id'];
         }
         $source_ref = $fields['source_character_id'] ?? NULL;
+        if ($type === 'actor.campaign.follower.create') {
+          if ($source_ref !== NULL && (int) $source_ref !== 0) {
+            throw new \UnexpectedValueException('actor_campaign_follower_source_forbidden:' . $instance_id);
+          }
+          $state = json_decode((string) ($fields['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+          $owner_actor_id = (int) ($state['_campaign_owner_actor_id'] ?? 0);
+          $owner = $this->database->select('dc_campaign_characters', 'c')
+            ->fields('c', ['id', 'uid', 'type', 'campaign_id'])
+            ->condition('id', $owner_actor_id)
+            ->condition('campaign_id', $campaign_id)
+            ->condition('type', 'pc')
+            ->forUpdate()
+            ->execute()
+            ->fetchAssoc();
+          if (!is_array($owner)) {
+            throw new \UnexpectedValueException('actor_campaign_follower_owner_missing:' . $instance_id);
+          }
+          $this->assertFollowerCreateIdentity($fields, $owner);
+          unset($fields['source_character_id']);
+          $fields['uid'] = (int) ($owner['uid'] ?? $principal->id());
+          $fields['character_id'] = 0;
+          $source_id = 0;
+          $owner_id = (int) $fields['uid'];
+        }
+        else {
         if ($source_ref !== NULL && (!is_int($source_ref) || $source_ref <= 0)) {
           throw new \InvalidArgumentException('actor_campaign_source_invalid');
         }
         $source_id = $source_ref ?? 0;
         $owner_id = in_array($type, ['actor.campaign.create', 'actor.campaign.follower.create'], TRUE) ? (int) $principal->id() : 0;
         if ($source_id > 0) {
-          $source = $this->database->select('dc_campaign_characters', 'c')->fields('c', ['id', 'uid', 'instance_id', 'type'])
-            ->condition('id', $source_id)->condition('campaign_id', 0)->forUpdate()->execute()->fetchAssoc();
+          $source_query = $this->database->select('dc_campaign_characters', 'c')->fields('c', ['id', 'uid', 'instance_id', 'type', 'campaign_id', 'lifecycle_state', 'status'])
+            ->condition('id', $source_id);
+          if ($type === 'actor.campaign.follower.create') {
+            $source_query->condition('campaign_id', [0, $campaign_id], 'IN');
+          }
+          else {
+            $source_query->condition('campaign_id', 0);
+          }
+          $source = $source_query->forUpdate()->execute()->fetchAssoc();
           if (!$source) {
             throw new \UnexpectedValueException('actor_campaign_source_invalid:' . $source_id);
           }
-          if ($type === 'actor.campaign.follower.create') {
-            $this->assertFollowerCreateIdentity($fields, $source);
-          }
-
-          else {
+            if (($fields['type'] ?? NULL) === 'pc'
+              && (($source['type'] ?? NULL) !== 'pc' || (int) ($source['status'] ?? 0) !== 1
+                || ($source['lifecycle_state'] ?? NULL) === 'draft_library'
+                || (int) $principal->id() <= 0 || !self::mayEdit($source, $principal))) {
+              throw new \InvalidArgumentException('actor_not_found', 404);
+            }
             $owner_id = (int) $source['uid'];
-          }
-          if (!$placement && $type !== 'actor.campaign.follower.create') {
+          if ($type !== 'actor.campaign.follower.create') {
             $state = json_decode((string) ($fields['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
             if (!is_array($state)
               || (isset($state['content_id']) && $state['content_id'] !== $source['instance_id'])
               || (isset($state['source_canonical_actor_id']) && $state['source_canonical_actor_id'] !== $source['instance_id'])) {
               throw new \UnexpectedValueException('actor_campaign_source_identity_conflict:' . $instance_id);
             }
-            if (($state['_campaign_identity']['explicit_clone'] ?? FALSE) !== TRUE
+            if (!$placement && ($state['_campaign_identity']['explicit_clone'] ?? FALSE) !== TRUE
               && (new CampaignActorIdentityResolver($this->database))->findBySource($campaign_id, $source['instance_id'], TRUE) !== NULL) {
               throw new \DomainException('actor_campaign_source_instance_exists:' . $source['instance_id']);
             }
+            $state['source_canonical_actor_id'] = $source['instance_id'];
+            $fields['state_data'] = json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
           }
-        }
-        elseif ($type === 'actor.campaign.follower.create') {
-          throw new \UnexpectedValueException('actor_campaign_follower_owner_missing:' . $instance_id);
         }
         $fields['uid'] = $owner_id;
         $fields['character_id'] = $type === 'actor.campaign.follower.create' ? 0 : $source_id;
+        }
       }
       $now = $this->time->getRequestTime();
       $actor_uuid = $this->uuid->generate();
@@ -975,6 +1165,27 @@ class ActorCommandProcessor {
       ])->execute();
       $row = $this->database->select('dc_campaign_characters', 'c')->fields('c')->condition('id', $id)->execute()->fetchAssoc();
       if ((int) $row['campaign_id'] > 0) {
+        if ($type === 'actor.campaign.follower.create') {
+          $created = $this->converter->convertRow(
+            $row,
+            self::decode($row['character_data']) ?? [],
+            self::decode($row['state_data']) ?? []
+          );
+          if ($created['issues'] !== []) {
+            throw new \InvalidArgumentException('actor_contract_invalid: ' . implode('; ', array_map(
+              static fn(array $issue): string => $issue['path'] . ' ' . $issue['code'] . ' ' . $issue['detail'],
+              $created['issues']
+            )), 422);
+          }
+          $report = $this->validation->validateActor($created['document'], 'actor_authoring');
+          if (!$report['valid_for_save']) {
+            $blocking = array_filter($report['findings'], static fn(array $finding): bool => $finding['blocking']);
+            throw new \InvalidArgumentException('actor_contract_invalid: ' . implode('; ', array_map(
+              static fn(array $finding): string => $finding['path'] . ' ' . $finding['message'],
+              $blocking
+            )), 422);
+          }
+        }
         return [
           'committed' => TRUE,
           'command_type' => $type,
@@ -1028,9 +1239,9 @@ class ActorCommandProcessor {
   private function assertFollowerCreateIdentity(array $fields, array $owner): void {
     $state = json_decode((string) ($fields['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
     if (($owner['type'] ?? NULL) !== 'pc' || ($fields['type'] ?? NULL) !== 'npc'
-      || !in_array($fields['role'] ?? NULL, ['familiar', 'animal_companion', 'construct_companion', 'eidolon', 'companion', 'follower'], TRUE)
+      || !in_array($fields['role'] ?? NULL, FollowerSubsystemService::FOLLOWER_ROLES, TRUE)
       || !is_array($state) || ($state['_campaign_identity']['explicit_clone'] ?? NULL) !== TRUE
-      || ($state['_campaign_identity']['source_character_id_role'] ?? NULL) !== 'owner'
+      || (int) ($state['_campaign_owner_actor_id'] ?? 0) !== (int) ($owner['id'] ?? 0)
       || array_key_exists('_spawn', $state) || array_key_exists('source_canonical_actor_id', $state)) {
       throw new \UnexpectedValueException('actor_campaign_follower_identity_invalid:' . (string) ($fields['instance_id'] ?? ''));
     }

@@ -5,6 +5,7 @@ namespace Drupal\dungeoncrawler_content\Commands;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
+use Drupal\dungeoncrawler_content\Service\CampaignItemDefinitionStorage;
 use Drupal\dungeoncrawler_content\Service\MapGeneratorService;
 use Drush\Commands\DrushCommands;
 
@@ -180,15 +181,16 @@ class InitialGameContentCommands extends DrushCommands {
       }
 
       $this->assertNpcSeedingSupported($room_data);
-
-      // Create room.
-      $this->createRoom($campaign_id, $room_data, $force);
-
-      // Create content objects.
-      $this->createContentObjects($campaign_id, $room_data, $force);
-
-      // Initialize room state.
-      $this->initializeRoomState($campaign_id, $room_data['room_id']);
+      $transaction = $this->database->startTransaction();
+      try {
+        $this->createContentObjects($campaign_id, $room_data);
+        $this->createRoom($campaign_id, $room_data, $force);
+        $this->initializeRoomState($campaign_id, $room_data['room_id']);
+      }
+      catch (\Throwable $exception) {
+        $transaction->rollBack();
+        throw $exception;
+      }
 
       $this->io()->success("Content created successfully.");
       return TRUE;
@@ -228,7 +230,7 @@ class InitialGameContentCommands extends DrushCommands {
     $room_id = $room_data['room_id'] ?? 'unknown';
 
     // Check if room exists.
-    $existing = $this->database->select('dc_campaign_rooms', 'r')
+    $existing = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['id'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_id)
@@ -243,12 +245,12 @@ class InitialGameContentCommands extends DrushCommands {
 
     if ($existing && $force) {
       // Delete existing state and room.
-      $this->database->delete('dc_campaign_room_states')
+      $this->database->delete('dc_campaign_district_states')
         ->condition('campaign_id', $campaign_id)
         ->condition('room_id', $room_id)
         ->execute();
 
-      $this->database->delete('dc_campaign_rooms')
+      $this->database->delete('dc_campaign_districts')
         ->condition('campaign_id', $campaign_id)
         ->condition('room_id', $room_id)
         ->execute();
@@ -293,13 +295,10 @@ class InitialGameContentCommands extends DrushCommands {
    *   Campaign ID.
    * @param array $room_data
    *   Room definition data.
-   * @param bool $force
-   *   Force reload.
    */
   protected function createContentObjects(
     int $campaign_id,
-    array $room_data,
-    bool $force = FALSE
+    array $room_data
   ): void {
     $contents = $room_data['contents_data'] ?? [];
     $items = $contents['items'] ?? [];
@@ -308,65 +307,14 @@ class InitialGameContentCommands extends DrushCommands {
       return;
     }
 
-    // Delete existing content objects if forcing reload.
-    if ($force) {
-      $this->database->delete('dc_campaign_content_registry')
-        ->condition('campaign_id', $campaign_id)
-        ->condition('content_type', 'item')
-        ->execute();
-    }
-
-    $now = time();
     $created = 0;
+    $storage = new CampaignItemDefinitionStorage($this->database);
 
     foreach ($items as $item) {
-      $content_id = $item['content_id'] ?? 'unknown';
-
-      // Check if object exists.
-      $existing = $this->database->select('dc_campaign_content_registry', 'c')
-        ->fields('c', ['id'])
-        ->condition('campaign_id', $campaign_id)
-        ->condition('content_type', 'item')
-        ->condition('content_id', $content_id)
-        ->range(0, 1)
-        ->execute()
-        ->fetchAssoc();
-
-      if ($existing && !$force) {
-        continue;
-      }
-
-      if ($existing && $force) {
-        $this->database->delete('dc_campaign_content_registry')
-          ->condition('campaign_id', $campaign_id)
-          ->condition('content_id', $content_id)
-          ->execute();
-      }
-
-      // Prepare object data.
-      $schema_data = [
-        'position' => $item['position'] ?? [],
-        'description' => $item['description'] ?? '',
-        'quest_association' => $item['quest_association'] ?? NULL,
-      ];
-
-      // Insert object.
-      $this->database->insert('dc_campaign_content_registry')
-        ->fields([
-          'campaign_id' => $campaign_id,
-          'content_type' => 'item',
-          'content_id' => $content_id,
-          'name' => $item['name'] ?? 'Unknown Item',
-          'level' => NULL,
-          'rarity' => 'common',
-          'tags' => json_encode($item['tags'] ?? []),
-          'schema_data' => json_encode($schema_data),
-          'created' => $now,
-          'updated' => $now,
-        ])
-        ->execute();
-
-      $created++;
+      $content_id = (string) ($item['content_id'] ?? '');
+      $existing = $storage->load($campaign_id, $content_id);
+      $storage->ensurePublished($campaign_id, $content_id);
+      $created += (int) ($existing === NULL);
     }
 
     if ($created > 0) {
@@ -381,7 +329,7 @@ class InitialGameContentCommands extends DrushCommands {
   }
 
   /**
-   * Initialize room state in dc_campaign_room_states.
+   * Initialize room state in dc_campaign_district_states.
    *
    * @param int $campaign_id
    *   Campaign ID.
@@ -390,7 +338,7 @@ class InitialGameContentCommands extends DrushCommands {
    */
   protected function initializeRoomState(int $campaign_id, string $room_id): void {
     // Check if state exists.
-    $existing = $this->database->select('dc_campaign_room_states', 'r')
+    $existing = $this->database->select('dc_campaign_district_states', 'r')
       ->fields('r', ['id'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_id)
@@ -404,7 +352,7 @@ class InitialGameContentCommands extends DrushCommands {
 
     // Create initial state.
     $now = time();
-    $this->database->insert('dc_campaign_room_states')
+    $this->database->insert('dc_campaign_district_states')
       ->fields([
         'campaign_id' => $campaign_id,
         'room_id' => $room_id,

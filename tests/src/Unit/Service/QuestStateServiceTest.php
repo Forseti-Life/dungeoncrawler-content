@@ -10,6 +10,7 @@ use Drupal\dungeoncrawler_content\Exception\LegacyCampaignArchivedException;
 use Drupal\dungeoncrawler_content\Exception\StorylineSyncContractException;
 use Drupal\dungeoncrawler_content\Service\CampaignLifecycleService;
 use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
+use Drupal\dungeoncrawler_content\Service\CampaignSubjectRegistryService;
 use Drupal\dungeoncrawler_content\Service\CanonicalQuestTemplateService;
 use Drupal\dungeoncrawler_content\Service\CharacterStateService;
 use Drupal\dungeoncrawler_content\Service\DungeonPayloadStatePersistenceService;
@@ -17,6 +18,7 @@ use Drupal\dungeoncrawler_content\Service\GameCoordinatorService;
 use Drupal\dungeoncrawler_content\Service\GmToolExecutionService;
 use Drupal\dungeoncrawler_content\Service\H3ProjectionQueueService;
 use Drupal\dungeoncrawler_content\Service\InstitutionMembershipService;
+use Drupal\dungeoncrawler_content\Service\InstitutionDispositionMatrixService;
 use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
 use Drupal\dungeoncrawler_content\Service\ObjectState\ObjectRef;
 use Drupal\dungeoncrawler_content\Service\ObjectiveTypeService;
@@ -27,6 +29,7 @@ use Drupal\dungeoncrawler_content\Service\QuestStateService;
 use Drupal\dungeoncrawler_content\Service\QuestStateStore;
 use Drupal\dungeoncrawler_content\Service\QuestTrackerService;
 use Drupal\dungeoncrawler_content\Service\QuestValidatorService;
+use Drupal\dungeoncrawler_content\Service\RelationshipAttitudeService;
 use Drupal\dungeoncrawler_content\Service\StorylineQuestSourceBindingStorage;
 use Drupal\dungeoncrawler_content\Service\StorylineQuestLifecycleService;
 use Drupal\dungeoncrawler_content\Service\StateValidationService;
@@ -47,6 +50,27 @@ use Psr\Log\NullLogger;
  * @group quest_state
  */
 class QuestStateServiceTest extends TestCase {
+
+  public function testQuestReputationRewardUsesExistingCampaignSubject(): void {
+    $subjects = $this->createMock(CampaignSubjectRegistryService::class);
+    $subjects->expects($this->once())->method('findInstitutionByReference')
+      ->with(42, 'guild')->willReturn(['subject_id' => 'campaign-guild']);
+    $subjects->expects($this->never())->method('resolveOrCreateInstitutionSubject');
+    $membership = $this->createMock(InstitutionMembershipService::class);
+    $membership->expects($this->once())->method('adjustInstitutionSentiment')
+      ->with(42, 'campaign_character', 'hero', 'campaign-guild', 8, $this->anything());
+    $service = new QuestInstitutionDispositionMutationService(
+      $this->createMock(InstitutionDispositionMatrixService::class),
+      $this->createMock(\Drupal\Core\Database\Connection::class),
+      $this->createMock(RelationshipAttitudeService::class),
+      $membership,
+      $subjects,
+    );
+    $this->assertSame(
+      ['giver_attitude_delta' => 0, 'institutions' => ['campaign-guild' => 8]],
+      $service->applyQuestCompletionStanding(42, ['quest_id' => 'quest'], 'hero', TRUE, [['institution' => 'guild', 'amount' => 8]]),
+    );
+  }
 
   /**
    * Rejects item rewards before changing quest progress or status.

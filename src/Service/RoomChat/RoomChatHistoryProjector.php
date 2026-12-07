@@ -176,6 +176,23 @@ final class RoomChatHistoryProjector {
       'character_id' => NULL,
       'user_id' => 0,
       'scene_intro' => TRUE,
+      'sensory_scope' => [
+        'schema_version' => 'room-chat-sensory-scope-v1',
+        'delivery' => 'broadcast',
+        'speaker_ref' => 'Narrator',
+        'speaker_character_id' => NULL,
+        'speech_volume' => 'narration',
+        'speech_range_ft' => 0,
+        'origin_hex' => NULL,
+        'room_id' => (string) (
+          $room_entry['room_id'] ?? $room_entry['id'] ?? ''
+        ),
+        'channel' => 'room',
+        'audience_actor_ids' => [],
+        'audience_character_ids' => [],
+        'visible_actor_ids' => [],
+        'visible_entity_ids' => [],
+      ],
     ]);
 
     return $chat;

@@ -227,9 +227,6 @@ class CharacterPortraitGenerationService {
       if (!is_array($actor)) {
         throw new \OutOfBoundsException('storyline_actor_portrait_actor_missing:' . $character_id);
       }
-      if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked($character_id, $actor['state_data'], TRUE)) {
-        throw new \DomainException('storyline_actor_portrait_replacement_forbidden:' . $character_id);
-      }
       return $operation();
     }
     catch (\Throwable $exception) {

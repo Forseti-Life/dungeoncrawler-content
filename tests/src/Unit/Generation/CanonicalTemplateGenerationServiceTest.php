@@ -3,7 +3,6 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Generation;
 
 use Drupal\Component\Datetime\TimeInterface;
-use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
@@ -13,9 +12,6 @@ use Drupal\dungeoncrawler_content\Service\Generation\CanonicalGenerationService;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalTemplateGenerationService;
 use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
 use Drupal\dungeoncrawler_content\Service\CanonicalQuestTemplateService;
-use Drupal\dungeoncrawler_content\Service\CampaignStateService;
-use Drupal\dungeoncrawler_content\Service\StateValidationService;
-use Drupal\dungeoncrawler_content\Service\StorylinePublicationStorage;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
@@ -27,24 +23,14 @@ use Psr\Log\LoggerInterface;
  */
 final class CanonicalTemplateGenerationServiceTest extends TestCase {
 
-  public function testConformingTemplateBundlePublishesCanonicalTemplates(): void {
+  public function testConformingTemplateBundleDoesNotPublishCampaignContent(): void {
     $database = $this->database();
     $ai = $this->ai([$this->bundle()]);
     $manager = $this->createMock(StorylineManagerService::class);
-    $manager->expects($this->once())->method('saveGeneratedTemplate')
-      ->with($this->callback(static fn(array $template): bool => $template['template_id'] === 'runtime-generated'
-        && $template['schema_version'] === 'storyline-template-v1'))
-      ->willReturn(['version' => '1.0.1', 'publication_id' => 'published-storyline']);
+    $manager->expects($this->never())->method('saveGeneratedTemplate');
     $quests = $this->createMock(CanonicalQuestTemplateService::class);
-    $quests->expects($this->once())->method('saveGeneratedQuestRecord')
-      ->with($this->callback(static fn(array $quest): bool => $quest['storyline_template_id'] === 'runtime-generated'))
-      ->willReturn(['version' => '1.0.0', 'source_hash' => 'source']);
-    $quests->expects($this->once())->method('publishStorylineQuestVersion')
-      ->willReturn([
-        'template_id' => 'runtime-generated-first-quest',
-        'version' => '1.0.1',
-        'source_hash' => 'published',
-      ]);
+    $quests->expects($this->never())->method('saveGeneratedQuestRecord');
+    $quests->expects($this->never())->method('publishStorylineQuestVersion');
     $service = $this->service($ai, $database, $manager, $quests);
 
     $result = $service->generateStorylineBundle(55, [
@@ -56,12 +42,9 @@ final class CanonicalTemplateGenerationServiceTest extends TestCase {
     $this->assertSame('canonical_generation', $result['generation_source']);
     $this->assertSame('fixture-model', $result['storyline_definition']['metadata']['generated_by']['model']);
     $this->assertSame('fixture-provider', $result['storyline_definition']['metadata']['generated_by']['provider']);
-    $this->assertSame('runtime-generated', $result['published_templates']['storyline']['template_id']);
-    $this->assertSame('1.0.1', $result['published_templates']['storyline']['version']);
-    $this->assertSame('1.0.1', $result['storyline_definition']['metadata']['version']);
-    $this->assertSame('published-storyline', $result['storyline_definition']['metadata']['source_template']['snapshot_id']);
-    $this->assertSame('1.0.1', $result['published_templates']['quests'][0]['version']);
-    $this->assertSame('1.0.1', $result['storyline_definition']['metadata']['quest_source_captures'][0]['version']);
+    $this->assertArrayNotHasKey('published_templates', $result);
+    $this->assertArrayNotHasKey('source_template', $result['storyline_definition']['metadata']);
+    $this->assertArrayNotHasKey('quest_source_captures', $result['storyline_definition']['metadata']);
     $this->assertSame('disabled', $ai->options[0]['thinking']);
   }
 
@@ -80,7 +63,7 @@ final class CanonicalTemplateGenerationServiceTest extends TestCase {
     $this->assertStringContainsString('/quest_templates', $ai->prompts[1]);
   }
 
-  public function testGeneratedBundleReturnsEveryPublishedQuestVersion(): void {
+  public function testGeneratedBundleReturnsEveryCampaignQuestDefinition(): void {
     $bundle = $this->bundle();
     $second = $bundle['quest_templates'][0];
     $second['template_id'] = 'another-quest';
@@ -89,85 +72,30 @@ final class CanonicalTemplateGenerationServiceTest extends TestCase {
       55, ['prompt' => 'Explore the sewers', 'seed' => 42], TRUE,
     );
 
-    $this->assertSame(
-      array_column($result['published_templates']['quests'], 'version'),
-      array_column($result['quest_templates'], 'version'),
-    );
-    $this->assertSame(['1.0.1', '1.0.1'], array_column($result['quest_templates'], 'version'));
+    $ids = array_column($result['quest_templates'], 'template_id');
+    $this->assertCount(2, $ids);
+    $this->assertStringStartsWith('generated-quest-', $ids[0]);
+    $this->assertSame($ids[0] . '-2', $ids[1]);
+    $this->assertSame($ids[0], $result['storyline_definition']['questline']['primary_quest_id']);
   }
 
-  /**
-   * Generation preserves both quest history and publication atomicity.
-   */
-  public function testGeneratedStorylineCapturesQuestVersionsAcrossRegeneration(): void {
-    $options = ['database' => ':memory:'];
-    $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    require_once dirname(__DIR__, 4) . '/dungeoncrawler_content.install';
-    $schema = dungeoncrawler_content_schema();
-    foreach ([
-      'dc_canonical_storylines', 'dc_canonical_storyline_versions',
-      'dc_canonical_quests', 'dc_canonical_quest_owners',
-      'dc_canonical_quest_source_versions', 'dc_canonical_quest_publications',
-    ] as $table) {
-      $database->schema()->createTable($table, $schema[$table]);
-    }
-    $manager = new class(
-      $database, $this->loggerFactory(), $this->createMock(UuidInterface::class),
-      $this->createMock(CampaignStateService::class), $this->createMock(StateValidationService::class),
-    ) extends StorylineManagerService {
+  public function testGeneratedQuestsGetDistinctIdsAndExpansionKeepsItsId(): void {
+    $service = $this->service($this->ai([$this->bundle(), $this->bundle(), $this->bundle()]), $this->database());
+    $first = $service->generateStorylineBundle(55, ['prompt' => 'Explore', 'seed' => 42], TRUE);
+    $second = $service->generateStorylineBundle(55, ['prompt' => 'Explore', 'seed' => 42], TRUE);
+    $id = $first['quest_templates'][0]['template_id'];
+    $this->assertNotSame($id, $second['quest_templates'][0]['template_id']);
 
-      /**
-       * This fixture creates only the tables needed for publication.
-       */
-      protected function assertCanonicalStorylineStorageReady(): void {}
-
-    };
-    $quests = new CanonicalQuestTemplateService($database);
-    $first_bundle = $this->bundle();
-    $second_bundle = $first_bundle;
-    $second_bundle['quest_templates'][0]['name'] = 'A different lead';
-    $ai = $this->ai([$first_bundle, $second_bundle]);
-    $service = $this->service($ai, $database, $manager, $quests);
-    $request = ['prompt' => 'Explore the sewers', 'seed' => 42];
-
-    $first = $service->generateStorylineBundle(55, $request, TRUE);
-    $second = $service->generateStorylineBundle(55, $request, TRUE);
-    $first_capture = $first['storyline_definition']['metadata']['quest_source_captures'][0];
-    $second_capture = $second['storyline_definition']['metadata']['quest_source_captures'][0];
-    $this->assertSame(['quest_id', 'version'], array_keys($first_capture));
-    $this->assertSame(['quest_id', 'version'], array_keys($second_capture));
-    $this->assertSame('1.0.1', $first_capture['version']);
-    $this->assertSame('1.0.2', $second_capture['version']);
-    $this->assertSame($first_capture['version'], $first['quest_templates'][0]['version']);
-    $this->assertSame($second_capture['version'], $second['quest_templates'][0]['version']);
-    $this->assertSame('Follow the Sluice Lead', $quests->requirePublishedQuestTemplateRow($first_capture['quest_id'], $first_capture['version'])['name']);
-    $this->assertSame('A different lead', $quests->requirePublishedQuestTemplateRow($second_capture['quest_id'], $second_capture['version'])['name']);
-    $publications = new StorylinePublicationStorage($database);
-    $this->assertSame([$first_capture], $publications->loadVersion('runtime-generated', '1.0.0')['template_data']['metadata']['quest_source_captures']);
-    $this->assertSame([$second_capture], $publications->loadVersion('runtime-generated', '1.0.1')['template_data']['metadata']['quest_source_captures']);
-    $this->assertSame($publications->loadVersion('runtime-generated', '1.0.0')['publication_id'], $first['storyline_definition']['metadata']['source_template']['snapshot_id']);
-    $this->assertSame('1.0.1', $second['storyline_definition']['metadata']['source_template']['version']);
-    $database->query('CREATE TABLE {dc_campaign_quests} (source_template_id TEXT, template_version TEXT)');
-    $database->insert('dc_campaign_quests')->fields([
-      'source_template_id' => $first_capture['quest_id'],
-      'template_version' => '2.3.8',
-    ])->execute();
-    $third = $service->generateStorylineBundle(55, $request, TRUE);
-    $this->assertSame('2.3.9', $third['published_templates']['quests'][0]['version']);
-    $this->assertSame('2.3.9', $third['quest_templates'][0]['version']);
-    $database->getClientConnection()->exec("CREATE TRIGGER reject_generated_story BEFORE INSERT ON dc_canonical_storyline_versions BEGIN SELECT RAISE(FAIL, 'reject storyline'); END");
-    try {
-      $service->generateStorylineBundle(55, $request, TRUE);
-      $this->fail('A failed storyline publication must roll back its quest publication.');
-    }
-    catch (\Exception $exception) {
-      $this->assertStringContainsString('reject storyline', $exception->getMessage());
-    }
-    $this->assertSame(3, (int) $database->select('dc_canonical_quest_publications', 'p')->countQuery()->execute()->fetchField());
-    $this->assertSame('1.0.2', $manager->getTemplate('runtime-generated')['version']);
+    $expanded = $service->generateStorylineBundle(55, [
+      'prompt' => 'Explore',
+      'seed' => 42,
+      'first_quest_id' => $id,
+    ], FALSE);
+    $this->assertSame($id, $expanded['quest_templates'][0]['template_id']);
+    $this->assertSame($id, $expanded['storyline_definition']['questline']['primary_quest_id']);
   }
 
-  public function testQuestOwnershipConflictRollsBackGeneratedStoryline(): void {
+  public function testGeneratedQuestDoesNotChangeCanonicalQuestWithSameId(): void {
     $options = ['database' => ':memory:'];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
     $database->query('CREATE TABLE {test_generated_storylines} (template_id TEXT)');
@@ -180,20 +108,11 @@ final class CanonicalTemplateGenerationServiceTest extends TestCase {
       'name' => 'Original quest',
     ])->execute();
     $manager = $this->createMock(StorylineManagerService::class);
-    $manager->method('saveGeneratedTemplate')->willReturnCallback(static function (array $template) use ($database): array {
-      $database->insert('test_generated_storylines')->fields(['template_id' => $template['template_id']])->execute();
-      return ['version' => $template['version']];
-    });
+    $manager->expects($this->never())->method('saveGeneratedTemplate');
     $quests = new CanonicalQuestTemplateService($database);
-    try {
-      $this->service($this->ai([$this->bundle()]), $database, $manager, $quests)->generateStorylineBundle(55, [
-        'prompt' => 'bootstrap a sewer informant storyline', 'seed' => 42,
-      ], TRUE);
-      $this->fail('Quest ownership conflicts must abort publication.');
-    }
-    catch (\DomainException $exception) {
-      $this->assertSame('storyline_quest_record_owned_elsewhere:runtime-generated-first-quest:owner', $exception->getMessage());
-    }
+    $this->service($this->ai([$this->bundle()]), $database, $manager, $quests)->generateStorylineBundle(55, [
+      'prompt' => 'bootstrap a sewer informant storyline', 'seed' => 42,
+    ], TRUE);
     $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {test_generated_storylines}')->fetchField());
     $this->assertSame('Original quest', $database->select('dc_canonical_quests', 'q')
       ->fields('q', ['name'])->condition('template_id', 'runtime-generated-first-quest')->execute()->fetchField());

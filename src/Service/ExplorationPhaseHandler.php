@@ -143,6 +143,8 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
   protected ?CombatEffectModifierService $combatEffectModifier;
   protected ?TransientCampaignItemService $transientCampaignItems;
   protected ?SensoryPerceptionService $sensoryPerception = NULL;
+  protected SpellCatalogService $spellCatalog;
+  protected ?GmSpellAdjudicationService $gmSpellAdjudication = NULL;
 
   /**
    * Constructs an ExplorationPhaseHandler.
@@ -171,7 +173,9 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
     ?PlayerSetupService $player_setup = NULL,
     ?CombatEffectModifierService $combat_effect_modifier = NULL,
     ?TransientCampaignItemService $transient_campaign_items = NULL,
-    ?SensoryPerceptionService $sensory_perception = NULL
+    ?SensoryPerceptionService $sensory_perception = NULL,
+    ?SpellCatalogService $spell_catalog = NULL,
+    ?GmSpellAdjudicationService $gm_spell_adjudication = NULL
   ) {
     $this->database = $database;
     $this->logger = $logger_factory->get('dungeoncrawler');
@@ -203,6 +207,8 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
     $this->transientCampaignItems = $transient_campaign_items;
     $this->sensoryPerception = $sensory_perception
       ?? new SensoryPerceptionService($combat_effect_modifier);
+    $this->spellCatalog = $spell_catalog ?? new SpellCatalogService();
+    $this->gmSpellAdjudication = $gm_spell_adjudication;
     $this->questTracker = $quest_tracker;
     $this->storylineQuestLifecycleService = $storyline_quest_lifecycle_service;
     if (
@@ -934,23 +940,13 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
               (int) ($meditative_focus['refocus_recovery'] ?? 2)
             );
           }
-          $fp_new_rf = min($fp_max_rf, $fp_current_rf + $refocus_restore);
-          $canonical_state_rf['resources']['focusPoints']['max'] = $fp_max_rf;
-          $canonical_state_rf['resources']['focusPoints']['current'] = $fp_new_rf;
-          if (is_array($canonical_state_rf['champion_state'] ?? NULL)) {
-            $canonical_state_rf['champion_state']['focus_pool'] = [
-              'current' => $fp_new_rf,
-              'maximum' => $fp_max_rf,
-            ];
-            $canonical_state_rf['champion_state']['focus_points_spent_since_refocus'] = 0;
-          }
-          if (is_array($canonical_state_rf['monk_state'] ?? NULL)) {
-            $canonical_state_rf['monk_state']['focus_pool'] = [
-              'current' => $fp_new_rf,
-              'maximum' => $fp_max_rf,
-            ];
-            $canonical_state_rf['monk_state']['focus_points_spent_since_refocus'] = 0;
-          }
+          $canonical_state_rf = (new FocusSpellRuntimeService())->refocus(
+            $canonical_state_rf,
+            $refocus_restore
+          );
+          $fp_new_rf = (int) (
+            $canonical_state_rf['resources']['focusPoints']['current'] ?? 0
+          );
           $canonical_state_rf = $this->characterStateService->setState(
             $canonical_character_id_rf,
             $canonical_state_rf,
@@ -3148,11 +3144,11 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
     }
 
     $room_ids = [$normalized_room_id];
-    if (!$this->database->schema()->tableExists('dc_campaign_rooms')) {
+    if (!$this->database->schema()->tableExists('dc_campaign_districts')) {
       return $room_ids;
     }
 
-    $query = $this->database->select('dc_campaign_rooms', 'r')
+    $query = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id', 'source_room_id'])
       ->condition('campaign_id', $campaign_id);
     $or = $query->orConditionGroup()
@@ -3247,8 +3243,6 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
       return 0;
     }
 
-    (new StorylineActorSourceBindingStorage($this->database))
-      ->assertCampaignInventoryCompositionReady($campaign_id);
     $rows = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i', ['state_data', 'quantity', 'item_id'])
       ->condition('campaign_id', $campaign_id)
@@ -3279,8 +3273,6 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
    * Find the next room item that matches the needed collect quest.
    */
   protected function findNextSearchCollectibleItem(int $campaign_id, string $room_id, array $quest_target): ?array {
-    (new StorylineActorSourceBindingStorage($this->database))
-      ->assertCampaignInventoryCompositionReady($campaign_id);
     $room_ids = $this->resolveSearchObjectiveRoomIds($campaign_id, $room_id);
     $rows = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i')
@@ -3344,8 +3336,6 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
    * Find the first quest-linked room item in the active room.
    */
   protected function findNextQuestRelatedSearchItem(int $campaign_id, string $room_id, array $quest_template_keys): ?array {
-    (new StorylineActorSourceBindingStorage($this->database))
-      ->assertCampaignInventoryCompositionReady($campaign_id);
     $room_ids = $this->resolveSearchObjectiveRoomIds($campaign_id, $room_id);
     $rows = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i')
@@ -3435,8 +3425,6 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
    * Transfer one quest-linked room item to the actor's carried inventory.
    */
   protected function transferQuestSearchCollectible(int $campaign_id, int $character_id, array $item_row, ?array $quest_target = NULL): array {
-    (new StorylineActorSourceBindingStorage($this->database))
-      ->assertCampaignInventoryCompositionReady($campaign_id);
     $state = json_decode((string) ($item_row['state_data'] ?? '{}'), TRUE);
     $state = is_array($state) ? $state : [];
     $raw_item_name = trim((string) ($state['name'] ?? $item_row['item_id'] ?? 'quest item'));
@@ -3450,8 +3438,6 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
 
     $transaction = $this->database->startTransaction();
     try {
-      (new StorylineActorSourceBindingStorage($this->database))
-        ->assertCampaignInventoryCompositionReady($campaign_id, TRUE);
       $updated = $this->database->update('dc_campaign_item_instances')
         ->fields([
           'location_type' => 'carried',
@@ -3672,11 +3658,11 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
       return TRUE;
     }
 
-    if (!$this->database->schema()->tableExists('dc_campaign_room_states')) {
+    if (!$this->database->schema()->tableExists('dc_campaign_district_states')) {
       return FALSE;
     }
 
-    $states = $this->database->select('dc_campaign_room_states', 'rs')
+    $states = $this->database->select('dc_campaign_district_states', 'rs')
       ->fields('rs', ['fog_state'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_ids, 'IN')
@@ -4548,6 +4534,34 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
    * Process a spell casting action during exploration.
    */
   protected function processCastSpell(string $actor_id, array $params, array &$game_state, array &$dungeon_data, int $campaign_id): array {
+    try {
+      return $this->processCanonicalExplorationCastSpell(
+        $actor_id,
+        $params,
+        $game_state,
+        $dungeon_data,
+        $campaign_id
+      );
+    }
+    catch (\Throwable $exception) {
+      return $this->adjudicateExplorationSpellFallback(
+        $actor_id,
+        $params,
+        $dungeon_data,
+        $campaign_id,
+        $exception->getMessage(),
+        $exception
+      );
+    }
+  }
+
+  protected function processCanonicalExplorationCastSpell(
+    string $actor_id,
+    array $params,
+    array &$game_state,
+    array &$dungeon_data,
+    int $campaign_id
+  ): array {
     $spell_name = $params['spell_name'] ?? 'unknown';
     $spell_id = (string) ($params['spell_id'] ?? '');
     $spell_level = (int) ($params['spell_level'] ?? 0);
@@ -4556,6 +4570,14 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
     $is_focus_spell = !empty($params['is_focus_spell']);
     $spell_tradition = $params['spell_tradition'] ?? NULL;
     $is_detect_magic = $this->isDetectMagicSpell($spell_name, $spell_id);
+    $spell_contract = $this->spellCatalog->getSpell(
+      $spell_id !== '' ? $spell_id : (string) $spell_name
+    );
+    $gm_fallback_reason = $spell_contract === NULL
+      ? "Spell '{$spell_name}' is not present in the canonical spell registry."
+      : ($this->spellCatalog->requiresGmAdjudication($spell_contract)
+        ? "Spell '{$spell_name}' has no canonical execution consumer."
+        : '');
 
     $entity_ep = &$this->findEntityInDungeon($actor_id, $dungeon_data, TRUE);
     if (!$entity_ep) {
@@ -4591,6 +4613,16 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
 
     // AC-006: Cantrips never consume slots.
     if ($is_cantrip) {
+      if (!$is_detect_magic && $gm_fallback_reason !== '') {
+        return $this->adjudicateExplorationSpellFallback(
+          $actor_id,
+          $params,
+          $dungeon_data,
+          $campaign_id,
+          $gm_fallback_reason,
+          NULL
+        );
+      }
       return [
         'cast' => TRUE,
         'spell' => $spell_name,
@@ -4633,6 +4665,16 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
 
       $this->applyCanonicalSpellcastingProjectionToEntity($entity_ep, $canonical_state_ep);
       $this->persistDungeonData($campaign_id, $dungeon_data);
+      if ($gm_fallback_reason !== '') {
+        return $this->adjudicateExplorationSpellFallback(
+          $actor_id,
+          $params,
+          $dungeon_data,
+          $campaign_id,
+          $gm_fallback_reason,
+          NULL
+        );
+      }
       return [
         'cast' => TRUE,
         'spell' => $spell_name,
@@ -4689,6 +4731,16 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
 
     $this->applyCanonicalSpellcastingProjectionToEntity($entity_ep, $canonical_state_ep);
     $this->persistDungeonData($campaign_id, $dungeon_data);
+    if ($gm_fallback_reason !== '') {
+      return $this->adjudicateExplorationSpellFallback(
+        $actor_id,
+        $params,
+        $dungeon_data,
+        $campaign_id,
+        $gm_fallback_reason,
+        NULL
+      );
+    }
 
     return [
       'cast' => TRUE,
@@ -4698,6 +4750,114 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
       'heightened' => $slot_level_ep > $spell_level,
       'slots_remaining' => max(0, (int) ($slots_remaining_ep ?? 0)),
       'narration' => $is_detect_magic ? $this->buildDetectMagicNarration($campaign_id, $dungeon_data) : NULL,
+      'mutations' => [],
+    ];
+  }
+
+  protected function adjudicateExplorationSpellFallback(
+    string $actor_id,
+    array $params,
+    array $dungeon_data,
+    int $campaign_id,
+    string $reason,
+    ?\Throwable $previous
+  ): array {
+    if ($this->gmSpellAdjudication === NULL) {
+      throw new \RuntimeException(
+        'GM spell adjudication fallback is unavailable.',
+        0,
+        $previous
+      );
+    }
+    $entity = &$this->findEntityInDungeon($actor_id, $dungeon_data, TRUE);
+    if (!is_array($entity)) {
+      throw new \RuntimeException(
+        'GM spell adjudication actor is unavailable.',
+        0,
+        $previous
+      );
+    }
+    $identity = $this->resolveCanonicalCharacterIdentity($entity);
+    $character_id = (int) ($identity['character_id'] ?? 0);
+    if ($character_id <= 0) {
+      throw new \RuntimeException(
+        'GM spell adjudication requires canonical actor identity.',
+        0,
+        $previous
+      );
+    }
+    $spell_id = strtolower(trim((string) (
+      $params['spell_id'] ?? $params['spell_name'] ?? 'spell'
+    )));
+    $spell_name = trim((string) (
+      $params['spell_name'] ?? $params['spell_id'] ?? 'Spell'
+    ));
+    $room_id = trim((string) (
+      $dungeon_data['active_room_id']
+      ?? $dungeon_data['current_room_id']
+      ?? ''
+    ));
+    $description = trim((string) (
+      $params['spell_description'] ?? $params['description'] ?? ''
+    ));
+    $prompt = sprintf(
+      'Adjudicate the requested exploration spell. Spell: %s. '
+      . 'Declared description: %s. Canonical execution did not complete: %s. '
+      . 'State what happens plainly and identify any required player or GM '
+      . 'choice; do not invent a successful mechanical mutation.',
+      $spell_name,
+      $description !== '' ? $description : 'No description supplied.',
+      $reason
+    );
+    $adjudication = $this->gmSpellAdjudication->adjudicate(
+      [
+        'scope' => 'actor',
+        'id' => $actor_id,
+        'entity_ref' => $actor_id,
+      ],
+      [
+        'kind' => 'gm_adjudication',
+        'value_payload' => [
+          'adjudication_type' => 'spell_execution_fallback',
+          'gm_prompt' => $prompt,
+        ],
+      ],
+      [
+        'campaign_id' => $campaign_id,
+        'room_id' => $room_id,
+        'spell_id' => $spell_id,
+        'spell_name' => $spell_name,
+        'cast_rank' => max(1, (int) (
+          $params['cast_at_level']
+          ?? $params['spell_level']
+          ?? 1
+        )),
+        'source' => [
+          'scope' => 'actor',
+          'id' => $actor_id,
+          'entity_ref' => $actor_id,
+        ],
+        'runtime_context' => [
+          'actor_id' => $actor_id,
+          'actor_name' => (string) (
+            $entity['state']['metadata']['display_name']
+            ?? $entity['name']
+            ?? $actor_id
+          ),
+          'character_id' => $character_id,
+          'room_id' => $room_id,
+          'target_hex' => $params['target_hex'] ?? NULL,
+          'dungeon_data' => $dungeon_data,
+        ],
+      ]
+    );
+    return [
+      'cast' => TRUE,
+      'spell' => $spell_name,
+      'gm_fallback' => TRUE,
+      'fallback_reason' => $reason,
+      'narration' => (string) ($adjudication['narration'] ?? ''),
+      'gm_adjudications' => [$adjudication],
       'mutations' => [],
     ];
   }
@@ -4950,7 +5110,7 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
     ]);
 
     try {
-      $this->database->update('dc_campaign_dungeons')
+      $this->database->update('dc_campaign_maps')
         ->fields(['dungeon_data' => json_encode($this->sanitizeTransientTimeState($dungeon_data))])
         ->condition('campaign_id', $campaign_id)
         ->execute();
@@ -6819,6 +6979,18 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
       || !empty($entity['state']['senses']['greater_darkvision']);
     $darkvision = !empty($entity['stats']['darkvision'])
       || !empty($entity['state']['senses']['darkvision']);
+    $actor_ref = (string) (
+      $entity['entity_instance_id']
+      ?? $entity['instance_id']
+      ?? $entity['entity_id']
+      ?? $entity['id']
+      ?? ''
+    );
+    if (!$darkvision
+      && $this->combatEffectModifier !== NULL) {
+      $darkvision = $this->combatEffectModifier
+        ->adaptsToEnvironment($actor_ref, 'darkvision');
+    }
     $low_light   = !empty($entity['stats']['low_light_vision'])
       || !empty($entity['state']['senses']['low_light_vision']);
 

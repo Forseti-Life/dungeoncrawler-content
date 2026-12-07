@@ -1233,7 +1233,7 @@ class MerchantTransactionService {
    * Expand runtime refs across underscore/hyphen variants used by the UI/DB.
    *
    * Hexmap payloads currently surface NPC instance ids like `npc-tavern_keeper`
-   * while campaign runtime rows persist `npc_tavern_keeper`. Merchant matching
+   * while campaign runtime rows persist `tavern_keeper`. Merchant matching
    * must accept both forms for the same actor.
    *
    * @return array<int, string>

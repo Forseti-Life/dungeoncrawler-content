@@ -134,7 +134,7 @@ class GeminiImageGenerationStubForm extends FormBase implements ContainerInjecti
       '#type' => 'textfield',
       '#title' => $this->t('Table name'),
       '#maxlength' => 128,
-      '#description' => $this->t('Example: dc_campaign_characters, dc_campaign_rooms, dungeoncrawler_content_dungeons'),
+      '#description' => $this->t('Example: dc_campaign_characters, dc_campaign_districts, dungeoncrawler_content_dungeons'),
     ];
 
     $form['link_context']['object_id'] = [

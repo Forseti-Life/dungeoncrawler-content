@@ -602,6 +602,64 @@ class QuestTouchpointServiceTest extends UnitTestCase {
     $this->assertFalse($service->hasActiveDialogueObjective(1159, 8172, 'tavern_entrance', 'npc_gribbles_rindsworth', 'Gribbles Rindsworth'));
   }
 
+  public function testDialogueUsesStorylineScopedActorIdentityInsteadOfNamesOrPrefixes(): void {
+    $tracker = $this->createMock(QuestTrackerService::class);
+    $tracker->method('getActiveQuests')->willReturn([
+      [
+        'quest_id' => 'report',
+        'storyline_id' => 'story-a',
+        'current_phase' => 1,
+        'objective_states' => [[
+          'phase' => 1,
+          'objectives' => [[
+            'objective_id' => 'speak',
+            'type' => 'interact',
+            'entity_ref' => 'actor-10',
+            'npc_ref' => 'actor-10',
+            'target' => 'Old Name',
+          ]],
+        ]],
+      ],
+    ]);
+    $factory = $this->createMock(KeyValueFactoryInterface::class);
+    $factory->method('get')->willReturn($this->createMock(KeyValueStoreInterface::class));
+    $time = $this->createMock(TimeInterface::class);
+    $time->method('getRequestTime')->willReturn(100);
+    $service = new QuestTouchpointService($tracker, $this->createMock(QuestConfirmationService::class), $factory, $time);
+
+    $this->assertTrue($service->hasActiveDialogueObjective(9, 1, 'district', 'actor-10', 'New Name'));
+    $this->assertTrue($service->hasActiveDialogueObjective(9, 1, 'district', 'ACTOR-10', 'New Name'));
+    $this->assertFalse($service->hasActiveDialogueObjective(9, 1, 'district', 'actor-100', 'Old Name'));
+    $this->assertFalse($service->hasActiveDialogueObjective(9, 1, 'district', 'contact', 'Old Name'));
+    $this->assertFalse($service->hasActiveDialogueObjective(9, 1, 'district', '', 'Old Name'));
+  }
+
+  public function testGrantedRequestWithAnObjectiveHintStillRequiresTheCorrectActor(): void {
+    $tracker = $this->createMock(QuestTrackerService::class);
+    $factory = $this->createMock(KeyValueFactoryInterface::class);
+    $factory->method('get')->willReturn($this->createMock(KeyValueStoreInterface::class));
+    $service = new QuestTouchpointService($tracker, $this->createMock(QuestConfirmationService::class), $factory, $this->createMock(TimeInterface::class));
+    $quest = [
+      'quest_id' => 'report',
+      'storyline_id' => 'story-a',
+      'current_phase' => 1,
+      'objective_states' => [[
+        'phase' => 1,
+        'objectives' => [[
+          'objective_id' => 'request',
+          'type' => 'interact',
+          'npc_ref' => 'actor-10',
+          'requires_check' => 'request',
+        ]],
+      ]],
+    ];
+    $match = new \ReflectionMethod($service, 'findObjectiveCandidates');
+    $touchpoint = ['matching_mode' => 'request_granted', 'objective_id' => 'request', 'entity_ref' => 'actor-100'];
+    $this->assertSame([], $match->invoke($service, [$quest], $touchpoint, 'interact', 0, 9));
+    $touchpoint['entity_ref'] = 'actor-10';
+    $this->assertSame(['request'], array_column($match->invoke($service, [$quest], $touchpoint, 'interact', 0, 9), 'objective_id'));
+  }
+
   /**
    * An objective that requires a granted Request completes on one only.
    *

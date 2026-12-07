@@ -37,7 +37,7 @@ class DungeonPayloadStatePersistenceService {
       return FALSE;
     }
 
-    $row = $this->database->select('dc_campaign_dungeons', 'd')
+    $row = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['id', 'dungeon_id', 'dungeon_data'])
       ->condition('id', $dungeon_row_id)
       ->condition('campaign_id', $campaign_id)
@@ -90,7 +90,7 @@ class DungeonPayloadStatePersistenceService {
       throw new \RuntimeException('Dungeon payload state persistence contract violation: failed to encode persisted payload.');
     }
 
-    $updated = (int) $this->database->update('dc_campaign_dungeons')
+    $updated = (int) $this->database->update('dc_campaign_maps')
       ->fields([
         'dungeon_data' => $encoded,
         'updated' => time(),
@@ -121,7 +121,7 @@ class DungeonPayloadStatePersistenceService {
       return FALSE;
     }
 
-    $row = $this->database->select('dc_campaign_dungeons', 'd')
+    $row = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['id'])
       ->condition('campaign_id', $campaign_id)
       ->condition('dungeon_id', $dungeon_id)

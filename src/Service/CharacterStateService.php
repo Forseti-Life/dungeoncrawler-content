@@ -60,7 +60,9 @@ class CharacterStateService {
       $campaign_id,
       $instance_id
     );
-    $state = (new WitchRuntimeService())->castHex(
+    $state = (new WitchRuntimeService(
+      $this->focusSpellRuntime
+    ))->castHex(
       $state,
       $hex_id,
       $round,
@@ -90,7 +92,9 @@ class CharacterStateService {
       $campaign_id,
       $instance_id
     );
-    $state = (new BardRuntimeService())->castComposition(
+    $state = (new BardRuntimeService(
+      $this->focusSpellRuntime
+    ))->castComposition(
       $state,
       $composition_id,
       $round,
@@ -111,11 +115,12 @@ class CharacterStateService {
   protected ActiveEffectStoreService $activeEffectStore;
   protected ?EffectInstanceService $effectInstanceService;
   protected ?EffectProjectionService $effectProjectionService;
+  protected FocusSpellRuntimeService $focusSpellRuntime;
 
   /**
    * Constructor.
    */
-  public function __construct(Connection $database, AccountProxyInterface $current_user, FeatEffectManager $feat_effect_manager, GeneratedImageRepository $image_repository, NumberGenerationService $number_generation, ImpactContractService $impact_contract_service, ActiveEffectStoreService $active_effect_store, ?EffectInstanceService $effect_instance_service = NULL, ?EffectProjectionService $effect_projection_service = NULL) {
+  public function __construct(Connection $database, AccountProxyInterface $current_user, FeatEffectManager $feat_effect_manager, GeneratedImageRepository $image_repository, NumberGenerationService $number_generation, ImpactContractService $impact_contract_service, ActiveEffectStoreService $active_effect_store, ?EffectInstanceService $effect_instance_service = NULL, ?EffectProjectionService $effect_projection_service = NULL, ?FocusSpellRuntimeService $focus_spell_runtime = NULL) {
     $this->database = $database;
     $this->currentUser = $current_user;
     $this->featEffectManager = $feat_effect_manager;
@@ -125,6 +130,8 @@ class CharacterStateService {
     $this->activeEffectStore = $active_effect_store;
     $this->effectInstanceService = $effect_instance_service;
     $this->effectProjectionService = $effect_projection_service;
+    $this->focusSpellRuntime = $focus_spell_runtime
+      ?? new FocusSpellRuntimeService();
   }
 
   /**
@@ -179,25 +186,12 @@ class CharacterStateService {
     if ((int) ($record->campaign_id ?? 0) > 0
       && (($campaign_id !== NULL && $campaign_id > 0 && (int) $record->campaign_id !== $campaign_id)
         || ($instance_id !== NULL && (string) $record->instance_id !== $instance_id))) {
-      $binding = (new StorylineActorSourceBindingStorage($this->database))->find((int) $record->id);
-      if ($binding !== NULL) {
-        $this->assertBoundActorScope($binding, $campaign_id, $instance_id, $character_id);
-      }
       throw new \InvalidArgumentException("Campaign actor not found: {$character_id}");
     }
 
     if (isset($record->campaign_id) && (int) $record->campaign_id === 0) {
-      $bound_row = $this->findBoundCampaignActorForSource((int) $record->id, $campaign_id, $instance_id);
-      $campaign_row = $bound_row ?? ($campaign_id !== NULL && $campaign_id > 0
-        ? $this->loadCampaignCharacter($campaign_id, $instance_id, (int) $record->id)
-        : NULL);
-      if ($campaign_row !== NULL) {
-        $character_id = (string) $campaign_row['id'];
-        $record = $this->database->select('dc_campaign_characters', 'c')
-          ->fields('c')->condition('id', $campaign_row['id'])->execute()->fetchObject();
-        if (!$record) {
-          throw new \UnexpectedValueException('storyline_actor_binding_actor_missing:' . $character_id);
-        }
+      if ($campaign_id !== NULL && $campaign_id > 0) {
+        throw new \InvalidArgumentException("Campaign actor not found: {$character_id}");
       }
     }
     return [$record, $character_id];
@@ -224,29 +218,6 @@ class CharacterStateService {
     }
     if ((int) ($record->campaign_id ?? 0) <= 0) {
       return;
-    }
-    $storage = new StorylineActorSourceBindingStorage($this->database);
-    $binding = $storage->find((int) $record->id, $lock);
-    if ($binding !== NULL) {
-      $this->assertBoundActorScope($binding, $campaign_id, NULL, $reference);
-    }
-    try {
-      $encoded = (string) ($record->state_data ?? '{}');
-      $object = json_decode($encoded, FALSE, 512, JSON_THROW_ON_ERROR);
-      $state = json_decode($encoded, TRUE, 512, JSON_THROW_ON_ERROR);
-    }
-    catch (\JsonException $exception) {
-      throw new \UnexpectedValueException('storyline_actor_inventory_state_invalid:' . $reference, 0, $exception);
-    }
-    if (!$object instanceof \stdClass || !is_array($state)) {
-      throw new \UnexpectedValueException('storyline_actor_inventory_state_invalid:' . $reference);
-    }
-    $source_hash = StorylineActorSourceBindingStorage::sourceHash($state, $reference);
-    if ($source_hash !== NULL && $source_hash !== ($binding['source_hash'] ?? NULL)) {
-      throw new \UnexpectedValueException('storyline_actor_source_hash_unverified:' . $reference);
-    }
-    if ($binding !== NULL) {
-      throw new \LogicException('storyline_actor_inventory_composition_unavailable:' . $reference);
     }
   }
 
@@ -665,22 +636,10 @@ class CharacterStateService {
   public function setState(string $character_id, array $state, ?int $expected_version = NULL, ?int $campaign_id = NULL, ?string $instance_id = NULL): array {
     $target = $this->database->select('dc_campaign_characters', 'c')
       ->fields('c', ['campaign_id', 'instance_id'])->condition('id', $character_id)->execute()->fetchAssoc();
-    if (is_array($target) && (int) $target['campaign_id'] > 0) {
-      $binding = (new StorylineActorSourceBindingStorage($this->database))->find((int) $character_id);
-      if ($binding !== NULL) {
-        $this->assertBoundActorScope($binding, $campaign_id, $instance_id, $character_id);
-      }
-    }
     if (is_array($target) && (int) $target['campaign_id'] > 0
       && (($campaign_id !== NULL && $campaign_id > 0 && (int) $target['campaign_id'] !== $campaign_id)
         || ($instance_id !== NULL && (string) $target['instance_id'] !== $instance_id))) {
       throw new \InvalidArgumentException('Campaign actor not found: ' . $character_id);
-    }
-    if (is_array($target) && (int) $target['campaign_id'] === 0) {
-      $bound_row = $this->findBoundCampaignActorForSource((int) $character_id, $campaign_id, $instance_id);
-      if ($bound_row !== NULL) {
-        $character_id = (string) $bound_row['id'];
-      }
     }
     // Prefer campaign-scoped runtime row when available.
     $campaign_row = $this->loadCampaignCharacter($campaign_id, $instance_id, (int) $character_id);
@@ -695,7 +654,7 @@ class CharacterStateService {
       return $this->getState($character_id, (int) $campaign_row['campaign_id'], $campaign_row['instance_id']);
     }
 
-    if ($campaign_id !== NULL && $campaign_id > 0 && is_array($target) && (int) $target['campaign_id'] === 0) {
+    if ($campaign_id !== NULL && $campaign_id > 0) {
       throw new \InvalidArgumentException('Campaign actor not found: ' . $character_id);
     }
 
@@ -895,28 +854,12 @@ class CharacterStateService {
       if (!empty($state['champion_state']['code_suspended'])) {
         throw new \InvalidArgumentException('Champion code violation suspends Focus Points until atonement');
       }
-      // Check and consume focus point
-      $current = $state['resources']['focusPoints']['current'] ?? 0;
-      if ($current <= 0) {
-        throw new \InvalidArgumentException('No focus points remaining');
-      }
-      $state['resources']['focusPoints']['current'] = $current - 1;
-      if (is_array($state['champion_state']['focus_pool'] ?? NULL)) {
-        $state['champion_state']['focus_pool']['current'] = $current - 1;
-        $state['champion_state']['focus_points_spent_since_refocus'] =
-          (int) ($state['champion_state']['focus_points_spent_since_refocus'] ?? 0)
-          + 1;
-      }
-      if (is_array($state['monk_state']['focus_pool'] ?? NULL)) {
-        $state['monk_state']['focus_pool']['current'] = $current - 1;
-        $state['monk_state']['focus_points_spent_since_refocus'] =
-          (int) ($state['monk_state']['focus_points_spent_since_refocus'] ?? 0)
-          + 1;
-      }
+      $spend = $this->focusSpellRuntime->spend($state, $spell_id);
+      $state = $spend['state'];
       
       $result = [
         'level' => 'focus',
-        'remaining' => $state['resources']['focusPoints']['current'],
+        'remaining' => $spend['remaining'],
       ];
     }
     else {
@@ -1457,10 +1400,10 @@ class CharacterStateService {
       $item['consumable_stats']['focus_points'] ?? NULL,
     ]);
     if ($focus_point_delta > 0) {
-      $focus_max = (int) ($state['resources']['focusPoints']['max'] ?? $focus_point_delta);
-      $focus_current = (int) ($state['resources']['focusPoints']['current'] ?? 0);
-      $state['resources']['focusPoints']['current'] = min($focus_max, $focus_current + $focus_point_delta);
-      $state['resources']['focusPoints']['max'] = max($focus_max, (int) $state['resources']['focusPoints']['current']);
+      $state = $this->focusSpellRuntime->refocus(
+        $state,
+        $focus_point_delta
+      );
       $effects['focus_points'] = [
         'delta' => $focus_point_delta,
         'current' => (int) $state['resources']['focusPoints']['current'],
@@ -1970,16 +1913,6 @@ class CharacterStateService {
       }
       $character_id = (string) $campaign_row['id'];
       $current_state = json_decode((string) ($campaign_row['state_data'] ?? ''), TRUE);
-      $binding = (new StorylineActorSourceBindingStorage($this->database))->validateStateMarkers(
-        (int) $campaign_row['id'],
-        is_array($current_state) ? $current_state : [],
-        $state,
-        $character_id,
-      );
-      $bound_hash = $binding['source_hash'] ?? NULL;
-      if ($bound_hash !== NULL) {
-        $state['storyline_actor_source_hash'] = $bound_hash;
-      }
       $state = \Drupal\dungeoncrawler_content\Service\Actor\CampaignActorIdentityResolver::preserveRuntimeIdentity(
         is_array($current_state) ? $current_state : [], $state
       );
@@ -2185,67 +2118,22 @@ class CharacterStateService {
   private function loadCampaignCharacter(?int $campaign_id, ?string $instance_id, int $character_id): ?array {
     $query = $this->database->select('dc_campaign_characters', 'cc')
       ->fields('cc', ['id', 'campaign_id', 'character_id', 'source_character_id', 'instance_id', 'type', 'state_data', 'location_type', 'location_ref', 'updated'])
-      ->condition('campaign_id', 0, '>');
-
-    $identity_group = $query->orConditionGroup()
-      ->condition('id', $character_id)
-      ->condition('source_character_id', $character_id);
-    $query->condition($identity_group);
+      ->condition('cc.campaign_id', 0, '>')
+      ->condition('cc.id', $character_id);
 
     if ($campaign_id !== NULL) {
-      $query->condition('campaign_id', $campaign_id);
+      $query->condition('cc.campaign_id', $campaign_id);
     }
 
     if ($instance_id !== NULL) {
-      $query->condition('instance_id', $instance_id);
+      $query->condition('cc.instance_id', $instance_id);
     }
 
-    $query->orderBy('updated', 'DESC');
+    $query->orderBy('cc.updated', 'DESC');
     $query->range(0, 1);
 
     $row = $query->execute()->fetchAssoc();
     return $row ?: NULL;
-  }
-
-  private function findBoundCampaignActorForSource(int $source_id, ?int $campaign_id, ?string $instance_id): ?array {
-    if (!$this->database->schema()->tableExists(StorylineActorSourceBindingStorage::TABLE)) {
-      return NULL;
-    }
-    $query = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'instance_id'])
-      ->condition('c.campaign_id', 0, '>')
-      ->condition('c.source_character_id', $source_id);
-    if ($campaign_id !== NULL) {
-      $query->condition('c.campaign_id', $campaign_id);
-    }
-    if ($instance_id !== NULL) {
-      $query->condition('c.instance_id', $instance_id);
-    }
-    $bound_query = clone $query;
-    $bound_query->innerJoin(StorylineActorSourceBindingStorage::TABLE, 'b', 'b.campaign_character_id = c.id');
-    $bound_rows = $bound_query->execute()->fetchAll(\PDO::FETCH_ASSOC);
-    if ($bound_rows === []) {
-      return NULL;
-    }
-    if (count($bound_rows) !== 1 || (int) $query->countQuery()->execute()->fetchField() !== 1) {
-      throw new \UnexpectedValueException('storyline_actor_source_runtime_ambiguous:' . $source_id);
-    }
-    $bound = $bound_rows[0];
-    if ($instance_id !== NULL && $bound['instance_id'] !== $instance_id) {
-      throw new \UnexpectedValueException('storyline_actor_source_runtime_identity_invalid:' . $source_id);
-    }
-    $storage = new StorylineActorSourceBindingStorage($this->database);
-    if ($storage->find((int) $bound['id']) === NULL) {
-      throw new \UnexpectedValueException('storyline_actor_binding_missing:' . $bound['id']);
-    }
-    return $bound;
-  }
-
-  private function assertBoundActorScope(array $binding, ?int $campaign_id, ?string $instance_id, string $character_id): void {
-    if (($campaign_id !== NULL && $campaign_id !== (int) $binding['campaign_id'])
-      || ($instance_id !== NULL && $instance_id !== $binding['instance_id'])) {
-      throw new \UnexpectedValueException('storyline_actor_binding_scope_mismatch:' . $character_id);
-    }
   }
 
   /**
@@ -2329,9 +2217,6 @@ class CharacterStateService {
           $participant_max_hp = array_key_exists('max_hp', $participant) ? (int) $participant['max_hp'] : NULL;
           if ($participant_current_hp !== NULL) {
             $runtime_hit_points['current'] = $participant_current_hp;
-            if (($runtime_hit_points['max'] ?? 0) <= 0) {
-              $runtime_hit_points['max'] = $participant_current_hp;
-            }
           }
           if ($participant_max_hp !== NULL && $participant_max_hp > 0) {
             $runtime_hit_points['max'] = $participant_max_hp;
@@ -2362,36 +2247,28 @@ class CharacterStateService {
   /**
    * Extract baseline HP from runtime actor payload.
    *
-   * @return array{current:int,max:int}
+   * @return array{current?:int,max?:int}
    */
   private function extractRuntimeActorHitPoints(array $runtime_actor_payload): array {
-    $stats = is_array($runtime_actor_payload['state']['stats'] ?? NULL)
-      ? $runtime_actor_payload['state']['stats']
-      : [];
-    $character_data = is_array($runtime_actor_payload['state']['character_data'] ?? NULL)
-      ? $runtime_actor_payload['state']['character_data']
-      : [];
-    $character_data_stats = is_array($character_data['stats'] ?? NULL)
-      ? $character_data['stats']
-      : [];
+    $state = is_array($runtime_actor_payload['state'] ?? NULL) ? $runtime_actor_payload['state'] : [];
+    $hit_points = is_array($state['hit_points'] ?? NULL) ? $state['hit_points'] : [];
+    $metadata_stats = is_array($state['metadata']['stats'] ?? NULL) ? $state['metadata']['stats'] : [];
+    $stats = is_array($state['stats'] ?? NULL) ? $state['stats'] : [];
+    $character_data_stats = is_array($state['character_data']['stats'] ?? NULL) ? $state['character_data']['stats'] : [];
 
-    $current = (int) (
-      $stats['currentHp']
-      ?? $character_data_stats['currentHp']
-      ?? 0
-    );
-    $max = (int) (
-      $stats['maxHp']
-      ?? $character_data_stats['maxHp']
-      ?? $current
-    );
-    if ($max <= 0 && $current > 0) {
-      $max = $current;
+    $current = $hit_points['current'] ?? $state['hp_current'] ?? $metadata_stats['currentHp']
+      ?? $stats['currentHp'] ?? $character_data_stats['currentHp'] ?? NULL;
+    $max = $hit_points['max'] ?? $state['hp_max'] ?? $metadata_stats['maxHp']
+      ?? $stats['maxHp'] ?? $character_data_stats['maxHp'] ?? NULL;
+
+    $result = [];
+    if ($current !== NULL) {
+      $result['current'] = (int) $current;
     }
-    return [
-      'current' => $current,
-      'max' => $max,
-    ];
+    if ($max !== NULL) {
+      $result['max'] = (int) $max;
+    }
+    return $result;
   }
 
   /**
@@ -2400,7 +2277,9 @@ class CharacterStateService {
    * @return array<int, array<string,mixed>>
    */
   private function extractRuntimeActorConditions(array $runtime_actor_payload): array {
-    $raw_conditions = $runtime_actor_payload['state']['conditions'] ?? [];
+    $raw_conditions = $runtime_actor_payload['state']['conditions']
+      ?? $runtime_actor_payload['state']['metadata']['conditions']
+      ?? [];
     if (!is_array($raw_conditions)) {
       $raw_conditions = [];
     }

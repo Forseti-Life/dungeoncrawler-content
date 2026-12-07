@@ -86,6 +86,9 @@ class ContainerManagementService {
     if (!isset(self::CONTAINER_TYPES[$container_type])) {
       throw new \InvalidArgumentException("Invalid container type: {$container_type}");
     }
+    if ($campaign_id === NULL || $campaign_id <= 0) {
+      throw new \InvalidArgumentException('container_campaign_required:' . $container_id);
+    }
 
     // Check if container exists
     $existing = $this->database->select('dc_campaign_item_instances', 'i')
@@ -107,6 +110,7 @@ class ContainerManagementService {
       'type' => 'container',
       'container_type' => $container_type,
       'capacity' => $capacity,
+      'container_stats' => ['capacity' => $capacity, 'container_type' => $container_type],
       'is_container' => TRUE,
       'lock_status' => $metadata['lock_status'] ?? 'unlocked',
       'locked_dc' => $metadata['locked_dc'] ?? NULL,
@@ -116,11 +120,12 @@ class ContainerManagementService {
       'metadata' => $metadata,
     ];
 
+    (new CampaignItemDefinitionStorage($this->database))->ensureGenerated($campaign_id, $container_id, $container_data);
     $this->database->insert('dc_campaign_item_instances')
       ->fields([
-        'campaign_id' => $campaign_id ?? 0,
+        'campaign_id' => $campaign_id,
         'item_instance_id' => $container_id,
-        'item_id' => $container_type,
+        'item_id' => $container_id,
         'location_type' => 'container',
         'location_ref' => $metadata['location_ref'] ?? '',
         'quantity' => 1,
@@ -153,9 +158,10 @@ class ContainerManagementService {
    *   If container not found.
    */
   public function getContainer(string $container_id, ?int $campaign_id = NULL): array {
-    $this->assertInventoryCompositionReady();
+    $campaign_id = $this->requireContainerCampaignId($container_id, $campaign_id);
     $row = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i')
+      ->condition('campaign_id', $campaign_id)
       ->condition('item_instance_id', $container_id)
       ->condition('location_type', 'container')
       ->execute()
@@ -192,9 +198,10 @@ class ContainerManagementService {
    *   Items in container.
    */
   public function getContainerContents(string $container_id, ?int $campaign_id = NULL): array {
-    $this->assertInventoryCompositionReady();
+    $campaign_id = $this->requireContainerCampaignId($container_id, $campaign_id);
     $items = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i')
+      ->condition('campaign_id', $campaign_id)
       ->condition('location_ref', $container_id)
       ->condition('location_type', 'container')
       ->execute()
@@ -224,17 +231,22 @@ class ContainerManagementService {
    * @throws \InvalidArgumentException
    *   If container not found.
    */
-  public function lockContainer(string $container_id, int $lock_dc = 15): array {
-    return $this->withInventoryMutationGuard(fn(): array => $this->lockGuardedContainer($container_id, $lock_dc));
+  public function lockContainer(string $container_id, int $lock_dc = 15, ?int $campaign_id = NULL): array {
+    return $this->withInventoryMutationGuard(
+      fn(): array => $this->lockGuardedContainer($container_id, $lock_dc, $campaign_id)
+    );
   }
 
   /**
    * Locks a container while holding the inventory mutation guard.
    */
-  private function lockGuardedContainer(string $container_id, int $lock_dc): array {
+  private function lockGuardedContainer(string $container_id, int $lock_dc, ?int $campaign_id): array {
+    $campaign_id = $this->requireContainerCampaignId($container_id, $campaign_id);
     $row = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i')
+      ->condition('campaign_id', $campaign_id)
       ->condition('item_instance_id', $container_id)
+      ->condition('campaign_id', $campaign_id)
       ->condition('location_type', 'container')
       ->execute()
       ->fetchAssoc();
@@ -275,17 +287,22 @@ class ContainerManagementService {
    * @throws \InvalidArgumentException
    *   If container not found.
    */
-  public function unlockContainer(string $container_id): array {
-    return $this->withInventoryMutationGuard(fn(): array => $this->unlockGuardedContainer($container_id));
+  public function unlockContainer(string $container_id, ?int $campaign_id = NULL): array {
+    return $this->withInventoryMutationGuard(
+      fn(): array => $this->unlockGuardedContainer($container_id, $campaign_id)
+    );
   }
 
   /**
    * Unlocks a container while holding the inventory mutation guard.
    */
-  private function unlockGuardedContainer(string $container_id): array {
+  private function unlockGuardedContainer(string $container_id, ?int $campaign_id): array {
+    $campaign_id = $this->requireContainerCampaignId($container_id, $campaign_id);
     $row = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i')
+      ->condition('campaign_id', $campaign_id)
       ->condition('item_instance_id', $container_id)
+      ->condition('campaign_id', $campaign_id)
       ->condition('location_type', 'container')
       ->execute()
       ->fetchAssoc();
@@ -325,10 +342,11 @@ class ContainerManagementService {
    * @throws \InvalidArgumentException
    *   If container not found.
    */
-  public function isLocked(string $container_id): bool {
-    $this->assertInventoryCompositionReady();
+  public function isLocked(string $container_id, ?int $campaign_id = NULL): bool {
+    $campaign_id = $this->requireContainerCampaignId($container_id, $campaign_id);
     $state_data = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i', ['state_data'])
+      ->condition('campaign_id', $campaign_id)
       ->condition('item_instance_id', $container_id)
       ->condition('location_type', 'container')
       ->execute()
@@ -380,6 +398,7 @@ class ContainerManagementService {
     string $destination_location_ref,
     ?int $campaign_id,
   ): array {
+    $campaign_id = $this->requireContainerCampaignId($container_id, $campaign_id);
     // Get contents.
     $items = $this->getContainerContents($container_id, $campaign_id);
 
@@ -392,12 +411,14 @@ class ContainerManagementService {
           'updated' => time(),
         ])
         ->condition('item_instance_id', $item['item_instance_id'])
+        ->condition('campaign_id', $campaign_id)
         ->execute();
     }
 
     // Delete container.
     $this->database->delete('dc_campaign_item_instances')
       ->condition('item_instance_id', $container_id)
+      ->condition('campaign_id', $campaign_id)
       ->execute();
 
     return [
@@ -419,9 +440,10 @@ class ContainerManagementService {
    *   Total bulk of contents.
    */
   public function calculateContainerBulk(string $container_id, ?int $campaign_id = NULL): float {
-    $this->assertInventoryCompositionReady();
+    $campaign_id = $this->requireContainerCampaignId($container_id, $campaign_id);
     $items = $this->database->select('dc_campaign_item_instances', 'i')
       ->fields('i', ['state_data', 'quantity'])
+      ->condition('campaign_id', $campaign_id)
       ->condition('location_ref', $container_id)
       ->condition('location_type', 'container')
       ->execute()
@@ -488,27 +510,34 @@ class ContainerManagementService {
   }
 
   /**
-   * Legacy container queries are unscoped even when given a campaign ID.
-   */
-  private function assertInventoryCompositionReady(): void {
-    (new StorylineActorSourceBindingStorage($this->database))
-      ->assertCampaignInventoryCompositionReady(NULL);
-  }
-
-  /**
    * Holds unscoped actor guards for legacy container mutations.
    */
   private function withInventoryMutationGuard(callable $operation): array {
     $transaction = $this->database->startTransaction();
     try {
-      (new StorylineActorSourceBindingStorage($this->database))
-        ->assertCampaignInventoryCompositionReady(NULL, TRUE);
       return $operation();
     }
     catch (\Throwable $exception) {
       $transaction->rollBack();
       throw $exception;
     }
+  }
+
+  private function requireContainerCampaignId(string $container_id, ?int $campaign_id): int {
+    if ($campaign_id !== NULL && $campaign_id > 0) {
+      return $campaign_id;
+    }
+    $ids = $this->database->select('dc_campaign_item_instances', 'i')
+      ->fields('i', ['campaign_id'])
+      ->condition('item_instance_id', $container_id)
+      ->condition('location_type', 'container')
+      ->range(0, 2)
+      ->execute()
+      ->fetchCol();
+    if (count($ids) !== 1 || (int) $ids[0] <= 0) {
+      throw new \InvalidArgumentException('container_campaign_required:' . $container_id);
+    }
+    return (int) $ids[0];
   }
 
 }

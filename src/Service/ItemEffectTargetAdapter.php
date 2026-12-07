@@ -45,13 +45,8 @@ final class ItemEffectTargetAdapter implements EffectTargetAdapterInterface {
       ['modifier_effect', 'effect_instance_upsert', 'effect_instance_remove'],
       TRUE
     );
-    // Effect mutations identify items without a campaign-scoped lookup.
-    $campaign_id = !$effect_mutation && isset($context['campaign_id'])
-      ? (int) $context['campaign_id'] : NULL;
     $transaction = $this->database->startTransaction();
     try {
-      (new StorylineActorSourceBindingStorage($this->database))
-        ->assertCampaignInventoryCompositionReady($campaign_id, TRUE);
       return $this->applyGuardedMutation($target, $mutation, $context, $effect_mutation);
     }
     catch (\Throwable $exception) {
@@ -195,7 +190,7 @@ final class ItemEffectTargetAdapter implements EffectTargetAdapterInterface {
       }
       $state['conditions'] = $conditions;
     }
-    elseif ($kind === 'movement') {
+    elseif (in_array($kind, ['movement', 'forced_movement'], TRUE)) {
       if (!in_array(
         strtolower((string) ($row['location_type'] ?? '')),
         ['room', 'world'],
@@ -209,11 +204,7 @@ final class ItemEffectTargetAdapter implements EffectTargetAdapterInterface {
         $row,
         $state
       );
-      $raw_bulk = $state['bulk']
-        ?? $state['inventory_metadata']['bulk']
-        ?? $state['definition']['bulk']
-        ?? $definition_payload['bulk']
-        ?? NULL;
+      $raw_bulk = $definition_payload['bulk'] ?? NULL;
       $bulk = $this->normalizeBulk($raw_bulk);
       if ($bulk === NULL) {
         throw new \RuntimeException(
@@ -351,7 +342,7 @@ final class ItemEffectTargetAdapter implements EffectTargetAdapterInterface {
   }
 
   /**
-   * Resolve the current published item definition used by an instance.
+   * Resolve the campaign item definition used by an instance.
    *
    * @param array<string, mixed> $row
    * @param array<string, mixed> $state
@@ -362,13 +353,13 @@ final class ItemEffectTargetAdapter implements EffectTargetAdapterInterface {
     array $row,
     array $state
   ): array {
-    if (is_array($state['transient_campaign_item'] ?? NULL) && is_array($state['definition_payload'] ?? NULL)) {
-      return $state['definition_payload'];
+    if (is_array($state['transient_campaign_item'] ?? NULL)) {
+      return $state;
     }
-    $published = (new CanonicalItemVersionStorage($this->database))
-      ->loadCurrent((string) ($row['item_id'] ?? ''));
+    $source = (new CampaignItemDefinitionStorage($this->database))
+      ->require((int) ($row['campaign_id'] ?? 0), (string) ($row['item_id'] ?? ''));
     return $this->decodeDefinitionPayload(
-      (string) $published['schema_data'],
+      (string) $source['schema_data'],
       (string) ($row['item_instance_id'] ?? '')
     );
   }

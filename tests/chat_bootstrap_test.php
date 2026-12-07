@@ -100,8 +100,8 @@ if ($campaign_id > 0) {
   assert_equals('party', $party['session_type'] ?? '', 'Party session type correct');
 
   // 1d: Dungeon session exists for the starter dungeon.
-  // The dungeon_id should be in dc_campaign_dungeons.
-  $dungeon_row = $db->select('dc_campaign_dungeons', 'd')
+  // The dungeon_id should be in dc_campaign_maps.
+  $dungeon_row = $db->select('dc_campaign_maps', 'd')
     ->fields('d', ['dungeon_id'])
     ->condition('campaign_id', $campaign_id)
     ->orderBy('id', 'DESC')
@@ -212,7 +212,7 @@ if ($campaign_id > 0) {
 echo "\n--- Test 6: Seed dungeon_data has canonical starter scene intro ---\n";
 // ============================================================================
 if ($campaign_id > 0) {
-  $dungeon_data_raw = $db->select('dc_campaign_dungeons', 'd')
+  $dungeon_data_raw = $db->select('dc_campaign_maps', 'd')
     ->fields('d', ['dungeon_data'])
     ->condition('campaign_id', $campaign_id)
     ->orderBy('id', 'DESC')
@@ -300,9 +300,9 @@ echo "\n--- Cleanup ---\n";
 if ($campaign_id > 0) {
   $sessionManager->deleteAllForCampaign($campaign_id);
   $db->delete('dc_campaigns')->condition('id', $campaign_id)->execute();
-  $db->delete('dc_campaign_dungeons')->condition('campaign_id', $campaign_id)->execute();
-  $db->delete('dc_campaign_rooms')->condition('campaign_id', $campaign_id)->execute();
-  $db->delete('dc_campaign_room_states')->condition('campaign_id', $campaign_id)->execute();
+  $db->delete('dc_campaign_maps')->condition('campaign_id', $campaign_id)->execute();
+  $db->delete('dc_campaign_districts')->condition('campaign_id', $campaign_id)->execute();
+  $db->delete('dc_campaign_district_states')->condition('campaign_id', $campaign_id)->execute();
   $db->delete('dc_campaign_content_registry')->condition('campaign_id', $campaign_id)->execute();
   $db->delete('dc_campaign_characters')->condition('campaign_id', $campaign_id)->execute();
   if ($db->schema()->tableExists('dungeoncrawler_content_quest_templates')) {
@@ -317,9 +317,9 @@ if ($campaign_id > 0) {
 if (isset($campaign_id_2) && $campaign_id_2 > 0) {
   $sessionManager->deleteAllForCampaign($campaign_id_2);
   $db->delete('dc_campaigns')->condition('id', $campaign_id_2)->execute();
-  $db->delete('dc_campaign_dungeons')->condition('campaign_id', $campaign_id_2)->execute();
-  $db->delete('dc_campaign_rooms')->condition('campaign_id', $campaign_id_2)->execute();
-  $db->delete('dc_campaign_room_states')->condition('campaign_id', $campaign_id_2)->execute();
+  $db->delete('dc_campaign_maps')->condition('campaign_id', $campaign_id_2)->execute();
+  $db->delete('dc_campaign_districts')->condition('campaign_id', $campaign_id_2)->execute();
+  $db->delete('dc_campaign_district_states')->condition('campaign_id', $campaign_id_2)->execute();
   $db->delete('dc_campaign_content_registry')->condition('campaign_id', $campaign_id_2)->execute();
   $db->delete('dc_campaign_characters')->condition('campaign_id', $campaign_id_2)->execute();
   if ($db->schema()->tableExists('dc_campaign_quests')) {

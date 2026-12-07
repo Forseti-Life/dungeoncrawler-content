@@ -58,7 +58,7 @@ function find_room(array $dungeon_data, string $room_id): ?array {
 }
 
 function persist_dungeon_data($db, int $campaign_id, array $dungeon_data): void {
-  $db->update('dc_campaign_dungeons')
+  $db->update('dc_campaign_maps')
     ->fields([
       'dungeon_data' => json_encode($dungeon_data),
       'updated' => time(),
@@ -94,8 +94,8 @@ function cleanup_campaign($db, int $campaign_id): void {
 
   $db->delete('dc_ai_sessions')->condition('campaign_id', $campaign_id)->execute();
   $db->delete('dc_campaign_characters')->condition('campaign_id', $campaign_id)->execute();
-  $db->delete('dc_campaign_rooms')->condition('campaign_id', $campaign_id)->execute();
-  $db->delete('dc_campaign_dungeons')->condition('campaign_id', $campaign_id)->execute();
+  $db->delete('dc_campaign_districts')->condition('campaign_id', $campaign_id)->execute();
+  $db->delete('dc_campaign_maps')->condition('campaign_id', $campaign_id)->execute();
   $db->delete('dc_campaigns')->condition('id', $campaign_id)->execute();
 }
 
@@ -128,7 +128,7 @@ try {
 
   assert_true($campaign_id > 0, 'Test campaign created');
 
-  $dungeon_data_raw = $db->select('dc_campaign_dungeons', 'd')
+  $dungeon_data_raw = $db->select('dc_campaign_maps', 'd')
     ->fields('d', ['dungeon_data'])
     ->condition('campaign_id', $campaign_id)
     ->orderBy('id', 'DESC')

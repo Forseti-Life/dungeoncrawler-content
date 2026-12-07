@@ -102,7 +102,7 @@ foreach ($releases as $selected) {
     throw new \RuntimeException(sprintf('Campaign %d is missing active dungeon/room pointers.', $campaign_id));
   }
 
-  $campaign_dungeon = $database->select('dc_campaign_dungeons', 'd')
+  $campaign_dungeon = $database->select('dc_campaign_maps', 'd')
     ->fields('d', ['dungeon_id', 'dungeon_data', 'source_dungeon_id'])
     ->condition('d.campaign_id', $campaign_id)
     ->condition('d.dungeon_id', $runtime_dungeon_id)
@@ -135,7 +135,7 @@ foreach ($releases as $selected) {
     throw new \RuntimeException(sprintf('Campaign %d runtime dungeon has no room placements/runtime rooms.', $campaign_id));
   }
 
-  $room_count = (int) $database->select('dc_campaign_rooms', 'r')
+  $room_count = (int) $database->select('dc_campaign_districts', 'r')
     ->condition('r.campaign_id', $campaign_id)
     ->countQuery()
     ->execute()
@@ -143,7 +143,7 @@ foreach ($releases as $selected) {
   if ($room_count < 1) {
     throw new \RuntimeException(sprintf('Campaign %d has no runtime campaign rooms.', $campaign_id));
   }
-  $runtime_rooms = $database->select('dc_campaign_rooms', 'r')
+  $runtime_rooms = $database->select('dc_campaign_districts', 'r')
     ->fields('r', ['room_id'])
     ->condition('r.campaign_id', $campaign_id)
     ->execute()
@@ -232,7 +232,7 @@ foreach ($releases as $selected) {
     ));
   }
 
-  $active_room = $database->select('dc_campaign_rooms', 'r')
+  $active_room = $database->select('dc_campaign_districts', 'r')
     ->fields('r', ['room_id', 'layout_data'])
     ->condition('r.campaign_id', $campaign_id)
     ->condition('r.room_id', $active_room_id)
@@ -240,7 +240,7 @@ foreach ($releases as $selected) {
     ->execute()
     ->fetchAssoc();
   if (!is_array($active_room)) {
-    throw new \RuntimeException(sprintf('Campaign %d active room %s is missing from dc_campaign_rooms.', $campaign_id, $active_room_id));
+    throw new \RuntimeException(sprintf('Campaign %d active room %s is missing from dc_campaign_districts.', $campaign_id, $active_room_id));
   }
   $layout = json_decode((string) ($active_room['layout_data'] ?? '{}'), TRUE);
   if (!is_array($layout)) {

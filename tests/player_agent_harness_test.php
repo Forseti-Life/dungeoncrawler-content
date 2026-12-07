@@ -55,8 +55,8 @@ function cleanup_player_agent_campaign($db, int $campaign_id): void {
 
   $db->delete('dc_ai_sessions')->condition('campaign_id', $campaign_id)->execute();
   $db->delete('dc_campaign_characters')->condition('campaign_id', $campaign_id)->execute();
-  $db->delete('dc_campaign_rooms')->condition('campaign_id', $campaign_id)->execute();
-  $db->delete('dc_campaign_dungeons')->condition('campaign_id', $campaign_id)->execute();
+  $db->delete('dc_campaign_districts')->condition('campaign_id', $campaign_id)->execute();
+  $db->delete('dc_campaign_maps')->condition('campaign_id', $campaign_id)->execute();
   $db->delete('dc_campaigns')->condition('id', $campaign_id)->execute();
 }
 
@@ -79,7 +79,7 @@ try {
   $campaign_id = $init->initializeCampaign($uid, 'Player Agent Harness Test Campaign', 'classic_dungeon', 'normal');
   assert_player_agent($campaign_id > 0, 'Test campaign created');
 
-  $dungeon_data_raw = $db->select('dc_campaign_dungeons', 'd')
+  $dungeon_data_raw = $db->select('dc_campaign_maps', 'd')
     ->fields('d', ['dungeon_data'])
     ->condition('campaign_id', $campaign_id)
     ->orderBy('id', 'DESC')
@@ -154,7 +154,7 @@ try {
   $dungeon_data['game_state']['turn'] = NULL;
   $dungeon_data['game_state']['initiative_order'] = NULL;
 
-  $db->update('dc_campaign_dungeons')
+  $db->update('dc_campaign_maps')
     ->fields([
       'dungeon_data' => json_encode($dungeon_data),
       'updated' => time(),
@@ -187,7 +187,7 @@ try {
   assert_player_agent(in_array($room_b, $run_state['memory']['visited_rooms'] ?? [], TRUE), 'Run state records newly visited room');
   assert_player_agent(($run_state['progress']['visited_room_count'] ?? 0) >= 2, 'Progress tracks visited room count');
 
-  $latest_dungeon_raw = $db->select('dc_campaign_dungeons', 'd')
+  $latest_dungeon_raw = $db->select('dc_campaign_maps', 'd')
     ->fields('d', ['dungeon_data'])
     ->condition('campaign_id', $campaign_id)
     ->orderBy('id', 'DESC')

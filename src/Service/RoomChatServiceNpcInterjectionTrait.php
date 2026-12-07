@@ -266,29 +266,32 @@ trait RoomChatServiceNpcInterjectionTrait {
       return NULL;
     }
 
-    $candidate_ids = array_filter([
-      (string) ($participant['entity_ref'] ?? ''),
-      (string) ($participant['entity_id'] ?? ''),
-      (string) ($participant['participant_ref'] ?? ''),
-      (string) ($participant['id'] ?? ''),
-    ]);
+    $actor_id = trim((string) ($participant['entity_id'] ?? ''));
+    $candidate_ids = $actor_id !== ''
+      ? [$actor_id]
+      : array_filter([
+        is_string($participant['entity_ref'] ?? NULL) ? $participant['entity_ref'] : '',
+        (string) ($participant['participant_ref'] ?? ''),
+        (string) ($participant['id'] ?? ''),
+      ]);
+    if ($candidate_ids !== []) {
+      foreach ($room_npcs as $npc) {
+        if (in_array((string) ($npc['entity_ref'] ?? ''), $candidate_ids, TRUE)) {
+          return $npc;
+        }
+      }
+      return NULL;
+    }
+
     $candidate_names = array_filter([
       (string) ($participant['display_name'] ?? ''),
       (string) ($participant['name'] ?? ''),
     ]);
-
-    foreach ($room_npcs as $npc) {
-      $entity_ref = (string) ($npc['entity_ref'] ?? '');
-      $display_name = (string) ($npc['profile']['display_name'] ?? '');
-      if ($entity_ref !== '' && in_array($entity_ref, $candidate_ids, TRUE)) {
-        return $npc;
-      }
-      if ($display_name !== '' && in_array($display_name, $candidate_names, TRUE)) {
-        return $npc;
-      }
-    }
-
-    return NULL;
+    $matches = array_values(array_filter($room_npcs, static function (array $npc) use ($candidate_names): bool {
+      $name = (string) ($npc['profile']['display_name'] ?? '');
+      return $name !== '' && in_array($name, $candidate_names, TRUE);
+    }));
+    return count($matches) === 1 ? $matches[0] : NULL;
   }
 
   /**
@@ -569,6 +572,13 @@ trait RoomChatServiceNpcInterjectionTrait {
     }
 
     $profile = is_array($npc['profile'] ?? NULL) ? $npc['profile'] : [];
+    $chat = is_array($dungeon_data['rooms'][$room_index]['chat'] ?? NULL)
+      ? $dungeon_data['rooms'][$room_index]['chat']
+      : [];
+    $scoped_chat = $this->filterRoomChatForActor(
+      $chat,
+      (string) ($npc['entity_ref'] ?? '')
+    );
     $resolved_attitude = $this->resolveActorDispositionAttitude(
       $campaign_id,
       (string) ($npc['entity_ref'] ?? ''),
@@ -585,7 +595,7 @@ trait RoomChatServiceNpcInterjectionTrait {
       'npc' => $npc['entity_ref'] ?? '',
       'player' => $player_message,
       'gm' => $gm_narrative,
-      'transcript' => $this->buildRoomConversationTranscript($dungeon_data['rooms'][$room_index]['chat'] ?? [], 4),
+      'transcript' => $this->buildRoomConversationTranscript($scoped_chat, 4),
       'attitude' => $resolved_attitude,
     ]));
     $cache_started_at = hrtime(true);
@@ -614,14 +624,9 @@ trait RoomChatServiceNpcInterjectionTrait {
       }
     }
 
-    $session_key = $this->sessionManager->npcSessionKey($campaign_id, $npc['entity_ref']);
-    $session_context = $this->buildCompactSessionContext($session_key, $campaign_id, 2, 650, 260);
-
     $user_prompt = "NPC considering whether to speak this turn:\n{$desc}";
-    if ($session_context) {
-      $user_prompt .= "\nPrior conversations: {$session_context}";
-    }
-    $user_prompt .= "\n\nCurrent room conversation:\n" . $this->buildRoomConversationTranscript($dungeon_data['rooms'][$room_index]['chat'] ?? [], 4);
+    $user_prompt .= "\n\nCurrent room conversation:\n"
+      . $this->buildRoomConversationTranscript($scoped_chat, 4);
     $user_prompt .= "\n\nLatest exchange:\nPlayer: {$player_message}\nGame Master: {$gm_narrative}";
 
     if ($active_character_data) {
@@ -716,7 +721,17 @@ PROMPT;
 
     if (empty($dialogue_payload['text'])) {
       $stage_started_at = hrtime(true);
-      $this->feedRoomChatToNpcSessions($campaign_id, $room_npcs, $player_message, $gm_narrative);
+      $this->feedRoomChatToNpcSessions(
+        $campaign_id,
+        $room_npcs,
+        $player_message,
+        $gm_narrative,
+        NULL,
+        NULL,
+        is_array($dungeon_data['rooms'][$room_index]['chat'] ?? NULL)
+          ? $dungeon_data['rooms'][$room_index]['chat']
+          : []
+      );
       $this->recordDebugStage('npc.interjection_feed_sessions_empty_dialogue', $stage_started_at, [
         'npc_entity' => $speaker_ref,
         'room_npc_count' => count($room_npcs),
@@ -771,6 +786,12 @@ PROMPT;
     }
     $stage_started_at = hrtime(true);
     $npc_message = $this->buildCharacterDialogueChatMessage($dialogue_payload, NULL, $encounter_prefix);
+    $npc_message = $this->decorateMessageWithSensoryScope(
+      $npc_message,
+      $dungeon_data,
+      $room_id,
+      $speaker_ref
+    );
     $this->recordDebugStage('npc.interjection_build_chat_message', $stage_started_at, [
       'npc_entity' => $speaker_ref,
       'message_length' => strlen((string) ($npc_message['message'] ?? '')),
@@ -808,7 +829,18 @@ PROMPT;
       'npc_entity' => $speaker_ref,
     ]);
     $stage_started_at = hrtime(true);
-    $context_for_npc = $this->buildRoomObservationFromChat(array_slice($dungeon_data['rooms'][$room_index]['chat'] ?? [], 0, -1));
+    $context_for_npc = $this->buildRoomObservationFromChat(
+      $this->filterRoomChatForActor(
+        array_slice(
+          is_array($dungeon_data['rooms'][$room_index]['chat'] ?? NULL)
+            ? $dungeon_data['rooms'][$room_index]['chat']
+            : [],
+          0,
+          -1
+        ),
+        $speaker_ref
+      )
+    );
     $this->recordDebugStage('npc.interjection_build_room_observation', $stage_started_at, [
       'npc_entity' => $speaker_ref,
       'observation_length' => strlen($context_for_npc),
@@ -900,7 +932,10 @@ PROMPT;
         $player_message,
         $gm_narrative,
         [$speaker_ref],
-        $room_observation
+        $room_observation,
+        is_array($dungeon_data['rooms'][$room_index]['chat'] ?? NULL)
+          ? $dungeon_data['rooms'][$room_index]['chat']
+          : []
       );
       $this->recordDebugStage('npc.interjection_feed_room_sessions', $stage_started_at, [
         'npc_entity' => $speaker_ref,
@@ -911,7 +946,13 @@ PROMPT;
     // Bridge into hierarchical session system.
     $stage_started_at = hrtime(true);
     $this->bridgeNpcInterjectionToSessionSystem(
-      $campaign_id, $dungeon_id, $room_id, $speaker_name, $npc_dialogue, $speaker_ref
+      $campaign_id,
+      $dungeon_id,
+      $room_id,
+      $speaker_name,
+      $npc_dialogue,
+      $speaker_ref,
+      $npc_message['sensory_scope']
     );
     $this->recordDebugStage('npc.interjection_bridge_session_system', $stage_started_at, [
       'npc_entity' => $speaker_ref,

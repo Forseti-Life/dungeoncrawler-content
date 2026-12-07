@@ -249,14 +249,16 @@ final class ObjectImageService {
       return $this->definitions->actorPortraitTarget($object_id);
     }
     if ($type === 'institution') {
-      $row = $this->institutions?->loadRow($object_id);
+      $reference = $this->institutions?->loadByReference($object_id);
+      $slug = is_array($reference) ? trim((string) ($reference['canonicalSlug'] ?? '')) : '';
+      $row = $slug !== '' ? $this->institutions?->loadRow($slug) : NULL;
       if (!is_array($row) || (int) ($row['id'] ?? 0) < 1) {
         throw new \OutOfBoundsException('institution_image_target_missing');
       }
       return [InstitutionLibraryService::TABLE, (string) $row['id'], 'emblem', 'original'];
     }
     if ($type === 'storyline') {
-      $this->storylines?->getDraftForViewing($object_id)
+      $this->storylines?->getDraft($object_id)
         ?? throw new \OutOfBoundsException('storyline_image_target_missing');
       return ['dungeoncrawler_content_storyline_authoring_drafts', $object_id, 'cover', 'original'];
     }

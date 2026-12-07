@@ -129,7 +129,7 @@ try {
     1, 'Island authored interaction audit', 'island_exploration', 'normal',
     ['kind' => 'module_release', 'release_id' => $release_id]
   );
-  $runtime_dungeon = $database->select('dc_campaign_dungeons', 'd')
+  $runtime_dungeon = $database->select('dc_campaign_maps', 'd')
     ->fields('d', ['dungeon_id', 'dungeon_data'])
     ->condition('campaign_id', $campaign_id)->range(0, 1)->execute()->fetchAssoc();
   $runtime = json_decode((string) $runtime_dungeon['dungeon_data'], TRUE, 512, JSON_THROW_ON_ERROR);

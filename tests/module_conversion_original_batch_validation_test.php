@@ -213,7 +213,7 @@ try {
     : NULL;
   if (($campaign_quest['status'] ?? NULL) !== 'offered'
     || count((array) ($runtime_objectives[0]['objectives'] ?? [])) !== 10
-    || (int) $database->select('dc_campaign_rooms', 'r')->condition('campaign_id', $campaign_id)->countQuery()->execute()->fetchField() !== 10) {
+    || (int) $database->select('dc_campaign_districts', 'r')->condition('campaign_id', $campaign_id)->countQuery()->execute()->fetchField() !== 10) {
     throw new \RuntimeException('Island campaign must materialize ten runtime rooms and its ten-objective quest.');
   }
   $lifecycle = \Drupal::service('dungeoncrawler_content.storyline_quest_lifecycle');

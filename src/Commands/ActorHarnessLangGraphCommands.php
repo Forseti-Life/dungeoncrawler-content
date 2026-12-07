@@ -61,6 +61,11 @@ class ActorHarnessLangGraphCommands extends DrushCommands {
       $this->io()->error('A valid owner user id is required. Provide --uid for CLI execution.');
       return self::EXIT_FAILURE;
     }
+    $principal = \Drupal\user\Entity\User::load($uid);
+    if (!$principal instanceof \Drupal\Core\Session\AccountInterface) {
+      $this->io()->error('The campaign owner account could not be loaded.');
+      return self::EXIT_FAILURE;
+    }
 
     $character_name = trim((string) ($options['character-name'] ?? ''));
     if ($character_name === '') {
@@ -102,16 +107,12 @@ class ActorHarnessLangGraphCommands extends DrushCommands {
       return self::EXIT_FAILURE;
     }
 
-    $canonical_character = $this->runtimeResolver->resolveCanonicalCharacterRecord($selected_character);
-    if ($canonical_character === NULL) {
-      $this->io()->error('Failed to resolve canonical character record.');
-      return self::EXIT_FAILURE;
-    }
-
     $runtime_record = $this->runtimeResolver->upsertRuntimeRecord(
       $campaign_id,
       $selected_character,
-      $canonical_character
+      $selected_character,
+      [],
+      $principal
     );
     if (!is_array($runtime_record) || empty($runtime_record['id'])) {
       $this->io()->error('Failed to create campaign runtime character record.');
@@ -297,7 +298,7 @@ class ActorHarnessLangGraphCommands extends DrushCommands {
       if ($room_id === '') {
         throw new \RuntimeException('actor_harness_snapshot_active_room_missing');
       }
-      $contents_json = $this->database->select('dc_campaign_rooms', 'r')
+      $contents_json = $this->database->select('dc_campaign_districts', 'r')
         ->fields('r', ['contents_data'])
         ->condition('r.campaign_id', $campaign_id)
         ->condition('r.room_id', $room_id)
@@ -688,7 +689,7 @@ class ActorHarnessLangGraphCommands extends DrushCommands {
       return NULL;
     }
     $active_room_id = trim($active_room_id);
-    $rows = $this->database->select('dc_campaign_dungeons', 'd')
+    $rows = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['dungeon_data'])
       ->condition('campaign_id', $campaign_id)
       ->orderBy('id', 'DESC')

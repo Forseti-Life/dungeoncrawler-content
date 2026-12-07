@@ -80,7 +80,7 @@ class AnimalCompanionService {
 
     $existing = is_array($char_data['animal_companion'] ?? NULL) ? $char_data['animal_companion'] : [];
     $resolved_existing = $this->resolveCompanionFromCharacterData($char_data, $character_id);
-    $current_hp = (int) ($existing['current_hp'] ?? $resolved_existing['stats']['currentHp'] ?? 0);
+    $current_hp = $existing['current_hp'] ?? $resolved_existing['stats']['currentHp'] ?? NULL;
     $now = time();
     $bond_contract = FollowerSubsystemService::buildCreationBondContract(
       FollowerSubsystemService::FOLLOWER_KIND_ANIMAL_COMPANION,
@@ -114,7 +114,7 @@ class AnimalCompanionService {
     $resolved = $this->resolveCompanionFromCharacterData($char_data, $character_id);
     if ($resolved !== NULL) {
       $char_data['animal_companion']['current_hp'] = max(0, min(
-        $current_hp > 0 ? $current_hp : (int) ($resolved['stats']['maxHp'] ?? 0),
+        $current_hp !== NULL ? (int) $current_hp : (int) ($resolved['stats']['maxHp'] ?? 0),
         (int) ($resolved['stats']['maxHp'] ?? 0)
       ));
       $resolved = $this->resolveCompanionFromCharacterData($char_data, $character_id);

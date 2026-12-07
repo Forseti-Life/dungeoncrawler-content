@@ -24,6 +24,8 @@ use Drupal\dungeoncrawler_content\Service\QuestGeneratorService;
 use Drupal\dungeoncrawler_content\Service\RoomViewImageService;
 use Drupal\dungeoncrawler_content\Service\ChatSessionManager;
 use Drupal\dungeoncrawler_content\Service\StorylineQuestLifecycleService;
+use Drupal\dungeoncrawler_content\Service\StorylineInstitutionRealizationService;
+use Drupal\dungeoncrawler_content\Service\StorylineRealizationService;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -34,6 +36,31 @@ use Drupal\Tests\UnitTestCase;
  * @coversDefaultClass \Drupal\dungeoncrawler_content\Service\CampaignInitializationService
  */
 class CampaignInitializationServiceTest extends UnitTestCase {
+
+  public function testStartingStorylineMaterializesRelationshipsAndInstitutions(): void {
+    $service = (new \ReflectionClass(CampaignInitializationService::class))->newInstanceWithoutConstructor();
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $realization = $this->createMock(StorylineRealizationService::class);
+    $realization->method('describeStorylineAssets')->willReturn(['items' => []]);
+    $relationships = $this->createMock(\Drupal\dungeoncrawler_content\Service\RelationshipManagerService::class);
+    $relationships->expects($this->once())->method('seedLibraryRelationships')->with(9);
+    $relationships->expects($this->once())->method('seedStorylineContacts')
+      ->with(9, $this->isType('array'), ['storyline_attachment' => TRUE]);
+    $institutions = $this->createMock(StorylineInstitutionRealizationService::class);
+    $institutions->expects($this->once())->method('realizeStorylineInstitutions')
+      ->with(9, $this->isType('array'));
+    foreach ([
+      'database' => $database,
+      'storylineRealization' => $realization,
+      'relationshipManager' => $relationships,
+      'storylineInstitutionRealization' => $institutions,
+    ] as $property => $value) {
+      (new \ReflectionProperty(CampaignInitializationService::class, $property))->setValue($service, $value);
+    }
+    (new \ReflectionMethod(CampaignInitializationService::class, 'realizeStartingStorylineObjects'))
+      ->invoke($service, 9, ['storyline_id' => 'story', 'storyline_data' => []]);
+  }
 
   public function testStarterNpcHydrationPreservesFrozenEmptyQuestDefaults(): void {
     [$service, $database] = $this->starterQuestFixture();

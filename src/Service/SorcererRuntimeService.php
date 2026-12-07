@@ -9,6 +9,11 @@ namespace Drupal\dungeoncrawler_content\Service;
  */
 final class SorcererRuntimeService {
 
+  public function __construct(
+    private readonly FocusSpellRuntimeService $focus =
+      new FocusSpellRuntimeService()
+  ) {}
+
   /**
    * @param array<string, mixed> $character_data
    *
@@ -37,7 +42,7 @@ final class SorcererRuntimeService {
     ], is_array($character_data['sorcerer_state'] ?? NULL)
       ? $character_data['sorcerer_state']
       : []);
-    return $character_data;
+    return $this->focus->initialize($character_data);
   }
 
   /**
@@ -83,14 +88,20 @@ final class SorcererRuntimeService {
     }
     $character_data['sorcerer_state']['bloodline_spells'] =
       (array) ($definition['bloodline_spells'] ?? []);
-    $character_data['resources'] = is_array(
-      $character_data['resources'] ?? NULL
-    ) ? $character_data['resources'] : [];
-    $character_data['resources']['focusPoints'] = [
-      'current' => 1,
-      'max' => 1,
-    ];
-    return $character_data;
+    $character_data = $this->focus->grant(
+      $character_data,
+      (array) ($definition['bloodline_spells'] ?? []),
+      'sorcerer',
+      'sorcerer:bloodline:' . $bloodline,
+      FALSE,
+      TRUE
+    );
+    return $this->focus->ensurePool(
+      $character_data,
+      1,
+      'sorcerer:base',
+      TRUE
+    );
   }
 
   /**

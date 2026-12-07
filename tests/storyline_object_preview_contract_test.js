@@ -46,23 +46,41 @@ assert(
   'actor portraits use dedicated graph and panel styling',
 );
 assert(
-  builder.includes("['actor_entries', 'dungeon_entries', 'room_entries', 'institution_entries']")
-    && builder.includes('Generate / Regenerate in Dungeon Editor')
-    && builder.includes('Generate / Regenerate in Room Editor')
+  builder.includes("['actor_entries', 'dungeon_entries', 'room_entries', 'institution_entries', 'item_entries']")
+    && builder.includes('gm-storyline-wizard__compact-object')
+    && builder.includes('objectValidationPercent(kind, id)')
     && builder.includes('objectEditorTemplates[kind]'),
-  'room and dungeon rows expose preview space plus generation/editor handoff links',
+  'room and dungeon rows expose compact editor links plus validation percentages',
 );
 assert(
-  builder.includes("['actor_entries', 'dungeon_entries', 'room_entries', 'institution_entries']")
-    && builder.includes('Waiting on image provider…')
-    && builder.includes('source.portrait_url'),
-  'main Builder Step 4 actor rows show portraits and Generate or Regenerate controls',
+  builder.includes("row.classList.add('gm-storyline-wizard__row--compact-object')")
+    && builder.includes('Open ${compactLabel}')
+    && builder.includes('`${compactPercent}%`')
+    && builder.includes('gm-storyline-wizard__compact-object-preview')
+    && builder.includes("unlink.textContent = 'Unlink'"),
+  'actor, institution and item rows use the shared compact editor/status presentation',
 );
 assert(
-  builder.includes('objectImageUrlTemplate')
-    && builder.includes("kind === 'institution'")
-    && builder.includes('Institution image generation failed:'),
-  'institution rows generate and display images through the shared storyline image endpoint',
+  builder.includes('bindingValidationPercent(kind, id, row)')
+    && builder.includes('binding_scene_id')
+    && builder.includes('const displayName = `${name || fallback}${bindingContext'),
+  'room rows represent each authored scene binding instead of deduplicating room objects',
+);
+assert(
+  builderCss.includes('.gm-storyline-wizard__row--compact-object > :not')
+    && builderCss.includes('.gm-storyline-wizard__outline-card > :not(header)')
+    && builder.includes("outlineButton('Open quest editor'")
+    && builder.includes("outlineButton('Unlink'"),
+  'object rows and quest cards hide fields behind compact editor links',
+);
+assert(
+  builder.includes('renderSectionValidation(status)')
+    && builder.includes('gm-storyline-wizard__section-validation')
+    && builder.includes("severity === 'error' ? 'Error: ' : 'Warning: '")
+    && builder.includes('data-step-tab-findings')
+    && builder.includes("action.textContent = 'Report to GM'")
+    && builder.includes("action.textContent = row.accepted ? 'Reopen warning' : 'Accept warning'"),
+  'each authoring section lists its persisted validation errors and warnings',
 );
 assert(
   builderCss.includes('.gm-storyline-wizard__object-media')
@@ -74,6 +92,25 @@ assert(
     && dungeonShell.includes('tint: (index, count) => placementTint(index, count)')
     && dungeonShell.includes('placementTint(index, placements.length)'),
   'dungeon map and placement legend share a collision-free tint function',
+);
+assert(
+  dungeonShell.includes('streetHexCount')
+    && dungeonShell.includes('hexes · ${model.placements.length} rooms'),
+  'District editor header reports the standard street hex count',
+);
+assert(
+  dungeonShell.includes('inlineWarnings: false')
+    && dungeonShell.includes('onReportFinding:')
+    && !fs.readFileSync(path.resolve(__dirname, '../templates/dungeon-editor.html.twig'), 'utf8').includes('toggle-author-drawer'),
+  'District findings are stage-tab actions and manual Author Tools UI is hidden',
+);
+assert(
+  fs.readFileSync(path.resolve(__dirname, '../src/Controller/GmStorylineBuilderController.php'), 'utf8').includes('data-step-panel="8"')
+    && builder.includes('renderWorldPlacementStatus(status)')
+    && builder.includes('world.districts')
+    && builder.includes('gm-storyline-wizard__world-preview')
+    && builder.includes('dungeonEditorHref(editorTemplate, districtId)'),
+  'World Placement is an independent tab with canonical district mappings',
 );
 
 process.exitCode = failed ? 1 : 0;

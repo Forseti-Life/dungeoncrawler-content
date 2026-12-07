@@ -2045,6 +2045,40 @@ class EncounterPhaseHandlerTest extends UnitTestCase {
   }
 
   /**
+   * Runtime health and armor override stale actor metadata for both teams.
+   *
+   * @covers ::buildParticipantList
+   */
+  public function testBuildParticipantListUsesRuntimeHealthAndArmor(): void {
+    $handler = $this->buildParticipantListTestHandler();
+    $entities = [];
+    foreach (['player_character' => 'pc-1', 'npc' => 'npc-1'] as $type => $id) {
+      $entities[] = [
+        'entity_instance_id' => $id,
+        'entity_type' => $type,
+        'entity_ref' => ['content_type' => $type, 'content_id' => $id],
+        'placement' => ['room_id' => 'room-a', 'hex' => ['q' => 0, 'r' => 0]],
+        'state' => [
+          'hit_points' => ['current' => 0, 'max' => 15],
+          'armor_class' => 17,
+          'metadata' => ['stats' => ['currentHp' => 20, 'maxHp' => 20, 'ac' => 12]],
+        ],
+      ];
+    }
+
+    $participants = $handler->exposedBuildParticipantList(
+      ['entities' => $entities], 'room-a', [['entity_instance_id' => 'npc-1']]
+    );
+
+    $this->assertCount(2, $participants);
+    foreach ($participants as $participant) {
+      $this->assertSame(0, $participant['hp']);
+      $this->assertSame(15, $participant['max_hp']);
+      $this->assertSame(17, $participant['ac']);
+    }
+  }
+
+  /**
    * Friendly empathetic NPCs adjacent to PCs should try to de-escalate.
    *
    * @covers ::chooseFallbackAction
@@ -3051,7 +3085,8 @@ class EncounterPhaseHandlerTest extends UnitTestCase {
       NULL,
       $this->createMock(CharacterStateService::class),
       NULL,
-      $this->createMock(RoomChatService::class)
+      $this->createMock(RoomChatService::class),
+      combat_resolution_contract_service: $this->createMock(CombatResolutionContractService::class)
     ) extends EncounterPhaseHandler {
       public function exposedBuildParticipantList(array $dungeon_data, string $room_id, array $enemies = []): array {
         return $this->buildParticipantList($dungeon_data, $room_id, $enemies);

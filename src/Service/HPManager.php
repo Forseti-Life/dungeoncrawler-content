@@ -257,10 +257,13 @@ class HPManager {
       && $hero_defiance_owned
       && empty($participant_entity_ref['champion_state']['code_suspended'])
       && $focus > 0) {
+      $spent = (new FocusSpellRuntimeService())->spend(
+        $participant_entity_ref,
+        'heros-defiance'
+      );
       $new_hp = 1;
       $hero_defiance_used = TRUE;
-      $participant_entity_ref['state']['resources']['focusPoints']['current'] = $focus - 1;
-      $participant_entity_ref['champion_state']['focus_pool']['current'] = $focus - 1;
+      $participant_entity_ref = $spent['state'];
       $participant_entity_ref['hero_defiance_used_round'] = time();
     }
     $is_defeated = $new_hp <= 0 ? 1 : (int) ($participant['is_defeated'] ?? 0);
@@ -425,7 +428,11 @@ class HPManager {
 
     $temporary_hp_transfer = NULL;
     if (is_array($source)
-      && !empty($source['transfer_damage_as_temporary_hp_to_source'])) {
+      && !empty($source['transfer_damage_as_temporary_hp_to_source'])
+      && (
+        empty($source['transfer_only_if_target_dead'])
+        || $is_dead
+      )) {
       $source_ref = $this->resolveDamageSourceParticipantRef(
         $source,
         (int) $encounter_id
@@ -441,6 +448,16 @@ class HPManager {
             ),
           ],
           (int) $encounter_id
+        );
+        $temporary_hp_transfer['participant_id'] = (int) (
+          $source_ref['participant_id'] ?? 0
+        );
+        $temporary_hp_transfer['entity_ref'] = (string) (
+          $source_ref['entity_ref'] ?? $source_ref['entity_id'] ?? ''
+        );
+        $temporary_hp_transfer['expires_after_rounds'] = max(
+          1,
+          (int) ($source['temporary_hp_duration_rounds'] ?? 1)
         );
       }
     }

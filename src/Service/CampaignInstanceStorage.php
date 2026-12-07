@@ -5,9 +5,9 @@ namespace Drupal\dungeoncrawler_content\Service;
 use Drupal\Core\Database\Connection;
 
 /**
- * Writes independently revisioned campaign instances.
+ * Writes campaign instances.
  */
-final class CampaignInstanceRevisionStorage {
+final class CampaignInstanceStorage {
 
   public function __construct(
     private readonly Connection $database,
@@ -16,17 +16,16 @@ final class CampaignInstanceRevisionStorage {
   ) {}
 
   /**
-   * Inserts a new instance at its first revision.
+   * Inserts a new instance.
    */
   public function insert(array $fields): void {
-    $fields['revision'] = 1;
     $this->database->insert($this->table)->fields($fields)->execute();
   }
 
   /**
    * Updates a matching instance and reports whether its state changed.
    */
-  public function update(array $identity, array $fields, bool $force_revision = FALSE, array $conditions = []): ?array {
+  public function update(array $identity, array $fields, array $conditions = []): ?array {
     $transaction = $this->database->startTransaction();
     try {
       $query = $this->database->select($this->table, 'i')->fields('i');
@@ -36,15 +35,14 @@ final class CampaignInstanceRevisionStorage {
       foreach ($conditions as $condition) {
         $query->condition(...$condition);
       }
-      $row = $query->forUpdate()->execute()->fetchAssoc();
+      $row = $query->execute()->fetchAssoc();
       if ($row === FALSE) {
         return NULL;
       }
       $ignored = $this->timestampField === NULL ? [] : [$this->timestampField];
-      if (!$force_revision && !self::fieldsChangeRow($row, $fields, $ignored)) {
+      if (!self::fieldsChangeRow($row, $fields, $ignored)) {
         return ['row' => $row, 'changed' => FALSE];
       }
-      $fields['revision'] = (int) $row['revision'] + 1;
       if ($this->timestampField !== NULL) {
         $fields[$this->timestampField] ??= time();
       }
@@ -52,7 +50,12 @@ final class CampaignInstanceRevisionStorage {
       foreach ($identity as $name => $value) {
         $update->condition($name, $value);
       }
-      $update->execute();
+      foreach ($conditions as $condition) {
+        $update->condition(...$condition);
+      }
+      if ($update->execute() === 0) {
+        return NULL;
+      }
       return ['row' => array_replace($row, $fields), 'changed' => TRUE];
     }
     catch (\Throwable $exception) {

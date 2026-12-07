@@ -58,7 +58,7 @@ final class GenerateStorylineRoomImageTool implements EditorGmToolInterface {
       throw new \RuntimeException('room_image_generation_failed:' . ($stored['reason'] ?? 'unknown') . ':' . ($stored['message'] ?? ''));
     }
     $context->invalidate();
-    $status = $context->drafts->summarizeDraftStatus($context->draftId);
+    $status = $context->drafts->persistedDraftStatus($context->draftId);
     $context->invalidate();
     return [
       'room_id' => $room_id,

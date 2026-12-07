@@ -3,7 +3,7 @@
 namespace Drupal\dungeoncrawler_content\Service;
 
 /**
- * Resolves a storyline's exact, transitive publication dependencies.
+ * Resolves a storyline's latest published transitive dependencies.
  */
 final class StorylineDependencyResolver {
 
@@ -32,18 +32,17 @@ final class StorylineDependencyResolver {
   /**
    * Returns dependencies in owner-before-dependent order.
    *
-   * The root may be an unpublished draft projection; all dependencies must be
-   * immutable stored publications. This resolves the graph only, not the
-   * completeness or compatibility of its object manifests.
+   * The root may be an unpublished draft projection. Dependencies are resolved
+   * from their latest publications, not the versions recorded in the root.
    */
   public function resolve(string $template_id, array $definition): array {
     if ($template_id === '' || trim($template_id) !== $template_id || ($definition['template_id'] ?? NULL) !== $template_id) {
       throw new \InvalidArgumentException('storyline_dependency_root_identity_invalid:' . $template_id);
     }
-    $pins = [];
+    $visited = [];
     $active = [$template_id => TRUE];
     $resolved = [];
-    $visit = function (array $node, string $owner) use (&$visit, &$pins, &$active, &$resolved): void {
+    $visit = function (array $node, string $owner) use (&$visit, &$visited, &$active, &$resolved): void {
       $metadata = array_key_exists('metadata', $node) ? $node['metadata'] : [];
       if (!is_array($metadata)) {
         throw new \UnexpectedValueException('storyline_dependency_metadata_invalid:' . $owner);
@@ -57,15 +56,10 @@ final class StorylineDependencyResolver {
         if (!is_array($dependency)
           || !is_string($dependency['template_id'] ?? NULL)
           || trim($dependency['template_id']) !== $dependency['template_id']
-          || $dependency['template_id'] === ''
-          || (!is_string($dependency['version'] ?? NULL) && !is_string($dependency['publication_id'] ?? NULL))) {
+          || $dependency['template_id'] === '') {
           throw new \UnexpectedValueException('storyline_dependency_reference_invalid:' . $owner);
         }
         $id = $dependency['template_id'];
-        $publication = isset($dependency['version'])
-          ? $this->publications->loadVersion($id, $dependency['version'])
-          : $this->publications->load($id, $dependency['publication_id']);
-        $publication_id = $publication['publication_id'];
         if (isset($direct[$id])) {
           throw new \UnexpectedValueException('storyline_dependency_duplicate:' . $owner . ':' . $id);
         }
@@ -73,16 +67,11 @@ final class StorylineDependencyResolver {
         if (isset($active[$id])) {
           throw new \UnexpectedValueException('storyline_dependency_cycle:' . $owner . ':' . $id);
         }
-        if (isset($pins[$id])) {
-          if ($pins[$id] !== $publication_id) {
-            throw new \UnexpectedValueException('storyline_dependency_version_conflict:' . $id);
-          }
+        if (isset($visited[$id])) {
           continue;
         }
-        $pins[$id] = $publication_id;
-        if (!$publication['is_publication']) {
-          throw new \UnexpectedValueException('storyline_dependency_publication_unverified:' . $id . ':' . $publication_id);
-        }
+        $publication = $this->publications->loadLatestPublished($id);
+        $visited[$id] = TRUE;
         $active[$id] = TRUE;
         $visit($publication['template_data'], $id);
         unset($active[$id]);

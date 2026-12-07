@@ -720,6 +720,29 @@ class ReactionHandler {
    * @see /docs/dungeoncrawler/issues/combat-engine-service.md#executereaction
    */
   public function executeReaction($participant_id, $reaction_type, $trigger_action, $encounter_id) {
+    if ($this->combatEffectModifier !== NULL) {
+      $reaction_encounter = $this->store->loadEncounter((int) $encounter_id);
+      $reactor = is_array($reaction_encounter)
+        ? $this->findParticipantInEncounter(
+          $reaction_encounter,
+          (int) $participant_id
+        )
+        : NULL;
+      $reactor_ref = is_array($reactor)
+        ? (string) (
+          $reactor['entity_id']
+          ?? $reactor['entity_ref']
+          ?? $participant_id
+        )
+        : (string) $participant_id;
+      $trigger_action['reaction_check_modifier'] = (int) (
+        $this->combatEffectModifier->resolve(
+          $reactor_ref,
+          'reaction',
+          ['encounter_id' => (int) $encounter_id]
+        )['value'] ?? 0
+      );
+    }
     // Mark reaction as used.
     $this->store->updateParticipant((int) $participant_id, [
       'reaction_available' => 0,
@@ -1067,6 +1090,9 @@ class ReactionHandler {
               }
               $intimidation += (int) (
                 $reaction['check_bonus'] ?? 0
+              );
+              $intimidation += (int) (
+                $trigger_action['reaction_check_modifier'] ?? 0
               );
               $roll = $this->numberGeneration->rollPathfinderDie(20);
               $degree = $this->calculator->calculateDegreeOfSuccess(
@@ -1807,6 +1833,9 @@ class ReactionHandler {
       ?? ((int) ($target_ref['saves']['reflex']['modifier'] ?? 0) + 10)
     );
     $roll = $this->numberGeneration->rollPathfinderDie(20);
+    $athletics += (int) (
+      $trigger_action['reaction_check_modifier'] ?? 0
+    );
     $total = $roll + $athletics;
     $degree = $this->calculator->calculateDegreeOfSuccess(
       $total,
@@ -1867,7 +1896,8 @@ class ReactionHandler {
       throw new \RuntimeException('Spell reflection requires a raised shield.');
     }
     $roll = $this->numberGeneration->rollPathfinderDie(20);
-    $attack_bonus = $this->resolveAttackBonus($reactor);
+    $attack_bonus = $this->resolveAttackBonus($reactor)
+      + (int) ($trigger_action['reaction_check_modifier'] ?? 0);
     $target_ac = (int) ($caster['ac'] ?? 10);
     $degree = $this->calculator->calculateDegreeOfSuccess(
       $roll + $attack_bonus,
@@ -2041,7 +2071,8 @@ class ReactionHandler {
 
     // AoO uses no MAP (it's a reaction, not part of normal turn actions).
     $attack_bonus = $this->resolveAttackBonus($attacker)
-      + (int) ($triggering_action['attack_bonus_adjustment'] ?? 0);
+      + (int) ($triggering_action['attack_bonus_adjustment'] ?? 0)
+      + (int) ($triggering_action['reaction_check_modifier'] ?? 0);
     $roll = $this->numberGeneration->rollPathfinderDie(20);
     $attack_mod = $this->conditionManager->getConditionModifiers((int) $participant_id, 'attack', (int) $encounter_id);
     $tactical_attack_mod = 0;
@@ -2582,7 +2613,9 @@ class ReactionHandler {
       NULL,
       'counter_performance'
     );
-    $total = $roll + (int) $performance_bonus;
+    $total = $roll
+      + (int) $performance_bonus
+      + (int) ($trigger_action['reaction_check_modifier'] ?? 0);
     $target_entity = $this->decodeEntityRef($target);
     $target_entity['pending_saving_throw_replacement'] = [
       'source' => 'counter_performance',

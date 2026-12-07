@@ -26,7 +26,6 @@ use Drupal\dungeoncrawler_content\Service\GraphVersionService;
 use Drupal\dungeoncrawler_content\Service\RuntimeGraphAssemblerService;
 use Drupal\dungeoncrawler_content\Service\RuntimeStateReadModelAssembler;
 use Drupal\dungeoncrawler_content\Service\StateValidationService;
-use Drupal\dungeoncrawler_content\Service\StorylineActorSourceBindingStorage;
 use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
 use Drupal\dungeoncrawler_content\Support\H3ScopeBudget;
 use Drupal\dungeoncrawler_content\Support\H3ScopeBudgetExceededException;
@@ -1337,22 +1336,19 @@ class HexMapController extends ControllerBase {
           || $current_user->hasPermission('administer dungeoncrawler content')
           || (int) $current_user->id() === 1;
         if ((int) ($selected_character->uid ?? 0) === (int) $current_user->id() || $is_admin) {
-          $canonical_character = $this->campaignCharacterRuntimeResolver->resolveCanonicalCharacterRecord($selected_character);
-          if ($canonical_character) {
-            $record = $this->campaignCharacterRuntimeResolver->upsertRuntimeRecord(
-              $campaign_id,
-              $selected_character,
-              $canonical_character,
-              [
-                'room_id' => (string) ($launch_context['room_id'] ?? ''),
-                'start_q' => (int) ($launch_context['start_q'] ?? 0),
-                'start_r' => (int) ($launch_context['start_r'] ?? 0),
-                'room_explicit' => $room_explicit,
-                'start_q_explicit' => $start_q_explicit,
-                'start_r_explicit' => $start_r_explicit,
-              ]
-            );
-          }
+          $record = $this->campaignCharacterRuntimeResolver->upsertRuntimeRecord(
+            $campaign_id,
+            $selected_character,
+            $selected_character,
+            [
+              'room_id' => (string) ($launch_context['room_id'] ?? ''),
+              'start_q' => (int) ($launch_context['start_q'] ?? 0),
+              'start_r' => (int) ($launch_context['start_r'] ?? 0),
+              'room_explicit' => $room_explicit,
+              'start_q_explicit' => $start_q_explicit,
+              'start_r_explicit' => $start_r_explicit,
+            ]
+          );
         }
       }
     }
@@ -1806,7 +1802,7 @@ class HexMapController extends ControllerBase {
     }
 
     try {
-      return $this->relationshipManager->getCampaignStorylineContacts($campaign_id, 'npc_tavern_keeper');
+      return $this->relationshipManager->getCampaignStorylineContacts($campaign_id, 'tavern_keeper');
     }
     catch (\InvalidArgumentException $e) {
       return [];
@@ -1833,7 +1829,7 @@ class HexMapController extends ControllerBase {
     if ($room_ids === []) {
       return NULL;
     }
-    $rows = $this->database->select('dc_campaign_rooms', 'r')
+    $rows = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['layout_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_ids, 'IN')
@@ -1913,7 +1909,7 @@ class HexMapController extends ControllerBase {
     ]);
 
     if ($campaign_id > 0) {
-      $query = $this->database->select('dc_campaign_dungeons', 'd')
+      $query = $this->database->select('dc_campaign_maps', 'd')
         ->fields('d', ['dungeon_id', 'dungeon_data'])
         ->condition('campaign_id', $campaign_id);
 
@@ -1941,7 +1937,7 @@ class HexMapController extends ControllerBase {
             $explicit_room_id,
             (int) ($launch_context['display_resolution'] ?? 14),
           );
-          $snapshot = $this->database->select('dc_campaign_dungeons', 'd')
+          $snapshot = $this->database->select('dc_campaign_maps', 'd')
             ->fields('d', ['dungeon_data'])
             ->condition('campaign_id', $campaign_id)
             ->condition('id', $row['id'])
@@ -1972,7 +1968,7 @@ class HexMapController extends ControllerBase {
           }
           if ($h3_scope !== NULL) {
             if ($h3_scope['dungeon_id'] !== $selected_dungeon_id) {
-              $actor_rows = $this->database->select('dc_campaign_dungeons', 'd')
+              $actor_rows = $this->database->select('dc_campaign_maps', 'd')
                 ->fields('d', ['id', 'dungeon_id', 'dungeon_data'])
                 ->condition('campaign_id', $campaign_id)
                 ->condition('dungeon_id', $h3_scope['dungeon_id'])
@@ -2215,7 +2211,7 @@ class HexMapController extends ControllerBase {
    *   Decoded dungeon_data array if found, NULL otherwise.
    */
   protected function findDungeonContainingRoom(int $campaign_id, string $room_id, string $exclude_dungeon_id = ''): ?array {
-    $rows = $this->database->select('dc_campaign_dungeons', 'd')
+    $rows = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['dungeon_id', 'dungeon_data'])
       ->condition('campaign_id', $campaign_id)
       ->orderBy('updated', 'DESC')
@@ -2726,8 +2722,6 @@ class HexMapController extends ControllerBase {
       return $dungeon_payload;
     }
 
-    (new StorylineActorSourceBindingStorage($this->database))
-      ->assertCampaignInventoryCompositionReady($campaign_id);
     if (!isset($dungeon_payload['entities']) || !is_array($dungeon_payload['entities'])) {
       $dungeon_payload['entities'] = [];
     }
@@ -5155,7 +5149,7 @@ class HexMapController extends ControllerBase {
    * Persist template-level payload mutations back into campaign dungeon data.
    *
    * This writes deterministic room/template changes (fixtures, fixed NPCs/items,
-   * orientation metadata) to dc_campaign_dungeons.dungeon_data. Runtime-only
+   * orientation metadata) to dc_campaign_maps.dungeon_data. Runtime-only
    * session state (selected PC / dynamic quest spawns) should be injected after
    * this method is called.
    */
@@ -5165,7 +5159,7 @@ class HexMapController extends ControllerBase {
       return;
     }
 
-    $query = $this->database->select('dc_campaign_dungeons', 'd')
+    $query = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['id', 'dungeon_data'])
       ->condition('campaign_id', $campaign_id);
 
@@ -5198,7 +5192,7 @@ class HexMapController extends ControllerBase {
       return;
     }
 
-    $this->database->update('dc_campaign_dungeons')
+    $this->database->update('dc_campaign_maps')
       ->fields([
         'dungeon_data' => $encoded_next,
       ])
@@ -5230,10 +5224,10 @@ class HexMapController extends ControllerBase {
   }
 
   /**
-   * Resolve a dungeon_data room UUID to the dc_campaign_rooms slug.
+   * Resolve a dungeon_data room UUID to the dc_campaign_districts slug.
    *
    * The dungeon payload uses UUIDs (e.g. "7f2f1051-...") while
-   * dc_campaign_rooms stores slugs (e.g. "tavern_entrance").
+   * dc_campaign_districts stores slugs (e.g. "tavern_entrance").
    *
    * @return string|null
    *   The DB room_id (slug) or NULL if not found.
@@ -5242,7 +5236,7 @@ class HexMapController extends ControllerBase {
    * Load and cache room contents_data for a campaign/room pair.
    *
    * Avoids redundant DB reads when multiple injection methods (items,
-   * barkeep, NPCs) all need the same contents_data from dc_campaign_rooms.
+   * barkeep, NPCs) all need the same contents_data from dc_campaign_districts.
    *
    * @param int $campaign_id
    *   Campaign ID.
@@ -5280,7 +5274,7 @@ class HexMapController extends ControllerBase {
       return $this->roomContentsCache[$cache_key];
     }
 
-    $raw_contents = $this->database->select('dc_campaign_rooms', 'r')
+    $raw_contents = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['contents_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $effective_id)
@@ -5292,7 +5286,7 @@ class HexMapController extends ControllerBase {
     if (($raw_contents === FALSE || $raw_contents === NULL || $raw_contents === '') && !empty($launch_context['room_id'])) {
       $fallback_room_id = (string) $launch_context['room_id'];
       if ($fallback_room_id !== '' && $fallback_room_id !== $effective_id) {
-        $raw_contents = $this->database->select('dc_campaign_rooms', 'r')
+        $raw_contents = $this->database->select('dc_campaign_districts', 'r')
           ->fields('r', ['contents_data'])
           ->condition('campaign_id', $campaign_id)
           ->condition('room_id', $fallback_room_id)
@@ -5329,7 +5323,7 @@ class HexMapController extends ControllerBase {
       $normalization = $this->normalizeRoomNpcContentIdContracts($result, $contents_room_id);
       $result = $normalization['contents_data'];
       if (!empty($backfill['changed']) || !empty($normalization['changed'])) {
-        $this->database->update('dc_campaign_rooms')
+        $this->database->update('dc_campaign_districts')
           ->fields([
             'contents_data' => json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             'updated' => time(),
@@ -5373,7 +5367,7 @@ class HexMapController extends ControllerBase {
       ];
     }
 
-    $source_room_id = $this->database->select('dc_campaign_rooms', 'r')
+    $source_room_id = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['source_room_id'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_id)
@@ -5539,7 +5533,7 @@ class HexMapController extends ControllerBase {
     }
 
     // Try exact match first (might be a slug already).
-    $exists = $this->database->select('dc_campaign_rooms', 'r')
+    $exists = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_id)
@@ -5561,7 +5555,7 @@ class HexMapController extends ControllerBase {
     }
 
     if ($room_name !== '') {
-      $by_name = $this->database->select('dc_campaign_rooms', 'r')
+      $by_name = $this->database->select('dc_campaign_districts', 'r')
         ->fields('r', ['room_id'])
         ->condition('campaign_id', $campaign_id)
         ->condition('name', $room_name)
@@ -5574,14 +5568,14 @@ class HexMapController extends ControllerBase {
       }
     }
 
-    // If the payload uses UUID room IDs while dc_campaign_rooms stores slugs,
+    // If the payload uses UUID room IDs while dc_campaign_districts stores slugs,
     // preserve room ordering as a fallback mapping strategy. The generated map
     // payload keeps rooms in authored order, and campaign room rows are stored
     // in the same sequence for the template flow.
     $payload_room_ids = array_keys(is_array($dungeon_payload['rooms'] ?? NULL) ? $dungeon_payload['rooms'] : []);
     $payload_room_index = array_search($room_id, $payload_room_ids, TRUE);
     if ($payload_room_index !== FALSE) {
-      $ordered_room_ids = $this->database->select('dc_campaign_rooms', 'r')
+      $ordered_room_ids = $this->database->select('dc_campaign_districts', 'r')
         ->fields('r', ['room_id'])
         ->condition('campaign_id', $campaign_id)
         ->orderBy('id', 'ASC')
@@ -5594,7 +5588,7 @@ class HexMapController extends ControllerBase {
     }
 
     // Last resort: grab the first room for this campaign.
-    $first = $this->database->select('dc_campaign_rooms', 'r')
+    $first = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id'])
       ->condition('campaign_id', $campaign_id)
       ->range(0, 1)

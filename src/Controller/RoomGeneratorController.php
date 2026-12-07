@@ -198,7 +198,7 @@ class RoomGeneratorController extends ControllerBase {
       $db = \Drupal::database();
 
       // Load room from database.
-      $row = $db->select('dc_campaign_rooms', 'r')
+      $row = $db->select('dc_campaign_districts', 'r')
         ->fields('r')
         ->condition('r.campaign_id', $campaign_id)
         ->condition('r.room_id', $room_id)
@@ -217,7 +217,7 @@ class RoomGeneratorController extends ControllerBase {
       $env_tags = json_decode($row['environment_tags'], TRUE) ?: [];
 
       // Load room state.
-      $state_row = $db->select('dc_campaign_room_states', 's')
+      $state_row = $db->select('dc_campaign_district_states', 's')
         ->fields('s')
         ->condition('s.campaign_id', $campaign_id)
         ->condition('s.room_id', $room_id)
@@ -304,7 +304,7 @@ class RoomGeneratorController extends ControllerBase {
       $db = \Drupal::database();
 
       // 2. Load existing room to get original context.
-      $row = $db->select('dc_campaign_rooms', 'r')
+      $row = $db->select('dc_campaign_districts', 'r')
         ->fields('r')
         ->condition('r.campaign_id', $campaign_id)
         ->condition('r.room_id', $room_id)
@@ -342,12 +342,12 @@ class RoomGeneratorController extends ControllerBase {
       ];
 
       // 4. Delete old room data.
-      $db->delete('dc_campaign_rooms')
+      $db->delete('dc_campaign_districts')
         ->condition('campaign_id', $campaign_id)
         ->condition('room_id', $room_id)
         ->execute();
 
-      $db->delete('dc_campaign_room_states')
+      $db->delete('dc_campaign_district_states')
         ->condition('campaign_id', $campaign_id)
         ->condition('room_id', $room_id)
         ->execute();

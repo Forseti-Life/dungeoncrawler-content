@@ -1,5 +1,29 @@
 # Feat Effect Audit
 
+## Current validation runthrough
+
+The spell audit manifest now includes an in-order feat revalidation queue:
+
+- 578 approved class feats across 20 classes
+- 40 focus-related feats queued before the remaining 538 rows
+- 0 currently validated; all 578 require revalidation against the expanded
+  shared primitive and Focus Spell Runtime
+- Evidence is recorded in `tests/fixtures/feat_audit_evidence.json`
+
+Generate the combined spell and feat audit with:
+
+```bash
+php tests/spell_audit_manifest.php --output=/tmp/validation-audit.json
+```
+
+The `feat_validation.rows` entries use the same gates as the spell runthrough:
+identity, catalog, prerequisites, eligibility, activation, resource cost,
+targeting, check/save, effect resolution, lifecycle, progression, and UI.
+Focus-related rows are prioritized because their entitlement, pool, spend,
+heightening, and restore behavior now has one shared runtime owner.
+
+## Legacy CharacterManager reference scan
+
 Automated reference audit for feat definitions in CharacterManager constants.
 
 - Total feats scanned: 162

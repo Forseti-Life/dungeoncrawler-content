@@ -39,8 +39,8 @@ class RuntimeBootstrapServiceTest extends UnitTestCase {
   public function testRuntimeRehydrationRejectsNativePlayerRelocation(): void {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 9,
       'room_id' => 'actual',
       'layout_data' => '{"metadata":{"campaign_source":{"h3_normalization":"native_h3_level_space"}},"hexes":[]}',

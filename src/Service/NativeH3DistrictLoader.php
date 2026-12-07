@@ -52,22 +52,7 @@ class NativeH3DistrictLoader {
 
     $transaction = $this->database->startTransaction();
     try {
-      $campaign = $this->database->select('dc_campaigns', 'c')
-        ->fields('c', ['id'])
-        ->condition('id', $campaign_id)
-        ->forUpdate()
-        ->execute()->fetchField();
-      if ($campaign === FALSE) {
-        throw new \RuntimeException(sprintf('Campaign %d is missing while loading districts.', $campaign_id));
-      }
       foreach ($selected as $source) {
-        $current = $this->database->select('dungeoncrawler_content_dungeons', 'd')
-          ->fields('d', ['published_version_id'])
-          ->condition('dungeon_id', $source['dungeon_id'])
-          ->forUpdate()->execute()->fetchField();
-        if ($current !== $source['published_version_id']) {
-          throw new \RuntimeException(sprintf('District %s publication changed during scope loading.', $source['dungeon_id']));
-        }
         $this->initialization->instantiateOrReusePublishedDistrictIntoCampaign($campaign_id, [
           'kind' => 'published_dungeon',
           'dungeon_id' => $source['dungeon_id'],

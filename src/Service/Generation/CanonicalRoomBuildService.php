@@ -13,6 +13,7 @@ use Drupal\dungeoncrawler_content\Geometry\PlacementRules;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
 use Drupal\dungeoncrawler_content\Geometry\RoomPortEdgePolicy;
 use Drupal\dungeoncrawler_content\Service\RoomEditorService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
  * Builds a room through the Room Editor and publishes it.
@@ -91,6 +92,7 @@ class CanonicalRoomBuildService {
     ?callable $metadata,
     string|callable $version,
     string $publication_note,
+    bool $publish = TRUE,
   ): array {
     $draft = $this->roomEditor->createDraft();
     $draft_id = (string) $draft['draft_id'];
@@ -145,6 +147,15 @@ class CanonicalRoomBuildService {
     }
     $room = $this->roomEditor->getDraft($draft_id)['room'];
     $version = is_string($version) ? $version : (string) $version($room);
+    if (!$publish) {
+      $this->roomEditor->discardRuntimeDraft($draft_id);
+      return [
+        'published' => NULL,
+        'room' => $room,
+        'version' => $version,
+        'runtime_room_id' => (string) ($room['room_id'] ?? $draft_id),
+      ];
+    }
     $published = $this->roomEditor->publish($draft_id, [
       'version' => $version,
       'expected_revision' => $revision,
@@ -152,6 +163,26 @@ class CanonicalRoomBuildService {
       'publication_note' => $publication_note,
     ]);
     return ['published' => $published, 'room' => $room, 'version' => $version];
+  }
+
+  /**
+   * Generates one campaign runtime room without canonical publication.
+   */
+  public function generateForRuntime(
+    array $generation_arguments,
+    ?string $room_id,
+    ?int $exit_ports,
+    ?callable $metadata,
+  ): array {
+    return $this->generateAndPublish(
+      $generation_arguments,
+      $room_id,
+      $exit_ports,
+      $metadata,
+      'runtime',
+      'Campaign-only runtime generation.',
+      FALSE
+    );
   }
 
   /**
@@ -581,9 +612,13 @@ class CanonicalRoomBuildService {
    *   `canonical_room_not_published:<id>`, `canonical_room_draft_in_progress:<id>`
    *   or `canonical_room_build_invalid:<id>: <first error>`.
    */
-  public function resizeRoom(string $room_id, int $area_percent, string $publication_note, bool $from_published_version = FALSE, ?callable $can_add_hex = NULL): array {
-    if ($area_percent < 25 || $area_percent > 1000 || abs($area_percent - 100) < 10) {
+  public function resizeRoom(string $room_id, int $area_percent, string $publication_note, bool $from_published_version = FALSE, ?callable $can_add_hex = NULL, ?int $target_hex_count = NULL): array {
+    if ($target_hex_count === NULL
+      && ($area_percent < 25 || $area_percent > 1000 || abs($area_percent - 100) < 10)) {
       throw new \InvalidArgumentException('canonical_room_area_percent_invalid (25-1000, not within 10 of 100)');
+    }
+    if ($target_hex_count !== NULL && ($target_hex_count < 16 || $target_hex_count > 50000)) {
+      throw new \InvalidArgumentException('canonical_room_target_hex_count_invalid');
     }
     $from_version = $this->roomEditor->publishedVersion($room_id);
     if ($from_version === NULL) {
@@ -609,7 +644,7 @@ class CanonicalRoomBuildService {
 
     $room = $draft['room'];
     $before = count($room['hexes']);
-    $target = (int) ceil($before * $area_percent / 100);
+    $target = $target_hex_count ?? (int) ceil($before * $area_percent / 100);
     if (($room['room_type'] ?? '') === 'street') {
       $radius = 0;
       $hexes = [];
@@ -618,13 +653,34 @@ class CanonicalRoomBuildService {
         $hexes = HexShapes::disk(['q' => 0, 'r' => 0], $radius);
       }
       while (count($hexes) < $target);
+      if (count($hexes) > $target) {
+        usort($hexes, static fn(array $a, array $b): int => [
+          intdiv(abs($a['q']) + abs($a['q'] + $a['r']) + abs($a['r']), 2),
+          $a['q'],
+          $a['r'],
+        ] <=> [
+          intdiv(abs($b['q']) + abs($b['q'] + $b['r']) + abs($b['r']), 2),
+          $b['q'],
+          $b['r'],
+        ]);
+        $hexes = array_slice($hexes, 0, $target);
+      }
+      $entry = ['q' => -$radius, 'r' => 0];
+      if (!in_array($entry, $hexes, TRUE)) {
+        $edge_hexes = array_filter($hexes, static fn(array $hex): bool => intdiv(
+          abs($hex['q']) + abs($hex['q'] + $hex['r']) + abs($hex['r']),
+          2,
+        ) === max(0, $radius - 1));
+        $entry = $edge_hexes === [] ? $hexes[0] : reset($edge_hexes);
+      }
       $command('set_street_footprint', [
         'hexes' => array_map(
           static fn(array $hex): array => $hex + ['terrain_type' => 'dirt', 'elevation_ft' => 0, 'lighting' => 'bright_light'],
           $hexes,
         ),
-        'entry_hex' => ['q' => -$radius, 'r' => 0],
+        'entry_hex' => $entry,
       ]);
+      $revision = (int) $result['draft']['revision'];
       [$version, $version_id] = $this->publishEdited(
         $draft_id,
         $room_id,
@@ -722,6 +778,71 @@ class CanonicalRoomBuildService {
       'version_id' => $version_id,
       'hexes_before' => $before,
       'hexes_after' => count($current()['hexes']),
+    ];
+  }
+
+  public function standardizeDistrictStreet(
+    string $room_id,
+    array $h3_origin,
+    string $publication_note,
+  ): array {
+    $from_version = $this->roomEditor->publishedVersion($room_id);
+    if ($from_version === NULL) {
+      throw new \DomainException('canonical_room_not_published:' . $room_id);
+    }
+    $draft = $this->roomEditor->createDraft($room_id);
+    if (($draft['room']['room_type'] ?? '') !== 'street' || (int) $draft['revision'] !== 0) {
+      throw new \DomainException('canonical_standard_district_street_required:' . $room_id);
+    }
+    $anchor = H3SpatialHelper::latLngToH3Index(
+      (float) ($h3_origin['latitude'] ?? NAN),
+      (float) ($h3_origin['longitude'] ?? NAN),
+      H3SpatialHelper::TACTICAL_RESOLUTION,
+    );
+    $children = H3SpatialHelper::districtTacticalCells($anchor);
+    $hexes = array_map(
+      static fn(string $child): array => H3SpatialHelper::h3CellOffset($anchor, $child)
+        + ['terrain_type' => 'dirt', 'elevation_ft' => 0, 'lighting' => 'bright_light'],
+      $children,
+    );
+    usort($hexes, static fn(array $a, array $b): int => [
+      RoomPortEdgePolicy::hexDistance(['q' => 0, 'r' => 0], $b),
+      $a['q'],
+      $a['r'],
+    ] <=> [
+      RoomPortEdgePolicy::hexDistance(['q' => 0, 'r' => 0], $a),
+      $b['q'],
+      $b['r'],
+    ]);
+    $entry = $hexes[0];
+    $result = $this->roomEditor->applyCommand($draft['draft_id'], [
+      'command_id' => $this->uuid->generate(),
+      'expected_revision' => 0,
+      'type' => 'set_street_footprint',
+      'payload' => [
+        'hexes' => $hexes,
+        'entry_hex' => ['q' => (int) $entry['q'], 'r' => (int) $entry['r']],
+      ],
+      'issued_at' => gmdate(DATE_RFC3339),
+    ]);
+    $revision = (int) $result['draft']['revision'];
+    [$version, $version_id] = $this->publishEdited(
+      $draft['draft_id'],
+      $room_id,
+      $from_version,
+      (string) $draft['base_version_id'],
+      $revision,
+      $publication_note,
+      static fn(): null => NULL,
+      fn(): array => $this->roomEditor->getDraft($draft['draft_id'])['room'],
+    );
+    return [
+      'room_id' => $room_id,
+      'from_version' => $from_version,
+      'version' => $version,
+      'version_id' => $version_id,
+      'hexes_after' => count($hexes),
+      'r10_parent' => H3SpatialHelper::h3CellParent($anchor, H3SpatialHelper::DISTRICT_RESOLUTION),
     ];
   }
 

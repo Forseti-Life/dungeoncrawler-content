@@ -139,18 +139,27 @@ final class CanonicalDefinitionGenerationService {
    * @return array{family:string,definition_id:string,created:bool,previous_version:?string,version:string,affected_rooms:array,payload:array}
    */
   public function generateRuntimeDefinitionAndSave(string $family, array $arguments, int $requested_by_uid = 0): array {
-    $scope = ['family' => $family, 'definition_id' => '', 'validation_profile' => 'runtime_generation'];
-    $arguments['prompt'] = trim((string) ($arguments['prompt'] ?? ''));
-    if ($arguments['prompt'] === '') {
-      throw $this->exception('generation_input_invalid', [$this->finding('generation_input_invalid', '/prompt', 'Prompt is required for explicit runtime definition generation.')], 400);
-    }
-    $generated = $this->generateDefinitionByFamily($family, $arguments, $scope);
+    $generated = $this->generateRuntimeDefinition($family, $arguments);
     $payload = $generated['payload'];
     if ($family === 'actor') {
       $payload['source_module'] = 'runtime_generated';
     }
     $result = $this->definitions->saveDefinition($family, NULL, $payload, NULL);
     return $result + ['payload' => $payload];
+  }
+
+  /**
+   * Generates a runtime-only definition without publishing it to canon.
+   *
+   * @return array{family:string,definition_id:string,version:string,payload:array}
+   */
+  public function generateRuntimeDefinition(string $family, array $arguments): array {
+    $scope = ['family' => $family, 'definition_id' => '', 'validation_profile' => 'runtime_generation'];
+    $arguments['prompt'] = trim((string) ($arguments['prompt'] ?? ''));
+    if ($arguments['prompt'] === '') {
+      throw $this->exception('generation_input_invalid', [$this->finding('generation_input_invalid', '/prompt', 'Prompt is required for explicit runtime definition generation.')], 400);
+    }
+    return ['family' => $family] + $this->generateDefinitionByFamily($family, $arguments, $scope);
   }
 
   private function definitionPrompt(string $family, array $input, array $scope, array $prior_findings, array $shape): string {

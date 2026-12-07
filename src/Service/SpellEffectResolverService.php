@@ -410,6 +410,35 @@ class SpellEffectResolverService {
         if ($apply_to_source !== $source_only) {
           continue;
         }
+        $runtime_matches = TRUE;
+        foreach ((array) (
+          $mutation['runtime_values'] ?? []
+        ) as $input_key => $allowed_values) {
+          $input_key = trim((string) $input_key);
+          if ($input_key === ''
+            || !array_key_exists($input_key, $runtime_context)) {
+            throw new \InvalidArgumentException(sprintf(
+              "Spell '%s' requires runtime input '%s'.",
+              $spell_id,
+              $input_key
+            ));
+          }
+          $allowed_values = array_map(
+            'strtolower',
+            array_map('strval', (array) $allowed_values)
+          );
+          if (!in_array(
+            strtolower((string) $runtime_context[$input_key]),
+            $allowed_values,
+            TRUE
+          )) {
+            $runtime_matches = FALSE;
+            break;
+          }
+        }
+        if (!$runtime_matches) {
+          continue;
+        }
         $scopes = array_map(
           'strval',
           (array) ($mutation['target_scopes'] ?? [])
@@ -765,12 +794,17 @@ class SpellEffectResolverService {
       ? $target['_effect_target']
       : NULL;
     if (is_array($effect_target)) {
+      $source_participant = $this->findParticipant(
+        $this->encounterState->getState($encounter_id),
+        $source_actor_id
+      );
       return $this->resolveNonParticipantTarget(
         $source_actor_id,
         $effect_target,
         $spell,
         $cast_rank,
-        $runtime_context
+        $runtime_context,
+        $source_participant
       );
     }
     $target_ref = $this->participantEntityRef($target);
@@ -785,6 +819,7 @@ class SpellEffectResolverService {
     $damage_failure_half = FALSE;
     $monk_legendary = '';
     $base_save_type = '';
+    $attack_missed = FALSE;
 
     if (!empty($spell['requires_attack_roll'])) {
       if (is_array($attack_result_override)) {
@@ -848,6 +883,74 @@ class SpellEffectResolverService {
         $roll = (int) $check['natural_roll'];
         $total = (int) $check['total'];
         $degree = (string) $check['degree'];
+      }
+      if (!empty($spell['save_after_successful_attack'])) {
+        $attack_degree = strtolower($degree);
+        $roll_policy['spell_attack_degree'] = $attack_degree;
+        if (!in_array(
+          $attack_degree,
+          ['success', 'critical_success'],
+          TRUE
+        )) {
+          $attack_missed = TRUE;
+        }
+        else {
+          $save_type = SpellCatalogService::normalizeSaveType(
+            (string) ($spell['save_type'] ?? '')
+          );
+          $base_save_type = str_replace(
+            'basic_',
+            '',
+            (string) $save_type
+          );
+          $save_bonus = $this->resolveSaveBonus(
+            $target,
+            $base_save_type,
+            $spell,
+            $source_actor_id,
+            $runtime_context
+          );
+          $save_roll_options = $this->resolveParticipantRollOptions(
+            $target,
+            $encounter_id,
+            $runtime_context + [
+              'roll_check_kind' => 'saving_throw',
+              'save_type' => $base_save_type,
+            ]
+          );
+          $save = $this->rollModifiers->resolveCheck(
+            $save_bonus,
+            $spell_dc,
+            [],
+            NULL,
+            $save_roll_options
+          );
+          $roll = (int) $save['natural_roll'];
+          $total = (int) $save['total'];
+          $degree = (string) $save['degree'];
+          $replacement = $this->consumePendingSavingThrowReplacement(
+            $target,
+            $base_save_type,
+            $spell_id
+          );
+          if (is_array($replacement)
+            && (int) $replacement['total'] > $total) {
+            $roll = (int) ($replacement['roll'] ?? $roll);
+            $total = (int) $replacement['total'];
+            $degree = (new CombatCalculator())
+              ->calculateDegreeOfSuccess($total, $spell_dc, $roll);
+          }
+          if ($attack_degree === 'critical_success'
+            && !empty($spell[
+              'critical_attack_worsens_save_one_degree'
+            ])) {
+            $degree = $this->worsenDegreeOfSuccess($degree);
+            $roll_policy['critical_attack_save_worsened'] = TRUE;
+          }
+          $roll_policy = $roll_policy + $save_roll_options + [
+            'natural_rolls' => $save['natural_rolls'] ?? [],
+          ];
+        }
       }
     }
     else {
@@ -1253,6 +1356,14 @@ class SpellEffectResolverService {
       $mutations[] = [
         'kind' => 'damage',
         'delivery' => 'spell',
+        'is_nonlethal' => in_array(
+          'nonlethal',
+          array_map(
+            'strtolower',
+            array_map('strval', (array) ($spell['traits'] ?? []))
+          ),
+          TRUE
+        ),
         'source' => [
           'action_id' => 'spell:' . $spell_id,
           'traits' => array_values((array) ($spell['traits'] ?? [])),
@@ -1260,6 +1371,14 @@ class SpellEffectResolverService {
           'transfer_damage_as_temporary_hp_to_source' => !empty(
             $spell['transfer_damage_as_temporary_hp_to_source']
           ),
+          'transfer_only_if_target_dead' => !empty(
+            $spell['transfer_only_if_target_dead']
+          ),
+          'temporary_hp_duration_rounds' => max(
+            1,
+            (int) ($spell['temporary_hp_duration_rounds'] ?? 1)
+          ),
+          'death_effect' => !empty($spell['death_effect']),
         ],
         'components' => [[
           'amount' => $amount,
@@ -1348,7 +1467,10 @@ class SpellEffectResolverService {
       }
     }
 
-    foreach ($this->conditionsForDegree($spell, $degree) as $condition => $value) {
+    foreach (
+      $attack_missed ? [] : $this->conditionsForDegree($spell, $degree)
+      as $condition => $value
+    ) {
       $mutations[] = [
         'kind' => 'condition_apply',
         'condition' => $condition,
@@ -1395,7 +1517,8 @@ class SpellEffectResolverService {
     array $target,
     array $spell,
     int $cast_rank,
-    array $runtime_context = []
+    array $runtime_context = [],
+    ?array $source = NULL
   ): array {
     $scope = strtolower((string) ($target['scope'] ?? ''));
     $target_ref = (string) ($target['id'] ?? '');
@@ -1448,6 +1571,25 @@ class SpellEffectResolverService {
         $materialized['to'] = $runtime_context['destination_hex'];
         $materialized['room_id'] = (string) (
           $runtime_context['destination_room_id'] ?? ''
+        );
+      }
+      if (($materialized['kind'] ?? '') === 'forced_movement') {
+        $movement_target = $target;
+        if (!is_numeric($movement_target['position_q'] ?? NULL)
+          && is_array($movement_target['hex'] ?? NULL)) {
+          $movement_target['position_q'] = (int) (
+            $movement_target['hex']['q'] ?? 0
+          );
+          $movement_target['position_r'] = (int) (
+            $movement_target['hex']['r'] ?? 0
+          );
+        }
+        $materialized = $this->materializeForcedMovement(
+          $materialized,
+          $source,
+          $movement_target,
+          $runtime_context,
+          (string) ($spell['id'] ?? '')
         );
       }
       $mutations[] = $materialized;
@@ -1533,6 +1675,7 @@ class SpellEffectResolverService {
       }
       foreach ([
         'max_bulk',
+        'distance_ft',
         'max_distance_ft',
         'include_details',
       ] as $field) {
@@ -1565,6 +1708,11 @@ class SpellEffectResolverService {
           (int) ($mutation['base_rank'] ?? 1)
         ));
       unset($payload['value_formula'], $payload['base_value']);
+      $mutation['value_payload'] = $payload;
+    }
+    if (!empty($payload['bind_cast_rank'])) {
+      $payload['cast_rank'] = max(1, $cast_rank);
+      unset($payload['bind_cast_rank']);
       $mutation['value_payload'] = $payload;
     }
     if (($payload['value_formula'] ?? '')
@@ -2253,6 +2401,14 @@ class SpellEffectResolverService {
         $target_result['mutations'][] = [
           'kind' => 'damage',
           'delivery' => 'spell',
+          'is_nonlethal' => in_array(
+            'nonlethal',
+            array_map(
+              'strtolower',
+              array_map('strval', (array) ($spell['traits'] ?? []))
+            ),
+            TRUE
+          ),
           'components' => [[
             'amount' => $level,
             'damage_type' => 'void',
@@ -2325,6 +2481,19 @@ class SpellEffectResolverService {
       ];
       $targets[] = (array) $source_participant;
     }
+  }
+
+  /**
+   * @return array<string, int>
+   */
+  private function worsenDegreeOfSuccess(string $degree): string {
+    return match (strtolower($degree)) {
+      'critical_success' => 'success',
+      'success' => 'failure',
+      'failure' => 'critical_failure',
+      'critical_failure' => 'critical_failure',
+      default => $degree,
+    };
   }
 
   /**

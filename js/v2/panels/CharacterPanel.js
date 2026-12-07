@@ -28,7 +28,6 @@ export class CharacterPanel {
     this._tabChangedHandler = null;
     this._characterPanelContainer = null;
     this._partyPanelHost = null;
-    this._convertToLibraryInFlight = false;
     this._suppressActorSelectorChange = false;
     this._lastRoomSyncTransitionId = '';
     this._relationshipsMatrixRequestToken = 0;
@@ -163,7 +162,6 @@ export class CharacterPanel {
       partySheetEmbed:         id('party-sheet-embed'),
       partySheetEmpty:         id('party-sheet-empty'),
       actorRelationshipsMatrix: id('actor-relationships-matrix'),
-      characterConvertLibraryButton: id('char-convert-library-button'),
       characterSheetEmbedWrap: id('char-sheet-embed-wrap'),
       characterSheetEmbed:     id('char-sheet-embed'),
       characterSheetLegacy:    id('char-sheet-legacy'),
@@ -327,15 +325,6 @@ export class CharacterPanel {
   }
 
   _bindCharacterActions() {
-    const convertButton = this._el.characterConvertLibraryButton;
-    if (convertButton) {
-      const handler = () => {
-        this.convertCurrentCharacterToLibrary();
-      };
-      convertButton.addEventListener('click', handler);
-      this._unsubs.push(() => convertButton.removeEventListener('click', handler));
-    }
-
     const partyActorSelect = this._el.partyActorSelect;
     if (partyActorSelect) {
       const partyActorSelectHandler = () => {
@@ -4800,7 +4789,6 @@ export class CharacterPanel {
     }
     this.refreshActorSelector();
     this.syncSheetLinksForSelectedEntity();
-    this.updateLibraryConversionAction();
     this.bus.emit('inventory:changed', this.currentCharacterInventoryContext);
     // Runtime actor payloads can arrive without item_instance_ids; force a canonical
     // inventory refresh so mutation controls bind to real instance rows.
@@ -5071,86 +5059,6 @@ export class CharacterPanel {
       legacyStyle: this._el.characterSheetLegacy?.style?.display ?? 'no-el',
       gamePanelHidden: document.getElementById('game-panel-party')?.hidden ?? 'no-el',
     });
-  }
-
-  updateLibraryConversionAction() {
-    const button = this._el.characterConvertLibraryButton;
-    if (!button) {
-      return;
-    }
-
-    const context = this.currentCharacterContext || {};
-    const campaignId = Number(context.campaignId || 0) || 0;
-    const runtimeCharacterId = Number(context.runtimeCharacterId || context.sheetCharacterId || 0) || 0;
-    const sourceCharacterId = Number(context.sourceCharacterId || 0) || 0;
-    const linkedCharacterId = Number(context.linkedCharacterId || 0) || 0;
-    const alreadyLinked = sourceCharacterId > 0 || (linkedCharacterId > 0 && linkedCharacterId !== runtimeCharacterId);
-    const canConvert = campaignId > 0 && runtimeCharacterId > 0 && !alreadyLinked && !this._convertToLibraryInFlight;
-
-    button.style.display = canConvert ? '' : 'none';
-    button.disabled = !canConvert;
-  }
-
-  async convertCurrentCharacterToLibrary() {
-    if (this._convertToLibraryInFlight) {
-      return;
-    }
-
-    const context = this.currentCharacterContext || {};
-    const campaignId = Number(context.campaignId || 0) || 0;
-    const runtimeCharacterId = Number(context.runtimeCharacterId || context.sheetCharacterId || 0) || 0;
-    if (campaignId <= 0 || runtimeCharacterId <= 0) {
-      return;
-    }
-
-    this._convertToLibraryInFlight = true;
-    this.updateLibraryConversionAction();
-
-    try {
-      const response = await fetch(`/api/character/${encodeURIComponent(runtimeCharacterId)}/convert-library`, {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-        },
-        credentials: 'same-origin',
-        body: JSON.stringify({ campaignId }),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok || !result?.success || !result?.data) {
-        throw new Error(result?.error || `Library conversion failed (${response.status}).`);
-      }
-
-      const converted = result.data || {};
-      const libraryCharacterId = Number(converted.library_character_id || 0) || null;
-      const refreshedRuntimeId = Number(converted.runtime_character_id || runtimeCharacterId) || runtimeCharacterId;
-      this.currentCharacterContext = {
-        ...context,
-        runtimeCharacterId: refreshedRuntimeId,
-        sourceCharacterId: libraryCharacterId,
-        linkedCharacterId: libraryCharacterId,
-      };
-
-      this.bus?.emit?.('chat:system-message', {
-        speaker: 'System',
-        kind: 'success',
-        text: 'Character saved to the permanent library.',
-      });
-
-      const hexmap = this.stateManager?.hexmap;
-      await hexmap?.loadCharacterFromApi?.(refreshedRuntimeId);
-    } catch (error) {
-      console.error('[CharacterPanel] convertCurrentCharacterToLibrary failed', error);
-      this.bus?.emit?.('chat:system-message', {
-        speaker: 'System',
-        kind: 'error',
-        text: error?.message || 'Unable to save this character to the library.',
-      });
-    } finally {
-      this._convertToLibraryInFlight = false;
-      this.updateLibraryConversionAction();
-    }
   }
 
 }

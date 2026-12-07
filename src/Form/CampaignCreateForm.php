@@ -101,7 +101,6 @@ class CampaignCreateForm extends FormBase {
 
     $options = [
       'classic_dungeon' => $this->t('Introduction to Game Mechanics (The Gilded Tavern)'),
-      'undead_crypt' => $this->t('The Undead Warren'),
     ];
     if ($has_northpole) {
       $options['northpole'] = $this->t('NorthPole');
@@ -141,7 +140,7 @@ class CampaignCreateForm extends FormBase {
    */
   public function validateForm(array &$form, FormStateInterface $form_state) {
     $theme = (string) $form_state->getValue('theme');
-    if (!in_array($theme, ['northpole', 'classic_dungeon', 'undead_crypt'], TRUE)) {
+    if (!in_array($theme, ['northpole', 'classic_dungeon'], TRUE)) {
       $form_state->setErrorByName('theme', $this->t('Select a valid start location.'));
     }
     $storyline_template_id = $this->storylineTemplateIdForTheme($theme);
@@ -199,21 +198,8 @@ class CampaignCreateForm extends FormBase {
       '@start_location' => $this->resolveStarterLaunchLocationLabel($theme),
     ]));
 
-    if ($theme !== 'undead_crypt') {
-      $form_state->setRedirect('dungeoncrawler_content.campaign_tavernentrance', [
-        'campaign_id' => $campaign_id,
-      ]);
-      return;
-    }
-
-    $storyline_template_id = $this->storylineTemplateIdForTheme($theme);
     $form_state->setRedirect('dungeoncrawler_content.campaign_tavernentrance', [
       'campaign_id' => $campaign_id,
-    ], [
-      'query' => [
-        'open_settings' => 'storylines',
-        'storyline_template_id' => $storyline_template_id,
-      ],
     ]);
   }
 
@@ -224,10 +210,6 @@ class CampaignCreateForm extends FormBase {
   }
 
   private function campaignSourceForTheme(string $theme): array {
-    if ($theme === 'undead_crypt') {
-      return ['kind' => 'theme', 'theme' => $theme];
-    }
-
     $template_id = $this->storylineTemplateIdForTheme($theme);
     $template = $this->storylineManager->getTemplate($template_id);
     if (!is_array($template) || $this->storylineManager->isTemplateArchived($template)) {
@@ -251,7 +233,6 @@ class CampaignCreateForm extends FormBase {
   private function resolveStarterLaunchLocationLabel(string $theme): string {
     return match (strtolower(trim($theme))) {
       'northpole' => (string) $this->t('NorthPole'),
-      'undead_crypt' => (string) $this->t('The Undead Warren'),
       default => (string) $this->t('The Gilded Tavern'),
     };
   }

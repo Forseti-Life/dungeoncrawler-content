@@ -156,7 +156,6 @@ class CampaignSettingsController extends ControllerBase {
       $attachment = $this->storylineAttachment->apply(
         $campaign_id,
         $template_id,
-        (string) ($payload['plan_id'] ?? ''),
         $decisions
       );
       return new JsonResponse([
@@ -172,13 +171,6 @@ class CampaignSettingsController extends ControllerBase {
       ], 422);
     }
     catch (\RuntimeException $e) {
-      if ($e->getMessage() === 'storyline_attachment_plan_stale') {
-        return new JsonResponse([
-          'success' => FALSE,
-          'error' => $e->getMessage(),
-          'plan' => $this->storylineAttachment->plan($campaign_id, $template_id, $decisions),
-        ], 409);
-      }
       $this->getLogger('dungeoncrawler_content')->error(
         'Campaign storyline apply failed for campaign {campaign_id}: {message}',
         ['campaign_id' => $campaign_id, 'message' => $e->getMessage()]

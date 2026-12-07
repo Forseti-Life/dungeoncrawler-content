@@ -32,6 +32,38 @@ class QuestGeneratorServiceTest extends UnitTestCase {
 
   private QuestGeneratorService $service;
 
+  public function testObjectiveActorReferencesSurviveGenerationAndNormalization(): void {
+    $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger_factory->method('get')->willReturn($this->createMock(LoggerInterface::class));
+    $service = new class(
+      $this->createMock(Connection::class),
+      $logger_factory,
+      $this->createMock(NumberGenerationService::class),
+      $this->createMock(StateValidationService::class),
+      new ObjectiveTypeService(),
+    ) extends QuestGeneratorService {
+      public function generateAndNormalize(array $objective): array {
+        return $this->normalizeQuestObjective($this->generateObjectiveNode($objective, ['contact' => 'guide'], []));
+      }
+    };
+    $objective = $service->generateAndNormalize([
+      'objective_id' => 'meet-guide',
+      'type' => 'interact',
+      'target' => 'A display name',
+      'entity_ref' => '{contact}',
+      'npc_ref' => 'old-guide',
+      'children' => [[
+        'objective_id' => 'ask-guide',
+        'type' => 'interact',
+        'target' => 'A display name',
+        'entity_ref' => '{contact}',
+      ]],
+    ]);
+    $this->assertSame('guide', $objective['entity_ref']);
+    $this->assertSame('old-guide', $objective['npc_ref']);
+    $this->assertSame('guide', $objective['children'][0]['entity_ref']);
+  }
+
   /**
    * Destination writes roll back when H3 readiness cannot be established.
    */
@@ -41,22 +73,22 @@ class QuestGeneratorServiceTest extends UnitTestCase {
       $options = ['database' => ':memory:'];
       $db = new SqliteConnection(SqliteConnection::open($options), $options);
       $db->query('CREATE TABLE {dungeoncrawler_content_rooms} (room_id TEXT, source_room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, updated INTEGER)');
-      $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT)');
-      $db->query('CREATE TABLE {dc_campaign_room_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, PRIMARY KEY (campaign_id, room_id))');
-      $db->query('CREATE TABLE {dc_campaign_dungeons} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
+      $db->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT)');
+      $db->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, PRIMARY KEY (campaign_id, room_id))');
+      $db->query('CREATE TABLE {dc_campaign_maps} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
       $db->insert('dungeoncrawler_content_rooms')->fields([
         'room_id' => 'destination', 'source_room_id' => 'destination', 'name' => 'Destination',
         'description' => '', 'environment_tags' => '[]', 'layout_data' => '{}', 'contents_data' => '{}', 'updated' => 1,
       ])->execute();
       if ($scenario !== 'missing_dungeon') {
-        $db->insert('dc_campaign_dungeons')->fields([
+        $db->insert('dc_campaign_maps')->fields([
           'campaign_id' => 1, 'dungeon_id' => 'map', 'dungeon_data' => '{"rooms":[]}', 'updated' => 1,
         ])->execute();
       }
       $navigation = $this->createMock(NavigationRuntimeService::class);
       $navigation->method('materializeCanonicalRoomForCampaign')
         ->willReturnCallback(static function (int $campaign, array &$dungeon, string $room_id) use ($db, $scenario): bool {
-          $db->insert('dc_campaign_rooms')->fields(['campaign_id' => $campaign, 'room_id' => $room_id])->execute();
+          $db->insert('dc_campaign_districts')->fields(['campaign_id' => $campaign, 'room_id' => $room_id])->execute();
           $dungeon['rooms'][] = ['room_id' => $room_id];
           return $scenario !== 'missing_room';
         });
@@ -113,9 +145,9 @@ class QuestGeneratorServiceTest extends UnitTestCase {
           };
           $this->assertSame($expected, $exception->getMessage());
         }
-        $this->assertCount($fails ? 0 : 1, $db->select('dc_campaign_rooms')->fields('dc_campaign_rooms')->execute()->fetchAll());
-        $this->assertCount($fails ? 0 : 1, $db->select('dc_campaign_room_states')->fields('dc_campaign_room_states')->execute()->fetchAll());
-        $stored = $db->select('dc_campaign_dungeons', 'd')->fields('d', ['dungeon_data'])->execute()->fetchField();
+        $this->assertCount($fails ? 0 : 1, $db->select('dc_campaign_districts')->fields('dc_campaign_districts')->execute()->fetchAll());
+        $this->assertCount($fails ? 0 : 1, $db->select('dc_campaign_district_states')->fields('dc_campaign_district_states')->execute()->fetchAll());
+        $stored = $db->select('dc_campaign_maps', 'd')->fields('d', ['dungeon_data'])->execute()->fetchField();
         if ($scenario !== 'missing_dungeon') {
           $this->assertCount($fails ? 0 : 1, json_decode($stored, TRUE)['rooms']);
         }
@@ -710,8 +742,8 @@ class QuestGeneratorServiceTest extends UnitTestCase {
     $objective_type_pin = $service->describeStorylineObjectiveTypeSource();
     $objective_types->replaceRegistry(['objective_options' => []]);
     $db->delete('dc_canonical_quests')->condition('version', '2.0.0')->execute();
-    $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, contents_data TEXT)');
-    $db->insert('dc_campaign_rooms')->fields([
+    $db->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, contents_data TEXT)');
+    $db->insert('dc_campaign_districts')->fields([
       'campaign_id' => 1,
       'room_id' => 'second-place',
       'name' => 'Changed Room',

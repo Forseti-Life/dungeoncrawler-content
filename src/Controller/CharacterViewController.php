@@ -590,7 +590,7 @@ class CharacterViewController extends ControllerBase {
     $location_label = '';
     if ($effective_campaign_id > 0 && $location_ref !== '') {
       $location_label = (string) $this->database
-        ->select('dc_campaign_rooms', 'r')
+        ->select('dc_campaign_districts', 'r')
         ->fields('r', ['name'])
         ->condition('campaign_id', $effective_campaign_id)
         ->condition('room_id', $location_ref)
@@ -676,8 +676,8 @@ class CharacterViewController extends ControllerBase {
     }
 
     $setup_query = ['character_id' => (int) $record->id];
-    if ($campaign_id > 0) {
-      $setup_query['campaign_id'] = $campaign_id;
+    if ((int) ($record->campaign_id ?? 0) > 0) {
+      $setup_query['campaign_id'] = (int) $record->campaign_id;
     }
 
     $continue_query = $setup_query;
@@ -1369,7 +1369,7 @@ class CharacterViewController extends ControllerBase {
       return NULL;
     }
 
-    $row = $this->database->select('dc_campaign_dungeons', 'd')
+    $row = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['dungeon_data'])
       ->condition('campaign_id', $campaign_id)
       ->orderBy('updated', 'DESC')

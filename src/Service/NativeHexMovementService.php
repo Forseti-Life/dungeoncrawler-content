@@ -71,7 +71,7 @@ class NativeHexMovementService {
     if ($room_ids === []) {
       throw new \RuntimeException('Native movement scope has no loaded hexes.');
     }
-    $rows = $this->database->select('dc_campaign_rooms', 'r')
+    $rows = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id', 'layout_data', 'contents_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_ids, 'IN')

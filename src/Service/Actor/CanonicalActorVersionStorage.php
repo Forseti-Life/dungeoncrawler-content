@@ -37,6 +37,16 @@ final class CanonicalActorVersionStorage {
       throw new \UnexpectedValueException('canonical_actor_version_source_invalid:' . $actor_id);
     }
     $source = array_intersect_key($row, array_flip(self::SOURCE_FIELDS));
+    if (isset($source['character_data'])) {
+      $character_data = json_decode((string) $source['character_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+      if (is_array($character_data)) {
+        unset($character_data['_archive_meta']);
+        $source['character_data'] = json_encode(
+          $character_data,
+          JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
+        );
+      }
+    }
     $encoded = json_encode($source, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     $existing = $this->database->select(self::TABLE, 'p')
       ->fields('p', ['source_data'])->condition('actor_id', $actor_id)->condition('version', $version)
@@ -48,8 +58,21 @@ final class CanonicalActorVersionStorage {
         'source_data' => $encoded,
       ])->execute();
     }
-    elseif (json_decode((string) $existing, FALSE, 512, JSON_THROW_ON_ERROR) != json_decode($encoded, FALSE, 512, JSON_THROW_ON_ERROR)) {
-      throw new \DomainException('canonical_actor_version_conflict:' . $actor_id . ':' . $version);
+    else {
+      $existing_source = json_decode((string) $existing, TRUE, 512, JSON_THROW_ON_ERROR);
+      if (is_array($existing_source)) {
+        $existing_character = json_decode((string) ($existing_source['character_data'] ?? ''), TRUE, 512, JSON_THROW_ON_ERROR);
+        if (is_array($existing_character)) {
+          unset($existing_character['_archive_meta']);
+          $existing_source['character_data'] = json_encode(
+            $existing_character,
+            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
+          );
+        }
+      }
+      if ($existing_source != $source) {
+        throw new \DomainException('canonical_actor_version_conflict:' . $actor_id . ':' . $version);
+      }
     }
     return ['actor_id' => $actor_id, 'version' => $version];
   }

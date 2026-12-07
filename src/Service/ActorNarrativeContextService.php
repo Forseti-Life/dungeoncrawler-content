@@ -41,24 +41,19 @@ class ActorNarrativeContextService {
     $received_information = $this->loadReceivedInformation($campaign_id, $actor_id);
 
     $quest_links_as_giver = $this->loadQuestLinksAsGiver($campaign_id, $actor_id, $room_id);
-    $quest_links_as_contact = $this->loadQuestLinksAsContact($campaign_id, $entity_ref, $actor_name, $room_id, $actor_id);
+    $quest_links_as_contact = $this->loadQuestLinksAsContact(
+      $campaign_id, (string) ($actor_row['instance_id'] ?? ''), $actor_id,
+    );
     $storyline_links = $this->loadStorylineLinks(
       $campaign_id, $entity_ref, $actor_name, (string) ($actor_row['instance_id'] ?? ''),
     );
     $branch_context = [];
-    if ($this->storylineManager) {
-      $actor_refs = $this->buildEntityRefCandidates($entity_ref);
-      $instance_id = trim((string) ($actor_row['instance_id'] ?? ''));
-      if ($instance_id !== '') {
-        $actor_refs = array_values(array_unique(array_merge(
-          $actor_refs,
-          $this->buildEntityRefCandidates($instance_id),
-        )));
-      }
+    $instance_id = trim((string) ($actor_row['instance_id'] ?? ''));
+    if ($this->storylineManager && $instance_id !== '') {
       $branch_context = $this->storylineManager->getCampaignStorylineBranchContext(
         $campaign_id,
         '',
-        $actor_refs,
+        [$instance_id],
       );
     }
 
@@ -128,7 +123,6 @@ class ActorNarrativeContextService {
         ->fields('c', ['id'])
         ->condition('campaign_id', $campaign_id)
         ->condition('instance_id', $instance_id)
-        ->condition('type', 'npc')
         ->range(0, 1)
         ->execute()
         ->fetchField();
@@ -137,15 +131,12 @@ class ActorNarrativeContextService {
       }
       $event_id = hash('sha256', json_encode([$campaign_id, $storyline_id, $contact_id, (int) $actor_id, 'knowledge'], JSON_THROW_ON_ERROR));
       $existing = $this->database->select('dc_actor_received_information', 'i')
-        ->fields('i', ['content'])
+        ->fields('i', ['event_id'])
         ->condition('event_id', $event_id)
         ->range(0, 1)
         ->execute()
         ->fetchField();
       if ($existing !== FALSE && $existing !== NULL) {
-        if ($existing !== $content) {
-          throw new \RuntimeException('Storyline information delivery identity conflicts with an existing report.');
-        }
         continue;
       }
       $this->database->insert('dc_actor_received_information')->fields([
@@ -186,7 +177,7 @@ class ActorNarrativeContextService {
   }
 
   /**
-   * Resolve campaign runtime actor row by canonical instance identity.
+   * Resolve a campaign runtime actor by instance identity.
    */
   protected function resolveCampaignActorRow(int $campaign_id, string $entity_ref): ?array {
     if (!$this->database->schema()->tableExists('dc_campaign_characters')) {
@@ -194,16 +185,26 @@ class ActorNarrativeContextService {
     }
 
     $ref_candidates = $this->buildEntityRefCandidates($entity_ref);
-    $row = $this->database->select('dc_campaign_characters', 'c')
+    $query = $this->database->select('dc_campaign_characters', 'c')
       ->fields('c', ['id', 'name', 'instance_id'])
       ->condition('campaign_id', $campaign_id)
-      ->condition('instance_id', $ref_candidates, 'IN')
+      ->condition('instance_id', $ref_candidates, 'IN');
+    $query->addExpression('CASE WHEN c.instance_id = :actor_ref THEN 0 ELSE 1 END', 'identity_rank', [':actor_ref' => strtolower(trim($entity_ref))]);
+    $rows = $query
+      ->orderBy('identity_rank')
       ->orderBy('updated', 'DESC')
       ->orderBy('id', 'DESC')
-      ->range(0, 1)
+      ->range(0, 2)
       ->execute()
-      ->fetchAssoc();
-    return is_array($row) ? $row : NULL;
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    if ($rows === []) {
+      return NULL;
+    }
+    if ((int) $rows[0]['identity_rank'] !== 0 && count($rows) > 1) {
+      throw new \UnexpectedValueException('campaign_actor_context_identity_ambiguous:' . $entity_ref);
+    }
+    unset($rows[0]['identity_rank']);
+    return $rows[0];
   }
 
   /**
@@ -289,18 +290,12 @@ class ActorNarrativeContextService {
    * @return array<int, array<string, mixed>>
    *   Linked quest summaries.
    */
-  protected function loadQuestLinksAsContact(int $campaign_id, string $entity_ref, string $actor_name, string $room_id = '', int $actor_id = 0): array {
-    if ($campaign_id <= 0 || !$this->database->schema()->tableExists('dc_campaign_quests')) {
+  protected function loadQuestLinksAsContact(int $campaign_id, string $instance_id, int $actor_id): array {
+    if ($campaign_id <= 0 || $instance_id === '' || $actor_id <= 0 || !$this->database->schema()->tableExists('dc_campaign_quests')) {
       return [];
     }
 
-    $tokens = $this->buildQuestContactSearchTokens($entity_ref, $actor_name);
-    if ($actor_id > 0) {
-      $tokens[] = (string) $actor_id;
-    }
-    if ($tokens === []) {
-      return [];
-    }
+    $actor_refs = [strtolower(trim($instance_id)), (string) $actor_id];
 
     $phase_column = $this->firstExistingField('dc_campaign_quests', ['current_phase', 'phase', 'phase_index']);
     $order_column = $this->firstExistingField('dc_campaign_quests', ['updated_at', 'created_at', 'available_at', 'id']) ?? 'id';
@@ -310,22 +305,39 @@ class ActorNarrativeContextService {
       ->condition('campaign_id', $campaign_id)
       ->condition('status', ['lead', 'offered', 'available', 'active', 'ready_for_turn_in', 'completed'], 'IN');
     $query->addExpression("CASE WHEN q.status = 'completed' THEN 1 ELSE 0 END", 'history_order');
-    $query->orderBy('history_order')->orderBy($order_column, 'DESC')->range(0, 16);
+    $query->orderBy('history_order')->orderBy($order_column, 'DESC');
     if ($phase_column !== NULL) {
       $query->addExpression('q.' . $phase_column, 'resolved_phase');
     }
-    $objective_match = $query->orConditionGroup();
-    foreach ($tokens as $token) {
-      $objective_match->condition('generated_objectives', '%' . $this->database->escapeLike($token) . '%', 'LIKE');
-    }
-    $rows = $query->condition($objective_match)->execute()->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+    $rows = $query->execute()->fetchAll(\PDO::FETCH_ASSOC) ?: [];
 
     $linked = [];
+    $storyline_actor_ids = [];
+    $progress_by_quest = [];
+    if ($rows !== []) {
+      $progress_rows = $this->database->select('dc_campaign_quest_progress', 'p')
+        ->fields('p', ['quest_id', 'current_phase', 'objective_states'])
+        ->condition('campaign_id', $campaign_id)
+        ->orderBy('last_updated', 'DESC')
+        ->orderBy('id', 'DESC')
+        ->execute();
+      foreach ($progress_rows as $progress_row) {
+        $quest_id = (string) $progress_row->quest_id;
+        if (!isset($progress_by_quest[$quest_id])) {
+          $progress_by_quest[$quest_id] = (array) $progress_row;
+        }
+      }
+    }
     foreach ($rows as $row) {
-      $progress = $this->loadQuestProgressContext($campaign_id, $row);
+      $storyline_id = (string) ($row['storyline_id'] ?? '');
+      if (!array_key_exists($storyline_id, $storyline_actor_ids)) {
+        $storyline_actor_ids[$storyline_id] = $this->loadStorylineContactActorIds($campaign_id, $storyline_id);
+      }
+      $progress = $this->decodeQuestProgressContext($campaign_id, $row, $progress_by_quest[(string) $row['quest_id']] ?? NULL);
       $matched_objectives = $this->collectActorContactObjectives(
         $progress['objectives'],
-        $tokens,
+        $actor_refs,
+        $storyline_actor_ids[$storyline_id],
         $progress['current_phase'],
       );
       if ($matched_objectives === []) {
@@ -344,6 +356,9 @@ class ActorNarrativeContextService {
         'link_role' => 'objective_contact',
         'matched_objectives' => $matched_objectives,
       ];
+      if (count($linked) >= 16) {
+        break;
+      }
     }
 
     return array_values($linked);
@@ -362,6 +377,10 @@ class ActorNarrativeContextService {
       ->range(0, 1)
       ->execute()
       ->fetchAssoc();
+    return $this->decodeQuestProgressContext($campaign_id, $quest, is_array($progress) ? $progress : NULL);
+  }
+
+  protected function decodeQuestProgressContext(int $campaign_id, array $quest, ?array $progress): array {
     $source = is_array($progress) ? 'objective_states' : 'generated_objectives';
     try {
       $objectives = json_decode((string) ($progress[$source] ?? $quest[$source] ?? '[]'), TRUE, 512, JSON_THROW_ON_ERROR);
@@ -390,7 +409,7 @@ class ActorNarrativeContextService {
   /**
    * Match objective identities, not phase wrappers or incidental prose mentions.
    */
-  protected function collectActorContactObjectives(array $nodes, array $tokens, int $current_phase): array {
+  protected function collectActorContactObjectives(array $nodes, array $actor_refs, array $contact_actor_ids, int $current_phase): array {
     $matched = [];
     foreach ($nodes as $node) {
       if (!is_array($node)) {
@@ -401,11 +420,11 @@ class ActorNarrativeContextService {
       }
       if (isset($node['objectives'])) {
         if ((int) ($node['phase'] ?? 1) <= $current_phase) {
-          $matched = array_merge($matched, $this->collectActorContactObjectives($node['objectives'], $tokens, $current_phase));
+          $matched = array_merge($matched, $this->collectActorContactObjectives($node['objectives'], $actor_refs, $contact_actor_ids, $current_phase));
         }
         continue;
       }
-      if ($this->objectiveMatchesActor($node, $tokens)) {
+      if ($this->objectiveMatchesActor($node, $actor_refs, $contact_actor_ids)) {
         $matched[] = [
           'objective_id' => (string) ($node['objective_id'] ?? ''),
           'description' => (string) ($node['description'] ?? ''),
@@ -416,53 +435,52 @@ class ActorNarrativeContextService {
         ];
       }
       if (!empty($node['children'])) {
-        $matched = array_merge($matched, $this->collectActorContactObjectives($node['children'], $tokens, $current_phase));
+        $matched = array_merge($matched, $this->collectActorContactObjectives($node['children'], $actor_refs, $contact_actor_ids, $current_phase));
       }
     }
     return $matched;
   }
 
   /**
-   * Build searchable quest contact tokens.
-   *
-   * @return array<int, string>
-   *   Objective-match tokens.
+   * Check objective payload for actor identity matches.
    */
-  protected function buildQuestContactSearchTokens(string $entity_ref, string $actor_name): array {
-    $tokens = $this->buildEntityRefCandidates($entity_ref);
-    $actor_name = strtolower(trim($actor_name));
-    if ($actor_name !== '') {
-      $tokens[] = $actor_name;
-      $slug = preg_replace('/[^a-z0-9]+/', '-', $actor_name) ?: '';
-      if ($slug !== '') {
-        $tokens[] = $slug;
-      }
+  protected function objectiveMatchesActor(array $objective, array $actor_refs, array $contact_actor_ids): bool {
+    $npc_id = trim((string) ($objective['npc_id'] ?? ''));
+    if ($npc_id !== '' && $npc_id !== '0') {
+      $npc_id = strtolower($npc_id);
+      return in_array(ctype_digit($npc_id) ? $npc_id : ($contact_actor_ids[$npc_id] ?? $npc_id), $actor_refs, TRUE);
     }
-    return array_values(array_unique(array_filter($tokens, static fn(string $value): bool => $value !== '')));
+    $target = strtolower(trim((string) ($objective['entity_ref'] ?? '')));
+    if ($target === '') {
+      $target = strtolower(trim((string) ($objective['npc_ref'] ?? '')));
+    }
+    if ($target === '') {
+      $target = strtolower(trim((string) ($objective['target'] ?? '')));
+    }
+    return $target !== '' && in_array($contact_actor_ids[$target] ?? $target, $actor_refs, TRUE);
   }
 
   /**
-   * Check objective payload for actor identity matches.
+   * Resolve authored contact references within the quest's storyline only.
    */
-  protected function objectiveMatchesActor(array $objective, array $tokens): bool {
-    $references = [
-      strtolower(trim((string) ($objective['target'] ?? ''))),
-      strtolower(trim((string) ($objective['npc_id'] ?? ''))),
-      strtolower(trim((string) ($objective['target_label'] ?? ''))),
-      ...array_map(static fn(string $alias): string => strtolower(trim($alias)), (array) ($objective['target_aliases'] ?? [])),
-    ];
-    foreach ($tokens as $token) {
-      $token = strtolower(trim($token));
-      if ($token === '') {
-        continue;
-      }
-      foreach ($references as $field_value) {
-        if ($field_value !== '' && $field_value === $token) {
-          return TRUE;
-        }
-      }
+  protected function loadStorylineContactActorIds(int $campaign_id, string $storyline_id): array {
+    if ($storyline_id === '' || !$this->database->schema()->tableExists('dc_campaign_storylines')) {
+      return [];
     }
-    return FALSE;
+    $payload = $this->database->select('dc_campaign_storylines', 's')
+      ->fields('s', ['storyline_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('storyline_id', $storyline_id)
+      ->execute()
+      ->fetchField();
+    if ($payload === FALSE || $payload === NULL) {
+      return [];
+    }
+    $data = json_decode((string) $payload, TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($data)) {
+      throw new \UnexpectedValueException('storyline_contact_actor_data_invalid:' . $storyline_id);
+    }
+    return StorylineManagerService::storylineContactActorIds($data);
   }
 
   /**
@@ -472,15 +490,7 @@ class ActorNarrativeContextService {
    *   Storyline link summaries.
    */
   protected function loadStorylineLinks(int $campaign_id, string $entity_ref, string $actor_name, string $instance_id = ''): array {
-    if ($campaign_id <= 0 || !$this->database->schema()->tableExists('dc_campaign_storylines')) {
-      return [];
-    }
-
-    $tokens = array_values(array_unique(array_merge(
-      $this->buildQuestContactSearchTokens($entity_ref, $actor_name),
-      $this->buildEntityRefCandidates($instance_id),
-    )));
-    if ($tokens === []) {
+    if ($campaign_id <= 0 || $instance_id === '' || !$this->database->schema()->tableExists('dc_campaign_storylines')) {
       return [];
     }
 
@@ -491,11 +501,9 @@ class ActorNarrativeContextService {
       ->orderBy('priority', 'DESC')
       ->orderBy('created_at', 'ASC')
       ->range(0, 25);
-    $payload_match = $query->orConditionGroup();
-    foreach ($tokens as $token) {
-      $payload_match->condition('storyline_data', '%' . $this->database->escapeLike($token) . '%', 'LIKE');
-    }
-    $rows = $query->condition($payload_match)->execute()->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+    $rows = $query
+      ->condition('storyline_data', '%' . $this->database->escapeLike($instance_id) . '%', 'LIKE')
+      ->execute()->fetchAll(\PDO::FETCH_ASSOC) ?: [];
 
     $links = [];
     foreach ($rows as $row) {
@@ -505,12 +513,8 @@ class ActorNarrativeContextService {
       }
       $contacts = array_values(array_filter((array) ($storyline_data['contacts'] ?? []), 'is_array'));
       foreach ($contacts as $contact) {
-        $contact_tokens = $this->buildQuestContactSearchTokens(
-          (string) ($contact['runtime_entity_id'] ?? $contact['entity_id'] ?? ''),
-          (string) ($contact['display_name'] ?? '')
-        );
-        $has_match = count(array_intersect($tokens, $contact_tokens)) > 0;
-        if (!$has_match) {
+        $runtime_id = trim((string) ($contact['runtime_entity_id'] ?? ''));
+        if ($runtime_id !== $instance_id) {
           continue;
         }
         $link = [
@@ -525,7 +529,6 @@ class ActorNarrativeContextService {
           'current_chapter_id' => (string) ($storyline_data['current_chapter_id'] ?? ''),
           'current_scene_id' => (string) ($storyline_data['current_scene_id'] ?? ''),
         ];
-        $runtime_id = (string) ($contact['runtime_entity_id'] ?? '');
         $attributes = $contact['relationship_state']['storyline_attributes'] ?? NULL;
         if ($runtime_id !== '' && $runtime_id === $instance_id && is_array($attributes)) {
           $link['additional_attributes'] = $attributes;

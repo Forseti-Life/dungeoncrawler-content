@@ -4,7 +4,9 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeGenerationException;
+use Drupal\dungeoncrawler_content\Commands\InitialGameContentCommands;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
+use Drupal\dungeoncrawler_content\Service\CampaignItemDefinitionStorage;
 use Drupal\dungeoncrawler_content\Service\DungeonPayloadStatePersistenceService;
 use Drupal\Core\Database\Connection;
 use Drupal\dungeoncrawler_content\Service\GraphVersionService;
@@ -18,12 +20,14 @@ use Drupal\dungeoncrawler_content\Service\RoomRuntimeStateStore;
 use Drupal\dungeoncrawler_content\Service\RoomStateService;
 use Drupal\dungeoncrawler_content\Service\StateValidationService;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
+use Drupal\Core\Logger\LoggerChannelInterface;
 use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Core\Session\AccountProxyInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+use Drush\Style\DrushStyle;
 
 /**
  * Published room projection consumes embedded definition snapshots only.
@@ -31,6 +35,119 @@ use Symfony\Component\EventDispatcher\EventDispatcherInterface;
  * @group dungeoncrawler_content
  */
 class CanonicalRoomProjectionSnapshotTest extends TestCase {
+
+  public function testInitialContentReusesCampaignItemDefinitions(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_content_registry} (
+      campaign_id INTEGER NOT NULL, content_type TEXT NOT NULL, content_id TEXT NOT NULL,
+      name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT,
+      source_content_id TEXT, source_version TEXT, created INTEGER, updated INTEGER,
+      UNIQUE(campaign_id, content_type, content_id)
+    )');
+    $db->query('CREATE TABLE {dungeoncrawler_content_registry} (
+      content_type TEXT, content_id TEXT, name TEXT, level INTEGER, rarity TEXT,
+      tags TEXT, schema_data TEXT, version TEXT, source_file TEXT
+    )');
+    $db->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item', 'content_id' => 'lantern', 'name' => 'Lantern',
+      'schema_data' => '{"name":"Lantern"}', 'version' => '1.0.0', 'source_file' => 'library',
+    ])->execute();
+    $logger = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger->method('get')->willReturn($this->createMock(LoggerChannelInterface::class));
+    $command = new class($db, $logger, $this->createMock(DrushStyle::class)) extends InitialGameContentCommands {
+      public function __construct($database, $logger, private readonly DrushStyle $testOutput) {
+        parent::__construct($database, $logger);
+      }
+      protected function io(): DrushStyle {
+        return $this->testOutput;
+      }
+      public function seed(int $campaign_id, array $items): void {
+        $this->createContentObjects($campaign_id, ['contents_data' => ['items' => $items]]);
+      }
+    };
+    $item = [['content_id' => 'lantern', 'name' => 'Placement name']];
+    $command->seed(4, $item);
+    $db->update('dc_campaign_content_registry')->fields(['name' => 'Campaign edit'])
+      ->condition('campaign_id', 4)->condition('content_id', 'lantern')->execute();
+    $command->seed(4, $item);
+    $rows = $db->select('dc_campaign_content_registry', 'c')->fields('c')->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    $this->assertCount(1, $rows);
+    $this->assertSame('Campaign edit', $rows[0]['name']);
+    $this->assertSame('{"name":"Lantern"}', $rows[0]['schema_data']);
+    $this->expectExceptionMessage('published_item_not_found:draft');
+    $command->seed(4, [['content_id' => 'draft']]);
+  }
+
+  public function testInitialContentRollsBackItemsWhenRoomCreationFails(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaigns} (id INTEGER, name TEXT)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_rooms} (room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, updated INTEGER)');
+    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, source_content_id TEXT, source_version TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, content_type, content_id))');
+    $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, version TEXT, source_file TEXT)');
+    $db->insert('dc_campaigns')->fields(['id' => 4, 'name' => 'Campaign'])->execute();
+    $db->insert('dungeoncrawler_content_rooms')->fields([
+      'room_id' => 'tavern_entrance',
+      'name' => 'Tavern',
+      'contents_data' => '{"items":[{"content_id":"lantern"}]}',
+      'updated' => 1,
+    ])->execute();
+    $db->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item', 'content_id' => 'lantern', 'name' => 'Lantern',
+      'schema_data' => '{"name":"Lantern"}', 'version' => '1.0.0', 'source_file' => 'library',
+    ])->execute();
+    $logger = $this->createMock(LoggerChannelFactoryInterface::class);
+    $logger->method('get')->willReturn($this->createMock(LoggerChannelInterface::class));
+    $command = new class($db, $logger, $this->createMock(DrushStyle::class)) extends InitialGameContentCommands {
+      public function __construct($database, $logger, private readonly DrushStyle $testOutput) {
+        parent::__construct($database, $logger);
+      }
+      protected function io(): DrushStyle {
+        return $this->testOutput;
+      }
+      protected function createRoom(int $campaign_id, array $room_data, bool $force = FALSE): void {
+        throw new \RuntimeException('room creation failed');
+      }
+      public function load(int $campaign_id): bool {
+        return $this->loadContentForCampaign($campaign_id);
+      }
+    };
+    $this->assertFalse($command->load(4));
+    $this->assertSame(0, (int) $db->select('dc_campaign_content_registry', 'c')->countQuery()->execute()->fetchField());
+  }
+
+  public function testCampaignItemDefinitionsAreInsertedWithTheirCampaignIdentity(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_content_registry} (
+      campaign_id INTEGER NOT NULL, content_type TEXT NOT NULL, content_id TEXT NOT NULL,
+      name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT,
+      source_content_id TEXT, source_version TEXT, created INTEGER, updated INTEGER,
+      UNIQUE(campaign_id, content_type, content_id)
+    )');
+    $db->query('CREATE TABLE {dungeoncrawler_content_registry} (
+      content_type TEXT, content_id TEXT, name TEXT, level INTEGER, rarity TEXT,
+      tags TEXT, schema_data TEXT, version TEXT, source_file TEXT
+    )');
+    $db->insert('dungeoncrawler_content_registry')->fields([
+      'content_type' => 'item', 'content_id' => 'lantern', 'name' => 'Lantern',
+      'schema_data' => '{"name":"Lantern"}', 'version' => '1.0.0', 'source_file' => 'library',
+    ])->execute();
+    $storage = new CampaignItemDefinitionStorage($db);
+    $published = $storage->ensurePublished(4, 'lantern');
+    $this->assertSame(4, (int) $published['campaign_id']);
+    $this->assertSame('lantern', $published['content_id']);
+    $db->update('dc_campaign_content_registry')->fields(['name' => 'Modified'])
+      ->condition('campaign_id', 4)->condition('content_id', 'lantern')->execute();
+    $this->assertSame('Modified', $storage->ensurePublished(4, 'lantern')['name']);
+    $generated = $storage->ensureGenerated(4, 'custom', ['name' => 'Custom']);
+    $this->assertSame('custom', $generated['content_id']);
+    $this->assertNull($generated['source_content_id']);
+    $this->assertSame('Custom', $storage->ensureGenerated(4, 'custom', ['name' => 'Ignored'])['name']);
+    $this->expectExceptionMessage('published_item_not_found:draft');
+    $storage->ensurePublished(4, 'draft');
+  }
 
   /**
    * A published door is owned by the runtime hex, not obstacle contents.
@@ -74,12 +191,12 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
 
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
-    $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
-    $db->query('CREATE TABLE {dc_campaign_room_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
-    $db->query('CREATE TABLE {dc_campaign_dungeons} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $db->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $db->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, instance_id TEXT, location_type TEXT, location_ref TEXT, position_q INTEGER, position_r INTEGER, position_h3 TEXT, is_active INTEGER)');
     $db->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, cell_role TEXT, h3_resolution INTEGER, source_q INTEGER, source_r INTEGER)');
-    $db->insert('dc_campaign_dungeons')->fields(['campaign_id' => 1, 'dungeon_id' => 'district', 'dungeon_data' => '{}'])->execute();
+    $db->insert('dc_campaign_maps')->fields(['campaign_id' => 1, 'dungeon_id' => 'district', 'dungeon_data' => '{}'])->execute();
     $db->insert('dungeoncrawler_content_h3_room_cells')->fields([
       'dungeon_id' => 'district', 'room_id' => 'tavern', 'h3_index' => '8e754e64992d6df',
       'cell_role' => 'room_hex', 'h3_resolution' => 14, 'source_q' => 0, 'source_r' => 0,
@@ -104,7 +221,7 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
     unset($transaction);
     $repeat = $store->persistProjectedRoom(1, $runtime);
     $this->assertTrue($repeat['room']['hexes'][0]['objects'][0]['passable']);
-    $stored = json_decode((string) $db->select('dc_campaign_rooms', 'r')->fields('r', ['layout_data'])
+    $stored = json_decode((string) $db->select('dc_campaign_districts', 'r')->fields('r', ['layout_data'])
       ->condition('campaign_id', 1)->condition('room_id', 'tavern')->execute()->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertTrue($stored['hexes'][0]['objects'][0]['passable']);
   }
@@ -131,8 +248,8 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaigns} (id INTEGER PRIMARY KEY)');
     $db->insert('dc_campaigns')->fields(['id' => 1])->execute();
-    $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
-    $db->query('CREATE TABLE {dc_campaign_room_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $db->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $db->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
     $authority = $this->createMock(ActorCommandProcessor::class);
     $principal = $this->createMock(AccountProxyInterface::class);
     $authority->expects($this->once())->method('createPrepared')
@@ -204,7 +321,7 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaigns} (id INTEGER PRIMARY KEY)');
-    $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT)');
     $source = ['placement_id' => 'room', 'source_room_id' => 'room', 'room_version_id' => 'version'];
     $runtime = [
       'room_id' => 'room',
@@ -218,7 +335,7 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
     catch (\UnexpectedValueException $exception) {
       $this->assertSame('campaign_actor_identity_campaign_missing:1', $exception->getMessage());
     }
-    $this->assertSame(0, (int) $db->select('dc_campaign_rooms', 'r')->countQuery()->execute()->fetchField());
+    $this->assertSame(0, (int) $db->select('dc_campaign_districts', 'r')->countQuery()->execute()->fetchField());
   }
 
   public function testInvalidPublishedActorPositionRollsBackRoom(): void {
@@ -226,8 +343,8 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaigns} (id INTEGER PRIMARY KEY)');
     $db->insert('dc_campaigns')->fields(['id' => 1])->execute();
-    $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
-    $db->query('CREATE TABLE {dc_campaign_room_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $db->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $db->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
     $authority = $this->createMock(ActorCommandProcessor::class);
     $authority->expects($this->never())->method('createPrepared');
     $container = new ContainerBuilder();
@@ -262,8 +379,8 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
         \Drupal::setContainer($previous);
       }
     }
-    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_rooms}')->fetchField());
-    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_room_states}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_districts}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_district_states}')->fetchField());
   }
 
   /**
@@ -323,8 +440,8 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
   public function testDungeonStatePersistenceRejectsCorruptStoredPayload(string $stored): void {
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
-    $db->query('CREATE TABLE {dc_campaign_dungeons} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
-    $db->insert('dc_campaign_dungeons')->fields([
+    $db->query('CREATE TABLE {dc_campaign_maps} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
+    $db->insert('dc_campaign_maps')->fields([
       'id' => 1,
       'campaign_id' => 1,
       'dungeon_id' => 'dungeon',
@@ -343,7 +460,7 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
       $this->assertSame('dungeon_payload_state_invalid:1:1', $exception->getMessage());
     }
     $this->assertFalse($mutated);
-    $this->assertSame($stored, $db->query('SELECT dungeon_data FROM {dc_campaign_dungeons}')->fetchField());
+    $this->assertSame($stored, $db->query('SELECT dungeon_data FROM {dc_campaign_maps}')->fetchField());
   }
 
   /**
@@ -359,8 +476,8 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
   public function testDungeonStatePersistenceAcceptsEmptyObject(): void {
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
-    $db->query('CREATE TABLE {dc_campaign_dungeons} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
-    $db->insert('dc_campaign_dungeons')->fields([
+    $db->query('CREATE TABLE {dc_campaign_maps} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
+    $db->insert('dc_campaign_maps')->fields([
       'id' => 1, 'campaign_id' => 1, 'dungeon_id' => 'dungeon',
       'dungeon_data' => " \n {}",
     ])->execute();
@@ -370,7 +487,7 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
       $current['flag'] = TRUE;
       return $current;
     }));
-    $saved = json_decode($db->query('SELECT dungeon_data FROM {dc_campaign_dungeons}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $saved = json_decode($db->query('SELECT dungeon_data FROM {dc_campaign_maps}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertTrue($saved['flag']);
   }
 
@@ -380,7 +497,7 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
   public function testDungeonStatePersistencePreservesSnapshotNumberTypes(): void {
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
-    $db->query('CREATE TABLE {dc_campaign_dungeons} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
+    $db->query('CREATE TABLE {dc_campaign_maps} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
     $payload = [
       'room_ids' => ['room'],
       'hex_map' => ['rooms' => [[
@@ -388,7 +505,7 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
         'definition_snapshot' => ['payload' => ['ratio' => 1.0, 'count' => 1]],
       ]]],
     ];
-    $db->insert('dc_campaign_dungeons')->fields([
+    $db->insert('dc_campaign_maps')->fields([
       'id' => 1, 'campaign_id' => 1, 'dungeon_id' => 'dungeon',
       'dungeon_data' => json_encode($payload, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR),
     ])->execute();
@@ -397,7 +514,7 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
       $current['flag'] = TRUE;
       return $current;
     }));
-    $saved = json_decode($db->query('SELECT dungeon_data FROM {dc_campaign_dungeons}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $saved = json_decode($db->query('SELECT dungeon_data FROM {dc_campaign_maps}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertSame(1.0, $saved['hex_map']['rooms'][0]['definition_snapshot']['payload']['ratio']);
     $this->assertSame(1, $saved['hex_map']['rooms'][0]['definition_snapshot']['payload']['count']);
     $this->assertTrue($saved['flag']);
@@ -409,8 +526,8 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
   public function testProjectedRoomPersistencePreservesSnapshotNumberTypes(): void {
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
-    $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
-    $db->query('CREATE TABLE {dc_campaign_room_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $db->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $db->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
     $source = ['placement_id' => 'placement', 'source_room_id' => 'room', 'room_version_id' => 'version'];
     $snapshot = $this->snapshot(['ratio' => 1.0, 'count' => 1]);
     $inventory = $this->createMock(InventoryManagementService::class);
@@ -425,7 +542,7 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
         'items' => [['definition_snapshot' => $snapshot]],
       ],
     ], 100);
-    $contents = json_decode($db->query('SELECT contents_data FROM {dc_campaign_rooms}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $contents = json_decode($db->query('SELECT contents_data FROM {dc_campaign_districts}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
     $payload = $contents['items'][0]['definition_snapshot']['payload'];
     $this->assertSame(1.0, $payload['ratio']);
     $this->assertSame(1, $payload['count']);
@@ -437,8 +554,8 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
   public function testRoomItemInitializationFailureRollsBackNewRoom(): void {
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
-    $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
-    $db->query('CREATE TABLE {dc_campaign_room_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $db->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
+    $db->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
     $inventory = $this->createMock(InventoryManagementService::class);
     $inventory->method('initializeRoomItems')->willThrowException(new \RuntimeException('seed failed'));
     $projection = new CanonicalRoomProjectionService($db, NULL, $inventory);
@@ -454,8 +571,8 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
     catch (\RuntimeException $exception) {
       $this->assertSame('seed failed', $exception->getMessage());
     }
-    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_rooms}')->fetchField());
-    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_room_states}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_districts}')->fetchField());
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_district_states}')->fetchField());
   }
 
   public function testPublishedBuildingReachesRuntimeMovementAndVisualState(): void {

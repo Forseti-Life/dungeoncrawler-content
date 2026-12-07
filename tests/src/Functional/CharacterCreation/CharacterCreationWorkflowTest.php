@@ -4,7 +4,6 @@ namespace Drupal\Tests\dungeoncrawler_content\Functional\CharacterCreation;
 
 use Drupal\Core\Url;
 use Drupal\dungeoncrawler_content\Service\CharacterManager;
-use Drupal\dungeoncrawler_content\Service\CharacterRulesCatalog;
 use Drupal\Tests\BrowserTestBase;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
@@ -438,9 +437,9 @@ class CharacterCreationWorkflowTest extends BrowserTestBase {
   }
 
   /**
-   * Tests quick-play seeds a class pool and launches into the campaign flow.
+   * Tests quick-play creates only a campaign-owned character.
    */
-  public function testQuickPlayButtonSeedsLibraryAndLaunchesCampaign(): void {
+  public function testQuickPlayButtonCreatesCampaignCharacterAndLaunches(): void {
     $user = $this->drupalCreateUser(['create dungeoncrawler characters', 'access dungeoncrawler characters']);
     $this->drupalLogin($user);
 
@@ -455,6 +454,7 @@ class CharacterCreationWorkflowTest extends BrowserTestBase {
         'changed' => time(),
       ])
       ->execute();
+    \Drupal::service('dungeoncrawler_content.campaign_membership')->enrolCreator((int) $campaign_id, (int) $user->id());
 
     $this->drupalGet("/charactersetup?campaign_id={$campaign_id}");
     $this->assertSession()->statusCodeEquals(200);
@@ -462,22 +462,31 @@ class CharacterCreationWorkflowTest extends BrowserTestBase {
     $this->assertSession()->statusCodeEquals(200);
     $this->assertSession()->addressMatches('/\/hexmap/');
 
-    $prefab_count = (int) \Drupal::database()->select('dc_campaign_characters', 'c')
+    $library_count = (int) \Drupal::database()->select('dc_campaign_characters', 'c')
       ->condition('uid', (int) $user->id())
       ->condition('campaign_id', 0)
-      ->condition('status', 1)
-      ->condition('character_data', '%"quickplay_prefab"%', 'LIKE')
       ->countQuery()
       ->execute()
       ->fetchField();
-    $this->assertEquals(count(CharacterRulesCatalog::CLASSES), $prefab_count, 'Quick play should seed one library character per class.');
+    $this->assertSame(0, $library_count, 'Quick play must not create library characters.');
 
-    $selected_character_id = (int) \Drupal::database()->select('dc_campaigns', 'c')
-      ->fields('c', ['active_character_id'])
-      ->condition('id', (int) $campaign_id)
+    $selected_character_id = (int) \Drupal::database()->select('dc_campaign_members', 'm')
+      ->fields('m', ['default_character_id'])
+      ->condition('campaign_id', (int) $campaign_id)
+      ->condition('uid', (int) $user->id())
       ->execute()
       ->fetchField();
     $this->assertGreaterThan(0, $selected_character_id, 'Quick play should select a campaign character.');
+    $character = \Drupal::database()->select('dc_campaign_characters', 'c')
+      ->fields('c')
+      ->condition('id', $selected_character_id)
+      ->condition('campaign_id', (int) $campaign_id)
+      ->execute()->fetchAssoc();
+    $this->assertNotFalse($character);
+    $this->assertNull($character['source_character_id']);
+    $data = json_decode($character['character_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertArrayNotHasKey('quickplay_prefab', $data);
+    $this->assertNotEmpty($data['inventory']['carried']);
   }
 
   /**

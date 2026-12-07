@@ -21,10 +21,10 @@ class ConnectorDefinitionPublishedPlacementTest extends UnitTestCase {
     $db = new Connection(
       Connection::open($options), $options,
     );
-    $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, layout_data TEXT, contents_data TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, layout_data TEXT, contents_data TEXT)');
     $db->query('CREATE TABLE {dungeoncrawler_content_rooms} (room_id TEXT, name TEXT)');
     $db->query('CREATE TABLE {dungeoncrawler_content_connections} (dungeon_id TEXT, from_room_id TEXT, to_room_id TEXT)');
-    $db->insert('dc_campaign_rooms')->fields([
+    $db->insert('dc_campaign_districts')->fields([
       'campaign_id' => 1,
       'room_id' => 'tavern-placement',
       'name' => 'Tavern',
@@ -43,7 +43,7 @@ class ConnectorDefinitionPublishedPlacementTest extends UnitTestCase {
     $augment = new \ReflectionMethod($service, 'augmentCampaignConnectorRowsFromCampaignRoomExits');
     $this->assertSame($existing, $augment->invoke($service, 1, 'district', $existing));
 
-    $db->insert('dc_campaign_rooms')->fields([
+    $db->insert('dc_campaign_districts')->fields([
       'campaign_id' => 1,
       'room_id' => 'other-room',
       'name' => 'Other Room',

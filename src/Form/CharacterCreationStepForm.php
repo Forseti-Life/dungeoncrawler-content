@@ -15,6 +15,7 @@ use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Component\Utility\Html;
 use Drupal\dungeoncrawler_content\Service\AbilityScoreTracker;
 use Drupal\dungeoncrawler_content\Service\CampaignSubjectRegistryService;
+use Drupal\dungeoncrawler_content\Service\CampaignItemDefinitionStorage;
 use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationGmService;
 use Drupal\dungeoncrawler_content\Service\CharacterCreationValidationService;
@@ -35,7 +36,6 @@ use Drupal\dungeoncrawler_content\Service\ImageGenerationIntegrationService;
 use Drupal\dungeoncrawler_content\Service\CharacterPortraitGenerationService;
 use Drupal\dungeoncrawler_content\Service\SchemaLoader;
 use Drupal\dungeoncrawler_content\Service\SpellCatalogService;
-use Drupal\dungeoncrawler_content\Service\StorylineActorSourceBindingStorage;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
@@ -1272,10 +1272,6 @@ class CharacterCreationStepForm extends FormBase {
           'alignment' => $alignment,
           'deity' => $deity,
         ]);
-        $character_data['resources']['focusPoints'] = [
-          'current' => 1,
-          'max' => 1,
-        ];
         $selected_class_feat = trim((string) (
           $character_data['class_feat'] ?? ''
         ));
@@ -1291,10 +1287,6 @@ class CharacterCreationStepForm extends FormBase {
             'domain:' . $selected_domain,
             TRUE
           );
-          $character_data['resources']['focusPoints'] = [
-            'current' => 2,
-            'max' => 2,
-          ];
         }
       }
       if (strtolower((string) ($character_data['class'] ?? '')) === 'monk') {
@@ -1312,11 +1304,6 @@ class CharacterCreationStepForm extends FormBase {
             $ki_grant
           );
         }
-        $focus = $character_data['monk_state']['focus_pool'];
-        $character_data['resources']['focusPoints'] = [
-          'current' => (int) $focus['current'],
-          'max' => (int) $focus['maximum'],
-        ];
       }
       if (strtolower((string) ($character_data['class'] ?? '')) === 'ranger'
         && trim((string) ($character_data['subclass'] ?? '')) !== '') {
@@ -1573,10 +1560,6 @@ class CharacterCreationStepForm extends FormBase {
     int|string|null $character_id, int|string|null $campaign_id,
     int $next_version, bool $setup_shell, array $selected_items,
   ): void {
-    if ($step === 7 && $campaign_id && $selected_items !== []) {
-      (new StorylineActorSourceBindingStorage($this->database))
-        ->assertCampaignInventoryCompositionReady((int) $campaign_id);
-    }
     $character_data = $this->characterManager->canonicalizeCharacterData($this->wizardHardening->syncWizardDraftFromCharacterData($character_data));
     if (CharacterCreationValidationService::isCreatureCharacter($character_data)) {
       $character_data['ancestry'] = 'creature';
@@ -1647,8 +1630,8 @@ class CharacterCreationStepForm extends FormBase {
         }
         return;
       }
-      if ($campaign_id) {
-        $this->ensureCampaignCharacterHasCanonicalSource((int) $character_id, (int) $campaign_id);
+      if ($campaign_id && !empty($character_data['wizard_complete'])) {
+        $this->wizardHardening->initializeCampaignCharacter((int) $character_id, (int) $campaign_id);
       }
       $portrait_result = $this->portraitGenerator->generatePortrait(
         $character_data,
@@ -1911,8 +1894,7 @@ class CharacterCreationStepForm extends FormBase {
   private function saveCharacter(int|string|null $character_id, array $character_data, int $next_version = 0, int|string|null $campaign_id = NULL, ?FormStateInterface $form_state = NULL, int $step = 0): int|string {
     $now = $this->time->getRequestTime();
 
-    // Character setup edits the record that already exists; new records always
-    // start in the canonical library and are attached to campaigns separately.
+    // Character setup edits the existing record in its owning scope.
     $save_context = $this->resolveSaveCharacterContext($character_id, $campaign_id);
     $existing_record = $save_context['existing_record'];
     $resolved_campaign_id = $save_context['resolved_campaign_id'];
@@ -1965,9 +1947,6 @@ class CharacterCreationStepForm extends FormBase {
           ],
         );
 
-        if ($resolved_campaign_id > 0 && $existing_record) {
-          $this->syncCanonicalSourceRowFromCampaignRecord($existing_record, $schema_data, $hot, $now);
-        }
       }
       else {
         // The actor authority allocates identity, owner and revision and
@@ -2041,43 +2020,6 @@ class CharacterCreationStepForm extends FormBase {
       'resolved_campaign_id' => $resolved_campaign_id,
       'instance_id' => $instance_id,
     ];
-  }
-
-  /**
-   * Mirror campaign-scoped character setup saves back into the canonical source row.
-   */
-  private function syncCanonicalSourceRowFromCampaignRecord(object $campaign_record, array $schema_data, array $hot, int $now): void {
-    $source_character_id = (int) ($campaign_record->character_id ?? 0);
-    $campaign_record_id = (int) ($campaign_record->id ?? 0);
-    if ($source_character_id <= 0 || $source_character_id === $campaign_record_id) {
-      return;
-    }
-
-    $this->database->update('dc_campaign_characters')
-      ->fields([
-        'name' => $schema_data['name'] ?: 'Unnamed Character',
-        'level' => $schema_data['level'],
-        'ancestry' => $schema_data['ancestry'] ?? '',
-        'class' => $schema_data['class'] ?? '',
-        'hp_current' => $hot['hp_current'],
-        'hp_max' => $hot['hp_max'],
-        'armor_class' => $hot['armor_class'],
-        'experience_points' => (int) ($schema_data['experience_points'] ?? 0),
-        'character_data' => json_encode($schema_data, JSON_PRETTY_PRINT),
-        'default_character_data' => json_encode($schema_data, JSON_PRETTY_PRINT),
-        'default_locations' => trim((string) ($campaign_record->default_locations ?? '')) !== ''
-          ? (string) $campaign_record->default_locations
-          : NULL,
-        'portrait' => trim((string) ($campaign_record->portrait ?? '')) !== ''
-          ? (string) $campaign_record->portrait
-          : NULL,
-        'status' => max(1, (int) ($campaign_record->status ?? 1)),
-        'changed' => $now,
-        'updated' => $now,
-      ])
-      ->condition('id', $source_character_id)
-      ->condition('campaign_id', 0)
-      ->execute();
   }
 
   /**
@@ -2163,16 +2105,12 @@ class CharacterCreationStepForm extends FormBase {
   }
 
   /**
-   * Ensure a campaign-created character points back to a canonical library row.
-   */
-  private function ensureCampaignCharacterHasCanonicalSource(int $character_id, int $campaign_id): void {
-    $this->wizardHardening->ensureCampaignCharacterHasCanonicalSource($character_id, $campaign_id);
-  }
-
-  /**
    * Resolves the authoritative campaign context for the form.
    */
   private function resolveEffectiveCampaignId(?object $character_record, int|string|null $campaign_id): int {
+    if ($character_record && (int) ($character_record->campaign_id ?? 0) === 0 && (int) ($campaign_id ?? 0) > 0) {
+      throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('A library character cannot be edited as a campaign character.');
+    }
     if ($character_record && !empty($character_record->campaign_id)) {
       return (int) $character_record->campaign_id;
     }
@@ -2194,12 +2132,8 @@ class CharacterCreationStepForm extends FormBase {
    *   'bulk', 'traits' keys.
    */
   private function createCampaignItemInstances(int $campaign_id, int $character_id, array $selected_items): void {
-    (new StorylineActorSourceBindingStorage($this->database))
-      ->assertCampaignInventoryCompositionReady($campaign_id);
     $transaction = $this->database->startTransaction();
     try {
-      (new StorylineActorSourceBindingStorage($this->database))
-        ->assertCampaignInventoryCompositionReady($campaign_id, TRUE);
       $this->createCampaignItemInstancesLocked($campaign_id, $character_id, $selected_items);
     }
     catch (\Throwable $exception) {
@@ -2224,6 +2158,7 @@ class CharacterCreationStepForm extends FormBase {
 
     foreach ($selected_items as $item) {
       $item_id = $item['id'];
+      (new CampaignItemDefinitionStorage($this->database))->ensurePublished($campaign_id, $item_id);
       // Unique instance ID: "{character_id}_{item_id}" — deterministic and
       // human-readable. If the same item appears twice (shouldn't with
       // checkboxes) the DB unique constraint will prevent duplicates.
@@ -2408,8 +2343,6 @@ class CharacterCreationStepForm extends FormBase {
             'domain' => $definition['domain'],
             'display_name' => $label,
             'parent_subject_id' => $parent_subject_id,
-            // The registry records it in the institution library and links
-            // the campaign subject to that record.
             'metadata' => [
               'created_via' => 'character_creation_step6',
               'created_by_character_id' => $character_id > 0 ? $character_id : NULL,

@@ -324,6 +324,32 @@ class CanonicalQuestTemplateService {
   }
 
   /**
+   * Loads the latest published canonical quest, never a draft.
+   */
+  public function requireLatestPublishedQuestTemplateRow(string $template_id): array {
+    if (!$this->database->schema()->tableExists(self::PUBLICATION_TABLE)) {
+      throw new \RuntimeException('storyline_quest_publication_storage_unavailable');
+    }
+    $versions = $this->database->select(self::PUBLICATION_TABLE, 'p')
+      ->fields('p', ['version'])
+      ->condition('template_id', $template_id)
+      ->execute()->fetchCol();
+    $latest = NULL;
+    foreach ($versions as $version) {
+      if (!is_string($version) || trim($version) === '') {
+        throw new \UnexpectedValueException('quest_published_version_invalid:' . $template_id);
+      }
+      if ($latest === NULL || version_compare($version, $latest, '>')) {
+        $latest = $version;
+      }
+    }
+    if ($latest === NULL) {
+      throw new \OutOfBoundsException('quest_published_version_missing:' . $template_id);
+    }
+    return $this->requirePublishedQuestTemplateRow($template_id, $latest);
+  }
+
+  /**
    * Publishes an owned quest source as a new immutable semantic version.
    *
    * The enclosing transaction writes the source and holds the quest owner lock.

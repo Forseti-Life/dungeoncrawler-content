@@ -41,10 +41,10 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
   public function testNewCharacterStartsAtPrimaryWaypointAndExistingPositionIsPreserved(): void {
     $database = $this->createNativeAnchorDatabase();
     $cell = H3SpatialHelper::h3CellAtOffset('8e754e64b8ae8df', 1, 0);
-    $layout = json_decode($database->select('dc_campaign_rooms', 'r')->fields('r', ['layout_data'])
+    $layout = json_decode($database->select('dc_campaign_districts', 'r')->fields('r', ['layout_data'])
       ->condition('campaign_id', 7)->condition('room_id', 'room')->execute()->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
     $layout['hexes'][] = ['q' => 1, 'r' => -3, 'h3_index_res14' => $cell];
-    $database->update('dc_campaign_rooms')->fields([
+    $database->update('dc_campaign_districts')->fields([
       'layout_data' => json_encode($layout, JSON_THROW_ON_ERROR),
       'contents_data' => json_encode(['entities' => [[
         'definition_ref' => ['family' => 'obstacle', 'definition_id' => 'arrival_waypoint'],
@@ -89,7 +89,7 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
 
   public function testNewCharacterRejectsMalformedNativeRoomContents(): void {
     $database = $this->createNativeAnchorDatabase();
-    $database->update('dc_campaign_rooms')
+    $database->update('dc_campaign_districts')
       ->fields(['contents_data' => '{}'])
       ->condition('campaign_id', 7)->condition('room_id', 'room')->execute();
     $resolver = (new \ReflectionClass(CampaignCharacterRuntimeResolverService::class))
@@ -217,13 +217,13 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
   private function createNativeAnchorDatabase(): SqliteConnection {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_dungeons} (campaign_id INTEGER, dungeon_id TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT, contents_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT, contents_data TEXT)');
     $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_anchors} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, h3_resolution INTEGER)');
     $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, h3_resolution INTEGER, cell_role TEXT, source_q INTEGER, source_r INTEGER)');
-    $database->insert('dc_campaign_dungeons')->fields(['campaign_id' => 8, 'dungeon_id' => 'foreign'])->execute();
-    $database->insert('dc_campaign_dungeons')->fields(['campaign_id' => 7, 'dungeon_id' => 'district'])->execute();
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->insert('dc_campaign_maps')->fields(['campaign_id' => 8, 'dungeon_id' => 'foreign'])->execute();
+    $database->insert('dc_campaign_maps')->fields(['campaign_id' => 7, 'dungeon_id' => 'district'])->execute();
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 7,
       'room_id' => 'room',
       'layout_data' => json_encode([
@@ -363,11 +363,11 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
   ): NativeH3ScopeService {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_dungeons} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, location_type TEXT, location_ref TEXT, last_room_id TEXT, position_q INTEGER, position_r INTEGER, is_active INTEGER, type TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT)');
     $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (id INTEGER PRIMARY KEY, dungeon_id TEXT, room_id TEXT, h3_index TEXT, h3_chunk_res11 TEXT, source_q INTEGER, source_r INTEGER, cell_role TEXT, h3_resolution INTEGER, metadata TEXT)');
-    $database->insert('dc_campaign_dungeons')->fields([
+    $database->insert('dc_campaign_maps')->fields([
       'campaign_id' => 7,
       'dungeon_id' => 'district',
       'dungeon_data' => json_encode(['hex_map' => ['metadata' => ['canonical_metadata' => ['map_context_id' => $context]]]], JSON_THROW_ON_ERROR),
@@ -385,7 +385,7 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
       'type' => $actor_type,
     ])->execute();
     for ($index = 0; $index < $room_authority_row_count; $index++) {
-      $database->insert('dc_campaign_rooms')->fields([
+      $database->insert('dc_campaign_districts')->fields([
         'campaign_id' => 7,
         'room_id' => 'room',
       ])->execute();
@@ -407,12 +407,12 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
       ])->execute();
     }
     foreach ($additional_dungeons as $district) {
-      $database->insert('dc_campaign_dungeons')->fields([
+      $database->insert('dc_campaign_maps')->fields([
         'campaign_id' => $district['campaign'],
         'dungeon_id' => $district['id'],
         'dungeon_data' => json_encode(['hex_map' => ['metadata' => ['canonical_metadata' => ['map_context_id' => $district['context']]]]], JSON_THROW_ON_ERROR),
       ])->execute();
-      $database->insert('dc_campaign_rooms')->fields([
+      $database->insert('dc_campaign_districts')->fields([
         'campaign_id' => $district['campaign'],
         'room_id' => $district['id'] . '-room',
       ])->execute();

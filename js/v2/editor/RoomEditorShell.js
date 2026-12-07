@@ -51,7 +51,7 @@ import {
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
 } from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
-import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261207-district-warning-sidebar-1';
+import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261207-district-tab-findings-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {

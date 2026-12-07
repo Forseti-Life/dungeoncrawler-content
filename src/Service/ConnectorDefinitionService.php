@@ -551,7 +551,7 @@ class ConnectorDefinitionService {
       return $rows_by_connection_id;
     }
 
-    $room_rows = $this->database->select('dc_campaign_rooms', 'r')
+    $room_rows = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id', 'name', 'layout_data', 'contents_data'])
       ->condition('campaign_id', $campaign_id)
       ->execute()
@@ -835,7 +835,7 @@ class ConnectorDefinitionService {
       [$from_dungeon_id, $from_room_id, 'source'],
       [$to_dungeon_id, $to_room_id, 'destination'],
     ] as [$dungeon_id, $room_id, $endpoint]) {
-      $row = $this->database->select('dc_campaign_dungeons', 'd')
+      $row = $this->database->select('dc_campaign_maps', 'd')
         ->fields('d', ['dungeon_data'])
         ->condition('campaign_id', $campaign_id)
         ->condition('dungeon_id', $dungeon_id)

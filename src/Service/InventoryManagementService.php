@@ -84,7 +84,6 @@ class InventoryManagementService {
       throw new \InvalidArgumentException("Invalid owner type: {$owner_type}");
     }
 
-    $this->assertOwnerInventoryCompositionReady($owner_id, $owner_type, $campaign_id);
     // For characters, load from item instances table (source of truth)
     if ($owner_type === 'character') {
       return $this->getCharacterInventoryFromInstances($owner_id, $campaign_id);
@@ -104,8 +103,7 @@ class InventoryManagementService {
 
     $transaction = $this->database->startTransaction();
     try {
-      $this->assertOwnerInventoryCompositionReady($room_id, 'room', $campaign_id);
-      $room_state = $this->database->select('dc_campaign_room_states', 'rs')
+      $room_state = $this->database->select('dc_campaign_district_states', 'rs')
         ->fields('rs', ['fog_state'])
         ->condition('campaign_id', $campaign_id)
         ->condition('room_id', $room_id)
@@ -160,13 +158,13 @@ class InventoryManagementService {
               'placement_instance_id' => $item['instance_id'] ?? NULL,
             ],
           ]);
-          (new CanonicalItemVersionStorage($this->database))->loadCurrent((string) $item['content_id']);
+          (new CampaignItemDefinitionStorage($this->database))->ensurePublished($campaign_id, (string) $item['content_id']);
           $this->createItemInstance($room_id, 'room', $state, 'room', max(1, (int) ($item['quantity'] ?? 1)), $campaign_id);
         }
       }
 
       $fog_state['runtime_room_items_seeded'] = TRUE;
-      $this->database->update('dc_campaign_room_states')
+      $this->database->update('dc_campaign_district_states')
         ->fields([
           'fog_state' => json_encode($fog_state),
           'updated' => time(),
@@ -441,7 +439,6 @@ class InventoryManagementService {
   ): int {
     $transaction = $this->database->startTransaction();
     try {
-      $this->characterStateService->assertStorylineInventoryCompositionReady($character_id, $campaign_id, TRUE);
       $existing = $this->loadCharacterInventoryInstanceRows($character_id, $campaign_id, TRUE);
       if ($existing !== []) {
         return count($existing);
@@ -451,7 +448,6 @@ class InventoryManagementService {
       if ($entries === []) {
         return 0;
       }
-      $this->characterStateService->assertStorylineInventoryCompositionReady($character_id, $campaign_id, TRUE);
       return $this->materializePreparedCharacterInventory($character_id, $campaign_id, $entries);
     }
     catch (\Throwable $exception) {
@@ -574,9 +570,24 @@ class InventoryManagementService {
   private function normalizeCapturedItem(array $row, array $state, array $item): ?array {
     $item_id = (string) ($row['item_id'] ?? '');
     if (is_array($state['transient_campaign_item'] ?? NULL)) {
-      return NULL;
+      $item['id'] = $item_id;
+      return $this->normalizeItemWithRegistryTemplate($item, NULL);
     }
-    $source = (new CanonicalItemVersionStorage($this->database))->loadCurrent($item_id);
+    $campaign_id = (int) ($row['campaign_id'] ?? 0);
+    if ($campaign_id <= 0) {
+      throw new \OutOfBoundsException('campaign_item_campaign_required:' . $item_id);
+    }
+    $source = (new CampaignItemDefinitionStorage($this->database))->require($campaign_id, $item_id);
+    // Old instance snapshots may contain fields removed from the definition.
+    foreach ([
+      'description', 'level', 'rarity', 'traits', 'bulk', 'hands',
+      'price', 'price_gp', 'weapon_stats', 'armor_stats', 'shield_stats',
+      'consumable_stats', 'container_stats', 'magic_properties',
+      'inventory_metadata', 'equippable', 'equip_slot', 'worn_slot',
+      'hand_slots_required', 'capacity', 'capacity_reduction', 'bulk_reduction',
+    ] as $definition_field) {
+      unset($item[$definition_field]);
+    }
     $item['id'] = $item_id;
     $item = $this->normalizeItemWithRegistryTemplate($item, [
       'name' => (string) $source['name'],
@@ -628,14 +639,12 @@ class InventoryManagementService {
     ?int $campaign_id = NULL
   ): array {
     $this->validateOwner($owner_id, $owner_type);
-    $this->assertOwnerInventoryCompositionReady($owner_id, $owner_type, $campaign_id);
     if ($quantity < 1) {
       throw new \InvalidArgumentException('Quantity must be at least 1');
     }
 
     $transaction = $this->database->startTransaction();
     try {
-      $this->lockInventoryOwners([['owner_id' => $owner_id, 'owner_type' => $owner_type]], $campaign_id);
       $item = $this->normalizeIncomingItemData($item, $campaign_id);
       $this->validateItemData($item);
       $this->validateAddCapacity($owner_id, $owner_type, $item, $quantity, $campaign_id);
@@ -714,7 +723,6 @@ class InventoryManagementService {
     ?int $campaign_id = NULL
   ): array {
     $this->validateOwner($owner_id, $owner_type);
-    $this->assertOwnerInventoryCompositionReady($owner_id, $owner_type, $campaign_id);
 
     if ($quantity < 1) {
       throw new \InvalidArgumentException('Remove quantity must be at least 1');
@@ -722,8 +730,6 @@ class InventoryManagementService {
 
     $transaction = $this->database->startTransaction();
     try {
-      $this->lockInventoryOwners([['owner_id' => $owner_id, 'owner_type' => $owner_type]], $campaign_id);
-
       // Get current item
       $item = $this->database->select('dc_campaign_item_instances', 'i')
         ->fields('i')
@@ -841,11 +847,10 @@ class InventoryManagementService {
     }
 
     $this->validateOwner($owner_id, $owner_type);
-    $this->assertOwnerInventoryCompositionReady($owner_id, $owner_type, $campaign_id);
 
     // Load item instance to check sell_taboo flag.
     $row = $this->database->select('dc_campaign_item_instances', 'i')
-      ->fields('i', ['state_data', 'item_id'])
+      ->fields('i', ['state_data', 'item_id', 'item_instance_id', 'campaign_id'])
       ->condition('item_instance_id', $item_instance_id)
       ->condition('location_ref', $owner_id);
     if ($campaign_id !== NULL) {
@@ -857,11 +862,16 @@ class InventoryManagementService {
       throw new \InvalidArgumentException("Item instance not found: {$item_instance_id}");
     }
 
-    $state = json_decode($row['state_data'] ?? '{}', TRUE) ?: [];
-    $has_taboo = !empty($state['sell_taboo']);
+    $instance_state = ItemStateService::decodeStoredInstanceState($row);
+    $state = $instance_state;
+    if ((int) $row['campaign_id'] > 0) {
+      $state = $this->normalizeCapturedItem($row, $state, $state);
+    }
+    $has_taboo = !empty($instance_state['sell_taboo']) || !empty($state['sell_taboo']);
 
     if ($has_taboo && !$gm_override) {
-      $message = $state['sell_taboo_message']
+      $message = (!empty($instance_state['sell_taboo']) ? ($instance_state['sell_taboo_message'] ?? NULL) : NULL)
+        ?? $state['sell_taboo_message']
         ?? 'This item has a sell taboo. A GM must authorize its sale.';
       return [
         'success' => FALSE,
@@ -1003,7 +1013,6 @@ class InventoryManagementService {
 
     $transaction = $this->database->startTransaction();
     try {
-      $this->characterStateService->assertStorylineInventoryCompositionReady($character_id, $campaign_id, TRUE);
       $char_record = $this->loadCharacterDataRecord($character_id, TRUE);
       $char_data = json_decode($char_record['character_data'] ?? '{}', TRUE) ?: [];
       $runtime_state = json_decode($char_record['state_data'] ?? '{}', TRUE) ?: [];
@@ -1143,9 +1152,6 @@ class InventoryManagementService {
 
     $this->validateOwner($source['owner_id'], $source['owner_type']);
     $this->validateOwner($dest['owner_id'], $dest['owner_type']);
-    foreach ([$source, $dest] as $storage) {
-      $this->assertOwnerInventoryCompositionReady($storage['owner_id'], $storage['owner_type'], $campaign_id);
-    }
     $this->validateTransferPermission($source['owner_id'], $source['owner_type']);
 
     $this->logInventoryOperation(
@@ -1164,8 +1170,6 @@ class InventoryManagementService {
 
     $transaction = $this->database->startTransaction();
     try {
-      $this->lockInventoryOwners([$source, $dest], $campaign_id);
-
       $source_before = $this->buildStorageSnapshot($source, $campaign_id, $item_instance_id);
       $dest_before = $this->buildStorageSnapshot($dest, $campaign_id);
 
@@ -1302,9 +1306,6 @@ class InventoryManagementService {
         'errors' => [$e->getMessage()],
       ];
     }
-    foreach ([$source, $dest] as $storage) {
-      $this->assertOwnerInventoryCompositionReady($storage['owner_id'], $storage['owner_type'], $campaign_id);
-    }
     try {
       $source_item_row = $this->loadTransferItemRecord($item_instance_id, $source, $campaign_id);
       $preflight = $this->verifyTransferPreconditions($source, $dest, $source_item_row, $quantity, $campaign_id);
@@ -1344,7 +1345,6 @@ class InventoryManagementService {
 
     $source = $this->normalizeStorageReference($source_storage, 'source');
     $this->validateOwner($source['owner_id'], $source['owner_type']);
-    $this->assertOwnerInventoryCompositionReady($source['owner_id'], $source['owner_type'], $campaign_id);
     $this->validateTransferPermission($source['owner_id'], $source['owner_type']);
 
     $source_item_row = $this->loadTransferItemRecord($item_instance_id, $source, $campaign_id);
@@ -1413,7 +1413,6 @@ class InventoryManagementService {
         'errors' => [$e->getMessage()],
       ];
     }
-    $this->assertOwnerInventoryCompositionReady($source['owner_id'], $source['owner_type'], $campaign_id);
     try {
       $source_item_row = $this->loadTransferItemRecord($item_instance_id, $source, $campaign_id);
       $available_quantity = (int) ($source_item_row['quantity'] ?? 0);
@@ -1524,7 +1523,6 @@ class InventoryManagementService {
 
     $transaction = $this->database->startTransaction();
     try {
-      $this->lockInventoryOwners([$source, $dest], $campaign_id);
       $source_record = $this->loadCharacterDataRecord($source['owner_id'], TRUE);
       $dest_record = $this->loadCharacterDataRecord($dest['owner_id'], TRUE);
 
@@ -1786,7 +1784,6 @@ class InventoryManagementService {
     mixed $equipped_slot_index = NULL,
   ): array {
     $this->validateOwner($owner_id, $owner_type);
-    $this->assertOwnerInventoryCompositionReady($owner_id, $owner_type, $campaign_id);
 
     $transaction = NULL;
     try {
@@ -1797,8 +1794,6 @@ class InventoryManagementService {
       }
 
       $transaction = $this->database->startTransaction();
-      $this->lockInventoryOwners([['owner_id' => $owner_id, 'owner_type' => $owner_type]], $campaign_id);
-
       $item_query = $this->database->select('dc_campaign_item_instances', 'i')
         ->fields('i', ['id', 'campaign_id', 'item_instance_id', 'item_id', 'location_ref', 'state_data'])
         ->condition('item_instance_id', $item_instance_id)
@@ -1937,7 +1932,6 @@ class InventoryManagementService {
     string $owner_type = 'character',
     ?int $campaign_id = NULL
   ): float {
-    $this->assertOwnerInventoryCompositionReady($owner_id, $owner_type, $campaign_id);
     return $this->calculateCurrentBulkRecursive($owner_id, $owner_type, $campaign_id, []);
   }
 
@@ -2055,25 +2049,23 @@ class InventoryManagementService {
     }
 
     $state = ItemStateService::decodeStoredInstanceState($row);
-    $item_type = $state['type'] ?? ($state['item_type'] ?? '');
+    $item = $campaign_id > 0
+      ? $this->normalizeCapturedItem($row + ['campaign_id' => $campaign_id], $state, $state)
+      : $state;
+    $item_type = $item['type'] ?? ($item['item_type'] ?? '');
     if ($item_type !== 'armor') {
       return;
     }
 
-    $str_req = (int) ($state['armor_stats']['str_req'] ?? 0);
-    if ($str_req === 0) {
-      return;
-    }
-
-    $char_state = $this->characterStateService->getState($character_id, $campaign_id);
-    $char_str = (int) ($char_state['abilities']['strength'] ?? 10);
-
-    // Remove stale penalty flag regardless, then re-evaluate.
+    $str_req = (int) ($item['armor_stats']['str_req'] ?? 0);
     unset($state['str_penalty_active'], $state['str_penalty_check_penalty']);
-
-    if ($char_str < $str_req) {
-      $state['str_penalty_active'] = TRUE;
-      $state['str_penalty_check_penalty'] = (int) ($state['armor_stats']['check_penalty'] ?? 0);
+    if ($str_req > 0) {
+      $char_state = $this->characterStateService->getState($character_id, $campaign_id);
+      $char_str = (int) ($char_state['abilities']['strength'] ?? 10);
+      if ($char_str < $str_req) {
+        $state['str_penalty_active'] = TRUE;
+        $state['str_penalty_check_penalty'] = (int) ($item['armor_stats']['check_penalty'] ?? 0);
+      }
     }
 
     $this->database->update('dc_campaign_item_instances')
@@ -2120,13 +2112,16 @@ class InventoryManagementService {
    *   Character, container, or room ID.
    * @param string $owner_type
    *   'character', 'container', or 'room'.
+   * @param int|null $campaign_id
+   *   Campaign containing the inventory.
    *
    * @return float
    *   Maximum bulk capacity (PHP_FLOAT_MAX for rooms).
    */
   public function getInventoryCapacity(
     string $owner_id,
-    string $owner_type = 'character'
+    string $owner_type = 'character',
+    ?int $campaign_id = NULL
   ): float {
     if ($owner_type === 'character') {
       // Get character STR ability.
@@ -2146,26 +2141,36 @@ class InventoryManagementService {
     }
 
     // For containers, get capacity from container_stats
-    $container = $this->database->select('dc_campaign_item_instances', 'i')
-      ->fields('i', ['state_data'])
-      ->condition('item_instance_id', $owner_id)
-      ->execute()
-      ->fetchObject();
+    $query = $this->database->select('dc_campaign_item_instances', 'i')
+      ->fields('i')
+      ->condition('item_instance_id', $owner_id);
+    if ($campaign_id !== NULL && $campaign_id > 0) {
+      $query->condition('campaign_id', $campaign_id);
+    }
+    $container = $query->execute()->fetchAssoc();
 
     if (!$container) {
+      if ($campaign_id !== NULL && $campaign_id > 0) {
+        throw new \OutOfBoundsException('campaign_container_not_found:' . $campaign_id . ':' . $owner_id);
+      }
       return 10; // Default fallback
     }
 
-    $state = json_decode($container->state_data, TRUE) ?? [];
+    $state = ItemStateService::decodeStoredInstanceState($container);
+    if ($campaign_id !== NULL && $campaign_id > 0) {
+      $state = $this->normalizeCapturedItem($container, $state, $state);
+    }
     
     // Check for container_stats.capacity (standard location per item.schema.json)
     if (!empty($state['container_stats']['capacity'])) {
       return (float) $state['container_stats']['capacity'];
     }
-    
-    // Fallback to legacy capacity field for backwards compatibility
+    // Generated containers may define capacity at the top level.
     if (!empty($state['capacity'])) {
       return (float) $state['capacity'];
+    }
+    if ($campaign_id !== NULL && $campaign_id > 0) {
+      throw new \DomainException('campaign_container_capacity_missing:' . $campaign_id . ':' . $owner_id);
     }
     
     // Default capacity if not specified
@@ -2260,6 +2265,14 @@ class InventoryManagementService {
     $item_id = trim((string) ($item['id'] ?? ''));
     if ($item_id === '') {
       return $item;
+    }
+
+    if (is_array($item['transient_campaign_item'] ?? NULL)) {
+      return $this->normalizeItemWithRegistryTemplate($item, NULL);
+    }
+
+    if ($campaign_id !== NULL && $campaign_id > 0) {
+      (new CampaignItemDefinitionStorage($this->database))->ensurePublished($campaign_id, $item_id);
     }
 
     if ($campaign_id !== NULL || array_key_exists('source_item_version', $item)) {
@@ -2662,44 +2675,6 @@ class InventoryManagementService {
   }
 
   /**
-   * Requires composed inputs for source-bound character inventory.
-   */
-  protected function assertOwnerInventoryCompositionReady(string $owner_id, string $owner_type, ?int $campaign_id): void {
-    if ($owner_type === 'character') {
-      $this->characterStateService->assertStorylineInventoryCompositionReady($owner_id, $campaign_id);
-    }
-    elseif (in_array($owner_type, ['container', 'room'], TRUE)) {
-      (new StorylineActorSourceBindingStorage($this->database))
-        ->assertCampaignInventoryCompositionReady($campaign_id);
-    }
-  }
-
-  /**
-   * Acquires composition guards in a stable order for inventory writes.
-   */
-  private function lockInventoryOwners(array $storages, ?int $campaign_id): void {
-    $owner_ids = [];
-    $broad_scope = FALSE;
-    foreach ($storages as $storage) {
-      if ($storage['owner_type'] === 'character') {
-        $owner_ids[] = $storage['owner_id'];
-      }
-      elseif (in_array($storage['owner_type'], ['container', 'room'], TRUE)) {
-        $broad_scope = TRUE;
-      }
-    }
-    if ($broad_scope) {
-      (new StorylineActorSourceBindingStorage($this->database))
-        ->assertCampaignInventoryCompositionReady($campaign_id, TRUE);
-    }
-    $owner_ids = array_unique($owner_ids);
-    sort($owner_ids, SORT_STRING);
-    foreach ($owner_ids as $owner_id) {
-      $this->characterStateService->assertStorylineInventoryCompositionReady($owner_id, $campaign_id, TRUE);
-    }
-  }
-
-  /**
    * Validate owner exists.
    *
    * @param string $owner_id
@@ -2738,7 +2713,7 @@ class InventoryManagementService {
     }
     elseif ($owner_type === 'room') {
       // Rooms have unlimited capacity, but verify they exist.
-      $exists = $this->database->select('dc_campaign_rooms', 'r')
+      $exists = $this->database->select('dc_campaign_districts', 'r')
         ->fields('r', ['room_id'])
         ->condition('room_id', $owner_id)
         ->execute()
@@ -2806,6 +2781,9 @@ class InventoryManagementService {
     int $quantity,
     ?int $campaign_id
   ): string {
+    if ($campaign_id === NULL || $campaign_id <= 0) {
+      throw new \InvalidArgumentException('campaign_item_campaign_required:' . (string) ($item['id'] ?? ''));
+    }
     $item_instance_id = uniqid('item_', TRUE);
     if (array_key_exists('item_instance_id', $item)) {
       $item['item_instance_id'] = $item_instance_id;
@@ -2819,7 +2797,7 @@ class InventoryManagementService {
 
     $this->database->insert('dc_campaign_item_instances')
       ->fields([
-        'campaign_id' => $campaign_id ?? 0,
+        'campaign_id' => $campaign_id,
         'item_instance_id' => $item_instance_id,
         'item_id' => $item['id'] ?? '',
         'location_type' => $location,
@@ -2845,6 +2823,10 @@ class InventoryManagementService {
     ?int $campaign_id,
     string $transaction_id
   ): string {
+    $campaign_id = $campaign_id ?? (int) ($source_item_row['campaign_id'] ?? 0);
+    if ($campaign_id <= 0) {
+      throw new \InvalidArgumentException('campaign_item_campaign_required:' . (string) ($source_item_row['item_id'] ?? ''));
+    }
     $item_instance_id = uniqid('item_', TRUE);
     $state = ItemStateService::decodeStoredInstanceState($source_item_row);
     if (array_key_exists('item_instance_id', $state)) {
@@ -2858,7 +2840,7 @@ class InventoryManagementService {
 
     $this->database->insert('dc_campaign_item_instances')
       ->fields([
-        'campaign_id' => $campaign_id ?? (int) ($source_item_row['campaign_id'] ?? 0),
+        'campaign_id' => $campaign_id,
         'item_instance_id' => $item_instance_id,
         'item_id' => $source_item_row['item_id'],
         'location_type' => $location_type,
@@ -2885,7 +2867,7 @@ class InventoryManagementService {
   ): void {
     $item_bulk = $this->calculateItemBulk($item, $quantity);
     $current_bulk = $this->calculateCurrentBulk($owner_id, $owner_type, $campaign_id);
-    $capacity = $this->getInventoryCapacity($owner_id, $owner_type);
+    $capacity = $this->getInventoryCapacity($owner_id, $owner_type, $campaign_id);
 
     if (($current_bulk + $item_bulk) > $capacity) {
       throw new \InvalidArgumentException(
@@ -3021,6 +3003,10 @@ class InventoryManagementService {
   protected function buildTransferItemSummary(array $item_row, string $fallback_item_instance_id): array {
     $state = json_decode($item_row['state_data'] ?? '{}', TRUE);
     $decoded_state = is_array($state) ? $state : [];
+    if ((int) ($item_row['campaign_id'] ?? 0) > 0) {
+      $decoded_state = ItemStateService::decodeStoredInstanceState($item_row);
+      $decoded_state = $this->normalizeCapturedItem($item_row, $decoded_state, $decoded_state);
+    }
     $item_id = trim((string) ($item_row['item_id'] ?? ''));
     $item_name = trim((string) ($decoded_state['name'] ?? ''));
     if ($item_name === '') {
@@ -3076,8 +3062,11 @@ class InventoryManagementService {
     }
 
     $item_state = ItemStateService::decodeStoredInstanceState($source_item_row);
+    if ($campaign_id !== NULL && $campaign_id > 0) {
+      $item_state = $this->normalizeCapturedItem($source_item_row, $item_state, $item_state);
+    }
     $item_bulk = $this->calculateItemBulk($item_state, $quantity);
-    $dest_capacity = $this->getInventoryCapacity($dest['owner_id'], $dest['owner_type']);
+    $dest_capacity = $this->getInventoryCapacity($dest['owner_id'], $dest['owner_type'], $campaign_id);
     $dest_current_bulk = $this->calculateCurrentBulk($dest['owner_id'], $dest['owner_type'], $campaign_id);
     if (($dest_current_bulk + $item_bulk) > $dest_capacity) {
       $errors[] = "Transfer would exceed destination capacity (current: {$dest_current_bulk}, capacity: {$dest_capacity}, item bulk: {$item_bulk}).";
@@ -3112,8 +3101,7 @@ class InventoryManagementService {
     $source_location_type = (string) ($source_item_row['location_type'] ?? $this->defaultLocationTypeForOwnerType($source['owner_type']));
     $dest_location_type = (string) ($dest['location_type'] ?? $this->defaultLocationTypeForOwnerType($dest['owner_type']));
     $same_storage = $source['owner_id'] === $dest['owner_id'] && $source['owner_type'] === $dest['owner_type'];
-    $state = ItemStateService::decodeStoredInstanceState($source_item_row);
-    $item_name = $state['name'] ?? ($source_item_row['item_id'] ?? 'Item');
+    $item_name = $this->buildTransferItemSummary($source_item_row, (string) $source_item_row['item_instance_id'])['item_name'];
 
     $expected_source_quantity = max(0, $source_qty - $quantity);
     $moved_item_instance_id = (string) $source_item_row['item_instance_id'];
@@ -3132,25 +3120,31 @@ class InventoryManagementService {
     }
 
     if ($quantity === $source_qty) {
-      $this->database->update('dc_campaign_item_instances')
+      $update = $this->database->update('dc_campaign_item_instances')
         ->fields([
           'location_ref' => $dest['owner_id'],
           'location_type' => $dest_location_type,
           'updated' => time(),
         ])
-        ->condition('item_instance_id', $source_item_row['item_instance_id'])
-        ->execute();
+        ->condition('item_instance_id', $source_item_row['item_instance_id']);
+      if ($campaign_id !== NULL) {
+        $update->condition('campaign_id', $campaign_id);
+      }
+      $update->execute();
 
       $expected_source_quantity = 0;
     }
     else {
-      $this->database->update('dc_campaign_item_instances')
+      $update = $this->database->update('dc_campaign_item_instances')
         ->fields([
           'quantity' => $expected_source_quantity,
           'updated' => time(),
         ])
-        ->condition('item_instance_id', $source_item_row['item_instance_id'])
-        ->execute();
+        ->condition('item_instance_id', $source_item_row['item_instance_id']);
+      if ($campaign_id !== NULL) {
+        $update->condition('campaign_id', $campaign_id);
+      }
+      $update->execute();
 
       $moved_item_instance_id = $this->createTransferredItemInstance(
         $dest['owner_id'],
@@ -3268,11 +3262,15 @@ class InventoryManagementService {
 
     return [
       'items' => array_map(function ($item) {
+        $state = ItemStateService::decodeStoredInstanceState($item);
+        if ((int) ($item['campaign_id'] ?? 0) > 0) {
+          $state = $this->normalizeCapturedItem($item, $state, $state);
+        }
         return [
           'item_instance_id' => $item['item_instance_id'],
           'item_id' => $item['item_id'],
           'quantity' => (int) $item['quantity'],
-          'state' => json_decode($item['state_data'], TRUE),
+          'state' => $state,
         ];
       }, $items),
       'totalBulk' => $this->calculateCurrentBulk($container_id, $owner_type, $campaign_id),

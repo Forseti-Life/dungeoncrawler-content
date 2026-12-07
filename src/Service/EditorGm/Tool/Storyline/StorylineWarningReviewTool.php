@@ -84,7 +84,8 @@ final class StorylineWarningReviewTool implements EditorGmToolInterface {
       throw new \DomainException('storyline_draft_revision_conflict');
     }
     $this->review->save('storyline', $context->draftId, [$id => $decision === 'accept'], (int) $this->account->id());
-    $status = $context->drafts->summarizeDraftStatus($context->draftId);
+    $status = $context->drafts->persistedDraftStatus($context->draftId);
+    $context->drafts->persistCurrentStatus($context->draftId, $status);
     $context->invalidate();
     return [
       'warning_id' => $id,

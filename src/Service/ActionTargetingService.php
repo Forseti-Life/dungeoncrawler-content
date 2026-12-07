@@ -22,7 +22,7 @@ class ActionTargetingService {
       || !is_string($active_room_id) || $active_room_id === '') {
       throw new \DomainException('Published interaction has no campaign-scoped active room.');
     }
-    $contents_json = $database->select('dc_campaign_rooms', 'r')
+    $contents_json = $database->select('dc_campaign_districts', 'r')
       ->fields('r', ['contents_data'])
       ->condition('r.campaign_id', $campaign_id)
       ->condition('r.room_id', $active_room_id)

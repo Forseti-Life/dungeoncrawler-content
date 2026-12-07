@@ -131,6 +131,16 @@ class StorylineActorSheetServiceTest extends TestCase {
     $this->assertArrayNotHasKey('character_id', $this->draft['payload']['objects']['actors']['generation_specs'][0]);
   }
 
+  public function testQuotedNicknameBecomesAValidLegacyCharacterName(): void {
+    $service = $this->service();
+    $this->draft['payload']['objects']['actors']['generation_specs'][0]['display_name'] = 'Original "Scout" Guard';
+
+    $built = $service->build($this->draft['draft_id'], 3, ['original-guard']);
+
+    $this->assertSame("Original 'Scout' Guard", $built['actors'][0]['display_name']);
+    $this->assertSame("Original 'Scout' Guard", $this->sheets[101]['payload']['name']);
+  }
+
   public function testReadyLibrarySheetIsAdoptedWithoutRewritingIt(): void {
     $service = $this->service();
     $this->links['original-guard'] = 77;

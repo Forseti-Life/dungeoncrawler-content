@@ -275,6 +275,19 @@ class ChatChannelManager {
         'active' => TRUE,
       ];
     }
+    if (!isset($channels['party'])) {
+      $channels['party'] = [
+        'key' => 'party',
+        'type' => 'party',
+        'label' => 'Party',
+        'description' => 'Party conversation restricted to actors in sensory reach.',
+        'participants' => ['*'],
+        'always_open' => TRUE,
+        'gm_responds' => FALSE,
+        'npc_responds' => TRUE,
+        'active' => TRUE,
+      ];
+    }
 
     return $channels;
   }

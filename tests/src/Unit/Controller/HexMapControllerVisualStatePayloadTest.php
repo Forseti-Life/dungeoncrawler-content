@@ -71,7 +71,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, type TEXT, is_active INTEGER, location_type TEXT, location_ref TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
     $database->insert('dc_campaign_characters')->fields([
       'id' => 8,
       'campaign_id' => 7,
@@ -80,7 +80,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
       'location_type' => 'room',
       'location_ref' => 'room',
     ])->execute();
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 7,
       'room_id' => 'room',
       'layout_data' => '{"metadata":{"campaign_source":{"h3_normalization":"native_h3_level_space"}}}',
@@ -550,8 +550,8 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
   public function testNativeMapAssemblyUsesActorScopeBeforeGraphBuild(): void {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_dungeons} (id INTEGER, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
-    $database->insert('dc_campaign_dungeons')->fields([
+    $database->query('CREATE TABLE {dc_campaign_maps} (id INTEGER, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
+    $database->insert('dc_campaign_maps')->fields([
       'id' => 1,
       'campaign_id' => 7,
       'dungeon_id' => 'map',
@@ -615,8 +615,8 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
   public function testNativeLaunchRejectsSnapshotChangedDuringScopeAssembly(): void {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_dungeons} (id INTEGER, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
-    $database->insert('dc_campaign_dungeons')->fields([
+    $database->query('CREATE TABLE {dc_campaign_maps} (id INTEGER, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
+    $database->insert('dc_campaign_maps')->fields([
       'id' => 1, 'campaign_id' => 7, 'dungeon_id' => 'map',
       'dungeon_data' => '{"active_room_id":"room"}', 'updated' => 1,
     ])->execute();
@@ -626,7 +626,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
       ->getMock();
     $controller->method('getLogger')->willReturn($this->createMock(LoggerInterface::class));
     $controller->method('resolveNativeLaunchScope')->willReturnCallback(static function () use ($database): array {
-      $database->update('dc_campaign_dungeons')->fields(['dungeon_data' => '{"active_room_id":"other"}'])
+      $database->update('dc_campaign_maps')->fields(['dungeon_data' => '{"active_room_id":"other"}'])
         ->condition('id', 1)->execute();
       return [];
     });
@@ -644,20 +644,20 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
   public function testCompactSnapshotPreservesGraphVersionAndRoomState(): void {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_dungeons} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
     $database->query('CREATE TABLE {dc_campaign_connections} (campaign_id INTEGER, dungeon_id TEXT, to_dungeon_id TEXT, connection_id TEXT, from_room_id TEXT, to_room_id TEXT, updated INTEGER)');
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, updated INTEGER)');
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, updated INTEGER)');
     $database->query('CREATE TABLE {dungeoncrawler_content_rooms} (room_id TEXT, updated INTEGER)');
     $database->query('CREATE TABLE {dungeoncrawler_content_connections} (dungeon_id TEXT, connection_id TEXT, updated INTEGER)');
     $snapshot = ['active_room_id' => 'a', 'rooms' => [
       ['room_id' => 'a', 'hexes' => [['q' => 0, 'r' => 0]], 'gameplay_state' => ['explored' => TRUE], 'chat' => ['messages' => ['hello']]],
       ['room_id' => 'b', 'hexes' => [['q' => 1, 'r' => 0]], 'conversation_state' => ['turn' => 2]],
     ]];
-    $database->insert('dc_campaign_dungeons')->fields([
+    $database->insert('dc_campaign_maps')->fields([
       'campaign_id' => 7, 'dungeon_id' => 'map', 'dungeon_data' => json_encode($snapshot, JSON_THROW_ON_ERROR),
     ])->execute();
     foreach (['a', 'b', 'other'] as $room) {
-      $database->insert('dc_campaign_rooms')->fields(['campaign_id' => 7, 'room_id' => $room, 'updated' => 1])->execute();
+      $database->insert('dc_campaign_districts')->fields(['campaign_id' => 7, 'room_id' => $room, 'updated' => 1])->execute();
       $database->insert('dungeoncrawler_content_rooms')->fields(['room_id' => $room, 'updated' => 1])->execute();
     }
     $controller = (new \ReflectionClass(HexMapController::class))->newInstanceWithoutConstructor();
@@ -673,9 +673,9 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
   public function testNativeMapAssemblyUsesActorsDungeonAfterDistrictCrossing(): void {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_dungeons} (id INTEGER, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
+    $database->query('CREATE TABLE {dc_campaign_maps} (id INTEGER, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
     foreach (['old-map' => 'old-room', 'actor-map' => 'actor-room'] as $map => $room) {
-      $database->insert('dc_campaign_dungeons')->fields([
+      $database->insert('dc_campaign_maps')->fields([
         'id' => $map === 'old-map' ? 1 : 2,
         'campaign_id' => 7,
         'dungeon_id' => $map,
@@ -826,7 +826,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
       $this->assertSame('storyline_actor_inventory_composition_unavailable:1', $exception->getMessage());
     }
     $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_campaign_item_instances}')->fetchField());
-    $this->assertSame('{}', $database->query('SELECT fog_state FROM {dc_campaign_room_states}')->fetchField());
+    $this->assertSame('{}', $database->query('SELECT fog_state FROM {dc_campaign_district_states}')->fetchField());
   }
 
   public static function roomItemOperations(): array {
@@ -844,7 +844,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
       $this->assertStringContainsString('initialization history is unknown', $exception->getMessage());
     }
     $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_campaign_item_instances}')->fetchField());
-    $this->assertSame('{}', $database->query('SELECT fog_state FROM {dc_campaign_room_states}')->fetchField());
+    $this->assertSame('{}', $database->query('SELECT fog_state FROM {dc_campaign_district_states}')->fetchField());
   }
 
   public function testUnmarkedRoomRetainsExistingItems(): void {
@@ -861,7 +861,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
     (new \ReflectionMethod($controller, 'ensureRoomItemInstancesSeeded'))
       ->invoke($controller, 1, 'room', ['items' => [['content_id' => 'item']]]);
     $this->assertSame(1, (int) $database->query('SELECT COUNT(*) FROM {dc_campaign_item_instances}')->fetchField());
-    $fog = json_decode($database->query('SELECT fog_state FROM {dc_campaign_room_states}')->fetchField(), TRUE);
+    $fog = json_decode($database->query('SELECT fog_state FROM {dc_campaign_district_states}')->fetchField(), TRUE);
     $this->assertTrue($fog['runtime_room_items_seeded']);
     $database->update('dc_campaign_item_instances')
       ->fields(['location_type' => 'carried', 'location_ref' => 'character'])
@@ -874,7 +874,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
 
   public function testRoomItemInitializationKeepsDistinctPlacementsAndDoesNotRestoreCollectedItems(): void {
     [, $database] = $this->roomItemFixture();
-    $database->insert('dc_campaign_room_states')->fields([
+    $database->insert('dc_campaign_district_states')->fields([
       'campaign_id' => 1, 'room_id' => 'other', 'fog_state' => '{}',
     ])->execute();
     $inventory = $this->roomInventory($database);
@@ -939,7 +939,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
       $this->assertSame('canonical_item_version_not_found:item:2.0.0', $exception->getMessage());
     }
     $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {dc_campaign_item_instances}')->fetchField());
-    $this->assertSame('{}', $database->query('SELECT fog_state FROM {dc_campaign_room_states}')->fetchField());
+    $this->assertSame('{}', $database->query('SELECT fog_state FROM {dc_campaign_district_states}')->fetchField());
   }
 
   public function testRoomItemProjectionKeepsEachPlacedInstance(): void {
@@ -970,7 +970,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
 
   public function testScopedNeighborItemsUseCurrentStateWithoutRoomWrites(): void {
     [, $database] = $this->roomItemFixture();
-    $database->insert('dc_campaign_room_states')->fields([
+    $database->insert('dc_campaign_district_states')->fields([
       'campaign_id' => 1, 'room_id' => 'neighbor', 'fog_state' => '{}',
     ])->execute();
     $items = [
@@ -983,7 +983,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
     $database->update('dc_campaign_item_instances')
       ->fields(['location_type' => 'carried', 'location_ref' => 'character'])
       ->condition('item_id', 'collected')->execute();
-    $before = $database->query("SELECT fog_state FROM {dc_campaign_room_states} WHERE room_id = 'neighbor'")->fetchField();
+    $before = $database->query("SELECT fog_state FROM {dc_campaign_district_states} WHERE room_id = 'neighbor'")->fetchField();
     $room_state = $this->createMock(RoomStateService::class);
     $room_state->method('getState')->willReturnCallback(static fn(int $campaign_id, string $room_id): array => [
       'state' => ['visible_hex_ids' => [$room_id . ':0:0']],
@@ -1009,7 +1009,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
     $this->assertSame(['visible'], array_column(array_column($payload['entities'], 'entity_ref'), 'content_id'));
     $projected = (new MapVisualStateProjector())->project($payload, [], [], $scope);
     $this->assertSame(['visible'], array_column($projected['occupants']['entities'], 'content_id'));
-    $this->assertSame($before, $database->query("SELECT fog_state FROM {dc_campaign_room_states} WHERE room_id = 'neighbor'")->fetchField());
+    $this->assertSame($before, $database->query("SELECT fog_state FROM {dc_campaign_district_states} WHERE room_id = 'neighbor'")->fetchField());
     $this->assertSame(4, (int) $database->query('SELECT COUNT(*) FROM {dc_campaign_item_instances}')->fetchField());
   }
 
@@ -1075,8 +1075,8 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
    */
   public function testRoomItemLoadPreservesCollectedStateAcrossRequests(): void {
     [, $database] = $this->roomItemFixture();
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, contents_data TEXT, updated INTEGER)');
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, contents_data TEXT, updated INTEGER)');
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 1,
       'room_id' => 'room',
       'contents_data' => json_encode([
@@ -1135,10 +1135,10 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
     $options = ['database' => ':memory:'];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, state_data TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_room_states} (campaign_id INTEGER, room_id TEXT, fog_state TEXT, updated INTEGER)');
+    $database->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, fog_state TEXT, updated INTEGER)');
     $database->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT, item_id TEXT, location_type TEXT, location_ref TEXT, quantity INTEGER, state_data TEXT, created INTEGER, updated INTEGER)');
     $this->createItemVersionFixture($database);
-    $database->insert('dc_campaign_room_states')->fields([
+    $database->insert('dc_campaign_district_states')->fields([
       'campaign_id' => 1, 'room_id' => 'room', 'fog_state' => '{}',
     ])->execute();
     $controller = $this->getMockBuilder(HexMapController::class)

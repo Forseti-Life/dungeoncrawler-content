@@ -24,8 +24,8 @@ class GmToolExecutionPersistenceTest extends TestCase {
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, state_data TEXT)');
-    $db->query('CREATE TABLE {dc_campaign_dungeons} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
-    $db->insert('dc_campaign_dungeons')->fields([
+    $db->query('CREATE TABLE {dc_campaign_maps} (id INTEGER PRIMARY KEY, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
+    $db->insert('dc_campaign_maps')->fields([
       'id' => 1,
       'campaign_id' => 1,
       'dungeon_id' => 'dungeon',
@@ -63,7 +63,7 @@ class GmToolExecutionPersistenceTest extends TestCase {
       'room_id' => 'room',
       'patch' => ['description' => 'Updated'],
     ]);
-    $saved = json_decode($db->query('SELECT dungeon_data FROM {dc_campaign_dungeons} WHERE id = 1')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $saved = json_decode($db->query('SELECT dungeon_data FROM {dc_campaign_maps} WHERE id = 1')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertTrue($result['success']);
     $this->assertSame('Updated', $saved['rooms'][0]['description']);
     $this->assertSame(1.0, $saved['rooms'][0]['items'][0]['definition_snapshot']['payload']['ratio']);

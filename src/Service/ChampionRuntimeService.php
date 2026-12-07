@@ -24,6 +24,11 @@ final class ChampionRuntimeService {
     ],
   ];
 
+  public function __construct(
+    private readonly FocusSpellRuntimeService $focus =
+      new FocusSpellRuntimeService()
+  ) {}
+
   /**
    * Initialize Champion-owned cause, devotion, and code state.
    *
@@ -78,12 +83,20 @@ final class ChampionRuntimeService {
       'code_suspended' => FALSE,
       'divine_allies' => [],
       'focus_pool' => [
-        'current' => 1,
-        'maximum' => 1,
+        'current' => 0,
+        'maximum' => 0,
       ],
-      'devotion_spells' => ['lay-on-hands'],
+      'devotion_spells' => [],
       'oaths' => [],
     ];
+    $character_data = $this->focus->grant(
+      $character_data,
+      ['lay-on-hands'],
+      'champion',
+      'champion:cause',
+      TRUE,
+      TRUE
+    );
     return $character_data;
   }
 
@@ -125,10 +138,11 @@ final class ChampionRuntimeService {
     $this->requireState($character_data);
     $character_data['champion_state']['code_suspended'] = TRUE;
     $character_data['champion_state']['code_violation_reason'] = $reason;
-    $character_data['champion_state']['focus_pool_before_suspension'] =
-      $character_data['champion_state']['focus_pool'];
-    $character_data['champion_state']['focus_pool']['current'] = 0;
-    $character_data['champion_state']['focus_pool']['maximum'] = 0;
+    $character_data = $this->focus->suspend(
+      $character_data,
+      TRUE,
+      'Champion code violation suspends Focus Points until atonement'
+    );
     return $character_data;
   }
 
@@ -141,14 +155,11 @@ final class ChampionRuntimeService {
    */
   public function atone(array $character_data): array {
     $this->requireState($character_data);
-    $previous = is_array(
-      $character_data['champion_state']['focus_pool_before_suspension'] ?? NULL
-    ) ? $character_data['champion_state']['focus_pool_before_suspension'] : [
-      'current' => 1,
-      'maximum' => 1,
-    ];
     $character_data['champion_state']['code_suspended'] = FALSE;
-    $character_data['champion_state']['focus_pool'] = $previous;
+    $character_data = $this->focus->suspend(
+      $character_data,
+      FALSE
+    );
     unset(
       $character_data['champion_state']['code_violation_reason'],
       $character_data['champion_state']['focus_pool_before_suspension']
@@ -173,27 +184,14 @@ final class ChampionRuntimeService {
     if ($spell_id === '') {
       throw new \RuntimeException('Devotion spell ID is required.');
     }
-    $spells = array_values((array) (
-      $character_data['champion_state']['devotion_spells'] ?? []
-    ));
-    if (!in_array($spell_id, $spells, TRUE)) {
-      $spells[] = $spell_id;
-    }
-    $character_data['champion_state']['devotion_spells'] = $spells;
-    if ($increase_focus_pool) {
-      $maximum = min(3, (int) (
-        $character_data['champion_state']['focus_pool']['maximum'] ?? 0
-      ) + 1);
-      $current = min(
-        $maximum,
-        (int) ($character_data['champion_state']['focus_pool']['current'] ?? 0) + 1
-      );
-      $character_data['champion_state']['focus_pool'] = [
-        'current' => $current,
-        'maximum' => $maximum,
-      ];
-    }
-    return $character_data;
+    return $this->focus->grant(
+      $character_data,
+      [$spell_id],
+      'champion',
+      'champion:' . $spell_id,
+      $increase_focus_pool,
+      TRUE
+    );
   }
 
   /**
@@ -205,27 +203,10 @@ final class ChampionRuntimeService {
    */
   public function spendFocusPoint(array $character_data, string $spell_id): array {
     $this->requireUsableState($character_data);
-    if (!in_array(
-      strtolower(trim($spell_id)),
-      array_map('strtolower', (array) (
-        $character_data['champion_state']['devotion_spells'] ?? []
-      )),
-      TRUE
-    )) {
-      throw new \RuntimeException("Devotion spell '{$spell_id}' is not known.");
-    }
-    $current = (int) (
-      $character_data['champion_state']['focus_pool']['current'] ?? 0
-    );
-    if ($current <= 0) {
-      throw new \RuntimeException('Champion Focus Pool is empty.');
-    }
-    $character_data['champion_state']['focus_pool']['current'] = $current - 1;
-    $character_data['champion_state']['focus_points_spent_since_refocus'] =
-      1 + (int) (
-        $character_data['champion_state']['focus_points_spent_since_refocus'] ?? 0
-      );
-    return $character_data;
+    return $this->focus->spend(
+      $character_data,
+      $spell_id
+    )['state'];
   }
 
   /**
@@ -238,21 +219,12 @@ final class ChampionRuntimeService {
   public function refocus(array $character_data, bool $devoted_focus = FALSE): array {
     $this->requireUsableState($character_data);
     $spent = (int) (
-      $character_data['champion_state']['focus_points_spent_since_refocus'] ?? 0
+      $character_data['focus_state']['spent_since_refocus']
+      ?? $character_data['champion_state']['focus_points_spent_since_refocus']
+      ?? 0
     );
     $recovery = $devoted_focus && $spent >= 2 ? 2 : 1;
-    $maximum = (int) (
-      $character_data['champion_state']['focus_pool']['maximum'] ?? 0
-    );
-    $current = (int) (
-      $character_data['champion_state']['focus_pool']['current'] ?? 0
-    );
-    $character_data['champion_state']['focus_pool']['current'] = min(
-      $maximum,
-      $current + $recovery
-    );
-    $character_data['champion_state']['focus_points_spent_since_refocus'] = 0;
-    return $character_data;
+    return $this->focus->refocus($character_data, $recovery);
   }
 
   /**

@@ -36,7 +36,7 @@ class RelationshipManagerServiceTest extends UnitTestCase {
     );
   }
 
-  public function testReadsCanonicalRelationshipWithoutCampaignCopy(): void {
+  public function testEagerCopyRemainsReadableWithoutCanonicalRow(): void {
     $database = $this->database();
     $database->insert('dungeoncrawler_content_relationships')->fields([
       'id' => 1,
@@ -54,6 +54,8 @@ class RelationshipManagerServiceTest extends UnitTestCase {
       'updated' => 2,
     ])->execute();
     $service = $this->service($database);
+    $this->assertSame(1, $service->seedLibraryRelationships(42));
+    $database->delete('dungeoncrawler_content_relationships')->execute();
 
     $rows = $service->listEntityRelationships(
       42,
@@ -63,13 +65,13 @@ class RelationshipManagerServiceTest extends UnitTestCase {
 
     $this->assertCount(1, $rows);
     $this->assertSame('guide-knows-scout', $rows[0]['relationship_id']);
-    $this->assertSame(42, $rows[0]['campaign_id']);
+    $this->assertSame(42, (int) $rows[0]['campaign_id']);
     $this->assertSame(
       'demo',
       $rows[0]['relationship_state']['storyline_id']
     );
     $this->assertSame(
-      0,
+      1,
       (int) $database->select('dc_campaign_relationships')
         ->countQuery()
         ->execute()
@@ -124,7 +126,7 @@ class RelationshipManagerServiceTest extends UnitTestCase {
     );
   }
 
-  public function testReturningToCanonicalRemovesOverride(): void {
+  public function testCampaignRelationshipRemainsEditableAfterMatchingCanonical(): void {
     $database = $this->database();
     $database->insert('dungeoncrawler_content_relationships')->fields([
       'relationship_id' => 'guide-knows-scout',
@@ -159,11 +161,37 @@ class RelationshipManagerServiceTest extends UnitTestCase {
     ]));
 
     $this->assertSame(
-      0,
+      1,
       (int) $database->select('dc_campaign_relationships')
         ->countQuery()
         ->execute()
         ->fetchField()
+    );
+    $row = $database->select('dc_campaign_relationships', 'r')->fields('r')->execute()->fetchAssoc();
+    $this->assertSame('friendly', $row['attitude']);
+    $this->assertSame(['trust' => 2], json_decode($row['relationship_state'], TRUE, 512, JSON_THROW_ON_ERROR));
+  }
+
+  public function testStorylineContactReadDoesNotReseedDeletedCampaignRelationship(): void {
+    $database = $this->database();
+    $service = $this->service($database);
+    $database->insert('dungeoncrawler_content_relationships')->fields([
+      'relationship_id' => 'guide-knows-scout',
+      'source_type' => 'campaign_npc',
+      'source_id' => 'npc_tavern_keeper',
+      'target_type' => 'storyline',
+      'target_id' => 'story',
+      'relationship_type' => 'broker',
+      'attitude' => 'friendly',
+      'status' => 'known',
+      'relationship_data' => '{}',
+      'created' => 1,
+      'updated' => 1,
+    ])->execute();
+    $service->refreshCampaignStorylineContacts(42);
+    $this->assertSame(
+      0,
+      (int) $database->select('dc_campaign_relationships')->countQuery()->execute()->fetchField()
     );
   }
 

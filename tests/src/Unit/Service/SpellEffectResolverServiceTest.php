@@ -91,6 +91,78 @@ class SpellEffectResolverServiceTest extends TestCase {
     $this->assertArrayNotHasKey('value_formula', $mutation['value_payload']);
   }
 
+  public function testAttackThenSaveCriticalHitWorsensEnfeebleOutcome(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'target',
+        'entity_ref' => '{"entity_id":"target","fortitude_save":0}',
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $number->method('rollPathfinderDie')->with(20)->willReturn(10);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+
+    $result = $service->resolveBatch(
+      9,
+      'caster',
+      ['target'],
+      [
+        'id' => 'ray_of_enfeeblement',
+        'name' => 'Ray of Enfeeblement',
+        'requires_attack_roll' => TRUE,
+        'save_after_successful_attack' => TRUE,
+        'critical_attack_worsens_save_one_degree' => TRUE,
+        'save_type' => 'fortitude',
+        'duration' => '1 minute',
+        'conditions_caused' => ['enfeebled'],
+        'effects' => [
+          'outcomes' => [
+            'Critical Success' => 'The target is unaffected.',
+            'Success' => 'The target becomes enfeebled 1.',
+            'Failure' => 'The target becomes enfeebled 2.',
+            'Critical Failure' => 'The target becomes enfeebled 3.',
+          ],
+        ],
+      ],
+      1,
+      15,
+      8,
+      2,
+      NULL,
+      [
+        'roll' => 20,
+        'total' => 30,
+        'degree' => 'critical_success',
+      ]
+    );
+
+    $target = $result['target_results'][0];
+    $this->assertSame('critical_failure', $target['degree']);
+    $this->assertSame(
+      'critical_success',
+      $target['roll_policy']['spell_attack_degree']
+    );
+    $condition = array_values(array_filter(
+      $target['mutations'],
+      static fn(array $mutation): bool =>
+        ($mutation['kind'] ?? '') === 'condition_apply'
+    ))[0];
+    $this->assertSame('enfeebled', $condition['condition']);
+    $this->assertSame(3, $condition['value']);
+  }
+
   public function testAgonizingDespairHeightensDamageAndFrightenedBySaveDegree(): void {
     $encounters = $this->createMock(EncounterStateService::class);
     $encounters->method('getState')->willReturn([

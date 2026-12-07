@@ -29,18 +29,14 @@ final class RuntimeCanonicalDungeonService {
   public function generateDungeon(array $context): array {
     $this->requireExplicitGenerationWait($context);
     try {
-      $published = $this->publishRuntimeGeneratedDungeon($context);
+      $generated = $this->buildRuntimeGeneratedDungeon($context);
       $runtime_dungeon_id = $this->runtimeDungeonId($context);
-      $instantiated = $this->campaignInitialization->instantiatePublishedDungeonIntoCampaign(
+      $instantiated = $this->campaignInitialization->instantiateGeneratedDungeonIntoCampaign(
         (int) $context['campaign_id'],
-        [
-          'kind' => 'published_dungeon',
-          'dungeon_id' => (string) $published['dungeon_id'],
-          'version_id' => (string) $published['published_version_id'],
-        ],
+        $generated['aggregate'],
         $runtime_dungeon_id
       );
-      return $this->responseFromInstantiation($instantiated, $published, $context);
+      return $this->responseFromInstantiation($instantiated, $generated, $context);
     }
     catch (CanonicalGenerationException $e) {
       throw new RuntimeGenerationException('runtime_generation_failed', $e->getFindings(), $e->httpStatus(), $e);
@@ -67,7 +63,7 @@ final class RuntimeCanonicalDungeonService {
   public function generateLevel(array $context, array $existing_dungeon = []): array {
     $this->requireExplicitGenerationWait($context);
     try {
-      $published = $this->publishRuntimeGeneratedDungeon($context + ['room_count' => max(3, (int) ($context['room_count'] ?? 3))]);
+      $generated = $this->buildRuntimeGeneratedDungeon($context + ['room_count' => max(3, (int) ($context['room_count'] ?? 3))]);
       $runtime_dungeon_id = trim((string) ($context['dungeon_id'] ?? ''));
       if ($runtime_dungeon_id === '') {
         throw new RuntimeGenerationException('runtime_generation_failed', [[
@@ -77,13 +73,9 @@ final class RuntimeCanonicalDungeonService {
           'severity' => 'error',
         ]], 400);
       }
-      $instantiated = $this->campaignInitialization->instantiatePublishedDungeonIntoCampaign(
+      $instantiated = $this->campaignInitialization->instantiateGeneratedDungeonIntoCampaign(
         (int) $context['campaign_id'],
-        [
-          'kind' => 'published_dungeon',
-          'dungeon_id' => (string) $published['dungeon_id'],
-          'version_id' => (string) $published['published_version_id'],
-        ],
+        $generated['aggregate'],
         $runtime_dungeon_id,
         ['persist_dungeon' => FALSE, 'persist_sparse_h3' => FALSE]
       );
@@ -91,17 +83,17 @@ final class RuntimeCanonicalDungeonService {
       return [
         'level_id' => sprintf('level_%d_%d', (int) $context['campaign_id'], $depth),
         'depth' => $depth,
-        'theme' => (string) ($context['theme'] ?? $published['theme'] ?? 'generated'),
+        'theme' => (string) ($context['theme'] ?? $generated['theme'] ?? 'generated'),
         'dungeon_type' => 'canonical_runtime',
         'layout_algorithm' => 'canonical_projection',
-        'name' => sprintf('Level %d - %s', $depth, (string) ($published['name'] ?? 'Generated Dungeon')),
+        'name' => sprintf('Level %d - %s', $depth, (string) ($generated['name'] ?? 'Generated Dungeon')),
         'room_count' => count((array) ($instantiated['rooms'] ?? [])),
         'hex_map' => [
           'map_id' => $runtime_dungeon_id,
           'connections' => (array) ($instantiated['connections'] ?? []),
           'metadata' => [
-            'source_dungeon_id' => (string) $published['dungeon_id'],
-            'source_version_id' => (string) $published['published_version_id'],
+            'source_dungeon_id' => (string) $generated['dungeon_id'],
+            'source_version_id' => NULL,
             'runtime_generated' => TRUE,
           ],
         ],
@@ -111,10 +103,10 @@ final class RuntimeCanonicalDungeonService {
           'party_level' => (int) ($context['party_level'] ?? 1),
           'party_size' => (int) ($context['party_size'] ?? 4),
           'source' => 'canonical_generation',
-          'seed' => (int) $published['seed'],
+          'seed' => (int) $generated['seed'],
         ],
-        'source_dungeon_id' => (string) $published['dungeon_id'],
-        'source_version_id' => (string) $published['published_version_id'],
+        'source_dungeon_id' => (string) $generated['dungeon_id'],
+        'source_version_id' => NULL,
       ];
     }
     catch (CanonicalGenerationException $e) {
@@ -139,7 +131,7 @@ final class RuntimeCanonicalDungeonService {
   /**
    * Publish a runtime-generated canonical dungeon version without projection.
    */
-  public function publishRuntimeGeneratedDungeon(array $context): array {
+  public function buildRuntimeGeneratedDungeon(array $context): array {
     $draft = $this->dungeonEditor->createDraft(NULL);
     $draft_id = (string) $draft['draft_id'];
     $seed = $this->seed($context);
@@ -214,36 +206,36 @@ final class RuntimeCanonicalDungeonService {
     if ($errors !== []) {
       throw new RuntimeGenerationException('runtime_generation_failed', $errors);
     }
-    $version = $this->runtimeVersion((string) ($draft['dungeon']['dungeon_id'] ?? $draft['dungeon_id'] ?? ''), $seed);
-    $published = $this->dungeonEditor->publish($draft_id, (int) $draft['revision'], (int) ($context['requested_by_uid'] ?? 0), [
-      'expected_base_version_id' => $draft['base_version_id'] ?? NULL,
-      'version' => $version,
-      'publication_note' => 'Runtime-generated canonical dungeon pending curation.',
-    ]);
-    return array_replace($published, [
+    $aggregate = is_array($draft['dungeon'] ?? NULL) ? $draft['dungeon'] : [];
+    $this->dungeonEditor->discardRuntimeDraft($draft_id);
+    return [
+      'aggregate' => $aggregate,
+      'dungeon_id' => (string) ($aggregate['dungeon_id'] ?? $draft['dungeon_id'] ?? $draft_id),
+      'name' => (string) ($aggregate['name'] ?? 'Generated Dungeon'),
+      'theme' => $theme,
       'seed' => $seed,
       'model' => (string) ($generated_by['model'] ?? ''),
       'provider' => (string) ($generated_by['provider'] ?? ''),
       'generated_by' => $generated_by,
       'preview_summary' => $plan['preview_summary'] ?? [],
-    ]);
+    ];
   }
 
-  private function responseFromInstantiation(array $instantiated, array $published, array $context): array {
+  private function responseFromInstantiation(array $instantiated, array $generated, array $context): array {
     $dungeon_data = is_array($instantiated['dungeon_data'] ?? NULL) ? $instantiated['dungeon_data'] : [];
     return array_replace($dungeon_data, [
       'persisted' => TRUE,
-      'published_dungeon_id' => (string) $published['dungeon_id'],
-      'published_dungeon_version_id' => (string) $published['published_version_id'],
-      'source_dungeon_id' => (string) $published['dungeon_id'],
-      'source_version_id' => (string) $published['published_version_id'],
-      'seed' => (int) $published['seed'],
-      'model' => (string) ($published['model'] ?? ''),
-      'provider' => (string) ($published['provider'] ?? ''),
+      'published_dungeon_id' => NULL,
+      'published_dungeon_version_id' => NULL,
+      'source_dungeon_id' => (string) $generated['dungeon_id'],
+      'source_version_id' => NULL,
+      'seed' => (int) $generated['seed'],
+      'model' => (string) ($generated['model'] ?? ''),
+      'provider' => (string) ($generated['provider'] ?? ''),
       'generation_context' => [
         'party_level' => (int) ($context['party_level'] ?? 1),
         'party_size' => (int) ($context['party_size'] ?? 4),
-        'seed' => (int) $published['seed'],
+        'seed' => (int) $generated['seed'],
         'source' => 'canonical_generation',
         'generated_at' => gmdate(DATE_RFC3339),
       ],

@@ -1588,8 +1588,26 @@ class MapVisualStateProjector {
    */
   protected function buildVisualOccupantStateProjection(array $entity_state, array $metadata): array {
     $projected = $entity_state;
+    $conditions = is_array($entity_state['conditions'] ?? NULL)
+      ? $entity_state['conditions']
+      : (is_array($entity_state['character_data']['conditions'] ?? NULL)
+        ? $entity_state['character_data']['conditions']
+        : []);
+    $condition_hidden = FALSE;
+    foreach ($conditions as $condition) {
+      $name = strtolower(trim((string) (
+        is_array($condition)
+          ? ($condition['condition_type'] ?? $condition['name'] ?? '')
+          : ''
+      )));
+      if (in_array($name, ['hidden', 'invisible'], TRUE)) {
+        $condition_hidden = TRUE;
+        break;
+      }
+    }
     $projected['active'] = (bool) ($entity_state['active'] ?? TRUE);
-    $projected['hidden'] = (bool) ($entity_state['hidden'] ?? FALSE);
+    $projected['hidden'] = $condition_hidden
+      || (bool) ($entity_state['hidden'] ?? FALSE);
     $projected['disabled'] = (bool) ($entity_state['disabled'] ?? FALSE);
     if (!is_array($projected['metadata'] ?? NULL)) {
       $projected['metadata'] = $metadata;
@@ -1812,15 +1830,15 @@ class MapVisualStateProjector {
     $character_id = (int) ($metadata['character_id'] ?? 0);
     $owner_source_character_id = (int) ($metadata['owner_source_character_id'] ?? $metadata['bond_contract']['owner_source_character_id'] ?? 0);
     $owner_character_id = (int) ($metadata['owner_character_id'] ?? $metadata['bond_contract']['owner_character_id'] ?? 0);
-    $follower_source_character_id = (int) ($metadata['follower_source_character_id'] ?? 0);
+    $follower_character_id = (int) ($metadata['follower_character_id'] ?? $metadata['campaign_character_id'] ?? 0);
     $follower_kind = $this->resolveFollowerKindFromMetadata($metadata);
     $runtime_entity_id = trim((string) ($metadata['runtime_entity_id'] ?? $runtime_instance_id));
     $is_player_like = $is_party_member
       || in_array($entity_type, ['player_character', 'pc', 'player'], TRUE)
       || $team === 'player';
 
-    if ($follower_kind !== '' && $follower_source_character_id > 0) {
-      return sprintf('%s:follower-source:%d:%s', $normalized_room_id, $follower_source_character_id, $follower_kind);
+    if ($follower_kind !== '' && $follower_character_id > 0) {
+      return sprintf('%s:follower:%d:%s', $normalized_room_id, $follower_character_id, $follower_kind);
     }
     if ($follower_kind !== '' && $owner_source_character_id > 0) {
       return sprintf('%s:follower-owner-source:%d:%s', $normalized_room_id, $owner_source_character_id, $follower_kind);

@@ -3,6 +3,7 @@
 namespace Drupal\dungeoncrawler_content\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
+use Drupal\Core\Database\Connection;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeGenerationException;
 use Drupal\dungeoncrawler_content\Service\RelationshipManagerService;
 use Drupal\dungeoncrawler_content\Service\StorylineGenerationService;
@@ -24,6 +25,7 @@ class StorylineController extends ControllerBase {
     StorylineManagerService $storyline_manager,
     RelationshipManagerService $relationship_manager,
     StorylineGenerationService $storyline_generator,
+    protected readonly Connection $database,
   ) {
     $this->storylineManager = $storyline_manager;
     $this->relationshipManager = $relationship_manager;
@@ -34,7 +36,8 @@ class StorylineController extends ControllerBase {
     return new static(
       $container->get('dungeoncrawler_content.storyline_manager'),
       $container->get('dungeoncrawler_content.relationship_manager'),
-      $container->get('dungeoncrawler_content.storyline_generation_service')
+      $container->get('dungeoncrawler_content.storyline_generation_service'),
+      $container->get('database')
     );
   }
 
@@ -87,10 +90,7 @@ class StorylineController extends ControllerBase {
    */
   public function listCampaignStorylines(int $campaign_id): JsonResponse {
     try {
-      $storylines = $this->storylineManager->ensureBundledCampaignStorylines($campaign_id, [
-        'status' => 'available',
-        'priority_base' => 100,
-      ]);
+      $storylines = $this->storylineManager->listCampaignStorylines($campaign_id);
       $this->relationshipManager->seedLibraryRelationships($campaign_id);
       foreach ($storylines as $storyline) {
         $this->relationshipManager->seedStorylineContacts($campaign_id, $storyline);
@@ -157,16 +157,20 @@ class StorylineController extends ControllerBase {
       }
       else {
         $definition = is_array($payload['template'] ?? NULL) ? $payload['template'] : $payload;
+        $transaction = $this->database->startTransaction();
         $storyline = $this->storylineManager->createCampaignStoryline(
           $campaign_id,
           $definition,
           $payload + ['realize_storyline_assets' => FALSE]
         );
+        $storyline = $this->storylineManager->realizeCampaignStorylineActors($campaign_id, $storyline);
+        $this->storylineManager->instantiatePublishedStorylineQuests($campaign_id, $storyline);
       }
 
       $this->relationshipManager->seedLibraryRelationships($campaign_id);
       $this->relationshipManager->seedStorylineContacts($campaign_id, $storyline);
-      $this->relationshipManager->refreshCampaignStorylineContacts($campaign_id, 'npc_tavern_keeper');
+      $this->relationshipManager->refreshCampaignStorylineContacts($campaign_id, 'tavern_keeper');
+      unset($transaction);
 
       return new JsonResponse([
         'success' => TRUE,
@@ -174,9 +178,15 @@ class StorylineController extends ControllerBase {
       ], 201);
     }
     catch (\InvalidArgumentException $e) {
+      if (isset($transaction)) {
+        $transaction->rollBack();
+      }
       return new JsonResponse(['success' => FALSE, 'error' => $e->getMessage()], $e->getCode() ?: 400);
     }
-    catch (\Exception $e) {
+    catch (\Throwable $e) {
+      if (isset($transaction)) {
+        $transaction->rollBack();
+      }
       if ($e instanceof RuntimeGenerationException) {
         return $this->runtimeFailureResponse($e);
       }
@@ -228,16 +238,23 @@ class StorylineController extends ControllerBase {
 
     try {
       $package = $this->storylineGenerator->generateStorylinePackage($campaign_id, $payload);
-      $saved_templates = $this->storylineGenerator->persistQuestTemplates($package['quest_templates'] ?? []);
+      $transaction = $this->database->startTransaction();
       $storyline = $this->storylineManager->createCampaignStoryline(
         $campaign_id,
         $package['storyline_definition'] ?? [],
         $payload + ['realize_storyline_assets' => FALSE]
       );
+      $saved_templates = $this->storylineGenerator->persistGeneratedCampaignQuests(
+        $campaign_id,
+        $storyline,
+        $package['quest_templates'] ?? [],
+        $payload,
+      );
 
       $this->relationshipManager->seedLibraryRelationships($campaign_id);
       $this->relationshipManager->seedStorylineContacts($campaign_id, $storyline);
-      $this->relationshipManager->refreshCampaignStorylineContacts($campaign_id, 'npc_tavern_keeper');
+      $this->relationshipManager->refreshCampaignStorylineContacts($campaign_id, 'tavern_keeper');
+      unset($transaction);
 
       return new JsonResponse([
         'success' => TRUE,
@@ -248,9 +265,15 @@ class StorylineController extends ControllerBase {
       ], 201);
     }
     catch (\InvalidArgumentException $e) {
+      if (isset($transaction)) {
+        $transaction->rollBack();
+      }
       return new JsonResponse(['success' => FALSE, 'error' => $e->getMessage()], $e->getCode() ?: 400);
     }
-    catch (\Exception $e) {
+    catch (\Throwable $e) {
+      if (isset($transaction)) {
+        $transaction->rollBack();
+      }
       if ($e instanceof RuntimeGenerationException) {
         return $this->runtimeFailureResponse($e);
       }
@@ -344,10 +367,7 @@ class StorylineController extends ControllerBase {
    */
   public function getCampaignStorylineContacts(int $campaign_id): JsonResponse {
     try {
-      $storylines = $this->storylineManager->ensureBundledCampaignStorylines($campaign_id, [
-        'status' => 'available',
-        'priority_base' => 100,
-      ]);
+      $storylines = $this->storylineManager->listCampaignStorylines($campaign_id);
       $this->relationshipManager->seedLibraryRelationships($campaign_id);
       foreach ($storylines as $storyline) {
         $this->relationshipManager->seedStorylineContacts($campaign_id, $storyline);
@@ -355,7 +375,7 @@ class StorylineController extends ControllerBase {
 
       return new JsonResponse([
         'success' => TRUE,
-        'contacts' => $this->relationshipManager->refreshCampaignStorylineContacts($campaign_id, 'npc_tavern_keeper'),
+        'contacts' => $this->relationshipManager->refreshCampaignStorylineContacts($campaign_id, 'tavern_keeper'),
       ]);
     }
     catch (\InvalidArgumentException $e) {

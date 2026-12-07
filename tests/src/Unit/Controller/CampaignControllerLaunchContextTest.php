@@ -114,10 +114,10 @@ class CampaignControllerLaunchContextTest extends UnitTestCase {
     $db->query('CREATE TABLE {dc_campaigns} (id INTEGER, uid INTEGER, theme TEXT)');
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, state_data TEXT)');
     $db->query('CREATE TABLE {dc_campaign_quests} (id INTEGER, campaign_id INTEGER, quest_id TEXT, status TEXT, location_id TEXT, generated_objectives TEXT, quest_data TEXT)');
-    $db->query('CREATE TABLE {dc_campaign_dungeons} (id INTEGER, campaign_id INTEGER, dungeon_id TEXT, name TEXT, dungeon_data TEXT, updated INTEGER)');
-    $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_maps} (id INTEGER, campaign_id INTEGER, dungeon_id TEXT, name TEXT, dungeon_data TEXT, updated INTEGER)');
+    $db->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT)');
     $db->query('CREATE TABLE {dungeoncrawler_content_rooms} (room_id TEXT, name TEXT, description TEXT)');
-    $db->query('CREATE TABLE {dc_campaign_room_states} (campaign_id INTEGER, room_id TEXT, fog_state TEXT, last_visited INTEGER)');
+    $db->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, fog_state TEXT, last_visited INTEGER)');
     $db->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, location_type TEXT, location_ref TEXT, state_data TEXT)');
     $db->insert('dc_campaigns')->fields(['id' => 1, 'uid' => 1, 'theme' => 'classic'])->execute();
     $db->insert('dc_campaign_characters')->fields([
@@ -125,7 +125,7 @@ class CampaignControllerLaunchContextTest extends UnitTestCase {
       'campaign_id' => 1,
       'state_data' => '{"storyline_actor_source_hash":"uncomposed"}',
     ])->execute();
-    $db->insert('dc_campaign_dungeons')->fields([
+    $db->insert('dc_campaign_maps')->fields([
       'id' => 1,
       'campaign_id' => 1,
       'dungeon_id' => 'dungeon',

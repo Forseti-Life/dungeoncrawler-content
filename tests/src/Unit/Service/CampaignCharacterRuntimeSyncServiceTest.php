@@ -97,13 +97,14 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
   public function testPublishedNpcPlacementsWithSameDefinitionKeepTheirIdentities(): void {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, name TEXT, portrait TEXT, state_data TEXT, character_data TEXT, uid INTEGER, source_character_id INTEGER, position_q INTEGER, position_r INTEGER, position_h3 TEXT, location_ref TEXT, location_type TEXT, type TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, name TEXT, portrait TEXT, state_data TEXT, character_data TEXT, uid INTEGER, source_character_id INTEGER, hp_current INTEGER, hp_max INTEGER, armor_class INTEGER, position_q INTEGER, position_r INTEGER, position_h3 TEXT, location_ref TEXT, location_type TEXT, type TEXT)');
     foreach ([['a', 1], ['b', 2]] as $index => [$id, $q]) {
       $database->insert('dc_campaign_characters')->fields([
         'id' => $index + 1, 'campaign_id' => 9, 'instance_id' => $id,
         'name' => 'Guard', 'type' => 'npc', 'location_type' => 'room',
         'location_ref' => 'room', 'position_q' => $q, 'position_r' => 0,
-        'position_h3' => 'cell-' . $id, 'character_data' => '{}',
+        'position_h3' => 'cell-' . $id, 'character_data' => '{"stats":{"currentHp":12,"maxHp":20,"ac":12}}',
+        'hp_current' => 0, 'hp_max' => 20, 'armor_class' => 17,
         'state_data' => json_encode([
           'content_id' => 'guard', 'hidden' => $id === 'a', 'detected' => FALSE,
           '_spawn' => ['room_id' => 'room', 'placement_instance_id' => $id, 'orientation' => 3],
@@ -136,7 +137,8 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
         'entity_type' => 'npc', 'instance_id' => $id,
         'entity_ref' => ['content_id' => 'guard'],
         'placement' => ['room_id' => 'room', 'hex' => ['q' => 0, 'r' => 0]],
-        'state' => ['metadata' => ['display_name' => 'Guard']],
+        'state' => ['metadata' => ['display_name' => 'Guard'] + ($id === 'b' ? ['stats' => ['currentHp' => 3]] : [])]
+          + ($id === 'b' ? ['hit_points' => ['current' => 3, 'max' => 20]] : []),
       ];
     }
     $result = $sync->syncNpc(['active_room_id' => 'room', 'entities' => $entities]);
@@ -146,13 +148,22 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     self::assertSame(2, $by_id['b']['placement']['hex']['q']);
     self::assertSame(1, $by_id['a']['state']['metadata']['campaign_character_id']);
     self::assertSame(2, $by_id['b']['state']['metadata']['campaign_character_id']);
+    self::assertSame(['currentHp' => 0, 'maxHp' => 20, 'ac' => 17], $by_id['a']['state']['metadata']['stats']);
+    self::assertSame(['currentHp' => 3, 'maxHp' => 20, 'ac' => 17], $by_id['b']['state']['metadata']['stats']);
     self::assertSame(3, $by_id['a']['placement']['facing']);
     self::assertFalse(RoomStateService::shouldShowEntity($by_id['a']));
     self::assertTrue(RoomStateService::shouldShowEntity($by_id['b']));
 
+    $database->update('dc_campaign_characters')->fields(['hp_current' => 6])->condition('id', 1)->execute();
+    $result = $sync->syncNpc(['active_room_id' => 'room', 'entities' => $result['entities']]);
+    $by_id = array_column($result['entities'], NULL, 'instance_id');
+    self::assertSame(6, $by_id['a']['state']['metadata']['stats']['currentHp']);
+    self::assertSame(3, $by_id['b']['state']['metadata']['stats']['currentHp']);
+
     $result = $sync->syncNpc(['active_room_id' => 'room', 'entities' => []]);
     $by_id = array_column($result['entities'], NULL, 'instance_id');
     self::assertSame(3, $by_id['a']['placement']['facing']);
+    self::assertSame(['currentHp' => 6, 'maxHp' => 20, 'ac' => 17], $by_id['a']['state']['metadata']['stats']);
     self::assertFalse(RoomStateService::shouldShowEntity($by_id['a']));
     self::assertTrue(RoomStateService::shouldShowEntity($by_id['b']));
 
@@ -169,12 +180,12 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
   public function testNativeReadDoesNotRelocateNpc(): void {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 9, 'room_id' => 'room',
       'layout_data' => '{"metadata":{"campaign_source":{"h3_normalization":"native_h3_level_space"}},"hexes":[]}',
     ])->execute();
-    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, name TEXT, portrait TEXT, state_data TEXT, character_data TEXT, uid INTEGER, source_character_id INTEGER, position_q INTEGER, position_r INTEGER, position_h3 TEXT, location_ref TEXT, location_type TEXT, last_room_id TEXT, type TEXT, updated INTEGER)');
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, name TEXT, portrait TEXT, state_data TEXT, character_data TEXT, uid INTEGER, source_character_id INTEGER, hp_current INTEGER, hp_max INTEGER, armor_class INTEGER, position_q INTEGER, position_r INTEGER, position_h3 TEXT, location_ref TEXT, location_type TEXT, last_room_id TEXT, type TEXT, updated INTEGER)');
     $database->insert('dc_campaign_characters')->fields([
       'id' => 2, 'campaign_id' => 9, 'instance_id' => 'npc', 'name' => 'NPC', 'type' => 'npc',
       'state_data' => '{}', 'character_data' => '{}', 'position_q' => 1, 'position_r' => 0,
@@ -225,9 +236,9 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
   public function testNativeReadDoesNotRelocateFollower(): void {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
     foreach (['home', 'other'] as $room) {
-      $database->insert('dc_campaign_rooms')->fields([
+      $database->insert('dc_campaign_districts')->fields([
         'campaign_id' => 9, 'room_id' => $room,
         'layout_data' => '{"metadata":{"campaign_source":{"h3_normalization":"native_h3_level_space"}},"hexes":[]}',
       ])->execute();
@@ -336,8 +347,8 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
   public function testNativeReadDoesNotRelocatePlayerToStaleActiveRoom(): void {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 9,
       'room_id' => 'actual',
       'layout_data' => '{"metadata":{"campaign_source":{"h3_normalization":"native_h3_level_space"}},"hexes":[]}',
@@ -424,7 +435,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     catch (\RuntimeException $exception) {
       self::assertSame('npc sync reached', $exception->getMessage());
     }
-    $database->update('dc_campaign_rooms')->fields(['layout_data' => '{"hexes":[]}'])->condition('room_id', 'actual')->execute();
+    $database->update('dc_campaign_districts')->fields(['layout_data' => '{"hexes":[]}'])->condition('room_id', 'actual')->execute();
     try {
       $sync->syncActiveRoomPlayerEntities($payload, 9, 'hero', [], TRUE);
       self::fail('Legacy rooms must retain their existing path.');
@@ -447,7 +458,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     ])->execute();
     $service = new class($database, $this->createMock(FollowerSubsystemService::class)) extends CampaignCharacterRuntimeSyncService {
       public function lookup(): array {
-        return $this->queryFollowerRuntimeRecord(9, ['companion'], ['instance_id' => 'follower']);
+        return $this->queryFollowerRuntimeRecord(9, ['companion'], 'follower');
       }
       public function placement(array $record): ?array {
         return $this->resolveFollowerRuntimePlacement([
@@ -481,18 +492,64 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     self::assertNull($service->placement($service->lookup()));
   }
 
+  public function testFollowerResolutionNeverReassignsAnotherActor(): void {
+    $options = ['database' => ':memory:', 'prefix' => ''];
+    $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, source_character_id INTEGER, instance_id TEXT, name TEXT, role TEXT, type TEXT, portrait TEXT, character_data TEXT, position_q INTEGER, position_r INTEGER, position_h3 TEXT, location_type TEXT, location_ref TEXT, last_room_id TEXT, state_data TEXT)');
+    foreach ([
+      ['id' => 1, 'source_character_id' => 10, 'instance_id' => 'first'],
+      ['id' => 2, 'source_character_id' => 20, 'instance_id' => 'second'],
+    ] as $row) {
+      $database->insert('dc_campaign_characters')->fields($row + [
+        'campaign_id' => 9, 'name' => 'Same Name', 'role' => 'companion', 'type' => 'npc',
+        'state_data' => json_encode(['_campaign_owner_actor_id' => $row['id'] === 1 ? 10 : 20], JSON_THROW_ON_ERROR),
+      ])->execute();
+    }
+    $service = new class($database, $this->createMock(FollowerSubsystemService::class)) extends CampaignCharacterRuntimeSyncService {
+      public function lookup(string $id, int $owner): array {
+        return $this->resolveFollowerRuntimeRecord(9, $id, 'companion', 'Same Name', $owner, $owner);
+      }
+      public function requireOwner(array $row, string $id, int $owner): array {
+        return $this->enforceFollowerRuntimeRecordIdentity(9, $row, $id, $owner);
+      }
+    };
+    $before = $database->query('SELECT total_changes()')->fetchField();
+    $this->assertSame([], $service->lookup('missing', 10));
+    $this->assertSame(1, (int) $service->requireOwner($service->lookup('first', 10), 'first', 10)['id']);
+    try {
+      $service->requireOwner($service->lookup('second', 10), 'second', 10);
+      $this->fail('A follower owned by another actor must not be reassigned.');
+    }
+    catch (\DomainException | \UnexpectedValueException $exception) {
+      $this->assertSame('campaign_follower_identity_conflict:second', $exception->getMessage());
+    }
+    $this->assertSame($before, $database->query('SELECT total_changes()')->fetchField());
+
+    $database->update('dc_campaign_characters')->fields([
+      'state_data' => '{"_campaign_owner_actor_id":101}',
+    ])->condition('id', 1)->execute();
+    $this->assertSame(1, (int) $service->lookup('first', 101)['id']);
+    try {
+      $service->lookup('first', 102);
+      $this->fail('A follower cannot be used by a different campaign actor with the same source.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('campaign_follower_identity_conflict:first', $exception->getMessage());
+    }
+  }
+
   /**
    * Native sparse level coordinates must never become actor-local positions.
    */
   public function testSparsePlacementUsesCampaignNativeRoomLocalCoordinates(): void {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_dungeons} (campaign_id INTEGER, dungeon_id TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT)');
     $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (id INTEGER, dungeon_id TEXT, room_id TEXT, h3_resolution INTEGER, cell_role TEXT, h3_index TEXT, source_q INTEGER, source_r INTEGER, metadata TEXT)');
-    $database->insert('dc_campaign_dungeons')->fields(['campaign_id' => 9, 'dungeon_id' => 'site'])->execute();
-    $database->insert('dc_campaign_dungeons')->fields(['campaign_id' => 10, 'dungeon_id' => 'other'])->execute();
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->insert('dc_campaign_maps')->fields(['campaign_id' => 9, 'dungeon_id' => 'site'])->execute();
+    $database->insert('dc_campaign_maps')->fields(['campaign_id' => 10, 'dungeon_id' => 'other'])->execute();
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 9,
       'room_id' => 'rotated',
       'layout_data' => json_encode([
@@ -558,7 +615,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
       protected function syncActiveRoomNpcEntities(array $payload, int $campaign_id, string $room_id, array $context = [], bool $preserve_native_actor_placement = FALSE): array {
         return $payload;
       }
-      protected function loadCanonicalPlayerCharacterState(array $record, int $campaign_id): array {
+      protected function loadCampaignPlayerCharacterState(array $record, int $campaign_id): array {
         return [];
       }
     };
@@ -583,19 +640,14 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
       ->fields('c', ['position_q', 'position_r', 'position_h3'])
       ->condition('campaign_id', 9)->condition('id', 1)->execute()->fetchAssoc();
     self::assertSame([2, -1, 'cell-a'], [(int) $stored['position_q'], (int) $stored['position_r'], $stored['position_h3']]);
-    try {
-      $sync->syncActiveRoomPlayerEntities([
-        'dungeon_id' => 'site', 'active_room_id' => 'rotated', 'rooms' => [],
-        'entities' => [[
-          'entity_type' => 'npc', 'instance_id' => 'blocker',
-          'placement' => ['room_id' => 'rotated', 'hex' => ['q' => 2, 'r' => -1]],
-        ]],
-      ], 9, 'hero', [], TRUE);
-      self::fail('A native read must not move the actor to another hex.');
-    }
-    catch (\RuntimeException $exception) {
-      self::assertStringContainsString('runtime read cannot relocate the actor', $exception->getMessage());
-    }
+    $result = $sync->syncActiveRoomPlayerEntities([
+      'dungeon_id' => 'site', 'active_room_id' => 'rotated', 'rooms' => [],
+      'entities' => [[
+        'entity_type' => 'npc', 'instance_id' => 'blocker',
+        'placement' => ['room_id' => 'rotated', 'hex' => ['q' => 2, 'r' => -1]],
+      ]],
+    ], 9, 'hero', [], TRUE);
+    self::assertSame(['q' => 2, 'r' => -1, 'h3_index_res14' => 'cell-a'], $result['entities'][1]['placement']['hex']);
     $stored = $database->select('dc_campaign_characters', 'c')
       ->fields('c', ['position_q', 'position_r', 'position_h3'])
       ->condition('campaign_id', 9)->condition('id', 1)->execute()->fetchAssoc();
@@ -608,7 +660,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
   public function testNativeSparseRowsCannotSubstituteForMissingLocalLayout(): void {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
     $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (id INTEGER, dungeon_id TEXT, room_id TEXT, h3_resolution INTEGER, cell_role TEXT, h3_index TEXT, source_q INTEGER, source_r INTEGER, metadata TEXT)');
     foreach (['room_hex', 'entry_gateway'] as $index => $role) {
       $database->insert('dungeoncrawler_content_h3_room_cells')->fields([
@@ -786,21 +838,26 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
 
   /**
    * @covers ::syncActiveRoomPlayerEntities
+   * @dataProvider campaignPlayerSources
    */
-  public function testSyncActiveRoomPlayerEntitiesReplacesTemplatePlayersWithCampaignCharacterRows(): void {
+  public function testSyncActiveRoomPlayerEntitiesReplacesTemplatePlayersWithCampaignCharacterRows(int $source_id, int $follower_owner_id, int $hp_current): void {
     $database = $this->createMock(Connection::class);
     $follower_subsystem = $this->createMock(FollowerSubsystemService::class);
     $follower_subsystem->method('resolveRuntimeFollowerProfiles')->willReturn([]);
+    $follower_subsystem->expects($this->once())
+      ->method('backfillPersistedActorRecordsOnCharacterData')
+      ->with($this->isType('array'), (string) $follower_owner_id)
+      ->willReturn(['updated' => FALSE]);
 
     $player_statement = $this->createMock(StatementInterface::class);
     $player_statement->method('fetchAll')->with(FetchAs::Associative)->willReturn([
       [
         'id' => 218,
         'character_id' => 205,
-        'source_character_id' => 205,
+        'source_character_id' => $source_id,
         'instance_id' => 'pc-63-205',
         'name' => 'Brakouk',
-        'hp_current' => 18,
+        'hp_current' => $hp_current,
         'hp_max' => 18,
         'armor_class' => 10,
         'character_data' => json_encode([
@@ -834,13 +891,16 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
         $character_select_calls++;
         return $character_select_calls === 1 ? $player_select : $npc_select;
       }
-      if ($table === 'dc_campaign_rooms' && $alias === 'r') {
+      if ($table === 'dc_campaign_districts' && $alias === 'r') {
         return $room_select;
       }
       throw new \RuntimeException(sprintf('Unexpected select %s %s', $table, $alias));
     });
-    $database->method('update')->with('dc_campaign_characters')->willReturn(new class() {
+    $writes = new \ArrayObject();
+    $database->method('update')->with('dc_campaign_characters')->willReturn(new class($writes) {
+      public function __construct(private \ArrayObject $writes) {}
       public function fields(array $fields): self {
+        $this->writes->append($fields);
         return $this;
       }
       public function condition(string $field, mixed $value, ?string $operator = NULL): self {
@@ -852,9 +912,10 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     });
 
     $service = new class($database, $follower_subsystem) extends CampaignCharacterRuntimeSyncService {
-      protected function loadCanonicalPlayerCharacterState(array $record, int $campaign_id): array {
+      protected function loadCampaignPlayerCharacterState(array $record, int $campaign_id): array {
         return [
           'name' => 'Brakouk',
+          'campaign_edit' => 'current',
           'skills' => ['medicine' => ['modifier' => 7, 'proficiency' => 'trained']],
           'spells' => ['prepared' => [['id' => 'magic_missile', 'name' => 'Magic Missile']]],
           'feats' => [['id' => 'power_attack', 'name' => 'Power Attack']],
@@ -905,16 +966,270 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     $this->assertSame(-4, $result['entities'][1]['placement']['hex']['q']);
     $this->assertSame(-3, $result['entities'][1]['placement']['hex']['r']);
     $this->assertSame(218, $result['entities'][1]['state']['metadata']['character_id']);
-    $this->assertSame(205, $result['entities'][1]['state']['metadata']['source_character_id']);
+    $this->assertSame($source_id, $result['entities'][1]['state']['metadata']['source_character_id']);
     $this->assertSame(218, $result['entities'][1]['state']['metadata']['campaign_character_id']);
     $this->assertSame('pc-63-205', $result['entities'][1]['state']['metadata']['runtime_entity_id']);
     $this->assertSame('Brakouk', $result['entities'][1]['state']['metadata']['display_name']);
+    $this->assertSame($hp_current, $result['entities'][1]['state']['metadata']['stats']['currentHp']);
+    $this->assertSame('current', $result['entities'][1]['state']['character_data']['campaign_edit']);
     $this->assertSame(['medicine' => ['modifier' => 7, 'proficiency' => 'trained']], $result['entities'][1]['state']['skills']);
     $this->assertSame(['prepared' => [['id' => 'magic_missile', 'name' => 'Magic Missile']]], $result['entities'][1]['state']['spells']);
     $this->assertSame([['id' => 'power_attack', 'name' => 'Power Attack']], $result['entities'][1]['state']['feats']);
     $this->assertSame(['items' => [['item_id' => 'healing-potion', 'item_type' => 'consumable']]], $result['entities'][1]['state']['inventory']);
     $this->assertSame(['spellSlots' => ['1' => ['current' => 2, 'max' => 2]]], $result['entities'][1]['state']['resources']);
     $this->assertSame(['availableActions' => ['feat' => [['id' => 'power_attack', 'name' => 'Power Attack']]]], $result['entities'][1]['state']['actions']);
+    foreach ($writes as $fields) {
+      $this->assertArrayNotHasKey('character_data', $fields);
+    }
+  }
+
+  public static function campaignPlayerSources(): array {
+    return [
+      'published source' => [205, 205, 18],
+      'campaign-created at zero hp' => [0, 218, 0],
+    ];
+  }
+
+  public function testFollowerRosterReadsCampaignStateWithoutWritingBackfill(): void {
+    $options = ['database' => ':memory:', 'prefix' => ''];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, source_character_id INTEGER, type TEXT, character_data TEXT, updated INTEGER)');
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 10, 'campaign_id' => 9, 'type' => 'pc', 'character_data' => '{"old":true}', 'updated' => 1,
+    ])->execute();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 20, 'campaign_id' => 9, 'source_character_id' => 10, 'type' => 'pc', 'character_data' => '{"wrong":true}', 'updated' => 2,
+    ])->execute();
+    $followers = $this->createMock(FollowerSubsystemService::class);
+    $followers->expects($this->once())->method('backfillPersistedActorRecordsOnCharacterData')
+      ->with(['campaign_edit' => 'current'], '10')
+      ->willReturn(['updated' => TRUE, 'character_data' => ['campaign_edit' => 'current', 'follower' => 'prepared']]);
+    $followers->expects($this->once())->method('resolveRuntimeFollowerProfiles')
+      ->with(['campaign_edit' => 'current', 'follower' => 'prepared'], '10')->willReturn([]);
+    $sync = new class($db, $followers) extends CampaignCharacterRuntimeSyncService {
+      protected function loadCampaignPlayerCharacterState(array $record, int $campaign_id): array {
+        if ((int) $record['id'] !== 10) {
+          throw new \LogicException('wrong_campaign_owner');
+        }
+        return ['campaign_edit' => 'current'];
+      }
+    };
+    $this->assertSame([], $sync->getFollowers(9, 10));
+    $this->assertSame('{"old":true}', $db->select('dc_campaign_characters', 'c')->fields('c', ['character_data'])->condition('id', 10)->execute()->fetchField());
+  }
+
+  public function testFollowerPortraitPreservesCampaignActorReference(): void {
+    $sync = new class($this->createMock(Connection::class), $this->createMock(FollowerSubsystemService::class)) extends CampaignCharacterRuntimeSyncService {
+      public function needsPortrait(array $record): bool {
+        return $this->shouldGenerateRuntimeNpcPortrait(9, $record, '', []);
+      }
+
+      protected function resolveCanonicalFollowerOwnerPortrait(int $campaign_id, array $record, array $state = []): string {
+        throw new \LogicException('Campaign portrait must not be replaced from the owner.');
+      }
+    };
+    $this->assertFalse($sync->needsPortrait([
+      'id' => 11,
+      'instance_id' => 'familiar-10',
+      'portrait' => '/campaign/familiar.png',
+    ]));
+    $this->assertFalse($sync->needsPortrait([
+      'id' => 11,
+      'role' => 'familiar',
+      'character_data' => '{"portrait_url":"/campaign/other.png"}',
+    ]));
+  }
+
+  public function testNpcPortraitPreservesCampaignActorReference(): void {
+    $sync = new class($this->createMock(Connection::class), $this->createMock(FollowerSubsystemService::class)) extends CampaignCharacterRuntimeSyncService {
+      public function needsPortrait(array $record): bool {
+        return $this->shouldGenerateRuntimeNpcPortrait(9, $record, 'canonical-actor', []);
+      }
+
+      protected function resolveCanonicalFollowerOwnerPortrait(int $campaign_id, array $record, array $state = []): string {
+        throw new \LogicException('Campaign portrait must not be replaced from canon.');
+      }
+    };
+    $this->assertFalse($sync->needsPortrait([
+      'id' => 11,
+      'instance_id' => 'npc-guide',
+      'portrait' => '/campaign/guide.png',
+    ]));
+  }
+
+  public function testNpcPortraitLinkPreventsCanonicalReplacement(): void {
+    $sync = new class($this->createMock(Connection::class), $this->createMock(FollowerSubsystemService::class)) extends CampaignCharacterRuntimeSyncService {
+      public function needsPortrait(): bool {
+        return $this->shouldGenerateRuntimeNpcPortrait(9, ['id' => 11, 'instance_id' => 'npc-guide'], 'canonical-actor');
+      }
+
+      protected function hasPortraitLinkForCampaignCharacter(int $campaign_id, int $record_id): bool {
+        return $campaign_id === 9 && $record_id === 11;
+      }
+
+      protected function resolveCanonicalLibraryNpcPortrait(array $record, string $content_id, array $state): ?array {
+        throw new \LogicException('Campaign portrait link must not be replaced from canon.');
+      }
+    };
+    $this->assertFalse($sync->needsPortrait());
+  }
+
+  public function testNpcPortraitDoesNotMatchUnrelatedActorsByName(): void {
+    $options = ['database' => ':memory:', 'prefix' => ''];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dungeoncrawler_content_characters} (id INTEGER, type TEXT, instance_id TEXT, state_data TEXT, updated INTEGER)');
+    $db->query('CREATE TABLE {dc_generated_image_links} (image_id INTEGER, table_name TEXT, object_id TEXT, slot TEXT, variant TEXT, campaign_id INTEGER, is_primary INTEGER, created INTEGER)');
+    $db->query("INSERT INTO {dungeoncrawler_content_characters} VALUES (1, 'npc', 'unrelated', '{\"name\":\"Guide\"}', 1)");
+    $db->query("INSERT INTO {dc_generated_image_links} VALUES (2, 'dungeoncrawler_content_characters', '1', 'portrait', 'original', NULL, 1, 1)");
+    $sync = new class($db, $this->createMock(FollowerSubsystemService::class)) extends CampaignCharacterRuntimeSyncService {
+      public function canonicalPortrait(): ?array {
+        return $this->resolveCanonicalLibraryNpcPortrait(['instance_id' => 'generated', 'name' => 'Guide'], 'generated', []);
+      }
+
+      public function needsPortrait(): bool {
+        return $this->shouldGenerateRuntimeNpcPortrait(9, ['id' => 11, 'instance_id' => 'generated', 'name' => 'Guide'], 'generated');
+      }
+
+      protected function hasPortraitLinkForCampaignCharacter(int $campaign_id, int $record_id): bool {
+        return FALSE;
+      }
+
+      protected function hasPortraitCarrierRuntimeNpc(int $campaign_id, string $identity_field, string $identity_value, int $exclude_record_id): bool {
+        if ($identity_field === 'name') {
+          throw new \LogicException('Unrelated actors may share a name.');
+        }
+        return FALSE;
+      }
+    };
+    $this->assertNull($sync->canonicalPortrait());
+    $this->assertTrue($sync->needsPortrait());
+  }
+
+  public function testNpcPortraitRequiresAnExactCanonicalSourceIdentity(): void {
+    $options = ['database' => ':memory:', 'prefix' => ''];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, lifecycle_state TEXT, type TEXT, instance_id TEXT)');
+    $db->query('CREATE TABLE {dc_generated_image_links} (image_id INTEGER, table_name TEXT, object_id TEXT, slot TEXT, variant TEXT, campaign_id INTEGER, is_primary INTEGER, created INTEGER)');
+    $db->query('CREATE TABLE {dc_generated_images} (id INTEGER, public_url TEXT, file_uri TEXT, status TEXT, deleted INTEGER)');
+    foreach ([1 => 'guide', 2 => 'npc_guide'] as $id => $instance) {
+      $db->insert('dc_campaign_characters')->fields([
+        'id' => $id, 'campaign_id' => 0, 'lifecycle_state' => 'canonical_template', 'type' => 'npc', 'instance_id' => $instance,
+      ])->execute();
+      $db->insert('dc_generated_image_links')->fields([
+        'image_id' => $id, 'table_name' => 'dc_campaign_characters', 'object_id' => (string) $id,
+        'slot' => 'portrait', 'variant' => 'original', 'campaign_id' => $id === 1 ? 0 : NULL, 'is_primary' => 1, 'created' => 1,
+      ])->execute();
+      $db->insert('dc_generated_images')->fields([
+        'id' => $id, 'public_url' => '/portrait-' . $id . '.png', 'file_uri' => '', 'status' => 'ready', 'deleted' => 0,
+      ])->execute();
+    }
+    $sync = new class($db, $this->createMock(FollowerSubsystemService::class)) extends CampaignCharacterRuntimeSyncService {
+      public function portrait(array $state): ?array {
+        return $this->resolveCanonicalLibraryNpcPortrait(['instance_id' => 'guide'], 'guide', $state);
+      }
+    };
+    $this->assertNull($sync->portrait([]));
+    $this->assertSame('/portrait-1.png', $sync->portrait(['source_canonical_actor_id' => 'guide'])['portrait_url']);
+    $this->assertSame('/portrait-2.png', $sync->portrait(['source_canonical_actor_id' => 'npc_guide'])['portrait_url']);
+    $this->assertNull($sync->portrait(['source_canonical_actor_id' => 'missing']));
+  }
+
+  public function testFollowerPortraitReadsCurrentCampaignOwnerState(): void {
+    $options = ['database' => ':memory:', 'prefix' => ''];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, source_character_id INTEGER, type TEXT, updated INTEGER)');
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 10, 'campaign_id' => 9, 'type' => 'pc', 'updated' => 1,
+    ])->execute();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 20, 'campaign_id' => 9, 'source_character_id' => 10, 'type' => 'pc', 'updated' => 2,
+    ])->execute();
+    $followers = $this->createMock(FollowerSubsystemService::class);
+    $followers->method('backfillPersistedActorRecordsOnCharacterData')->willReturn(['updated' => FALSE]);
+    $sync = new class($db, $followers) extends CampaignCharacterRuntimeSyncService {
+      public function portrait(): string {
+        return $this->resolveCanonicalFollowerOwnerPortrait(9, [
+          'instance_id' => 'familiar-10', 'source_character_id' => 10,
+        ]);
+      }
+      protected function loadCampaignPlayerCharacterState(array $record, int $campaign_id): array {
+        if ((int) $record['id'] !== 10) {
+          throw new \LogicException('wrong_campaign_owner');
+        }
+        return ['follower_actor_records' => ['familiar' => [
+          'state' => ['metadata' => ['portrait_url' => '/canonical/familiar.png']],
+        ]]];
+      }
+    };
+    $this->assertSame('/canonical/familiar.png', $sync->portrait());
+  }
+
+  public function testFollowerPortraitUsesExactCampaignOwnerWhenSourceIsShared(): void {
+    $options = ['database' => ':memory:', 'prefix' => ''];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, source_character_id INTEGER, type TEXT, updated INTEGER)');
+    foreach ([10, 20] as $id) {
+      $db->insert('dc_campaign_characters')->fields([
+        'id' => $id, 'campaign_id' => 9, 'source_character_id' => 7, 'type' => 'pc', 'updated' => $id,
+      ])->execute();
+    }
+    $followers = $this->createMock(FollowerSubsystemService::class);
+    $followers->method('backfillPersistedActorRecordsOnCharacterData')->willReturn(['updated' => FALSE]);
+    $sync = new class($db, $followers) extends CampaignCharacterRuntimeSyncService {
+      public function portrait(int $owner): string {
+        return $this->resolveCanonicalFollowerOwnerPortrait(9, [
+          'instance_id' => 'familiar-7', 'source_character_id' => 7,
+        ], ['_campaign_owner_actor_id' => $owner]);
+      }
+      protected function loadCampaignPlayerCharacterState(array $record, int $campaign_id): array {
+        return ['follower_actor_records' => ['familiar' => [
+          'state' => ['metadata' => ['portrait_url' => '/owner-' . $record['id'] . '.png']],
+        ]]];
+      }
+    };
+    $this->assertSame('/owner-10.png', $sync->portrait(10));
+    $this->assertSame('/owner-20.png', $sync->portrait(20));
+    $this->expectExceptionMessage('campaign_follower_owner_missing:30');
+    $sync->portrait(30);
+  }
+
+  public function testCampaignCreatedPlayerAndFollowerCanTraverse(): void {
+    $options = ['database' => ':memory:', 'prefix' => ''];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, source_character_id INTEGER, instance_id TEXT, role TEXT, type TEXT, last_room_id TEXT, position_q INTEGER, position_r INTEGER, position_h3 TEXT, location_type TEXT, location_ref TEXT, updated INTEGER, state_data TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_actor_runtime_state} (campaign_id INTEGER, actor_instance_id TEXT, room_id TEXT)');
+    foreach ([
+      ['id' => 10, 'instance_id' => 'hero', 'role' => 'player', 'type' => 'pc', 'source_character_id' => NULL],
+      ['id' => 11, 'instance_id' => 'companion', 'role' => 'companion', 'type' => 'npc', 'source_character_id' => NULL, 'state_data' => '{"_campaign_owner_actor_id":10}'],
+      ['id' => 12, 'instance_id' => 'bystander', 'role' => 'npc', 'type' => 'npc', 'source_character_id' => 10],
+      ['id' => 13, 'instance_id' => 'other-companion', 'role' => 'companion', 'type' => 'npc', 'source_character_id' => 10, 'state_data' => '{"_campaign_owner_actor_id":20}'],
+    ] as $row) {
+      $db->insert('dc_campaign_characters')->fields($row + ['campaign_id' => 9, 'last_room_id' => 'old'])->execute();
+      $db->insert('dc_campaign_actor_runtime_state')->fields([
+        'campaign_id' => 9, 'actor_instance_id' => $row['instance_id'], 'room_id' => 'destination',
+      ])->execute();
+    }
+    $sync = new class($db, $this->createMock(FollowerSubsystemService::class)) extends CampaignCharacterRuntimeSyncService {
+      protected function resolvePlacementRoomAndH3(array $payload, string $room, array $placement, string $context): array {
+        return ['room_id' => $room, 'h3_index_res14' => 'cell-' . $placement['q']];
+      }
+      protected function findAdjacentCompanionHex(array $payload, string $room, int $q, int $r, array $occupied, bool $allow_owner_fallback = TRUE): array {
+        return ['q' => $q + 1, 'r' => $r];
+      }
+    };
+    $payload = ['entities' => [
+      ['instance_id' => 'hero', 'placement' => ['room_id' => 'destination', 'hex' => ['q' => 2, 'r' => 0]]],
+      ['instance_id' => 'companion', 'placement' => ['room_id' => 'old', 'hex' => ['q' => 1, 'r' => 0]], 'state' => [
+        'metadata' => ['owner_character_id' => 10, 'owner_source_character_id' => 10],
+      ]],
+    ]];
+    $sync->persistTraversingOwnerAndFollowers($payload, 9, 'hero', 'destination');
+    $this->assertSame(['q' => 3, 'r' => 0], $payload['entities'][1]['placement']['hex']);
+    $this->assertSame('old', $db->select('dc_campaign_characters', 'c')->fields('c', ['last_room_id'])->condition('id', 13)->execute()->fetchField());
+    $sync->assertTraversingPlacementsPersisted(9, 'hero', 'destination');
+    $db->update('dc_campaign_characters')->fields(['last_room_id' => 'old'])->condition('id', 10)->execute();
+    $this->expectExceptionMessage('actor hero did not persist destination');
+    $sync->assertTraversingPlacementsPersisted(9, 'hero', 'destination');
   }
 
   /**
@@ -976,7 +1291,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
         $character_select_calls++;
         return $character_select_calls === 1 ? $player_select : $npc_select;
       }
-      if ($table === 'dc_campaign_rooms' && $alias === 'r') {
+      if ($table === 'dc_campaign_districts' && $alias === 'r') {
         return $room_select;
       }
       throw new \RuntimeException(sprintf('Unexpected select %s %s', $table, $alias));
@@ -994,7 +1309,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     });
 
     $service = new class($database, $follower_subsystem) extends CampaignCharacterRuntimeSyncService {
-      protected function loadCanonicalPlayerCharacterState(array $record, int $campaign_id): array {
+      protected function loadCampaignPlayerCharacterState(array $record, int $campaign_id): array {
         return ['name' => 'Burasco'];
       }
     };
@@ -1071,7 +1386,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
       if ($table === 'dc_campaign_characters' && $alias === 'cc') {
         return $npc_select;
       }
-      if ($table === 'dc_campaign_rooms' && $alias === 'r') {
+      if ($table === 'dc_campaign_districts' && $alias === 'r') {
         return $room_select;
       }
       throw new \RuntimeException(sprintf('Unexpected select %s %s', $table, $alias));
@@ -1156,7 +1471,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
       if ($table === 'dc_campaign_characters' && $alias === 'cc') {
         return $npc_select;
       }
-      if ($table === 'dc_campaign_rooms' && $alias === 'r') {
+      if ($table === 'dc_campaign_districts' && $alias === 'r') {
         return $room_select;
       }
       throw new \RuntimeException(sprintf('Unexpected select %s %s', $table, $alias));
@@ -1247,7 +1562,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
       if ($table === 'dc_campaign_characters' && $alias === 'cc') {
         return $npc_select;
       }
-      if ($table === 'dc_campaign_rooms' && $alias === 'r') {
+      if ($table === 'dc_campaign_districts' && $alias === 'r') {
         return $room_select;
       }
       throw new \RuntimeException(sprintf('Unexpected select %s %s', $table, $alias));
@@ -1357,7 +1672,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
       if ($table === 'dungeoncrawler_content_characters' && $alias === 'c') {
         return $library_select;
       }
-      if ($table === 'dc_campaign_rooms' && $alias === 'r') {
+      if ($table === 'dc_campaign_districts' && $alias === 'r') {
         return $room_select;
       }
       if ($table === 'dc_generated_image_links' && $alias === 'l') {
@@ -1471,7 +1786,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
       if ($table === 'dc_campaign_characters' && $alias === 'cc') {
         return $npc_select;
       }
-      if ($table === 'dc_campaign_rooms' && $alias === 'r') {
+      if ($table === 'dc_campaign_districts' && $alias === 'r') {
         return $room_select;
       }
       throw new \RuntimeException(sprintf('Unexpected select %s %s', $table, $alias));
@@ -1581,7 +1896,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
         $character_select_calls++;
         return $character_select_calls === 1 ? $player_select : $npc_select;
       }
-      if ($table === 'dc_campaign_rooms' && $alias === 'r') {
+      if ($table === 'dc_campaign_districts' && $alias === 'r') {
         $room_select_calls++;
         return $room_select_calls === 1 ? $room_id_select : $room_name_select;
       }
@@ -1694,7 +2009,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
       if ($table === 'dungeoncrawler_content_characters' && $alias === 'c') {
         return $library_select;
       }
-      if ($table === 'dc_campaign_rooms' && $alias === 'r') {
+      if ($table === 'dc_campaign_districts' && $alias === 'r') {
         return $room_select;
       }
       if ($table === 'dc_generated_image_links' && $alias === 'l') {
@@ -1836,7 +2151,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
       if ($table === 'dungeoncrawler_content_characters' && $alias === 'c') {
         return $library_select;
       }
-      if ($table === 'dc_campaign_rooms' && $alias === 'r') {
+      if ($table === 'dc_campaign_districts' && $alias === 'r') {
         return $room_select;
       }
       if ($table === 'dc_generated_image_links' && $alias === 'l') {

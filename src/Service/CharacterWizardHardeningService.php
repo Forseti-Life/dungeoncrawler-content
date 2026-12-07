@@ -48,7 +48,7 @@ class CharacterWizardHardeningService {
     return [
       'status' => $complete ? 1 : 0,
       'lifecycle_state' => $campaign_id > 0
-        ? ($complete ? 'campaign_runtime' : 'campaign_draft')
+        ? 'campaign_runtime'
         : ($complete ? 'ready_library' : 'draft_library'),
     ];
   }
@@ -76,100 +76,10 @@ class CharacterWizardHardeningService {
   }
 
   /**
-   * Ensure a campaign-created character points back to a canonical library row.
+   * Initialize the campaign-owned character without publishing it.
    */
-  public function ensureCampaignCharacterHasCanonicalSource(int $character_id, int $campaign_id): void {
-    $transaction = $this->database->startTransaction();
-    try {
-      $this->writeCampaignCharacterCanonicalSource($character_id, $campaign_id);
-    }
-    catch (\Throwable $e) {
-      $transaction->rollBack();
-      throw $e;
-    }
-  }
-
-  private function writeCampaignCharacterCanonicalSource(int $character_id, int $campaign_id): void {
-    if ($character_id <= 0 || $campaign_id <= 0) {
-      return;
-    }
-
-    $record = $this->characterManager->loadCharacter($character_id);
-    if (!$record || (int) ($record->campaign_id ?? 0) !== $campaign_id) {
-      return;
-    }
-
-    $linked_character_id = (int) ($record->source_character_id ?? $record->character_id ?? 0);
-    if ($linked_character_id > 0 && $linked_character_id !== (int) $record->id) {
-      return;
-    }
-
-    $character_data = json_decode((string) ($record->character_data ?? '{}'), TRUE);
-    if (!is_array($character_data)) {
-      $character_data = [];
-    }
-    $schema_data = $this->characterManager->canonicalizeCharacterData($character_data);
-    $hot = $this->characterManager->extractHotColumnsFromData($schema_data);
-    $now = $this->time->getRequestTime();
-    $library_instance_id = $this->uuid->generate();
-    $portrait = NULL;
-    $record_portrait = trim((string) ($record->portrait ?? ''));
-    if ($record_portrait !== '') {
-      $portrait = $record_portrait;
-    }
-    $default_locations = NULL;
-    $record_default_locations = trim((string) ($record->default_locations ?? ''));
-    if ($record_default_locations !== '') {
-      $default_locations = $record_default_locations;
-    }
-
-    $library_row_id = (int) $this->database->insert('dc_campaign_characters')
-      ->fields([
-        'uuid' => $library_instance_id,
-        'campaign_id' => 0,
-        'character_id' => 0,
-        'source_character_id' => NULL,
-        'instance_id' => $library_instance_id,
-        'uid' => (int) ($record->uid ?? $this->currentUser->id()),
-        'name' => $schema_data['name'] ?: 'Unnamed Character',
-        'level' => $schema_data['level'],
-        'ancestry' => $schema_data['ancestry'] ?? '',
-        'class' => $schema_data['class'] ?? '',
-        'hp_current' => $hot['hp_current'],
-        'hp_max' => $hot['hp_max'],
-        'armor_class' => $hot['armor_class'],
-        'experience_points' => (int) ($schema_data['experience_points'] ?? 0),
-        'position_q' => 0,
-        'position_r' => 0,
-        'position_h3' => '',
-        'last_room_id' => '',
-        'character_data' => json_encode($schema_data, JSON_PRETTY_PRINT),
-        'default_character_data' => json_encode($schema_data, JSON_PRETTY_PRINT),
-        'default_locations' => $default_locations,
-        'portrait' => $portrait,
-        'location_type' => 'roster',
-        'location_ref' => '',
-        'role' => (string) ($record->role ?? 'player'),
-        'type' => (string) ($record->type ?? 'pc'),
-        'lifecycle_state' => 'ready_library',
-        'status' => max(1, (int) ($record->status ?? 1)),
-        'is_active' => 0,
-        'created' => $now,
-        'changed' => $now,
-        'updated' => $now,
-      ])
-      ->execute();
-
-    $library_record = $this->characterManager->loadCharacter($library_row_id);
-    if (!$library_record) {
-      throw new \RuntimeException('Canonical library character failed to reload after creation: ' . $library_row_id);
-    }
-    $runtime = $this->runtimeResolver->upsertRuntimeRecord($campaign_id, $record, $library_record);
-    if (!is_array($runtime) || (int) ($runtime['id'] ?? 0) !== $character_id) {
-      throw new \RuntimeException('Campaign runtime character failed to materialize after canonical creation: ' . $character_id);
-    }
-
-    $this->runtimeResolver->ensureCanonicalLibraryFollowerDataset($library_row_id);
+  public function initializeCampaignCharacter(int $character_id, int $campaign_id): void {
+    $this->runtimeResolver->initializeCampaignCharacter($campaign_id, $character_id, $this->currentUser);
   }
 
 }

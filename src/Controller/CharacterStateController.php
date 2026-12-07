@@ -207,7 +207,7 @@ class CharacterStateController extends ControllerBase {
   }
 
   /**
-   * Convert a campaign runtime character into a canonical library character.
+   * Reject the retired campaign-to-library conversion endpoint.
    *
    * POST /api/character/{characterId}/convert-library
    */
@@ -216,46 +216,10 @@ class CharacterStateController extends ControllerBase {
       return new JsonResponse(['success' => FALSE, 'error' => 'Access denied'], 403);
     }
 
-    $raw_content = trim((string) $request->getContent());
-    $data = $raw_content === '' ? [] : json_decode($raw_content, TRUE);
-    if (!is_array($data)) {
-      return new JsonResponse(['success' => FALSE, 'error' => 'Invalid JSON'], 400);
-    }
-
-    $campaign_id = isset($data['campaignId']) ? (int) $data['campaignId'] : $request->query->getInt('campaignId');
-    if ($campaign_id <= 0) {
-      $campaign_id = (int) ($this->database->select('dc_campaign_characters', 'c')
-        ->fields('c', ['campaign_id'])
-        ->condition('id', (int) $character_id)
-        ->execute()
-        ->fetchField() ?: 0);
-    }
-    if ($campaign_id <= 0) {
-      return new JsonResponse([
-        'success' => FALSE,
-        'error' => 'Character is not in a campaign runtime context.',
-      ], 400);
-    }
-
-    try {
-      $result = $this->runtimeResolver->ensureCanonicalSourceForCampaignCharacter($campaign_id, (int) $character_id);
-      return new JsonResponse([
-        'success' => TRUE,
-        'data' => $result,
-      ]);
-    }
-    catch (\InvalidArgumentException $e) {
-      return new JsonResponse([
-        'success' => FALSE,
-        'error' => $e->getMessage(),
-      ], 400);
-    }
-    catch (\Throwable $e) {
-      return new JsonResponse([
-        'success' => FALSE,
-        'error' => $e->getMessage(),
-      ], 500);
-    }
+    return new JsonResponse([
+      'success' => FALSE,
+      'error' => 'Campaign characters cannot be published to the library.',
+    ], 410);
   }
 
   /**

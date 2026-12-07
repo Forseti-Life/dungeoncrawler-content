@@ -730,7 +730,6 @@ export class GameShellCampaignSettingsCoordinator {
             },
             body: JSON.stringify({
               template_id: state.templateId,
-              plan_id: plan.plan_id,
               decisions,
             }),
           });

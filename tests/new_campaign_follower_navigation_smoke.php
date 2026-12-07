@@ -16,7 +16,7 @@ try {
     'normal',
     ['kind' => 'module_release', 'release_id' => '04764018-1b96-41a8-a5ad-99ec66220a0c']
   );
-  $dungeon_row = $db->select('dc_campaign_dungeons', 'd')
+  $dungeon_row = $db->select('dc_campaign_maps', 'd')
     ->fields('d', ['dungeon_id', 'dungeon_data'])
     ->condition('campaign_id', $campaign_id)
     ->range(0, 1)->execute()->fetchAssoc();
@@ -89,7 +89,7 @@ try {
     ->execute()->fetchAllKeyed();
   $campaign_data = json_decode((string) $db->select('dc_campaigns', 'c')
     ->fields('c', ['campaign_data'])->condition('id', $campaign_id)->execute()->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
-  $stored_dungeon = json_decode((string) $db->select('dc_campaign_dungeons', 'd')
+  $stored_dungeon = json_decode((string) $db->select('dc_campaign_maps', 'd')
     ->fields('d', ['dungeon_data'])->condition('campaign_id', $campaign_id)->execute()->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
   if (($locations[$actor_id] ?? NULL) !== $destination
     || ($locations[$familiar['instance_id']] ?? NULL) !== $destination

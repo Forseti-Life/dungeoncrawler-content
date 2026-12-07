@@ -22,6 +22,64 @@ class ActorDefinitionMirror {
 
   public const SOURCE_TABLE = 'dc_campaign_characters';
 
+  private const DEFINITION_STATE_KEYS = [
+    'name',
+    'portrait',
+    'class',
+    'level',
+    'experience_points',
+    'hp_current',
+    'max_hp',
+    'ac',
+    'species',
+    'ancestry',
+    'heritage',
+    'background',
+    'occupation',
+    'role',
+    'alignment',
+    'size',
+    'speed',
+    'perception',
+    'attitude',
+    'institution_refs',
+    'party_size',
+    'source_module',
+    'description',
+    'appearance',
+    'personality',
+    'backstory',
+    'motivations',
+    'fears',
+    'bonds',
+    'personality_traits',
+    'abilities',
+    'saves',
+    'skills',
+    'attacks',
+    'equipment',
+    'languages',
+    'senses',
+    'spells',
+    'psychology',
+    'storyline_binding',
+    'conditions',
+    'title',
+    'traits',
+    'rarity',
+    'family',
+    'hex_footprint',
+    'hardness',
+    'immunities',
+    'resistances',
+    'weaknesses',
+    'speeds',
+    'special_abilities',
+    'spawn',
+    'combat',
+    'speech',
+  ];
+
   public function __construct(
     protected Connection $database,
     protected CharacterManager $actors,
@@ -299,6 +357,9 @@ class ActorDefinitionMirror {
     if (isset($state['ac'])) {
       $values['armor_class'] = (int) $state['ac'];
     }
+    if (isset($state['portrait']) && trim((string) $state['portrait']) !== '') {
+      $values['portrait'] = trim((string) $state['portrait']);
+    }
 
     return $values;
   }
@@ -308,10 +369,17 @@ class ActorDefinitionMirror {
    */
   private function definitionState(array $stored): array {
     if (($stored['schema_version'] ?? NULL) !== 'character-state-v1') {
-      return array_diff_key($stored, array_flip(CanonicalDefinitionService::LIBRARY_ROW_KEYS));
+      return array_intersect_key(
+        $stored,
+        array_flip(self::DEFINITION_STATE_KEYS)
+      );
     }
     $hot = $this->actors->extractHotColumnsFromData($stored);
-    $state = [
+    $state = array_intersect_key(
+      $stored,
+      array_flip(self::DEFINITION_STATE_KEYS)
+    );
+    $state += [
       'name' => $stored['name'],
       'class' => $stored['class'],
       'level' => $stored['level'],
@@ -321,11 +389,6 @@ class ActorDefinitionMirror {
       'ac' => $hot['armor_class'],
       'conditions' => $stored['conditions'],
     ];
-    foreach (['ancestry', 'heritage', 'background', 'role', 'alignment', 'description', 'appearance', 'personality', 'backstory', 'motivations', 'fears', 'bonds'] as $key) {
-      if (isset($stored[$key]) && $stored[$key] !== '') {
-        $state[$key] = $stored[$key];
-      }
-    }
     return $state;
   }
 
@@ -363,6 +426,34 @@ class ActorDefinitionMirror {
       'lifecycle_state' => 'canonical_template',
       'character_data' => json_encode($stored, JSON_THROW_ON_ERROR),
     ], $principal);
+  }
+
+  public function restoreAttachedCharacterSheet(string $actor_id, int $character_id, AccountInterface $principal): array {
+    $record = $this->actors->loadCharacter($character_id);
+    if (!$record || (int) $record->campaign_id !== 0
+      || (string) $record->instance_id !== $actor_id
+      || (string) $record->lifecycle_state !== 'canonical_template') {
+      throw new \InvalidArgumentException('storyline_actor_sheet_restore_identity_invalid:' . $actor_id . ':' . $character_id);
+    }
+    $stored = json_decode((string) $record->character_data, TRUE, 512, JSON_THROW_ON_ERROR);
+    $previous_status = $stored['_archive_meta']['previous_status'] ?? NULL;
+    if ((int) $record->status !== 2 || !is_int($previous_status) || $previous_status === 2) {
+      throw new \DomainException('storyline_actor_sheet_restore_state_invalid:' . $actor_id);
+    }
+    unset($stored['_archive_meta']);
+    $stored['canonical_actor_version'] = $this->definitions->incrementPatch(
+      (string) ($stored['canonical_actor_version'] ?? '1.0.0'),
+    );
+    return $this->actors->commitPreparedActorWrite(
+      (string) $record->uuid,
+      (int) $record->version,
+      'actor.template.import',
+      [
+        'status' => $previous_status,
+        'character_data' => json_encode($stored, JSON_THROW_ON_ERROR),
+      ],
+      $principal,
+    );
   }
 
   /**

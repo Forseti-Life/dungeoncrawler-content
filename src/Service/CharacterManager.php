@@ -27,7 +27,6 @@ class CharacterManager {
     'culture_refs',
   ];
 
-  private const QUICKPLAY_PROFILE_VERSION = 3;
   private const DEFAULT_ACTOR_GOALS = ['Gain XP', 'Gain Treasure'];
 
   protected Connection $database;
@@ -8607,6 +8606,7 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
     $query = $this->database->select('dc_campaign_characters', 'c')
       ->fields('c')
       ->condition('c.uid', $uid)
+      ->condition('c.type', 'pc')
       // Archived characters are hidden from the roster and selection flows.
       ->condition('c.status', 2, '<>')
       // Actor definitions share this table but are not anyone's characters.
@@ -8716,8 +8716,8 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
         return $campaign_row;
       }
 
-      if ($this->database->schema()->tableExists('dc_campaign_dungeons')) {
-        $dungeon_row = $this->database->select('dc_campaign_dungeons', 'd')
+      if ($this->database->schema()->tableExists('dc_campaign_maps')) {
+        $dungeon_row = $this->database->select('dc_campaign_maps', 'd')
           ->fields('d', ['dungeon_data'])
           ->condition('campaign_id', $campaign_id)
           ->orderBy('updated', 'DESC')
@@ -8806,85 +8806,55 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
   }
 
   /**
-   * Ensure the current user has a GM-generated quick-play library pool.
-   *
-   * Creates one unattached ready-to-play library character per class when the
-   * pool is missing, then returns a map of class id => character id.
-   *
-   * @return array<string, int>
-   *   Quick-play character ids keyed by class id.
+   * Create one quick-play actor directly in the requested campaign.
    */
-  public function ensureQuickPlayCharacterLibrary(): array {
-    $uid = (int) $this->currentUser->id();
-    if ($uid <= 0) {
-      return [];
+  public function createQuickPlayCampaignCharacter(int $campaign_id): int {
+    if ($campaign_id <= 0 || (int) $this->currentUser->id() <= 0) {
+      throw new \InvalidArgumentException('campaign_quick_play_identity_invalid');
     }
 
     $class_ids = array_keys(self::CLASSES);
-    $class_positions = array_flip($class_ids);
-    $pool = [];
-    $records = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'character_data', 'name'])
-      ->condition('uid', $uid)
-      ->condition('campaign_id', 0)
-      ->condition('status', 1)
-      ->execute()
-      ->fetchAll();
-
-    foreach ($records as $record) {
-      $character_data = json_decode((string) ($record->character_data ?? '{}'), TRUE);
-      if (!is_array($character_data)) {
-        continue;
-      }
-
-      $quickplay = $character_data['quickplay_prefab'] ?? NULL;
-      if (!is_array($quickplay) || empty($quickplay['generated'])) {
-        continue;
-      }
-
-      $class_id = strtolower(trim((string) ($quickplay['class'] ?? '')));
-      if ($class_id === '' || !isset(self::CLASSES[$class_id])) {
-        continue;
-      }
-
-      $class_index = (int) ($class_positions[$class_id] ?? 0);
-      if (!$this->isQuickPlayCharacterCurrent($character_data, $class_id)) {
-        $profile = $this->buildQuickPlayCharacterProfile($class_id, $class_index);
-        $this->refreshQuickPlayCharacterRecord((int) $record->id, $profile);
-      }
-
-      $pool[$class_id] = (int) $record->id;
+    $index = random_int(0, count($class_ids) - 1);
+    $class_id = $class_ids[$index];
+    $profile = $this->buildQuickPlayCharacterProfile($class_id, $index);
+    if (self::resolveAncestryCanonicalName($profile['ancestry']) === 'Dwarf') {
+      $profile['options']['inventory']['carried'][] = $this->buildClanDagger();
     }
+    ['character_data' => $character_data, 'hot' => $hot] = $this->buildStoredCharacterPayload(
+      $profile['name'], $profile['ancestry'], $class_id, $profile['options']
+    );
 
-    foreach ($class_ids as $index => $class_id) {
-      if (isset($pool[$class_id])) {
-        continue;
+    $transaction = $this->database->startTransaction();
+    try {
+      $receipt = $this->createPreparedActor('actor.draft.create', [
+        'campaign_id' => $campaign_id,
+        'type' => 'pc',
+        'name' => $profile['name'],
+        'level' => 1,
+        'ancestry' => $profile['ancestry'],
+        'class' => $class_id,
+        'hp_current' => $hot['hp_current'],
+        'hp_max' => $hot['hp_max'],
+        'armor_class' => $hot['armor_class'],
+        'experience_points' => $hot['experience_points'],
+        'character_data' => json_encode($character_data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+        'status' => 1,
+        'lifecycle_state' => 'campaign_runtime',
+      ]);
+      $character_id = (int) ($receipt['actor_row_id'] ?? 0);
+      if ($character_id <= 0) {
+        throw new \UnexpectedValueException('campaign_quick_play_actor_receipt_invalid');
       }
-
-      $profile = $this->buildQuickPlayCharacterProfile($class_id, $index);
-      $pool[$class_id] = $this->createCharacter(
-        $profile['name'],
-        $profile['ancestry'],
-        $class_id,
-        $profile['options']
-      );
+      $items = new CampaignItemDefinitionStorage($this->database);
+      foreach (InventoryManagementService::describeCharacterInventorySeed($character_data) as $entry) {
+        $items->ensurePublished($campaign_id, (string) $entry['item']['id']);
+      }
+      return $character_id;
     }
-
-    return $pool;
-  }
-
-  /**
-   * Return a random quick-play library character id for the current user.
-   */
-  public function getRandomQuickPlayCharacterId(): ?int {
-    $pool = $this->ensureQuickPlayCharacterLibrary();
-    if ($pool === []) {
-      return NULL;
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
     }
-
-    $ids = array_values($pool);
-    $random_index = random_int(0, count($ids) - 1);
-    return (int) $ids[$random_index];
   }
 
   /**
@@ -8940,18 +8910,12 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
         'roleplay_style' => 'balanced',
         'step' => 8,
         'wizard_complete' => TRUE,
-        'quickplay_prefab' => [
-          'generated' => TRUE,
-          'class' => $class_id,
-          'source' => 'wizard_quick_play',
-          'version' => self::QUICKPLAY_PROFILE_VERSION,
-        ],
       ], $completion),
     ];
   }
 
   /**
-   * Build the stored payload used for inserts and quick-play refreshes.
+   * Build the stored payload used for character inserts.
    *
    * @return array{character_data: array<string,mixed>, hot: array<string,int>}
    *   Canonical payload plus relational hot-column values.
@@ -8994,7 +8958,6 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
 
     $array_fields = [
       'wizard',
-      'quickplay_prefab',
       'goals',
       'ancestry_boosts',
       'background_boosts',
@@ -9334,73 +9297,6 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
     }
 
     return $this->synchronizeLegacyCharacterMirrors($canonical);
-  }
-
-  /**
-   * Refresh an existing quick-play prefab in place.
-   */
-  private function refreshQuickPlayCharacterRecord(int $character_id, array $profile): void {
-    $record = $this->loadCharacter($character_id);
-    if (!$record) {
-      return;
-    }
-
-    ['character_data' => $character_data, 'hot' => $hot] = $this->buildStoredCharacterPayload(
-      $profile['name'],
-      $profile['ancestry'],
-      $record->class ?: ($profile['options']['quickplay_prefab']['class'] ?? ''),
-      $profile['options']
-    );
-
-    $now = \Drupal::time()->getRequestTime();
-    $this->database->update('dc_campaign_characters')
-      ->fields([
-        'name' => $profile['name'],
-        'ancestry' => $profile['ancestry'],
-        'class' => $record->class ?: ($profile['options']['quickplay_prefab']['class'] ?? ''),
-        'level' => 1,
-        'hp_current' => $hot['hp_current'],
-        'hp_max' => $hot['hp_max'],
-        'armor_class' => $hot['armor_class'],
-        'experience_points' => $hot['experience_points'],
-        'character_data' => json_encode($character_data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE),
-        'status' => 1,
-        'changed' => $now,
-        'version' => (int) ($record->version ?? 0) + 1,
-      ])
-      ->condition('id', $character_id)
-      ->execute();
-  }
-
-  /**
-   * Determine whether a prefab is current and actually filled out.
-   */
-  private function isQuickPlayCharacterCurrent(array $character_data, string $class_id): bool {
-    $quickplay = $character_data['quickplay_prefab'] ?? [];
-    $version = (int) ($quickplay['version'] ?? 0);
-    if ($version < self::QUICKPLAY_PROFILE_VERSION) {
-      return FALSE;
-    }
-
-    if ((int) ($character_data['step'] ?? 0) < 8 || empty($character_data['wizard_complete'])) {
-      return FALSE;
-    }
-    if (!is_array($character_data['wizard'] ?? NULL) || empty($character_data['wizard']['trained_skills'])) {
-      return FALSE;
-    }
-    if (empty($character_data['inventory']['carried'])) {
-      return FALSE;
-    }
-    if (empty($character_data['general_feat']) || empty($character_data['appearance']) || empty($character_data['personality'])) {
-      return FALSE;
-    }
-
-    $tradition = $this->resolveClassTradition($class_id, $character_data);
-    if ($tradition !== NULL && empty($character_data['spells']['cantrips'])) {
-      return FALSE;
-    }
-
-    return TRUE;
   }
 
   /**
@@ -10051,7 +9947,7 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       }
     }
 
-    $selected_ids = $this->getQuickPlayEquipmentLoadoutIds($class_id);
+    $selected_ids = self::getDefaultEquipmentLoadoutIdsForClass($class_id, array_keys($catalog_by_id));
     $selected_items = [];
     $total_cost = 0.0;
     foreach ($selected_ids as $item_id) {
@@ -10166,14 +10062,14 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
     ];
 
     return [
-      'fighter' => array_merge([['longsword'], ['chain_mail', 'chain-mail'], ['wooden_shield', 'shield_wooden']], $shared),
+      'fighter' => array_merge([['longsword'], ['chain_mail', 'chain-mail'], ['wooden_shield', 'shield_wooden', 'steel_shield']], $shared),
       'rogue' => array_merge([['shortsword'], ['dagger'], ['studded_leather_armor', 'studded-leather-armor', 'studded_leather'], ['thieves_tools', 'thieves-tools']], $shared),
       'wizard' => array_merge([['staff'], ['dagger']], $shared),
-      'cleric' => array_merge([['warhammer', 'mace'], ['chain_shirt', 'chain-shirt'], ['wooden_shield', 'shield_wooden']], $shared),
+      'cleric' => array_merge([['warhammer', 'mace'], ['chain_shirt', 'chain-shirt'], ['wooden_shield', 'shield_wooden', 'steel_shield']], $shared),
       'ranger' => array_merge([['longbow', 'shortbow'], ['shortsword', 'dagger'], ['leather', 'leather_armor'], ['rope']], $shared),
       'bard' => array_merge([['rapier', 'shortsword'], ['leather', 'leather_armor']], $shared),
       'barbarian' => array_merge([['battleaxe', 'warhammer'], ['hide_armor', 'hide-armor']], $shared),
-      'champion' => array_merge([['longsword', 'warhammer'], ['chain_mail', 'chain-mail'], ['wooden_shield', 'shield_wooden']], $shared),
+      'champion' => array_merge([['longsword', 'warhammer'], ['chain_mail', 'chain-mail'], ['wooden_shield', 'shield_wooden', 'steel_shield']], $shared),
       'druid' => array_merge([['staff'], ['hide_armor', 'hide-armor']], $shared),
       'monk' => array_merge([['staff'], ['rope'], ['grappling_hook']], $shared),
       'sorcerer' => array_merge([['staff'], ['dagger']], $shared),
@@ -10187,10 +10083,6 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       'magus' => array_merge([['longsword', 'staff'], ['chain_shirt', 'chain-shirt']], $shared),
       'summoner' => array_merge([['staff'], ['dagger']], $shared),
     ];
-  }
-
-  private function getQuickPlayEquipmentLoadoutIds(string $class_id): array {
-    return self::getDefaultEquipmentLoadoutIdsForClass($class_id);
   }
 
   /**
@@ -10218,7 +10110,7 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
         ['id' => 'chain_shirt', 'name' => 'Chain Shirt', 'type' => 'armor', 'cost' => 5.0, 'bulk' => 1, 'traits' => ['flexible', 'noisy']],
         ['id' => 'hide_armor', 'name' => 'Hide Armor', 'type' => 'armor', 'cost' => 2.0, 'bulk' => 2, 'traits' => []],
         ['id' => 'chain_mail', 'name' => 'Chain Mail', 'type' => 'armor', 'cost' => 6.0, 'bulk' => 2, 'traits' => ['flexible', 'noisy']],
-        ['id' => 'wooden_shield', 'name' => 'Wooden Shield', 'type' => 'armor', 'cost' => 1.0, 'bulk' => 1, 'traits' => []],
+        ['id' => 'steel_shield', 'name' => 'Steel Shield', 'type' => 'shield', 'cost' => 2.0, 'bulk' => 1, 'traits' => []],
       ],
       'gear' => [
         ['id' => 'backpack', 'name' => 'Backpack', 'type' => 'adventuring_gear', 'cost' => 0.1, 'bulk' => 'L', 'traits' => []],
@@ -11036,11 +10928,16 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
     $existing_focus = is_array($resources['focusPoints'] ?? NULL) ? $resources['focusPoints'] : [];
     $focus_max = (int) ($existing_focus['max'] ?? $focus_pool_start);
     if ($focus_max > 0) {
-      $focus_current = (int) ($existing_focus['current'] ?? $focus_max);
-      $resources['focusPoints'] = [
-        'current' => max(0, min($focus_current, $focus_max)),
-        'max' => $focus_max,
-      ];
+      $focus_state = (new FocusSpellRuntimeService())->ensurePool(
+        [
+          'spells' => $spells,
+          'resources' => $resources,
+        ],
+        $focus_max,
+        strtolower(trim($class_name)) . ':normalization',
+        FALSE
+      );
+      $resources = $focus_state['resources'];
     }
 
     return [
@@ -11831,27 +11728,7 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
       return;
     }
 
-    $clan_dagger = [
-      'id' => 'clan-dagger',
-      'name' => 'Clan Dagger',
-      'item_type' => 'weapon',
-      'level' => 0,
-      'bulk' => 'L',
-      'traits' => ['agile', 'dwarf', 'versatile S'],
-      'ancestry_granted' => TRUE,
-      'sell_taboo' => TRUE,
-      'sell_taboo_message' => 'Selling your clan dagger is a social taboo and shameful act. This violates dwarven cultural norms and dishonors your clan. A GM must explicitly authorize this action.',
-      'weapon_stats' => [
-        'category' => 'simple',
-        'group' => 'knife',
-        'damage' => [
-          'dice_count' => 1,
-          'die_size' => 'd4',
-          'damage_type' => 'piercing',
-        ],
-        'weapon_traits' => ['agile', 'dwarf', 'versatile S'],
-      ],
-    ];
+    $clan_dagger = $this->buildClanDagger();
 
     // TC-012: Guard against duplicate grant — if a clan dagger with ancestry_granted
     // already exists in inventory, skip (idempotent grant).
@@ -11883,6 +11760,30 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
         ['@id' => $character_id, '@error' => $e->getMessage()]
       );
     }
+  }
+
+  private function buildClanDagger(): array {
+    return [
+      'id' => 'clan-dagger',
+      'name' => 'Clan Dagger',
+      'item_type' => 'weapon',
+      'level' => 0,
+      'bulk' => 'L',
+      'traits' => ['agile', 'dwarf', 'versatile S'],
+      'ancestry_granted' => TRUE,
+      'sell_taboo' => TRUE,
+      'sell_taboo_message' => 'Selling your clan dagger is a social taboo and shameful act. This violates dwarven cultural norms and dishonors your clan. A GM must explicitly authorize this action.',
+      'weapon_stats' => [
+        'category' => 'simple',
+        'group' => 'knife',
+        'damage' => [
+          'dice_count' => 1,
+          'die_size' => 'd4',
+          'damage_type' => 'piercing',
+        ],
+        'weapon_traits' => ['agile', 'dwarf', 'versatile S'],
+      ],
+    ];
   }
 
   /**

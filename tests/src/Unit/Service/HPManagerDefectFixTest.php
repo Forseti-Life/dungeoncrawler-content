@@ -337,8 +337,47 @@ class HPManagerDefectFixTest extends UnitTestCase {
         if ($type === 'dying') {
           $dyingLog[] = (int) $val;
         }
+
         return 1;
       });
+  }
+
+  public function testDeathOnlyDamageTransferGrantsTimedTemporaryHp(): void {
+    $this->wireSelect([
+      'id' => 7,
+      'entity_id' => 'caster',
+      'hp' => 1,
+      'max_hp' => 20,
+      'temp_hp' => 0,
+      'entity_data' => json_encode([
+        'resistances' => [],
+        'weaknesses' => [],
+        'immunities' => [],
+      ]),
+      'entity_ref' => '{"entity_id":"caster"}',
+    ]);
+    $captured = [];
+    $this->wireUpdates($captured);
+    $this->wireConditions();
+
+    $result = $this->hpManager->applyDamage(
+      7,
+      1,
+      'void',
+      [
+        'actor_id' => 'caster',
+        'death_effect' => TRUE,
+        'transfer_damage_as_temporary_hp_to_source' => TRUE,
+        'transfer_only_if_target_dead' => TRUE,
+        'temporary_hp_duration_rounds' => 10,
+      ],
+      1
+    );
+
+    $this->assertSame('dead', $result['new_status']);
+    $this->assertTrue($result['temporary_hp_transfer']['applied']);
+    $this->assertSame(1, $result['temporary_hp_transfer']['temp_hp_after']);
+    $this->assertSame(10, $result['temporary_hp_transfer']['expires_after_rounds']);
   }
 
   private function makeParticipant(int $hp, int $maxHp, int $tempHp = 0): array {

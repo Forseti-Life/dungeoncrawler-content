@@ -23,45 +23,6 @@ use Drupal\Tests\UnitTestCase;
 class InstitutionReviewApplicationServiceTest extends UnitTestCase {
 
   /**
-   * Resolved reviews cannot rewrite marked actors or refresh memberships.
-   */
-  public function testCampaignReviewRejectsMarkedActorBeforeRefresh(): void {
-    [$service, $db] = $this->campaignReviewFixture('{"storyline_actor_source_hash":"unverified"}', FALSE);
-    try {
-      $service->applyDecision('campaign', 1);
-      $this->fail('A marked actor must not be rewritten.');
-    }
-    catch (\DomainException $exception) {
-      $this->assertSame('storyline_actor_institution_review_unavailable:123', $exception->getMessage());
-    }
-    $this->assertSame('{"storyline_actor_source_hash":"unverified"}', $db->query('SELECT state_data FROM {dc_campaign_characters} WHERE id = 123')->fetchField());
-  }
-
-  /**
-   * A durable binding also blocks rewrites when the state has no marker.
-   */
-  public function testCampaignReviewRejectsBoundActorBeforeRefresh(): void {
-    [$service, $db] = $this->campaignReviewFixture('{}', FALSE);
-    $db->insert('dc_storyline_actor_source_bindings')->fields([
-      'campaign_character_id' => 123,
-      'actor_uuid' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-      'campaign_id' => 88,
-      'instance_id' => 'npc-bell',
-      'actor_id' => 'bell',
-      'source_character_id' => 42,
-      'source_hash' => str_repeat('a', 64),
-    ])->execute();
-    try {
-      $service->applyDecision('campaign', 1);
-      $this->fail('A bound actor must not be rewritten.');
-    }
-    catch (\DomainException $exception) {
-      $this->assertSame('storyline_actor_institution_review_unavailable:123', $exception->getMessage());
-    }
-    $this->assertSame('{}', $db->query('SELECT state_data FROM {dc_campaign_characters} WHERE id = 123')->fetchField());
-  }
-
-  /**
    * Unbound review state and its refresh succeed in one transaction.
    */
   public function testCampaignReviewUpdatesUnboundActor(): void {

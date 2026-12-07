@@ -29,6 +29,7 @@ class StorylineAuthoringDraftService {
     'authored_room_dungeon_bindings',
     'actor_character_sheets',
     'dungeon_room_validation',
+    'world_placement',
     'storyline_dependencies',
   ];
   public const ACTOR_SHEET_LINK_FIELDS = ['character_id'];
@@ -50,6 +51,7 @@ class StorylineAuthoringDraftService {
     'actor_character_sheets' => 'actor_sheet_build',
     'dungeon_room_validation' => 'dungeon_editor',
     'storyline_dependencies' => 'draft_operation',
+    'world_placement' => 'world_editor',
   ];
   /**
    * Findings whose fix differs from the rest of their stage.
@@ -93,9 +95,7 @@ class StorylineAuthoringDraftService {
     }
     return hash('sha256', $identity);
   }
-  private const ACTOR_ID_ALIASES = [
-    'tavern_keeper' => 'npc_tavern_keeper',
-  ];
+  private const ACTOR_ID_ALIASES = [];
   public const OPERATION_CONTRACT = [
     'set' => ['required' => ['type', 'path', 'value']],
     'append' => ['required' => ['type', 'path', 'value'], 'optional' => ['key']],
@@ -786,19 +786,22 @@ class StorylineAuthoringDraftService {
   /**
    * Lists drafts every storyline editor may load, with ownership metadata.
    */
-  public function listDrafts(bool $include_archived = FALSE): array {
+  public function listDrafts(bool $include_archived = FALSE, bool $editing_only = FALSE): array {
     $this->assertCanEdit();
     $uid = (int) $this->currentUser->id();
     $query = $this->database->select(self::TABLE, 'd');
     $query->leftJoin('users_field_data', 'u', 'u.uid = d.owner_uid AND u.default_langcode = 1');
     $query->leftJoin(self::REVISION_TABLE, 'r', 'r.draft_id = d.draft_id AND r.revision = d.revision');
     $query->leftJoin('users_field_data', 'editor', 'editor.uid = r.owner_uid AND editor.default_langcode = 1');
-    $query->fields('d', ['draft_id', 'owner_uid', 'source_draft_id', 'source_revision', 'source_template_id', 'published_template_id', 'revision', 'status', 'draft_payload', 'created_at', 'updated_at']);
+    $query->fields('d', ['draft_id', 'owner_uid', 'source_draft_id', 'source_revision', 'source_template_id', 'published_template_id', 'revision', 'status', 'draft_payload', 'payload_hash', 'last_validation_run', 'created_at', 'updated_at']);
     $query->addField('u', 'name', 'owner_name');
     $query->addField('r', 'owner_uid', 'updated_by_uid');
     $query->addField('editor', 'name', 'updated_by_name');
     if (!$include_archived) {
       $query->condition('d.status', 'archived', '<>');
+    }
+    if ($editing_only) {
+      $query->condition('d.status', 'editing');
     }
     $rows = $query
       ->orderBy('d.updated_at', 'DESC')
@@ -831,7 +834,7 @@ class StorylineAuthoringDraftService {
         'revision' => (int) $row['revision'],
         'revision_count' => $revision_counts[(string) $row['draft_id']] ?? 0,
         'status' => (string) $row['status'],
-        'current_state' => $this->latestDraftStatus((string) $row['draft_id'], (int) $row['revision']),
+        'current_state' => $this->validationStatusFromRow($row),
         'title' => (string) ($payload['title'] ?? $payload['storyline_id'] ?? 'Untitled storyline'),
         'storyline_id' => (string) ($payload['storyline_id'] ?? ''),
         'district_ids' => array_values(array_unique(array_filter(array_map(
@@ -1007,24 +1010,26 @@ class StorylineAuthoringDraftService {
       $draft['redirected_from_draft_id'] = $requested_draft_id;
     }
     $projected = $this->projectOwnership($draft);
-    $projected['current_state'] = $this->latestDraftStatus(
-      (string) $projected['draft_id'],
-      (int) $projected['revision'],
-    );
+    $projected['current_state'] = $this->persistedDraftStatus((string) $projected['draft_id']);
     return $projected;
   }
 
   /**
    * Finds the most recently edited draft derived from one canonical template.
    */
-  public function findLatestDraftForTemplate(string $template_id, bool $editable_only = FALSE): ?array {
+  public function findLatestDraftForTemplate(string $template_id, bool $editable_only = FALSE, bool $include_current_state = TRUE): ?array {
     $this->assertCanEdit();
     $template_id = trim($template_id);
     if ($template_id === '') {
       throw new \InvalidArgumentException('storyline_template_id_required');
     }
     $draft_id = $this->findLatestDraftIdForTemplate($template_id, $editable_only);
-    return $draft_id === NULL ? NULL : $this->getDraftForViewing($draft_id);
+    if ($draft_id === NULL) {
+      return NULL;
+    }
+    return $include_current_state
+      ? $this->getDraftForViewing($draft_id)
+      : $this->getDraft($draft_id);
   }
 
   private function findLatestDraftIdForTemplate(string $template_id, bool $editable_only): ?string {
@@ -1255,7 +1260,7 @@ class StorylineAuthoringDraftService {
     $this->insertRevisionSnapshot($draft_id, 1, $uid, $payload_json, $payload_hash, $now);
     unset($transaction);
     $draft = $this->getDraft($draft_id);
-    $draft['current_state'] = $this->summarizeDraftStatus($draft_id);
+    $draft['current_state'] = $this->persistedDraftStatus($draft_id);
     return $draft;
   }
 
@@ -1350,7 +1355,7 @@ class StorylineAuthoringDraftService {
       if (!str_starts_with($code, 'storyline_draft_')) {
         throw $exception;
       }
-      return [
+      $validation = [
         'valid' => FALSE,
         'profile' => $profile,
         'payload_type' => 'definition',
@@ -1375,6 +1380,7 @@ class StorylineAuthoringDraftService {
         'analysis' => [],
         'definition' => [],
       ];
+      return $validation;
     }
     $validation = $this->storylineManager->validateStorylineEndToEndContract($definition, 'definition');
     $draft = $this->getDraft($draft_id);
@@ -1431,12 +1437,25 @@ class StorylineAuthoringDraftService {
       'findings' => array_merge($sheet_findings, $home_findings),
     ];
     $hierarchy = $this->draftHierarchyStatus($draft);
+    $world = $this->worldPlacementStatus($draft);
     $hierarchy_findings = (array) ($hierarchy['findings'] ?? []);
     $stages['dungeon_room_validation'] = [
       'valid' => $hierarchy_findings === [],
       'errors' => array_column($hierarchy_findings, 'message'),
       'warnings' => [],
       'findings' => $hierarchy_findings,
+    ];
+    $stages['world_placement'] = [
+      'valid' => $world['valid'],
+      'errors' => array_column(array_filter(
+        $world['findings'],
+        static fn(array $finding): bool => ($finding['severity'] ?? '') === 'error',
+      ), 'message'),
+      'warnings' => array_column(array_filter(
+        $world['findings'],
+        static fn(array $finding): bool => ($finding['severity'] ?? '') === 'warning',
+      ), 'message'),
+      'findings' => $world['findings'],
     ];
     $stages['authored_questline_edges'] = [
       'valid' => TRUE,
@@ -1478,7 +1497,7 @@ class StorylineAuthoringDraftService {
     }
     $blocking_errors = array_values(array_unique($blocking_errors));
     $warnings = array_values(array_unique($warnings));
-    return [
+    $validation = [
       'valid' => $blocking_errors === [],
       'profile' => $profile,
       'payload_type' => 'definition',
@@ -1490,8 +1509,19 @@ class StorylineAuthoringDraftService {
       'stages' => $stage_summaries,
       'analysis' => is_array($validation['analysis'] ?? NULL) ? $validation['analysis'] : [],
       'hierarchy' => $hierarchy,
+      'world' => $world,
       'definition' => $definition,
     ];
+    return $validation;
+  }
+
+  public function validateAndStoreDraft(string $draft_id, string $profile = 'publication'): array {
+    $draft = $this->getDraft($draft_id);
+    $validation = $this->validateDraft($draft_id, $profile);
+    $status = $this->summarizeDraftState($draft, $validation);
+    $this->storeValidationRun($draft, $profile, $validation, $status);
+    $this->storeLatestDraftStatus($draft_id, (int) $draft['revision'], $status, $validation);
+    return $validation;
   }
 
   private function dependencyValidationStage(array $definition): ?array {
@@ -1525,10 +1555,72 @@ class StorylineAuthoringDraftService {
    */
   public function summarizeDraftStatus(string $draft_id): array {
     $draft = $this->getDraft($draft_id);
-    $validation = $this->validateDraft($draft_id);
+    $validation = $this->validateAndStoreDraft($draft_id);
     $status = $this->summarizeDraftState($draft, $validation);
     $this->storeLatestDraftStatus($draft_id, (int) $draft['revision'], $status, $validation);
     return $status;
+  }
+
+  public function persistedDraftStatus(string $draft_id): array {
+    $draft = $this->loadDraftRow($draft_id);
+    if ($draft === NULL) {
+      throw new \OutOfBoundsException('storyline_draft_not_found');
+    }
+    $run = json_decode((string) ($draft['last_validation_run'] ?? ''), TRUE);
+    $projected = $this->projectOwnership($draft);
+    if (is_array($run)
+      && (int) ($run['revision'] ?? -1) === (int) $draft['revision']
+      && (string) ($run['payload_hash'] ?? '') === (string) $draft['payload_hash']
+      && is_array($run['validation'] ?? NULL)) {
+      $validation = $run['validation'];
+      $validation['hierarchy'] = $this->draftHierarchyStatus($projected);
+      return $this->summarizeDraftState($projected, $validation);
+    }
+    return $this->summarizeDraftState($projected, [
+      'valid' => FALSE,
+      'profile' => 'not_run',
+      'error_count' => 0,
+      'warning_count' => 0,
+      'hierarchy' => $this->draftHierarchyStatus($projected),
+    ]);
+  }
+
+  public function lastPersistedDraftStatus(string $draft_id): ?array {
+    $draft = $this->loadDraftRow($draft_id);
+    return $draft === NULL ? NULL : $this->validationStatusFromRow($draft);
+  }
+
+  public function persistCurrentStatus(string $draft_id, array $status): void {
+    $draft = $this->loadDraftRow($draft_id);
+    if ($draft === NULL) {
+      throw new \OutOfBoundsException('storyline_draft_not_found');
+    }
+    $run = json_decode((string) ($draft['last_validation_run'] ?? ''), TRUE);
+    if (!is_array($run)
+      || (int) ($run['revision'] ?? -1) !== (int) $draft['revision']
+      || (string) ($run['payload_hash'] ?? '') !== (string) $draft['payload_hash']
+      || !is_array($run['validation'] ?? NULL)) {
+      throw new \DomainException('storyline_validation_run_missing_or_stale');
+    }
+    $run['status'] = $status;
+    $run['status_updated_at'] = time();
+    $this->database->update(self::TABLE)
+      ->fields(['last_validation_run' => json_encode($run, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)])
+      ->condition('draft_id', $draft_id)
+      ->condition('revision', (int) $draft['revision'])
+      ->condition('payload_hash', (string) $draft['payload_hash'])
+      ->execute();
+  }
+
+  private function validationStatusFromRow(array $row): ?array {
+    $run = json_decode((string) ($row['last_validation_run'] ?? ''), TRUE);
+    if (!is_array($run)
+      || (int) ($run['revision'] ?? -1) !== (int) ($row['revision'] ?? -2)
+      || (string) ($run['payload_hash'] ?? '') !== (string) ($row['payload_hash'] ?? '')
+      || !is_array($run['status'] ?? NULL)) {
+      return NULL;
+    }
+    return $run['status'];
   }
 
   /**
@@ -1602,6 +1694,22 @@ class StorylineAuthoringDraftService {
       'status' => $status,
       'validation' => $validation,
     ]);
+  }
+
+  private function storeValidationRun(array $draft, string $profile, array $validation, array $status): void {
+    $this->database->update(self::TABLE)
+      ->fields(['last_validation_run' => json_encode([
+        'revision' => (int) $draft['revision'],
+        'profile' => $profile,
+        'payload_hash' => (string) $draft['payload_hash'],
+        'validated_at' => time(),
+        'validation' => $validation,
+        'status' => $status,
+      ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)])
+      ->condition('draft_id', $draft['draft_id'])
+      ->condition('revision', (int) $draft['revision'])
+      ->condition('payload_hash', $draft['payload_hash'])
+      ->execute();
   }
 
   private function statusStateKey(string $draft_id): string {
@@ -2459,16 +2567,27 @@ class StorylineAuthoringDraftService {
       }
     }
     $rooms = [];
+    $room_bindings = [];
     foreach (array_filter((array) ($objects['rooms']['generation_specs'] ?? []), 'is_array') as $spec) {
       $id = trim((string) ($spec['room_id'] ?? ''));
       if ($id === '') {
         continue;
       }
-      if (isset($rooms[$id])) {
-        continue;
+      if (!isset($rooms[$id])) {
+        $rooms[$id] = $this->roomHierarchyStatus($id);
       }
-      $status = $this->roomHierarchyStatus($id);
-      $rooms[$id] = $status;
+      $status = $rooms[$id];
+      $room_bindings[] = $status + [
+        'binding_dungeon_id' => trim((string) ($spec['dungeon_id'] ?? '')),
+        'binding_chapter_id' => trim((string) ($spec['chapter_id'] ?? '')),
+        'binding_scene_id' => trim((string) ($spec['scene_id'] ?? '')),
+        'binding_key' => implode(':', [
+          $id,
+          trim((string) ($spec['dungeon_id'] ?? '')),
+          trim((string) ($spec['chapter_id'] ?? '')),
+          trim((string) ($spec['scene_id'] ?? '')),
+        ]),
+      ];
       $groups['rooms'][] = (int) $status['completion_percent'];
       if (($status['valid'] ?? FALSE) !== TRUE) {
         $findings[] = [
@@ -2509,8 +2628,39 @@ class StorylineAuthoringDraftService {
           $fields,
           static fn(string $field): bool => trim((string) ($entry[$field] ?? '')) !== '',
         )) === count($fields);
-        $groups[$type][] = $complete ? 100 : 0;
+        $percent = $complete ? 100 : 0;
+        $groups[$type][] = $percent;
+        if ($type === 'items') {
+          $item_statuses[] = [
+            'item_id' => (string) ($entry['item_id'] ?? ''),
+            'completion_percent' => $percent,
+            'valid' => $complete,
+          ];
+        }
+        else {
+          $institution_statuses[] = [
+            'institution_id' => (string) ($entry['institution_id'] ?? ''),
+            'completion_percent' => $percent,
+            'valid' => $complete,
+          ];
+        }
       }
+    }
+    $task_statuses = [];
+    foreach ((array) ($payload['process_flow']['tasks'] ?? []) as $task) {
+      if (!is_array($task)) {
+        continue;
+      }
+      $fields = ['task_id', 'status'];
+      $percent = (int) round(100 * count(array_filter(
+        $fields,
+        static fn(string $field): bool => trim((string) ($task[$field] ?? '')) !== '',
+      )) / count($fields));
+      $task_statuses[] = [
+        'task_id' => (string) ($task['task_id'] ?? ''),
+        'completion_percent' => $percent,
+        'valid' => $percent === 100,
+      ];
     }
     $group_percentages = [];
     foreach ($groups as $group => $percentages) {
@@ -2525,8 +2675,12 @@ class StorylineAuthoringDraftService {
       'group_completion_percent' => $group_percentages,
       'valid' => $findings === [],
       'dungeons' => $dungeons,
-      'rooms' => array_values($rooms),
+      'rooms' => $room_bindings,
+      'unique_rooms' => array_values($rooms),
       'actors' => $actors,
+      'items' => $item_statuses ?? [],
+      'institutions' => $institution_statuses ?? [],
+      'tasks' => $task_statuses,
       'findings' => $findings,
     ];
   }
@@ -2564,7 +2718,7 @@ class StorylineAuthoringDraftService {
       isset($this->warningReview) ? $this->warningReview : NULL,
       $this->imageValidation,
     );
-    return $room_editor->validationStatus($room_id, 'publication');
+    return $room_editor->lastValidationStatus($room_id, 'publication');
   }
 
   protected function dungeonHierarchyStatus(string $dungeon_id): array {
@@ -2583,7 +2737,80 @@ class StorylineAuthoringDraftService {
       isset($this->warningReview) ? $this->warningReview : NULL,
       $this->imageValidation,
     );
-    return $dungeon_editor->validationStatus($dungeon_id, 'publication');
+    return $dungeon_editor->lastValidationStatus($dungeon_id, 'publication');
+  }
+
+  private function worldPlacementStatus(array $draft): array {
+    if ($this->draftValidator === NULL || $this->definitions === NULL) {
+      throw new \LogicException('storyline_world_validation_dependencies_unavailable');
+    }
+    $dungeon_editor = new DungeonEditorService(
+      $this->database,
+      $this->currentUser,
+      $this->uuid,
+      $this->draftValidator,
+      $this->definitions,
+      NULL,
+      NULL,
+      $this,
+      isset($this->warningReview) ? $this->warningReview : NULL,
+      $this->imageValidation,
+    );
+    $rows = [];
+    $findings = [];
+    foreach ((array) ($draft['payload']['objects']['dungeons']['generation_specs'] ?? []) as $spec) {
+      if (!is_array($spec)) {
+        continue;
+      }
+      $id = trim((string) ($spec['dungeon_id'] ?? ''));
+      if ($id === '') {
+        continue;
+      }
+      $placement = $dungeon_editor->districtWorldPlacement($id);
+      $placed = (bool) $placement['placed'];
+      $canonical = (bool) $placement['canonical_mapping'];
+      if (!$placed) {
+        $findings[] = [
+          'severity' => 'error',
+          'code' => 'world_district_not_placed',
+          'message' => sprintf('District "%s" is not placed on the world map.', $id),
+          'dungeon_id' => $id,
+        ];
+      }
+      elseif (!$canonical) {
+        $findings[] = [
+          'severity' => 'error',
+          'code' => 'world_district_mapping_conflict',
+          'message' => sprintf(
+            'District "%s" conflicts with %s at the same world-map cell.',
+            $id,
+            implode(', ', $placement['conflicts']),
+          ),
+          'dungeon_id' => $id,
+        ];
+      }
+      $rows[] = [
+        'dungeon_id' => $id,
+        'placed' => $placed,
+        'canonical_mapping' => $canonical,
+        'completion_percent' => ($placed ? 50 : 0) + ($canonical ? 50 : 0),
+        'map_context_id' => $placement['map_context_id'],
+        'h3_cell' => $placement['h3_cell'],
+        'conflicts' => $placement['conflicts'],
+      ];
+    }
+    $placed = $rows !== [] && count(array_filter($rows, static fn(array $row): bool => $row['placed'])) === count($rows);
+    $canonical = $rows !== [] && count(array_filter($rows, static fn(array $row): bool => $row['canonical_mapping'])) === count($rows);
+    return [
+      'completion_percent' => $rows === []
+        ? 0
+        : EditorDraftStatusProjection::averageCompletionPercent(array_column($rows, 'completion_percent')),
+      'placed' => $placed,
+      'canonical_mapping' => $canonical,
+      'valid' => $placed && $canonical,
+      'districts' => $rows,
+      'findings' => $findings,
+    ];
   }
 
   private function actorHierarchyStatus(array $spec): array {
@@ -2599,8 +2826,7 @@ class StorylineAuthoringDraftService {
       ];
     }
     try {
-      $draft = $this->characters->getDraft($character_id);
-      $validation = $this->characters->validateData($draft['payload'], $draft['campaign_id']);
+      $validation = $this->characters->lastValidationStatus($character_id);
     }
     catch (\OutOfBoundsException | \UnexpectedValueException) {
       return [
@@ -2614,10 +2840,12 @@ class StorylineAuthoringDraftService {
     return [
       'actor_id' => $actor_id,
       'character_id' => $character_id,
-      'valid' => $validation['valid'] === TRUE && $validation['ready'] === TRUE,
-      'completion_percent' => (int) ($validation['percent_complete'] ?? 0),
-      'error_count' => count((array) ($validation['errors'] ?? [])),
-      'warning_count' => count((array) ($validation['warnings'] ?? [])),
+      'valid' => $validation['valid'] === TRUE,
+      'completion_percent' => (int) ($validation['completion_percent'] ?? 0),
+      'error_count' => (int) ($validation['error_count'] ?? 0),
+      'warning_count' => (int) ($validation['warning_count'] ?? 0),
+      'validated_at' => $validation['validated_at'],
+      'validation_revision' => $validation['validation_revision'],
     ];
   }
 
@@ -2703,6 +2931,14 @@ class StorylineAuthoringDraftService {
       $needs_institutions = $counts['actors'] >= 2;
       $institutions_defined = !$needs_institutions || $counts['institutions'] > 0;
       $institutions_have_members = $ties['institutions_without_members'] === 0;
+      $institution_members_deferred = isset($this->warningReview)
+        && (bool) array_filter(
+          $this->warningReview->warnings('storyline', (string) $draft['draft_id'], $validation),
+          static fn(array $warning): bool =>
+            $warning['accepted']
+            && str_contains((string) $warning['message'], 'institution(s) have no cast member'),
+        );
+      $institutions_have_members = $institutions_have_members || $institution_members_deferred;
       $new_cast_tied = !$needs_institutions || $ties['new_cast_untied'] === 0;
       $add('content_institutions', 'At least one institution', $institutions_defined, 'minimum_content', (string) $counts['institutions']);
       $content(['actors' => 'At least one actor binding']);
@@ -2711,7 +2947,9 @@ class StorylineAuthoringDraftService {
         'Every institution has a cast member',
         $institutions_have_members,
         'minimum_content',
-        sprintf('%d/%d', $counts['institutions'] - $ties['institutions_without_members'], $counts['institutions']),
+        $institution_members_deferred
+          ? 'warning accepted'
+          : sprintf('%d/%d', $counts['institutions'] - $ties['institutions_without_members'], $counts['institutions']),
       );
       $add(
         'content_actor_institutions',
@@ -2756,6 +2994,16 @@ class StorylineAuthoringDraftService {
       $hierarchy = is_array($validation['hierarchy'] ?? NULL)
         ? $validation['hierarchy']
         : $this->draftHierarchyStatus($draft);
+      $world = is_array($validation['world'] ?? NULL)
+        ? $validation['world']
+        : $this->worldPlacementStatus($draft);
+      $add(
+        'world_district_placement',
+        'Every district is canonically placed on the world map',
+        (bool) ($world['valid'] ?? FALSE),
+        'minimum_content',
+        sprintf('%d/%d', count(array_filter((array) ($world['districts'] ?? []), static fn(array $row): bool => $row['canonical_mapping'])), count((array) ($world['districts'] ?? []))),
+      );
       $progression_checks = [
         'content_scenes' => $counts['scenes'] > 0,
         'content_tasks' => $counts['tasks'] > 0,
@@ -2797,11 +3045,15 @@ class StorylineAuthoringDraftService {
           ((int) ($hierarchy['completion_percent'] ?? 0)) / 100,
         ],
         6 => [
+          $world['placed'] ?? FALSE,
+          $world['canonical_mapping'] ?? FALSE,
+        ],
+        7 => [
           $counts['items'] > 0,
           $all_have($rows($objects['items']['generation_specs'] ?? []), ['item_id', 'purpose']),
         ],
-        7 => EditorDraftStatusProjection::validationChecks(($validation['valid'] ?? FALSE) === TRUE, $review),
-        8 => [
+        8 => EditorDraftStatusProjection::validationChecks(($validation['valid'] ?? FALSE) === TRUE, $review),
+        9 => [
           ($validation['valid'] ?? FALSE) === TRUE,
           (string) ($draft['status'] ?? '') === 'published',
         ],
@@ -2812,9 +3064,10 @@ class StorylineAuthoringDraftService {
         3 => 'Institutions',
         4 => 'Actors and relationships',
         5 => 'Dungeons and rooms',
-        6 => 'Items and prerequisites',
-        7 => 'Composition and validation',
-        8 => 'Canonical review and creation',
+        6 => 'World placement',
+        7 => 'Items and prerequisites',
+        8 => 'Composition and validation',
+        9 => 'Canonical review and creation',
       ];
       $stage_metrics = [
         1 => ['fields_complete' => count(array_filter(array_slice($stage_rows[1], 0, 6))), 'fields_total' => 6],
@@ -2836,9 +3089,14 @@ class StorylineAuthoringDraftService {
           'character_sheets' => sprintf('%d/%d', count($actor_rows) - $actors_without_sheet, count($actor_rows)),
         ],
         5 => ['dungeons' => $counts['dungeons'], 'rooms' => $counts['rooms']],
-        6 => ['items' => $counts['items']],
-        7 => ['errors' => (int) ($validation['error_count'] ?? 0), 'warnings' => (int) ($validation['warning_count'] ?? 0)],
-        8 => ['canonical_valid' => ($validation['valid'] ?? FALSE) === TRUE],
+        6 => [
+          'districts' => count((array) ($world['districts'] ?? [])),
+          'placed' => count(array_filter((array) ($world['districts'] ?? []), static fn(array $row): bool => $row['placed'])),
+          'canonical_mappings' => count(array_filter((array) ($world['districts'] ?? []), static fn(array $row): bool => $row['canonical_mapping'])),
+        ],
+        7 => ['items' => $counts['items']],
+        8 => ['errors' => (int) ($validation['error_count'] ?? 0), 'warnings' => (int) ($validation['warning_count'] ?? 0)],
+        9 => ['canonical_valid' => ($validation['valid'] ?? FALSE) === TRUE],
       ];
       $stages = [];
       foreach ($stage_rows as $stage => $checks) {
@@ -2855,7 +3113,7 @@ class StorylineAuthoringDraftService {
       }
       $applicable_checklist = array_filter($checklist, static fn(array $item): bool => !$item['deferred']);
       $completed = count(array_filter($applicable_checklist, static fn(array $item): bool => $item['complete']));
-      $completion_percent = EditorDraftStatusProjection::authoringCompletionPercent($stages, 8);
+      $completion_percent = EditorDraftStatusProjection::authoringCompletionPercent($stages, 9);
       $completion_percent = EditorDraftStatusProjection::cappedByChildCompletion(
         $completion_percent,
         (int) ($hierarchy['completion_percent'] ?? 0),
@@ -2864,9 +3122,9 @@ class StorylineAuthoringDraftService {
         static fn(array $item): string => $item['label'],
         array_filter($checklist, static fn(array $item): bool => $item['group'] === 'minimum_content' && !$item['complete'] && !$item['deferred']),
       ));
-      $current_stage = 8;
+      $current_stage = 9;
       foreach ($stage_rows as $stage => $checks) {
-        if ($stage <= 7 && EditorDraftStatusProjection::completeChecks($checks) !== count($checks)) {
+        if ($stage <= 8 && EditorDraftStatusProjection::completeChecks($checks) !== count($checks)) {
           $current_stage = $stage;
           break;
         }
@@ -2893,6 +3151,11 @@ class StorylineAuthoringDraftService {
         'missing_content' => $missing_content,
         'checklist' => $checklist,
         'hierarchy' => $hierarchy,
+        'world' => $world,
+        'validation_stages' => array_values(array_filter(
+          (array) ($validation['stages'] ?? []),
+          'is_array',
+        )),
     ];
     $result += $review;
     $result['reviewable_warnings'] = isset($this->warningReview) && EditorWarningReview::isEditable('storyline', $draft)
@@ -3018,7 +3281,7 @@ class StorylineAuthoringDraftService {
     );
     unset($transaction);
     $saved = $this->getDraft($draft_id);
-    $saved['current_state'] = $this->summarizeDraftStatus($draft_id);
+    $saved['current_state'] = $this->persistedDraftStatus($draft_id);
     return $saved;
   }
 
@@ -5963,6 +6226,7 @@ class StorylineAuthoringDraftService {
         'status',
         'draft_payload',
         'payload_hash',
+        'last_validation_run',
         'created_at',
         'updated_at',
         'published_template_id',
@@ -6001,6 +6265,7 @@ class StorylineAuthoringDraftService {
         ? $this->decodePayload((string) $row['publication_receipt'])
         : NULL,
       'payload_hash' => (string) ($row['payload_hash'] ?? ''),
+      'last_validation_run' => $row['last_validation_run'] ?? NULL,
       'payload' => $payload,
     ];
   }

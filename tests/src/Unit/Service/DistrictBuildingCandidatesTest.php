@@ -30,4 +30,27 @@ class DistrictBuildingCandidatesTest extends TestCase {
     $this->assertStringNotContainsString('terrain', $source, 'Impassable ground is an underlay; moving a room onto it must not be rejected.');
   }
 
+  public function testBuildingMayOverhangStreetWhenEntryIsOnStreet(): void {
+    $at = ['q' => 0, 'r' => 0];
+    $occupied = [];
+    $occupied[RoomPlacementTransformer::hexKey($at)] = ['street'];
+    $library = [
+      'ports' => [['kind' => 'entry', 'port_id' => 'entry', 'q' => 0, 'r' => 0]],
+      'footprint' => [
+        ['q' => 0, 'r' => 0],
+        ['q' => 1, 'r' => 0],
+      ],
+    ];
+
+    $result = DistrictBuildingCandidates::find(
+      'overhanging-room',
+      $library,
+      'street',
+      $at,
+      $occupied,
+    );
+
+    $this->assertNotEmpty($result['candidates']);
+  }
+
 }

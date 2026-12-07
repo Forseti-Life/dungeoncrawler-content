@@ -11,6 +11,11 @@ final class BardRuntimeService {
 
   public const MUSES = ['enigma', 'maestro', 'polymath'];
 
+  public function __construct(
+    private readonly FocusSpellRuntimeService $focus =
+      new FocusSpellRuntimeService()
+  ) {}
+
   /**
    * @param array<string, mixed> $character_data
    *
@@ -35,7 +40,7 @@ final class BardRuntimeService {
     ], is_array($character_data['bard_state'] ?? NULL)
       ? $character_data['bard_state']
       : []);
-    return $character_data;
+    return $this->focus->initialize($character_data);
   }
 
   /**
@@ -83,7 +88,20 @@ final class BardRuntimeService {
       $character_data,
       (string) $definition['bonus_spell']
     );
-    return $character_data;
+    $character_data = $this->focus->grant(
+      $character_data,
+      ['counter-performance'],
+      'bard',
+      'bard:composition:counter-performance',
+      FALSE,
+      TRUE
+    );
+    return $this->focus->ensurePool(
+      $character_data,
+      1,
+      'bard:base',
+      TRUE
+    );
   }
 
   /**
@@ -132,6 +150,12 @@ final class BardRuntimeService {
       throw new \RuntimeException(
         'Only one composition may be cast per turn.'
       );
+    }
+    if (!$cantrip) {
+      $character_data = $this->focus->spend(
+        $character_data,
+        strtolower(trim($composition))
+      )['state'];
     }
     $character_data['bard_state']['active_composition'] = $duration_rounds <= 0
       ? NULL

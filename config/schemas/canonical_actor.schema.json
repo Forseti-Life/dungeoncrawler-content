@@ -22,6 +22,7 @@
       "required": ["name", "class", "level", "hp_current", "conditions"],
       "properties": {
         "name": {"type": "string", "minLength": 1, "maxLength": 255},
+        "portrait": {"type": "string", "minLength": 1, "maxLength": 2048},
         "class": {"type": "string", "minLength": 1, "maxLength": 64},
         "level": {"type": "integer", "minimum": -1, "maximum": 30},
         "experience_points": {"type": "integer", "minimum": 0},
@@ -262,9 +263,15 @@
         "additionalProperties": false,
         "required": ["name"],
         "properties": {
+          "id": {"type": "string", "minLength": 1, "maxLength": 128},
           "name": {"type": "string", "minLength": 1},
           "value": {"type": ["integer", "null"]},
-          "duration": {"type": ["string", "null"]}
+          "duration": {"type": ["string", "null"]},
+          "condition_type": {"type": "string", "minLength": 1, "maxLength": 64},
+          "source_spell_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "source_actor_id": {"type": "string", "minLength": 1, "maxLength": 191},
+          "self_applied": {"type": "boolean"},
+          "dismissible": {"type": "boolean"}
         }
       }
     }

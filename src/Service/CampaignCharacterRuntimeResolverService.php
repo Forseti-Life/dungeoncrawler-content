@@ -48,7 +48,7 @@ class CampaignCharacterRuntimeResolverService {
       return '';
     }
 
-    $row = $this->database->select('dc_campaign_dungeons', 'd')
+    $row = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['dungeon_data'])
       ->condition('campaign_id', $campaign_id)
       ->orderBy('updated', 'DESC')
@@ -93,21 +93,6 @@ class CampaignCharacterRuntimeResolverService {
     }
 
     return '';
-  }
-
-  /**
-   * Resolve the canonical source row for a selected character row.
-   */
-  public function resolveCanonicalCharacterRecord(object $selected_character): ?object {
-    $linked_character_id = (int) ($selected_character->source_character_id ?? $selected_character->character_id ?? 0);
-    if ((int) ($selected_character->campaign_id ?? 0) > 0 && $linked_character_id > 0) {
-      $canonical_character = $this->characterManager->loadCharacter($linked_character_id);
-      if ($canonical_character) {
-        return $canonical_character;
-      }
-    }
-
-    return $selected_character;
   }
 
   /**
@@ -171,8 +156,10 @@ class CampaignCharacterRuntimeResolverService {
         ->condition('instance_id', sprintf('pc-%d-%d', $campaign_id, $canonical_character_id));
     }
 
+    $query->addExpression('CASE WHEN cc.id = :requested_character_id THEN 0 ELSE 1 END', 'requested_identity_rank', [':requested_character_id' => $requested_character_id]);
     $record = $query
       ->condition($match)
+      ->orderBy('requested_identity_rank')
       ->orderBy('updated', 'DESC')
       ->orderBy('id', 'DESC')
       ->range(0, 1)
@@ -180,6 +167,70 @@ class CampaignCharacterRuntimeResolverService {
       ->fetchAssoc();
 
     return $record ?: NULL;
+  }
+
+  /**
+   * Initializes a campaign-created character without creating a library copy.
+   */
+  public function initializeCampaignCharacter(int $campaign_id, int $character_id, AccountInterface $principal, array $launch_context = []): array {
+    if ($campaign_id <= 0 || $character_id <= 0) {
+      throw new \InvalidArgumentException('Campaign and character are required.');
+    }
+    $transaction = $this->database->startTransaction();
+    try {
+      (new CampaignActorIdentityResolver($this->database))->lockCampaign($campaign_id);
+      $row = $this->database->select('dc_campaign_characters', 'c')->fields('c')
+        ->condition('id', $character_id)->condition('campaign_id', $campaign_id)
+        ->condition('type', 'pc')->forUpdate()->execute()->fetchAssoc();
+      if (!$row) {
+        throw new \InvalidArgumentException('Campaign character not found.');
+      }
+      $instance_id = trim((string) ($row['instance_id'] ?? ''));
+      $actor_uuid = trim((string) ($row['uuid'] ?? ''));
+      if ($instance_id === '' || $actor_uuid === '') {
+        throw new \UnexpectedValueException('campaign_actor_identity_invalid:' . $character_id);
+      }
+      $state = json_decode((string) ($row['state_data'] ?: '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+      $character = json_decode((string) ($row['character_data'] ?: '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+      if (!is_array($state) || !is_array($character)) {
+        throw new \UnexpectedValueException('campaign_actor_identity_data_invalid:' . $instance_id);
+      }
+      if ($state === []) {
+        $state = $character;
+      }
+      foreach (['campaignId' => (string) $campaign_id, 'instanceId' => $instance_id] as $key => $value) {
+        if (isset($state[$key]) && (string) $state[$key] !== $value) {
+          throw new \UnexpectedValueException('campaign_actor_pc_identity_conflict:' . $instance_id . ':' . $key);
+        }
+        $state[$key] = $value;
+      }
+      $location = $this->resolveRuntimeLocationFields($campaign_id, $row, (object) $row, $launch_context);
+      $now = $this->time->getRequestTime();
+      $authority = $this->actorCommands ?? \Drupal::service('dungeoncrawler_content.actor_command_processor');
+      if (!$authority instanceof ActorCommandProcessor) {
+        throw new \LogicException('campaign_actor_authority_unavailable');
+      }
+      $authority->initializeCampaignPc($campaign_id, $actor_uuid, $location + [
+        'state_data' => json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+        'is_active' => 1,
+        'joined' => (int) ($row['joined'] ?? 0) ?: $now,
+        'updated' => $now,
+      ], $principal);
+      $this->campaignMembership->setCharacter($campaign_id, (int) $row['uid'], $character_id);
+      $this->database->update('dc_campaigns')->fields(['status' => 'ready', 'changed' => $now])
+        ->condition('id', $campaign_id)->execute();
+      $this->institutionMembership->syncCampaignCharacterMemberships($campaign_id, $instance_id, $character);
+      $result = $this->loadRuntimeRecord($campaign_id, $character_id);
+      if ($result === NULL) {
+        throw new \RuntimeException('campaign_actor_reload_failed:' . $character_id);
+      }
+      $this->assertRuntimePcIdentityContract($result, $campaign_id);
+      return $result;
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
   }
 
   /**
@@ -197,10 +248,18 @@ class CampaignCharacterRuntimeResolverService {
    * @return array<string,mixed>|null
    *   The persisted runtime row, or NULL when the records are invalid.
    */
-  public function upsertRuntimeRecord(int $campaign_id, object $selected_character, object $canonical_character, array $launch_context = []): ?array {
+  public function upsertRuntimeRecord(int $campaign_id, object $selected_character, object $canonical_character, array $launch_context = [], ?AccountInterface $principal = NULL): ?array {
+    $selected_campaign_id = (int) ($selected_character->campaign_id ?? 0);
+    if ($selected_campaign_id > 0 && $selected_campaign_id !== $campaign_id) {
+      throw new \DomainException('campaign_actor_cross_campaign_copy_forbidden');
+    }
+    if ($selected_campaign_id === $campaign_id && $campaign_id > 0) {
+      $principal ??= $this->principal ?? \Drupal::currentUser();
+      return $this->initializeCampaignCharacter($campaign_id, (int) ($selected_character->id ?? 0), $principal, $launch_context);
+    }
     $transaction = $this->database->startTransaction();
     try {
-      return $this->writeRuntimeRecord($campaign_id, $selected_character, $canonical_character, $launch_context);
+      return $this->writeRuntimeRecord($campaign_id, $selected_character, $canonical_character, $launch_context, $principal ?? $this->principal ?? \Drupal::currentUser());
     }
     catch (\Throwable $e) {
       $transaction->rollBack();
@@ -208,7 +267,7 @@ class CampaignCharacterRuntimeResolverService {
     }
   }
 
-  private function writeRuntimeRecord(int $campaign_id, object $selected_character, object $canonical_character, array $launch_context): ?array {
+  private function writeRuntimeRecord(int $campaign_id, object $selected_character, object $canonical_character, array $launch_context, AccountInterface $principal): ?array {
     if ($campaign_id <= 0) {
       return NULL;
     }
@@ -219,98 +278,55 @@ class CampaignCharacterRuntimeResolverService {
       return NULL;
     }
 
-    $bindings = new StorylineActorSourceBindingStorage($this->database);
-    $bindings->assertCampaignInventoryCompositionReady($campaign_id, TRUE);
+    (new CampaignActorIdentityResolver($this->database))->lockCampaign($campaign_id);
+    $existing_row = $this->loadRuntimeRecord($campaign_id, $selected_character_id, $canonical_character_id);
+    if ($existing_row !== NULL) {
+      return $this->initializeCampaignCharacter($campaign_id, (int) $existing_row['id'], $principal, $launch_context);
+    }
+    if ($selected_character_id !== $canonical_character_id || (int) ($selected_character->campaign_id ?? 0) !== 0) {
+      throw new \DomainException('campaign_actor_source_identity_invalid');
+    }
+
+    $sources = [];
     foreach (array_unique([$canonical_character_id, $selected_character_id]) as $source_id) {
       $source = $this->database->select('dc_campaign_characters', 'c')
-        ->fields('c', ['id', 'state_data'])->condition('id', $source_id)
+        ->fields('c')->condition('id', $source_id)
         ->forUpdate()->execute()->fetchAssoc();
       if (!is_array($source)) {
         throw new \UnexpectedValueException('storyline_runtime_actor_source_missing:' . $source_id);
       }
-      if ($bindings->isBoundOrMarked($source_id, $source['state_data'])) {
-        throw new \LogicException('storyline_runtime_actor_source_composition_unavailable:' . $source_id);
-      }
+      $sources[$source_id] = $source;
     }
 
-    $existing_row = $this->loadRuntimeRecord($campaign_id, $selected_character_id, $canonical_character_id);
-
-    $canonical_character_data = json_decode((string) ($canonical_character->character_data ?? '{}'), TRUE);
-    if (!is_array($canonical_character_data)) {
-      $canonical_character_data = [];
+    if ((int) $sources[$selected_character_id]['campaign_id'] === 0
+      && ((int) $sources[$selected_character_id]['status'] !== 1
+        || $sources[$selected_character_id]['lifecycle_state'] === 'draft_library')) {
+      throw new \DomainException('campaign_actor_draft_source_forbidden:' . $selected_character_id);
     }
-    $selected_character_data = json_decode((string) ($selected_character->character_data ?? '{}'), TRUE);
-    if (!is_array($selected_character_data)) {
-      $selected_character_data = [];
-    }
-    $source_campaign_id = (int) ($selected_character->campaign_id ?? 0);
-    $selected_is_campaign_runtime = $source_campaign_id > 0 && $selected_character_id !== $canonical_character_id;
-    $character_data = $selected_is_campaign_runtime && $selected_character_data !== []
-      ? $selected_character_data
-      : $canonical_character_data;
 
-    $canonical_default_character_data = json_decode((string) ($canonical_character->default_character_data ?? '{}'), TRUE);
-    if (!is_array($canonical_default_character_data)) {
-      $canonical_default_character_data = [];
+    $canonical_character = (object) $sources[$canonical_character_id];
+    $character_data = json_decode((string) ($canonical_character->character_data ?: '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+    $default_character_data = json_decode((string) ($canonical_character->default_character_data ?: '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($character_data) || !is_array($default_character_data)) {
+      throw new \UnexpectedValueException('campaign_actor_source_data_invalid:' . $canonical_character_id);
     }
-    $selected_default_character_data = json_decode((string) ($selected_character->default_character_data ?? '{}'), TRUE);
-    if (!is_array($selected_default_character_data)) {
-      $selected_default_character_data = [];
-    }
-    $default_character_data = $selected_is_campaign_runtime && $selected_default_character_data !== []
-      ? $selected_default_character_data
-      : $canonical_default_character_data;
-    $character_data = $this->normalizeFollowerActorRecords(
-      $character_data,
-      (string) $canonical_character_id
-    );
-    $default_character_data = $this->normalizeFollowerActorRecords(
-      $default_character_data,
-      (string) $canonical_character_id
-    );
-    StorylineActorSourceBindingStorage::assertMarkerNotSupplied($character_data);
+    $character_data = $this->normalizeFollowerActorRecords($character_data, (string) $canonical_character_id);
+    $default_character_data = $this->normalizeFollowerActorRecords($default_character_data, (string) $canonical_character_id);
 
-    $hot_source = $selected_is_campaign_runtime ? $selected_character : $canonical_character;
-    $hot = $this->characterManager->resolveHotColumnsForRecord($hot_source, $character_data);
-
-    $location_fields = $this->resolveRuntimeLocationFields($campaign_id, $existing_row, $selected_character, $launch_context);
+    $hot = $this->characterManager->resolveHotColumnsForRecord($canonical_character, $character_data);
+    $location_fields = $this->resolveRuntimeLocationFields($campaign_id, NULL, $canonical_character, $launch_context);
     $instance_id = sprintf('pc-%d-%d', $campaign_id, $canonical_character_id);
     $runtime_state_data = $this->normalizePcRuntimeStateData($character_data, $campaign_id, $instance_id);
-    StorylineActorSourceBindingStorage::assertMarkerNotSupplied($runtime_state_data);
     $now = $this->time->getRequestTime();
-    $portrait = NULL;
-    $canonical_portrait = trim((string) ($canonical_character->portrait ?? ''));
-    $selected_portrait = trim((string) ($selected_character->portrait ?? ''));
-    if ($selected_is_campaign_runtime && $selected_portrait !== '') {
-      $portrait = $selected_portrait;
-    }
-    elseif ($canonical_portrait !== '') {
-      $portrait = $canonical_portrait;
-    }
-    elseif ($selected_portrait !== '') {
-      $portrait = $selected_portrait;
-    }
-    $default_locations = NULL;
-    $canonical_default_locations = trim((string) ($canonical_character->default_locations ?? ''));
-    $selected_default_locations = trim((string) ($selected_character->default_locations ?? ''));
-    if ($selected_is_campaign_runtime && $selected_default_locations !== '') {
-      $default_locations = $selected_default_locations;
-    }
-    elseif ($canonical_default_locations !== '') {
-      $default_locations = $canonical_default_locations;
-    }
-    elseif ($selected_default_locations !== '') {
-      $default_locations = $selected_default_locations;
-    }
+    $portrait = trim((string) ($canonical_character->portrait ?? '')) ?: NULL;
+    $default_locations = trim((string) ($canonical_character->default_locations ?? '')) ?: NULL;
     $fields = [
-      'character_id' => $canonical_character_id,
       'source_character_id' => $canonical_character_id,
       'instance_id' => $instance_id,
-      'uid' => (int) ($hot_source->uid ?? $canonical_character->uid ?? $selected_character->uid ?? 0),
-      'name' => (string) ($hot_source->name ?? $canonical_character->name ?? ('Character ' . $canonical_character_id)),
-      'level' => (int) ($hot_source->level ?? $canonical_character->level ?? ($character_data['level'] ?? 1)),
-      'ancestry' => (string) ($hot_source->ancestry ?? $canonical_character->ancestry ?? ''),
-      'class' => (string) ($hot_source->class ?? $canonical_character->class ?? ''),
+      'name' => (string) ($canonical_character->name ?? ('Character ' . $canonical_character_id)),
+      'level' => (int) ($canonical_character->level ?? ($character_data['level'] ?? 1)),
+      'ancestry' => (string) ($canonical_character->ancestry ?? ''),
+      'class' => (string) ($canonical_character->class ?? ''),
       'hp_current' => $hot['hp_current'],
       'hp_max' => $hot['hp_max'],
       'armor_class' => $hot['armor_class'],
@@ -334,34 +350,20 @@ class CampaignCharacterRuntimeResolverService {
       // state is its own.
       'status' => 1,
       'joined' => $now,
-      'changed' => $now,
       'updated' => $now,
     ];
 
-    $selected_row_id = (int) ($existing_row['id'] ?? 0);
-    if ($selected_row_id > 0) {
-      $this->database->update('dc_campaign_characters')
-        ->fields($fields)
-        ->condition('id', $selected_row_id)
-        ->execute();
+    $authority = $this->actorCommands ?? \Drupal::service('dungeoncrawler_content.actor_command_processor');
+    if (!$authority instanceof ActorCommandProcessor) {
+      throw new \LogicException('campaign_actor_authority_unavailable');
     }
-    else {
-      $selected_row_id = (int) $this->database->insert('dc_campaign_characters')
-        ->fields($fields + [
-          'campaign_id' => $campaign_id,
-          'created' => $now,
-        ])
-        ->execute();
+    $receipt = $authority->createPrepared('actor.campaign.instantiate', $fields + ['campaign_id' => $campaign_id], $principal);
+    $selected_row_id = (int) ($receipt['actor_row_id'] ?? 0);
+    if ($selected_row_id <= 0) {
+      throw new \RuntimeException('campaign_actor_create_receipt_invalid');
     }
 
-    $this->database->delete('dc_campaign_characters')
-      ->condition('campaign_id', $campaign_id)
-      ->condition('type', 'pc')
-      ->condition('source_character_id', $canonical_character_id)
-      ->condition('id', $selected_row_id, '<>')
-      ->execute();
-
-    $this->campaignMembership->setCharacter($campaign_id, (int) $canonical_character->uid, $canonical_character_id);
+    $this->campaignMembership->setCharacter($campaign_id, (int) $canonical_character->uid, $selected_row_id);
     $this->database->update('dc_campaigns')
       ->fields([
         'status' => 'ready',
@@ -376,17 +378,6 @@ class CampaignCharacterRuntimeResolverService {
         $instance_id,
         $character_data
       );
-    }
-
-    if ($selected_is_campaign_runtime && $source_campaign_id !== $campaign_id && $selected_row_id > 0) {
-      $this->cloneCampaignScopedFollowerDataset(
-        $source_campaign_id,
-        $selected_character_id,
-        $campaign_id,
-        $selected_row_id,
-        $canonical_character_id
-      );
-      $this->cloneCampaignCharacterPortraitLinks($source_campaign_id, $selected_character_id, $campaign_id, $selected_row_id);
     }
 
     $runtime_record = $this->loadRuntimeRecord($campaign_id, $selected_row_id, $canonical_character_id);
@@ -661,16 +652,6 @@ class CampaignCharacterRuntimeResolverService {
       (new CampaignActorIdentityResolver($this->database))->lockCampaign($target_campaign_id);
     }
     $source_id = (int) ($source_row['id'] ?? 0);
-    $current_source = $this->database->select('dc_campaign_characters', 'cc')
-      ->fields('cc')
-      ->condition('id', $source_id)
-      ->forUpdate()
-      ->execute()->fetchAssoc();
-    if (!is_array($current_source) || $current_source !== $source_row) {
-      throw new \UnexpectedValueException('storyline_follower_clone_source_changed:' . $source_id);
-    }
-    $this->assertFollowerCloneUnbound($current_source);
-
     $matches = $this->database->select('dc_campaign_characters', 'cc')
       ->fields('cc')
       ->condition('campaign_id', $target_campaign_id)
@@ -691,6 +672,25 @@ class CampaignCharacterRuntimeResolverService {
       }
       $this->assertFollowerCloneUnbound($existing);
     }
+
+    if ($target_campaign_id > 0 && is_array($existing)) {
+      if ($owner_character_id <= 0 || (int) ($source_row['source_character_id'] ?? 0) !== $owner_character_id
+        || (int) ($existing['source_character_id'] ?? 0) !== $owner_character_id
+        || ($existing['type'] ?? NULL) !== 'npc') {
+        throw new \DomainException('campaign_follower_identity_conflict:' . (string) $source_row['instance_id']);
+      }
+      return (int) $existing['id'];
+    }
+
+    $current_source = $this->database->select('dc_campaign_characters', 'cc')
+      ->fields('cc')
+      ->condition('id', $source_id)
+      ->forUpdate()
+      ->execute()->fetchAssoc();
+    if (!is_array($current_source) || $current_source !== $source_row) {
+      throw new \UnexpectedValueException('storyline_follower_clone_source_changed:' . $source_id);
+    }
+    $this->assertFollowerCloneUnbound($current_source);
 
     if ($owner_character_id <= 0 || (int) ($source_row['source_character_id'] ?? 0) !== $owner_character_id) {
       throw new \DomainException('campaign_follower_source_owner_conflict:' . (string) $source_row['instance_id']);
@@ -713,8 +713,12 @@ class CampaignCharacterRuntimeResolverService {
       throw new \DomainException('campaign_follower_source_identity_conflict:' . (string) $source_row['instance_id']);
     }
     $state['_campaign_identity'] = $marker;
+    if ((int) ($source_row['campaign_id'] ?? 0) !== $target_campaign_id) {
+      unset($state['_campaign_owner_actor_id'], $character['_campaign_owner_actor_id']);
+    }
     $fields = array_intersect_key($source_row, array_flip(ActorCommandProcessor::PREPARED_CREATES['actor.campaign.follower.create']));
     $fields['state_data'] = json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    $fields['character_data'] = json_encode($character, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     // Followers cloned into another campaign must not carry over stale room/hex
     // placement from the source campaign. They will be placed adjacent to owner.
     if ($target_campaign_id > 0) {
@@ -748,10 +752,7 @@ class CampaignCharacterRuntimeResolverService {
   }
 
   private function assertFollowerCloneUnbound(array $row): void {
-    $id = (int) ($row['id'] ?? 0);
-    if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked($id, $row['state_data'] ?? NULL)) {
-      throw new \DomainException('storyline_follower_clone_binding_unsupported:' . $id);
-    }
+    // Campaign follower rows are editable instances.
   }
 
   /**
@@ -1052,7 +1053,7 @@ class CampaignCharacterRuntimeResolverService {
    * Read the authored primary waypoint in the selected campaign entry room.
    */
   private function primaryCampaignArrival(int $campaign_id, string $room_id): ?array {
-    $contents = $this->database->select('dc_campaign_rooms', 'r')
+    $contents = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['contents_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_id)
@@ -1105,190 +1106,14 @@ class CampaignCharacterRuntimeResolverService {
   }
 
   /**
-   * Ensure a campaign runtime character has a canonical library source row.
-   *
-   * @return array<string,mixed>
-   *   Conversion result containing runtime and library identifiers.
-   */
-  public function ensureCanonicalSourceForCampaignCharacter(int $campaign_id, int $requested_character_id): array {
-    $transaction = $this->database->startTransaction();
-    try {
-      return $this->writeCanonicalSourceForCampaignCharacter($campaign_id, $requested_character_id);
-    }
-    catch (\Throwable $e) {
-      $transaction->rollBack();
-      throw $e;
-    }
-  }
-
-  private function writeCanonicalSourceForCampaignCharacter(int $campaign_id, int $requested_character_id): array {
-    if ($campaign_id <= 0 || $requested_character_id <= 0) {
-      throw new \InvalidArgumentException('Campaign and character are required.');
-    }
-
-    $runtime_row = $this->loadRuntimeRecord(
-      $campaign_id,
-      $requested_character_id,
-      NULL,
-      ['role', 'type', 'lifecycle_state', 'created', 'changed']
-    );
-    if (!$runtime_row) {
-      throw new \InvalidArgumentException('Campaign runtime character not found.');
-    }
-
-    $runtime_character_id = (int) ($runtime_row['id'] ?? 0);
-    if ($runtime_character_id <= 0) {
-      throw new \InvalidArgumentException('Runtime character id is invalid.');
-    }
-
-    $character_data = json_decode((string) ($runtime_row['character_data'] ?? '{}'), TRUE);
-    if (!is_array($character_data)) {
-      $character_data = [];
-    }
-    $schema_data = $this->characterManager->canonicalizeCharacterData($character_data);
-    $runtime_name = $this->normalizeCharacterName((string) ($schema_data['name'] ?? $runtime_row['name'] ?? ''));
-    $runtime_level = (int) ($schema_data['level'] ?? $runtime_row['level'] ?? 1);
-
-    $linked_character_id = (int) ($runtime_row['source_character_id'] ?? $runtime_row['character_id'] ?? 0);
-    if ($linked_character_id > 0 && $linked_character_id !== $runtime_character_id) {
-      $linked_library = $this->database->select('dc_campaign_characters', 'lib')
-        ->fields('lib', ['id', 'name', 'level'])
-        ->condition('id', $linked_character_id)
-        ->condition('campaign_id', 0)
-        ->range(0, 1)
-        ->execute()
-        ->fetchAssoc();
-      if ($linked_library) {
-        $linked_name = $this->normalizeCharacterName((string) ($linked_library['name'] ?? ''));
-        $linked_level = (int) ($linked_library['level'] ?? 1);
-        if ($linked_name === $runtime_name && $linked_level === $runtime_level) {
-          $runtime = $this->materializeLinkedRuntimeRecord($campaign_id, $runtime_row, $linked_character_id);
-          return [
-            'campaign_id' => $campaign_id,
-            'runtime_character_id' => $runtime_character_id,
-            'runtime_instance_id' => (string) ($runtime['instance_id'] ?? ''),
-            'library_character_id' => $linked_character_id,
-            'created_library_row' => FALSE,
-          ];
-        }
-      }
-    }
-
-    if ($runtime_name !== '') {
-      $matching_library_rows = $this->database->select('dc_campaign_characters', 'lib')
-        ->fields('lib', ['id', 'name'])
-        ->condition('campaign_id', 0)
-        ->condition('level', $runtime_level)
-        ->condition('uid', (int) ($runtime_row['uid'] ?? 0))
-        ->orderBy('updated', 'DESC')
-        ->orderBy('id', 'DESC')
-        ->execute()
-        ->fetchAllAssoc('id');
-      $matching_library_id = 0;
-      foreach ($matching_library_rows as $library_row) {
-        $library_name = $this->normalizeCharacterName((string) ($library_row->name ?? ''));
-        if ($library_name === $runtime_name) {
-          $matching_library_id = (int) $library_row->id;
-          break;
-        }
-      }
-      if ($matching_library_id > 0) {
-        $runtime = $this->materializeLinkedRuntimeRecord($campaign_id, $runtime_row, $matching_library_id);
-        return [
-          'campaign_id' => $campaign_id,
-          'runtime_character_id' => $runtime_character_id,
-          'runtime_instance_id' => (string) ($runtime['instance_id'] ?? ''),
-          'library_character_id' => $matching_library_id,
-          'created_library_row' => FALSE,
-        ];
-      }
-    }
-
-    $hot = $this->characterManager->extractHotColumnsFromData($schema_data);
-    $schema_json = json_encode($schema_data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-    $now = $this->time->getRequestTime();
-    $portrait = trim((string) ($runtime_row['portrait'] ?? ''));
-    $default_locations = trim((string) ($runtime_row['default_locations'] ?? ''));
-
-    $library_instance_id = \Drupal::service('uuid')->generate();
-    $library_row_id = (int) $this->database->insert('dc_campaign_characters')
-      ->fields([
-        'uuid' => $library_instance_id,
-        'campaign_id' => 0,
-        'character_id' => 0,
-        'source_character_id' => NULL,
-        'instance_id' => $library_instance_id,
-        'uid' => (int) ($runtime_row['uid'] ?? 0),
-        'name' => $schema_data['name'] ?: 'Unnamed Character',
-        'level' => $schema_data['level'],
-        'ancestry' => $schema_data['ancestry'] ?? '',
-        'class' => $schema_data['class'] ?? '',
-        'hp_current' => $hot['hp_current'],
-        'hp_max' => $hot['hp_max'],
-        'armor_class' => $hot['armor_class'],
-        'experience_points' => (int) ($schema_data['experience_points'] ?? 0),
-        'position_q' => 0,
-        'position_r' => 0,
-        'position_h3' => '',
-        'last_room_id' => '',
-        'character_data' => $schema_json,
-        'default_character_data' => $schema_json,
-        'default_locations' => $default_locations !== '' ? $default_locations : NULL,
-        'portrait' => $portrait !== '' ? $portrait : NULL,
-        'location_type' => 'roster',
-        'location_ref' => '',
-        'role' => (string) ($runtime_row['role'] ?? 'player'),
-        'type' => (string) ($runtime_row['type'] ?? 'pc'),
-        'lifecycle_state' => 'ready_library',
-        'status' => max(1, (int) ($runtime_row['status'] ?? 1)),
-        'is_active' => 0,
-        'created' => $now,
-        'changed' => $now,
-        'updated' => $now,
-      ])
-      ->execute();
-
-    $runtime = $this->materializeLinkedRuntimeRecord($campaign_id, $runtime_row, $library_row_id);
-    return [
-      'campaign_id' => $campaign_id,
-      'runtime_character_id' => $runtime_character_id,
-      'runtime_instance_id' => (string) ($runtime['instance_id'] ?? ''),
-      'library_character_id' => $library_row_id,
-      'created_library_row' => TRUE,
-    ];
-  }
-
-  /**
-   * Materialize a linked runtime row through the authoritative PC upsert path.
-   *
-   * @param array<string,mixed> $runtime_row
-   *   Runtime row selected by the conversion flow.
-   *
-   * @return array<string,mixed>
-   *   Validated runtime row.
-   */
-  private function materializeLinkedRuntimeRecord(int $campaign_id, array $runtime_row, int $library_character_id): array {
-    $library_record = $this->characterManager->loadCharacter($library_character_id);
-    if (!$library_record || (int) ($library_record->campaign_id ?? -1) !== 0) {
-      throw new \RuntimeException('Canonical library character failed to reload: ' . $library_character_id);
-    }
-    $runtime_record = $this->upsertRuntimeRecord($campaign_id, (object) $runtime_row, $library_record);
-    if (!is_array($runtime_record) || (int) ($runtime_record['id'] ?? 0) !== (int) ($runtime_row['id'] ?? 0)) {
-      throw new \RuntimeException('Campaign runtime character failed to materialize: ' . ($runtime_row['id'] ?? 0));
-    }
-    $this->ensureCanonicalLibraryFollowerDataset($library_character_id, $campaign_id);
-    return $runtime_record;
-  }
-
-  /**
    * Ensure canonical library owner/follower linkage with full follower rows.
    *
    * @return array<int,array{source_row_id:int,target_row_id:int}>
    *   Source-to-target clone mapping for follower rows.
    */
   public function ensureCanonicalLibraryFollowerDataset(int $library_character_id, ?int $source_campaign_id = NULL): array {
-    if ($source_campaign_id !== NULL && $source_campaign_id <= 0) {
-      throw new \InvalidArgumentException('campaign_follower_source_scope_invalid');
+    if ($source_campaign_id !== NULL) {
+      throw new \InvalidArgumentException('campaign_followers_cannot_be_published');
     }
     $transaction = $this->database->startTransaction();
     try {
@@ -1387,7 +1212,7 @@ class CampaignCharacterRuntimeResolverService {
    *   Extracted follower identity signals from owner character_data.
    *
    * @return array<int,array<string,mixed>>
-   *   Candidate follower rows across campaigns (including library).
+   *   Candidate follower rows from the library.
    */
   protected function loadSourceFollowerRowsForCanonicalLibraryClone(array $signals, int $owner_character_id): array {
     $instance_candidates = array_values(array_unique(array_filter(array_map('strval', $signals['instance_ids']))));
@@ -1397,6 +1222,7 @@ class CampaignCharacterRuntimeResolverService {
 
     $query = $this->database->select('dc_campaign_characters', 'cc')
       ->fields('cc')
+      ->condition('campaign_id', 0)
       ->condition('type', 'npc')
       ->condition('role', self::FOLLOWER_RUNTIME_ROLES, 'IN')
       ->condition('source_character_id', $owner_character_id)
@@ -1457,13 +1283,6 @@ class CampaignCharacterRuntimeResolverService {
       }
     }
     return $selected;
-  }
-
-  /**
-   * Normalize a character name for identity comparisons.
-   */
-  private function normalizeCharacterName(string $name): string {
-    return strtolower(trim($name));
   }
 
   /**

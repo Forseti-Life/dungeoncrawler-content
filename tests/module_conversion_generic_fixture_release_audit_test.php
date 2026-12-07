@@ -243,7 +243,7 @@ try {
     1, 'Original fixture player audit', 'island_exploration', 'normal',
     ['kind' => 'module_release', 'release_id' => $release_id]
   );
-  $dungeon_row = $database->select('dc_campaign_dungeons', 'd')
+  $dungeon_row = $database->select('dc_campaign_maps', 'd')
     ->fields('d', ['dungeon_data'])
     ->condition('d.campaign_id', $campaign_id)->range(0, 1)->execute()->fetchAssoc();
   if (!is_array($dungeon_row)) {

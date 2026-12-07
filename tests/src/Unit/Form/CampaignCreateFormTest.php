@@ -53,11 +53,16 @@ class CampaignCreateFormTest extends UnitTestCase {
     $this->assertSame('classic_dungeon', $built['theme']['#default_value']);
     $this->assertStringContainsString('NorthPole', (string) $built['theme']['#options']['northpole']);
     $this->assertArrayHasKey('classic_dungeon', $built['theme']['#options']);
-    $this->assertArrayHasKey('undead_crypt', $built['theme']['#options']);
+    $this->assertArrayNotHasKey('undead_crypt', $built['theme']['#options']);
     $state->setValue('theme', 'northpole');
     $form->validateForm($built, $state);
     $this->assertSame([], $state->getErrors());
     $this->assertSame('storyline-d832b442-90ba-4921-8206-27557536286b', $state->getValue('storyline_template_id'));
+
+    $retired = new FormState();
+    $retired->setValue('theme', 'undead_crypt');
+    $form->validateForm($built, $retired);
+    $this->assertArrayHasKey('theme', $retired->getErrors());
   }
 
 }

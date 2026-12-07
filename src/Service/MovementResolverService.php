@@ -318,6 +318,27 @@ class MovementResolverService {
         && $base <= 0) {
         $base = (int) ($participant['speed'] ?? $entity['speed'] ?? 25);
       }
+      $actor_ref = (string) (
+        $participant['entity_id']
+        ?? $participant['entity_ref']
+        ?? $participant['id']
+        ?? ''
+      );
+      if ($movement_type === 'swim'
+        && $base <= 0
+        && $this->combatEffectModifier !== NULL
+        && $this->combatEffectModifier->adaptsToEnvironment(
+          $actor_ref,
+          'swim'
+        )) {
+        $half_speed = max(
+          5,
+          (int) floor(
+            (int) ($participant['speed'] ?? $entity['speed'] ?? 25) / 2
+          )
+        );
+        $base = max(5, (int) (floor($half_speed / 5) * 5));
+      }
     }
 
     if ($base <= 0) {
@@ -1059,6 +1080,17 @@ class MovementResolverService {
 
     $speeds = $entity['speeds'] ?? [];
     $has_swim_speed = (int) ($speeds['swim'] ?? $entity['swim_speed'] ?? 0) > 0;
+    $actor_ref = (string) (
+      $participant['entity_id']
+      ?? $participant['entity_ref']
+      ?? $participant['id']
+      ?? ''
+    );
+    if (!$has_swim_speed
+      && $this->combatEffectModifier !== NULL) {
+      $has_swim_speed = $this->combatEffectModifier
+        ->adaptsToEnvironment($actor_ref, 'swim');
+    }
 
     return [
       'is_underwater'             => TRUE,

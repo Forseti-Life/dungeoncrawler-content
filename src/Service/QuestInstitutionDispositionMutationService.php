@@ -24,7 +24,6 @@ class QuestInstitutionDispositionMutationService {
     protected readonly RelationshipAttitudeService $relationshipAttitude,
     protected readonly InstitutionMembershipService $institutionMembership,
     protected readonly CampaignSubjectRegistryService $campaignSubjectRegistry,
-    protected readonly InstitutionLibraryService $institutionLibrary,
   ) {}
 
   /**
@@ -40,7 +39,7 @@ class QuestInstitutionDispositionMutationService {
    *   The campaign quest row.
    * @param array<int, array{institution: string, amount: int}> $reputation
    *   The quest's reputation rewards; an institution is named by its
-   *   library slug or institution ID.
+   *   campaign subject ID or source reference.
    *
    * @return array{giver_attitude_delta: int, institutions: array<string, int>}
    *   The giver delta applied and each institution's delta by subject ID.
@@ -94,14 +93,10 @@ class QuestInstitutionDispositionMutationService {
 
     if ($success) {
       foreach ($reputation as $reward) {
-        $record = $this->institutionLibrary->loadByReference((string) $reward['institution']);
-        if ($record === NULL) {
-          throw new \RuntimeException(sprintf('Quest "%s" rewards reputation with "%s", which is not in the institution library.', $quest_id, (string) $reward['institution']));
+        $subject = $this->campaignSubjectRegistry->findInstitutionByReference($campaign_id, (string) $reward['institution']);
+        if ($subject === NULL) {
+          throw new \RuntimeException(sprintf('Quest "%s" rewards reputation with "%s", which is not in the campaign.', $quest_id, (string) $reward['institution']));
         }
-        $subject = $this->campaignSubjectRegistry->resolveOrCreateInstitutionSubject($campaign_id, [
-          'domain' => (string) $record['domain'],
-          'display_name' => (string) $record['canonicalLabel'],
-        ]);
         $subject_id = (string) $subject['subject_id'];
         $deltas[$subject_id] = ($deltas[$subject_id] ?? 0) + (int) $reward['amount'];
       }

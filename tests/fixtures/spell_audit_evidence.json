@@ -3,6 +3,105 @@
   "phase5_local_total": 51,
   "overall_authority_total": 1981,
   "rows": {
+    "spell-2343": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": true, "aoe": "not_applicable", "resource_cost": true, "check_save": "not_applicable", "damage": "not_applicable", "healing": "not_applicable", "conditions": "not_applicable", "heightening": true, "lifecycle": true, "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "AnticipatePerilExecutionTest::testRankedOneUseInitiativeModifierIsMaterialized",
+        "AnticipatePerilExecutionTest::testInitiativeRollConsumesAnticipatePerilBonus"
+      ]
+    },
+    "spell-1261": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": true, "aoe": true, "resource_cost": true, "check_save": true, "damage": true, "healing": "not_applicable", "conditions": true, "heightening": true, "lifecycle": true, "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "AncientDustExecutionTest::testSaveDegreeControlsInitialAndPersistentDamage",
+        "AncientDustExecutionTest::testRankThreeAddsInitialAndPersistentHeightening"
+      ]
+    },
+    "spell-2066": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": true, "aoe": "not_applicable", "resource_cost": true, "check_save": true, "damage": true, "healing": "not_applicable", "conditions": true, "heightening": true, "lifecycle": "not_applicable", "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "AncestralTouchExecutionTest::testWillOutcomeControlsDamageAndFrightened"
+      ]
+    },
+    "spell-2318": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": true, "aoe": "not_applicable", "resource_cost": true, "check_save": true, "damage": true, "healing": "not_applicable", "conditions": "not_applicable", "heightening": true, "lifecycle": true, "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "AllEncompassingHungerExecutionTest::testDamageCarriesDeathAndTimedTransferContract",
+        "HPManagerDefectFixTest::testDeathOnlyDamageTransferGrantsTimedTemporaryHp"
+      ]
+    },
+    "spell-857": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": true, "aoe": true, "resource_cost": true, "check_save": true, "damage": "not_applicable", "healing": "not_applicable", "conditions": true, "heightening": true, "lifecycle": true, "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "AirburstExecutionTest::testFailurePenalizesReactionsAndPushesCreature",
+        "AirburstExecutionTest::testUnattendedItemIsPushedWithoutACreatureSave",
+        "AirburstExecutionTest::testRankFourExtendsAreaAndPushDistance",
+        "AirburstExecutionTest::testReactionPenaltyAppliesToPerformanceCheck",
+        "ItemEffectTargetAdapterTest::testForceMovesUnattendedCampaignItemWithinBulkAndDistanceLimits"
+      ]
+    },
+    "spell-2341": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": true, "aoe": "not_applicable", "resource_cost": true, "check_save": true, "damage": true, "healing": "not_applicable", "conditions": true, "heightening": true, "lifecycle": true, "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "AgitateExecutionTest::testWillDegreeControlsConditionDuration",
+        "AgitateExecutionTest::testNoQualifyingMoveDealsScaledNonlethalDamage"
+      ]
+    },
+    "spell-820": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": true, "aoe": "not_applicable", "resource_cost": true, "check_save": true, "damage": true, "healing": "not_applicable", "conditions": "not_applicable", "heightening": true, "lifecycle": "not_applicable", "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "AdmonishingRayExecutionTest::testSpellAttackDamageIsNonlethal",
+        "AdmonishingRayExecutionTest::testContractUsesSixtyFootSingleTargetAttack"
+      ]
+    },
+    "spell-2377": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": "not_applicable", "aoe": "not_applicable", "resource_cost": true, "check_save": "not_applicable", "damage": "not_applicable", "healing": "not_applicable", "conditions": true, "heightening": "not_applicable", "lifecycle": true, "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "AdaptSelfExecutionTest::testSelectedAdaptationAppliesCorrectDuration",
+        "AdaptSelfExecutionTest::testMissingAdaptationChoiceIsRejected",
+        "AdaptSelfExecutionTest::testConditionFeedsSwimmingAndDarkvisionConsumers"
+      ]
+    },
+    "spell-2340": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": true, "aoe": true, "resource_cost": true, "check_save": true, "damage": true, "healing": "not_applicable", "conditions": "not_applicable", "heightening": true, "lifecycle": "not_applicable", "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "AcidicBurstExecutionTest::testBasicReflexAndRankHeightening",
+        "AcidicBurstExecutionTest::testContractUsesOriginCenteredFiveFootEmanation"
+      ]
+    },
+    "spell-533": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": true, "aoe": "not_applicable", "resource_cost": true, "check_save": "not_applicable", "damage": "not_applicable", "healing": "not_applicable", "conditions": "not_applicable", "heightening": "not_applicable", "lifecycle": true, "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "PhysicalBoostExecutionTest::testSelectedPhysicalCheckIsBoundAndOneUse",
+        "PhysicalBoostExecutionTest::testMissingSelectedCheckFailsThroughCanonicalValidation"
+      ]
+    },
+    "spell-1513": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": true, "aoe": "not_applicable", "resource_cost": true, "check_save": true, "damage": "not_applicable", "healing": "not_applicable", "conditions": true, "heightening": "not_applicable", "lifecycle": true, "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testAttackThenSaveCriticalHitWorsensEnfeebleOutcome"
+      ]
+    },
+    "spell-1786": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": "not_applicable", "aoe": "not_applicable", "resource_cost": true, "check_save": "not_applicable", "damage": "not_applicable", "healing": "not_applicable", "conditions": true, "heightening": "not_applicable", "lifecycle": true, "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "VeilOfConfidenceExecutionTest::testIncomingFearIsReducedAndCriticalFailureReverses",
+        "VeilOfConfidenceExecutionTest::testCastReducesExistingFrightenedByOne",
+        "VeilOfConfidenceExecutionTest::testCanonicalContractContainsBothVeilMutations"
+      ]
+    },
     "spell-1812": {
       "disposition": "supported_executable",
       "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": "not_applicable", "aoe": "not_applicable", "resource_cost": true, "check_save": "not_applicable", "damage": "not_applicable", "healing": "not_applicable", "conditions": "not_applicable", "heightening": "not_applicable", "lifecycle": true, "engine_application": true, "progression": true, "ui_result": true},
@@ -2942,6 +3041,57 @@
         "CombatEffectModifierServiceTest::testJumpLeapPolicyExtendsHarnessLeapDistance",
         "ParticipantEffectTargetAdapterCommunicationTest::testValidatedJumpMovementUsesCanonicalGeometry",
         "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-2022": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": true,
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": true,
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SchadenfreudeExecutionTest::testSuccessAppliesOneRoundDistractionPenalty",
+        "SchadenfreudeExecutionTest::testFailureAppliesStupefiedOne",
+        "SchadenfreudeExecutionTest::testCriticalFailureAppliesStupefiedTwoAndStunnedOne"
+      ]
+    },
+    "spell-1709": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "TrueStrikeExecutionTest::testTrueStrikeMaterializesOneUseAttackFortunePolicy",
+        "CombatEffectModifierServiceTest::testTrueStrikeExposesAndConsumesCompleteAttackPolicy"
       ]
     },
     "spell-1800": {

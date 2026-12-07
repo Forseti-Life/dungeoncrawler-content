@@ -41,14 +41,14 @@ try {
       'role' => 'player',
       'is_active' => 1,
     ])->execute();
-  $runtime_dungeon_id = (string) $database->select('dc_campaign_dungeons', 'd')
+  $runtime_dungeon_id = (string) $database->select('dc_campaign_maps', 'd')
     ->fields('d', ['dungeon_id'])
     ->condition('campaign_id', $campaign_id)
     ->range(0, 1)->execute()->fetchField();
   $state_service = \Drupal::service('dungeoncrawler_content.room_state_service');
   $entrance_id = (string) ($objectives[0]['location_id'] ?? '');
   $visited_before_acceptance = (string) ($objectives[1]['location_id'] ?? '');
-  $dungeon_json = $database->select('dc_campaign_dungeons', 'd')
+  $dungeon_json = $database->select('dc_campaign_maps', 'd')
     ->fields('d', ['dungeon_data'])
     ->condition('campaign_id', $campaign_id)
     ->condition('dungeon_id', $runtime_dungeon_id)->execute()->fetchField();
@@ -133,7 +133,7 @@ try {
     if ($index < 2) {
       continue;
     }
-    $before = $database->select('dc_campaign_room_states', 's')
+    $before = $database->select('dc_campaign_district_states', 's')
       ->fields('s', ['fog_state'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_id)->execute()->fetchField();
@@ -197,7 +197,7 @@ try {
 finally {
   $transaction->rollBack();
 }
-if ((int) $database->select('dc_campaign_rooms', 'r')->condition('campaign_id', $campaign_id)->countQuery()->execute()->fetchField() !== 0) {
+if ((int) $database->select('dc_campaign_districts', 'r')->condition('campaign_id', $campaign_id)->countQuery()->execute()->fetchField() !== 0) {
   throw new \RuntimeException('The discovery audit left campaign rooms behind.');
 }
 echo "Island player exits authorize every route hop and reject off-route travel; ten discovery objectives completed; trial rolled back.\n";

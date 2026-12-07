@@ -42,10 +42,10 @@ class RoomStateServiceTest extends UnitTestCase {
     $database = new \Drupal\sqlite\Driver\Database\sqlite\Connection(
       \Drupal\sqlite\Driver\Database\sqlite\Connection::open($options), $options,
     );
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_room_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER)');
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER)');
     $database->query('CREATE TABLE {dc_campaign_characters} (campaign_id INTEGER, instance_id TEXT, type TEXT, character_id INTEGER, state_data TEXT, location_type TEXT, location_ref TEXT)');
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 42,
       'room_id' => 'room',
       'name' => 'Room',
@@ -54,7 +54,7 @@ class RoomStateServiceTest extends UnitTestCase {
       'layout_data' => '{"hexes":[{"id":"shown"},{"id":"hidden"}]}',
       'contents_data' => '{"objects":[{"hex_id":"shown"},{"hex_id":"hidden"}]}',
     ])->execute();
-    $database->insert('dc_campaign_room_states')->fields([
+    $database->insert('dc_campaign_district_states')->fields([
       'campaign_id' => 42,
       'room_id' => 'room',
       'is_cleared' => 0,
@@ -87,10 +87,10 @@ class RoomStateServiceTest extends UnitTestCase {
     $database = new \Drupal\sqlite\Driver\Database\sqlite\Connection(
       \Drupal\sqlite\Driver\Database\sqlite\Connection::open($options), $options,
     );
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT, updated INTEGER)');
-    $database->query('CREATE TABLE {dc_campaign_room_states} (campaign_id INTEGER, room_id TEXT, fog_state TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, layout_data TEXT, updated INTEGER)');
+    $database->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, fog_state TEXT)');
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, instance_id TEXT, location_type TEXT, location_ref TEXT, position_q INTEGER, position_r INTEGER, position_h3 TEXT, is_active INTEGER)');
-    $database->query('CREATE TABLE {dc_campaign_dungeons} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
     $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, cell_role TEXT, h3_resolution INTEGER, source_q INTEGER, source_r INTEGER)');
     $layout = ['metadata' => ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']], 'hexes' => [[
       'q' => 1,
@@ -99,15 +99,15 @@ class RoomStateServiceTest extends UnitTestCase {
       'h3_index_res14' => $door_cell,
       'objects' => [['object_id' => 'door', 'category' => 'door', 'passable' => FALSE, 'blocks_movement' => TRUE]],
     ], ['q' => 2, 'r' => 2, 'h3_index_res14' => $distant_cell, 'objects' => []]]];
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 42, 'room_id' => 'room-1',
       'layout_data' => json_encode($layout, JSON_THROW_ON_ERROR), 'updated' => 1,
     ])->execute();
-    $database->insert('dc_campaign_room_states')->fields([
+    $database->insert('dc_campaign_district_states')->fields([
       'campaign_id' => 42, 'room_id' => 'room-1', 'fog_state' => '{}',
     ])->execute();
     $map = json_encode(['hex_map' => ['metadata' => ['canonical_metadata' => ['map_context_id' => 'world']]]], JSON_THROW_ON_ERROR);
-    $database->insert('dc_campaign_dungeons')->fields(['campaign_id' => 42, 'dungeon_id' => 'district', 'dungeon_data' => $map])->execute();
+    $database->insert('dc_campaign_maps')->fields(['campaign_id' => 42, 'dungeon_id' => 'district', 'dungeon_data' => $map])->execute();
     $database->insert('dungeoncrawler_content_h3_room_cells')->fields([
       'dungeon_id' => 'district', 'room_id' => 'room-1', 'h3_index' => $door_cell,
       'cell_role' => 'room_hex', 'h3_resolution' => 14, 'source_q' => 3, 'source_r' => 4,
@@ -136,7 +136,7 @@ class RoomStateServiceTest extends UnitTestCase {
     $transaction = $database->startTransaction();
     $this->assertTrue($service->toggleHexDoor(42, 'actor', 'room-1', ['q' => 1, 'r' => 2], $door_cell, 'room-1:1:2:door:0', FALSE));
     unset($transaction);
-    $read = static fn(): array => json_decode((string) $database->select('dc_campaign_rooms', 'r')
+    $read = static fn(): array => json_decode((string) $database->select('dc_campaign_districts', 'r')
       ->fields('r', ['layout_data'])->condition('campaign_id', 42)->execute()->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertTrue($read()['hexes'][0]['objects'][0]['passable']);
     $this->assertFalse($read()['hexes'][0]['objects'][0]['blocks_movement']);
@@ -164,11 +164,11 @@ class RoomStateServiceTest extends UnitTestCase {
     }
     $transaction->rollBack();
     unset($transaction);
-    $database->insert('dc_campaign_dungeons')->fields(['campaign_id' => 42, 'dungeon_id' => 'other-district', 'dungeon_data' => $map])->execute();
+    $database->insert('dc_campaign_maps')->fields(['campaign_id' => 42, 'dungeon_id' => 'other-district', 'dungeon_data' => $map])->execute();
     $other_layout = ['metadata' => ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']], 'hexes' => [
       ['q' => 0, 'r' => 0, 'h3_index_res14' => $adjacent_cell],
     ]];
-    $database->insert('dc_campaign_rooms')->fields([
+    $database->insert('dc_campaign_districts')->fields([
       'campaign_id' => 42, 'room_id' => 'other-room',
       'layout_data' => json_encode($other_layout, JSON_THROW_ON_ERROR), 'updated' => 1,
     ])->execute();
@@ -189,14 +189,14 @@ class RoomStateServiceTest extends UnitTestCase {
     }
     $transaction->rollBack();
     unset($transaction);
-    $database->update('dc_campaign_room_states')->fields([
+    $database->update('dc_campaign_district_states')->fields([
       'fog_state' => json_encode(['visible_hex_ids' => [$door_cell]], JSON_THROW_ON_ERROR),
     ])->condition('campaign_id', 42)->condition('room_id', 'room-1')->execute();
     $transaction = $database->startTransaction();
     $this->assertFalse($service->toggleHexDoor(42, 'actor', 'room-1', ['q' => 1, 'r' => 2], $door_cell, 'room-1:1:2:door:0', TRUE));
     $transaction->rollBack();
     unset($transaction);
-    $database->update('dc_campaign_dungeons')->fields([
+    $database->update('dc_campaign_maps')->fields([
       'dungeon_data' => json_encode(['hex_map' => ['metadata' => ['canonical_metadata' => ['map_context_id' => 'other-world']]]], JSON_THROW_ON_ERROR),
     ])->condition('dungeon_id', 'other-district')->execute();
     $transaction = $database->startTransaction();
@@ -214,7 +214,7 @@ class RoomStateServiceTest extends UnitTestCase {
     ])
       ->condition('instance_id', 'actor')->execute();
 
-    $database->update('dc_campaign_room_states')->fields([
+    $database->update('dc_campaign_district_states')->fields([
       'fog_state' => '{"visible_hex_ids":["another-hex"]}',
     ])->condition('campaign_id', 42)->condition('room_id', 'room-1')->execute();
     $transaction = $database->startTransaction();
@@ -228,7 +228,7 @@ class RoomStateServiceTest extends UnitTestCase {
     $transaction->rollBack();
     unset($transaction);
     $this->assertTrue($read()['hexes'][0]['objects'][0]['passable']);
-    $database->update('dc_campaign_room_states')->fields([
+    $database->update('dc_campaign_district_states')->fields([
       'fog_state' => '{}',
     ])->condition('campaign_id', 42)->condition('room_id', 'room-1')->execute();
 
@@ -254,6 +254,25 @@ class RoomStateServiceTest extends UnitTestCase {
       'state' => ['detected' => TRUE, 'metadata' => ['hidden' => TRUE]],
     ]));
     $this->assertTrue(RoomStateService::shouldShowEntity(['type' => 'npc']));
+    $this->assertFalse(RoomStateService::shouldShowEntity([
+      'type' => 'npc',
+      'state' => [
+        'conditions' => [[
+          'name' => 'Invisible',
+          'condition_type' => 'invisible',
+        ]],
+      ],
+    ]));
+    $this->assertTrue(RoomStateService::shouldShowEntity([
+      'type' => 'npc',
+      'state' => [
+        'detected' => TRUE,
+        'conditions' => [[
+          'name' => 'Invisible',
+          'condition_type' => 'invisible',
+        ]],
+      ],
+    ]));
   }
 
   /**
@@ -263,7 +282,7 @@ class RoomStateServiceTest extends UnitTestCase {
     $database = $this->createMock(Connection::class);
     $database->expects($this->once())
       ->method('select')
-      ->with('dc_campaign_room_states', 'r')
+      ->with('dc_campaign_district_states', 'r')
       ->willReturn($this->buildSelectQueryMock([
         'room_id' => 'room-1',
         'campaign_id' => 42,
@@ -300,7 +319,7 @@ class RoomStateServiceTest extends UnitTestCase {
     $database = $this->createMock(Connection::class);
     $database->expects($this->once())
       ->method('select')
-      ->with('dc_campaign_room_states', 'r')
+      ->with('dc_campaign_district_states', 'r')
       ->willReturn($this->buildSelectQueryMock([
         'room_id' => 'room-1',
         'campaign_id' => 42,
@@ -311,7 +330,7 @@ class RoomStateServiceTest extends UnitTestCase {
       ]));
     $database->expects($this->once())
       ->method('update')
-      ->with('dc_campaign_room_states')
+      ->with('dc_campaign_district_states')
       ->willReturn($this->buildWriteQueryMock($captured_fields));
 
     $service = new class(

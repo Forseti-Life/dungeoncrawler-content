@@ -5,6 +5,7 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Generation;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeGenerationException;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -13,6 +14,33 @@ use PHPUnit\Framework\TestCase;
  * @group dungeoncrawler_content
  */
 final class CanonicalRoomProjectionServiceTest extends TestCase {
+
+  public function testNonDistrictPlaceableUsesCampaignDefinition(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, name TEXT, schema_data TEXT)');
+    $db->insert('dc_campaign_content_registry')->fields([
+      'campaign_id' => 7,
+      'content_type' => 'obstacle',
+      'content_id' => 'campaign-door',
+      'name' => 'Campaign Door',
+      'schema_data' => '{"category":"wall","movable":false,"movement":{"blocks_movement":true,"passable":false}}',
+    ])->execute();
+    $placement = [
+      'instance_id' => 'door-1',
+      'definition_ref' => ['family' => 'obstacle', 'definition_id' => 'campaign-door'],
+      'anchor_hex' => ['q' => 0, 'r' => 0],
+      'footprint' => [['q' => 0, 'r' => 0]],
+      'facing' => 0,
+    ];
+    $runtime = (new CanonicalRoomProjectionService($db))->buildRuntimeRoom(
+      $this->resolvedRoom([$placement]),
+      ['runtime_room_id' => 'runtime-room', 'campaign_id' => 7]
+    );
+    $obstacle = $runtime['_contents_data']['obstacles'][0];
+    $this->assertSame('wall', $obstacle['campaign_definition']['category']);
+    $this->assertArrayNotHasKey('definition_snapshot', $obstacle);
+  }
 
   public function testBuildRuntimeRoomCarriesCampaignSourceMetadata(): void {
     $projection = new CanonicalRoomProjectionService();

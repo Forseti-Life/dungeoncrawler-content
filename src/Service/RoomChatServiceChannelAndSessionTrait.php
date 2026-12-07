@@ -31,6 +31,12 @@ trait RoomChatServiceChannelAndSessionTrait {
       $all_chat_for_party = $dungeon_data['rooms'][$room_index]['chat'] ?? [];
       $party_tail = end($all_chat_for_party);
       $party_msg = is_array($party_tail) ? (string) ($party_tail['message'] ?? '') : '';
+      if (is_array($party_tail)) {
+        $room_npcs = $this->scopeRoomNpcsByMessage(
+          $room_npcs,
+          $party_tail
+        );
+      }
       $addressed_party_npc = $this->resolveDirectlyAddressedNpc($room_npcs, $party_msg, FALSE);
       if ($addressed_party_npc === NULL) {
         foreach ($room_npcs as $candidate_npc) {
@@ -210,6 +216,29 @@ trait RoomChatServiceChannelAndSessionTrait {
     $response_text = $dialogue_payload['text'];
 
     $npc_message = $this->buildCharacterDialogueChatMessage($dialogue_payload);
+    $latest_channel_message = is_array($channel_chat) && $channel_chat !== []
+      ? end($channel_chat)
+      : NULL;
+    if ($channel_key === 'party') {
+      $npc_message = $this->decorateMessageWithSensoryScope(
+        $npc_message,
+        $dungeon_data,
+        $room_id,
+        (string) ($npc_ref ?: $target_entity)
+      );
+    }
+    else {
+      if (!is_array($latest_channel_message)
+        || !is_array($latest_channel_message['sensory_scope'] ?? NULL)) {
+        throw new \UnexpectedValueException(
+          'room_chat_sensory_scope_missing_for_channel_reply'
+        );
+      }
+      $npc_message['sensory_scope'] = $latest_channel_message['sensory_scope'];
+      $npc_message['sensory_scope']['speaker_ref'] =
+        (string) ($npc_ref ?: $target_entity);
+      $npc_message['sensory_scope']['speaker_character_id'] = NULL;
+    }
 
     // Persist the NPC reply.
     $dungeon_data['rooms'][$room_index]['chat'][] = $npc_message;
@@ -238,7 +267,13 @@ trait RoomChatServiceChannelAndSessionTrait {
 
     // Bridge NPC channel reply into hierarchical session system.
     $this->bridgeChannelReplyToSessionSystem(
-      $campaign_id, $room_id, $channel_key, $target_name, $target_entity, $response_text
+      $campaign_id,
+      $room_id,
+      $channel_key,
+      $target_name,
+      $target_entity,
+      $response_text,
+      $npc_message['sensory_scope']
     );
     $this->applyConversationQuestTouchpoint($campaign_id, $character_id, $room_id, $npc_ref, $target_name, [], $player_msg);
 
@@ -506,6 +541,11 @@ trait RoomChatServiceChannelAndSessionTrait {
         'character_id' => NULL,
         'user_id' => 0,
       ];
+      $system_msg = $this->decorateBroadcastMessageWithSensoryScope(
+        $system_msg,
+        $dungeon_data,
+        $room_id
+      );
       $dungeon_data['rooms'][$room_index]['chat'][] = $system_msg;
 
       $this->persistRoomChatSnapshotState($campaign_id, $dungeon_id, $dungeon_data);
@@ -706,7 +746,8 @@ trait RoomChatServiceChannelAndSessionTrait {
     string $message,
     string $type,
     ?int $character_id,
-    string $channel
+    string $channel,
+    array $sensory_scope = []
   ): void {
     if ($this->narrationEngine === NULL) {
       return;
@@ -728,7 +769,7 @@ trait RoomChatServiceChannelAndSessionTrait {
             $message,
             'dialogue',
             'public',
-            [],
+            ['sensory_scope' => $sensory_scope],
             TRUE
           );
           return;
@@ -745,9 +786,30 @@ trait RoomChatServiceChannelAndSessionTrait {
           'language' => 'Common',
           'volume' => 'normal',
           'perception_dc' => NULL,
-          'mechanical_data' => [],
+          'mechanical_data' => [
+            'sensory_scope' => $sensory_scope,
+          ],
           'visibility' => 'public',
         ];
+        try {
+          $event['speaker_actor'] = $character_id !== NULL
+            ? $this->resolveRoomChatActor(
+              $dungeon_data,
+              $character_id
+            )
+            : $this->resolveRoomChatActor(
+              $dungeon_data,
+              NULL,
+              $speaker
+            );
+        }
+        catch (\OutOfBoundsException $e) {
+          throw new \RuntimeException(
+            'Room chat session bridge requires a positioned speaker.',
+            0,
+            $e
+          );
+        }
 
         // Build present_characters from room entities and PC.
         $present_characters = $this->buildPresentCharactersFromDungeonData(
@@ -761,12 +823,14 @@ trait RoomChatServiceChannelAndSessionTrait {
       else {
         // Private channel (whisper/spell): record in dedicated session.
         $this->bridgeChannelMessageToSession(
-          $campaign_id, $room_id, $channel, $speaker, $type, $character_id, $message
+          $campaign_id, $room_id, $channel, $speaker, $type, $character_id,
+          $message, $sensory_scope
         );
       }
     }
     catch (\Throwable $e) {
-      $this->logger->warning('Session bridge error: @msg', ['@msg' => $e->getMessage()]);
+      $this->logger->error('Session bridge error: @msg', ['@msg' => $e->getMessage()]);
+      throw $e;
     }
   }
 
@@ -780,7 +844,8 @@ trait RoomChatServiceChannelAndSessionTrait {
     string $room_id,
     string $narrative,
     array $actions = [],
-    array $dice_rolls = []
+    array $dice_rolls = [],
+    array $sensory_scope = []
   ): void {
     if ($this->chatSessionManager === NULL) {
       return;
@@ -821,6 +886,7 @@ trait RoomChatServiceChannelAndSessionTrait {
         [
           'actions' => array_map(fn($a) => ['type' => $a['type'] ?? '', 'name' => $a['name'] ?? ''], $actions),
           'dice_rolls' => $dice_rolls,
+          'sensory_scope' => $sensory_scope,
         ],
         TRUE // feed up to dungeon + campaign
       );
@@ -860,7 +926,8 @@ trait RoomChatServiceChannelAndSessionTrait {
       }
     }
     catch (\Throwable $e) {
-      $this->logger->warning('Session bridge GM reply error: @msg', ['@msg' => $e->getMessage()]);
+      $this->logger->error('Session bridge GM reply error: @msg', ['@msg' => $e->getMessage()]);
+      throw $e;
     }
   }
 
@@ -874,7 +941,8 @@ trait RoomChatServiceChannelAndSessionTrait {
     string $channel_key,
     string $npc_name,
     string $npc_entity_ref,
-    string $response_text
+    string $response_text,
+    array $sensory_scope = []
   ): void {
     if ($this->chatSessionManager === NULL) {
       return;
@@ -936,13 +1004,14 @@ trait RoomChatServiceChannelAndSessionTrait {
           $response_text,
           'dialogue',
           'private',
-          [],
+          ['sensory_scope' => $sensory_scope],
           TRUE // feed up to campaign root
         );
       }
     }
     catch (\Throwable $e) {
-      $this->logger->warning('Session bridge channel reply error: @msg', ['@msg' => $e->getMessage()]);
+      $this->logger->error('Session bridge channel reply error: @msg', ['@msg' => $e->getMessage()]);
+      throw $e;
     }
   }
 
@@ -957,7 +1026,8 @@ trait RoomChatServiceChannelAndSessionTrait {
     string $speaker,
     string $type,
     ?int $character_id,
-    string $message
+    string $message,
+    array $sensory_scope = []
   ): void {
     if ($this->chatSessionManager === NULL) {
       return;
@@ -990,13 +1060,14 @@ trait RoomChatServiceChannelAndSessionTrait {
           $message,
           'dialogue',
           'private',
-          [],
+          ['sensory_scope' => $sensory_scope],
           TRUE
         );
       }
     }
     catch (\Throwable $e) {
-      $this->logger->warning('Session bridge channel message error: @msg', ['@msg' => $e->getMessage()]);
+      $this->logger->error('Session bridge channel message error: @msg', ['@msg' => $e->getMessage()]);
+      throw $e;
     }
   }
 
@@ -1315,6 +1386,14 @@ trait RoomChatServiceChannelAndSessionTrait {
     $game_state = is_array($dungeon_data['game_state'] ?? NULL) ? $dungeon_data['game_state'] : [];
     // Gather room NPCs with psychology profiles.
     $room_npcs = $this->gatherRoomNpcsWithProfiles($campaign_id, $room_id, $dungeon_data);
+    $room_meta = $dungeon_data['rooms'][$room_index] ?? [];
+    $latest_player_message = $this->latestPlayerRoomChatMessage($room_meta);
+    if (is_array($latest_player_message) && $character_id !== NULL) {
+      $room_npcs = $this->scopeRoomNpcsByMessage(
+        $room_npcs,
+        $latest_player_message
+      );
+    }
     $turn_log_key = uniqid('room_turn_', TRUE);
 
     // Initialize conversation attention state for this room.
@@ -1663,7 +1742,10 @@ trait RoomChatServiceChannelAndSessionTrait {
         $player_message,
         $gm_narrative,
         NULL,
-        $room_observation
+        $room_observation,
+        is_array($dungeon_data['rooms'][$room_index]['chat'] ?? NULL)
+          ? $dungeon_data['rooms'][$room_index]['chat']
+          : []
       );
       $this->recordDebugStage('npc.finalize_feed_sessions', $stage_started_at, [
         'mode' => 'no_messages',
@@ -1699,7 +1781,10 @@ trait RoomChatServiceChannelAndSessionTrait {
       $player_message,
       $gm_narrative,
       $spoken_refs,
-      $room_observation
+      $room_observation,
+      is_array($dungeon_data['rooms'][$room_index]['chat'] ?? NULL)
+        ? $dungeon_data['rooms'][$room_index]['chat']
+        : []
     );
     $this->recordDebugStage('npc.finalize_feed_sessions', $stage_started_at, [
       'mode' => 'with_messages',

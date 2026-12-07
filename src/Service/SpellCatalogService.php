@@ -14,13 +14,15 @@ use GuzzleHttp\ClientInterface;
  * - Heightened effect computation (specific-rank and cumulative-step entries)
  * - Spontaneous caster signature-spell heightening gate
  * - Innate spell daily consumption tracking
- * - Focus pool hard cap (3)
+ * - Focus rank/pool projection delegated to FocusSpellRuntimeService
  *
  * Ordinary spell definitions are sourced from dungeoncrawler_content_registry.
  * Bundled/intermediary JSON files exist to seed that table, but runtime reads
  * should not treat local files or service-local arrays as the source of truth.
  */
 class SpellCatalogService {
+
+  private readonly FocusSpellRuntimeService $focusRuntime;
 
   public const ARCHIVES_OF_NETHYS_SPELLS_URL = 'https://2e.aonprd.com/Spells.aspx';
 
@@ -110,9 +112,15 @@ class SpellCatalogService {
    */
   protected ?ClientInterface $httpClient = NULL;
 
-  public function __construct(?Connection $database = NULL, ?ClientInterface $http_client = NULL) {
+  public function __construct(
+    ?Connection $database = NULL,
+    ?ClientInterface $http_client = NULL,
+    ?FocusSpellRuntimeService $focus_runtime = NULL
+  ) {
     $this->database = $database;
     $this->httpClient = $http_client;
+    $this->focusRuntime = $focus_runtime
+      ?? new FocusSpellRuntimeService();
   }
 
   // -----------------------------------------------------------------------
@@ -138,6 +146,80 @@ class SpellCatalogService {
     }
 
     return NULL;
+  }
+
+  /**
+   * Whether a spell definition lacks a canonical runtime consumer.
+   */
+  public function requiresGmAdjudication(array $spell): bool {
+    foreach ((array) ($spell['mutations'] ?? []) as $mutation) {
+      if (is_array($mutation)
+        && strtolower((string) ($mutation['kind'] ?? ''))
+          === 'gm_adjudication') {
+        return FALSE;
+      }
+    }
+    foreach ([
+      'mutations',
+      'reaction',
+      'metamagic',
+      'repeat_action',
+      'sustain_trigger',
+      'effect_handler',
+      'handler',
+    ] as $mechanic) {
+      $value = $spell[$mechanic] ?? NULL;
+      if ((is_array($value) && $value !== [])
+        || (is_string($value) && trim($value) !== '')) {
+        return FALSE;
+      }
+    }
+    $conditions = array_values(array_filter(
+      array_map(
+        'strtolower',
+        array_map('strval', (array) ($spell['conditions_caused'] ?? []))
+      ),
+      static fn(string $condition): bool =>
+        $condition !== '' && $condition !== 'none'
+    ));
+    if ($conditions !== []
+      && (
+        !empty($spell['requires_attack_roll'])
+        || !in_array(
+          strtolower(trim((string) (
+            $spell['save_type'] ?? $spell['save'] ?? 'none'
+          ))),
+          ['', 'none'],
+          TRUE
+        )
+      )) {
+      return FALSE;
+    }
+    foreach ((array) ($spell['damage'] ?? []) as $damage) {
+      if (is_array($damage)
+        && trim((string) ($damage['formula'] ?? '')) !== ''
+        && strtolower(trim((string) ($damage['formula'] ?? '')))
+          !== 'none') {
+        return FALSE;
+      }
+    }
+    if (is_array($spell['healing'] ?? NULL)
+      && $spell['healing'] !== []) {
+      return FALSE;
+    }
+    if (is_scalar($spell['healing'] ?? NULL)
+      && trim((string) $spell['healing']) !== ''
+      && strtolower(trim((string) $spell['healing'])) !== 'none') {
+      return FALSE;
+    }
+    $normalized_id = strtolower(str_replace(
+      '-',
+      '_',
+      trim((string) ($spell['id'] ?? ''))
+    ));
+    return !in_array($normalized_id, [
+      'mage_armor',
+    ], TRUE);
   }
 
   /**
@@ -852,8 +934,7 @@ class SpellCatalogService {
    * @return int  Effective focus spell rank (1–10).
    */
   public function computeFocusSpellEffectiveRank(int $character_level): int {
-    $level = max(1, min(20, $character_level));
-    return (int) ceil($level / 2);
+    return $this->focusRuntime->effectiveRank($character_level);
   }
 
   /**
@@ -1065,11 +1146,7 @@ class SpellCatalogService {
    * @return int  Clamped pool size (1–3).
    */
   public function computeFocusPoolSize(array $char_state): int {
-    // Accept either an explicit size or a count of sources.
-    $raw = (int) ($char_state['focus_pool_size']
-      ?? $char_state['stats']['focus_pool_size']
-      ?? count($char_state['focus_sources'] ?? []));
-    return max(0, min(self::FOCUS_POOL_MAX, $raw));
+    return $this->focusRuntime->poolSize($char_state);
   }
 
   // -----------------------------------------------------------------------

@@ -33,7 +33,7 @@ class RelationshipManagerService {
    */
   public function isRelationshipStorageReady(): bool {
     return $this->database->schema()->tableExists(
-      'dungeoncrawler_content_relationships'
+      'dc_campaign_relationships'
     );
   }
 
@@ -41,14 +41,29 @@ class RelationshipManagerService {
    * Seeds campaign runtime relationships from library defaults.
    */
   public function seedLibraryRelationships(int $campaign_id): int {
-    return 0;
+    if ($campaign_id <= 0 || !$this->database->schema()->tableExists('dungeoncrawler_content_relationships')) {
+      return 0;
+    }
+    $inserted = 0;
+    $rows = $this->database->select('dungeoncrawler_content_relationships', 'r')
+      ->fields('r')
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    foreach ($rows as $row) {
+      $inserted += $this->upsertCampaignRelationship(
+        $campaign_id,
+        $this->canonicalRelationshipRow($row, $campaign_id),
+        TRUE
+      );
+    }
+    return $inserted;
   }
 
   /**
    * Seeds storyline-specific runtime relationships from normalized contacts.
    */
   public function seedStorylineContacts(int $campaign_id, array $storyline, array $context = []): array {
-    $attaching = trim((string) ($context['attachment_plan_id'] ?? '')) !== '';
+    $attaching = !empty($context['storyline_attachment']);
     if ($attaching && !$this->database->inTransaction()) {
       throw new \LogicException('Storyline attachment relationships require an active transaction.');
     }
@@ -217,8 +232,7 @@ class RelationshipManagerService {
   /**
    * Returns and persists tavern-brokered storyline contacts for a campaign.
    */
-  public function refreshCampaignStorylineContacts(int $campaign_id, string $broker_entity_id = 'npc_tavern_keeper'): array {
-    $this->ensureCampaignStorylineContactGraph($campaign_id);
+  public function refreshCampaignStorylineContacts(int $campaign_id, string $broker_entity_id = 'tavern_keeper'): array {
     return $this->buildCampaignStorylineContacts(
       $campaign_id,
       $broker_entity_id
@@ -228,7 +242,7 @@ class RelationshipManagerService {
   /**
    * Returns tavern-brokered storyline contacts.
    */
-  public function getCampaignStorylineContacts(int $campaign_id, string $broker_entity_id = 'npc_tavern_keeper'): array {
+  public function getCampaignStorylineContacts(int $campaign_id, string $broker_entity_id = 'tavern_keeper'): array {
     if (!$this->isRelationshipStorageReady()) {
       return [];
     }
@@ -279,65 +293,6 @@ class RelationshipManagerService {
   }
 
   /**
-   * Ensures bundled storylines and their broker/contact graph exist for a campaign.
-   */
-  protected function ensureCampaignStorylineContactGraph(int $campaign_id): void {
-    if ($campaign_id <= 0 || !$this->storylineManager) {
-      return;
-    }
-
-    $storylines = $this->database->select('dc_campaign_storylines', 's')
-      ->fields('s', ['storyline_id'])
-      ->condition('campaign_id', $campaign_id)
-      ->range(0, 50)
-      ->execute()
-      ->fetchAllAssoc('storyline_id');
-    if ($storylines === []) {
-      try {
-        $instantiated = $this->storylineManager->ensureBundledCampaignStorylines($campaign_id, [
-          'status' => 'available',
-          'priority_base' => 100,
-        ]);
-        $this->logger->info('Campaign storyline graph bootstrap: campaign={campaign_id} instantiated_count={instantiated_count} instantiated_storylines={instantiated_storylines}', [
-          'campaign_id' => $campaign_id,
-          'instantiated_count' => count($instantiated),
-          'instantiated_storylines' => implode(', ', array_values(array_filter(array_map(static function (array $storyline): string {
-            return (string) ($storyline['storyline_id'] ?? $storyline['template_id'] ?? '');
-          }, $instantiated)))),
-        ]);
-      }
-      catch (\Throwable $e) {
-        throw new \RuntimeException(sprintf(
-          'Campaign storyline graph bootstrap contract violation for campaign %d: %s',
-          $campaign_id,
-          $e->getMessage()
-        ), 0, $e);
-      }
-
-      $storylines = $this->database->select('dc_campaign_storylines', 's')
-        ->fields('s', ['storyline_id'])
-        ->condition('campaign_id', $campaign_id)
-        ->range(0, 50)
-        ->execute()
-        ->fetchAllAssoc('storyline_id');
-      if ($storylines === []) {
-        throw new \RuntimeException(sprintf(
-          'Campaign storyline graph bootstrap contract violation: campaign %d has no storylines after bundled bootstrap.',
-          $campaign_id
-        ));
-      }
-    }
-
-    $this->seedLibraryRelationships($campaign_id);
-    foreach (array_keys($storylines) as $storyline_id) {
-      $storyline = $this->storylineManager->getCampaignStoryline($campaign_id, (string) $storyline_id, TRUE);
-      if (is_array($storyline) && $storyline !== []) {
-        $this->seedStorylineContacts($campaign_id, $storyline);
-      }
-    }
-  }
-
-  /**
    * Lists outgoing runtime relationships for one entity.
    */
   public function listEntityRelationships(int $campaign_id, string $source_type, string $source_id): array {
@@ -345,8 +300,9 @@ class RelationshipManagerService {
       return [];
     }
 
-    $rows = $this->database->select('dungeoncrawler_content_relationships', 'r')
+    $rows = $this->database->select('dc_campaign_relationships', 'r')
       ->fields('r')
+      ->condition('campaign_id', $campaign_id)
       ->condition('source_type', $source_type)
       ->condition('source_id', $source_id)
       ->orderBy('relationship_type', 'ASC')
@@ -355,20 +311,7 @@ class RelationshipManagerService {
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
 
-    return $this->overlayCampaignRelationships(
-      $campaign_id,
-      array_map(
-        fn(array $row): array => $this->canonicalRelationshipRow(
-          $row,
-          $campaign_id
-        ),
-        $rows
-      ),
-      'source_type',
-      $source_type,
-      'source_id',
-      $source_id
-    );
+    return array_map(fn(array $row): array => $this->campaignRelationshipRow($row), $rows);
   }
 
   /**
@@ -379,8 +322,9 @@ class RelationshipManagerService {
       return [];
     }
 
-    $rows = $this->database->select('dungeoncrawler_content_relationships', 'r')
+    $rows = $this->database->select('dc_campaign_relationships', 'r')
       ->fields('r')
+      ->condition('campaign_id', $campaign_id)
       ->condition('target_type', $target_type)
       ->condition('target_id', $target_id)
       ->orderBy('relationship_type', 'ASC')
@@ -389,29 +333,13 @@ class RelationshipManagerService {
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
 
-    return $this->overlayCampaignRelationships(
-      $campaign_id,
-      array_map(
-        fn(array $row): array => $this->canonicalRelationshipRow(
-          $row,
-          $campaign_id
-        ),
-        $rows
-      ),
-      'target_type',
-      $target_type,
-      'target_id',
-      $target_id
-    );
+    return array_map(fn(array $row): array => $this->campaignRelationshipRow($row), $rows);
   }
 
   /**
    * Creates or updates one campaign relationship edge.
    */
   protected function upsertCampaignRelationship(int $campaign_id, array $relationship, bool $insert_only = FALSE, ?array $additions = NULL): int {
-    if ($insert_only) {
-      return 0;
-    }
     $source_type = $this->normalizeIdentifier((string) (
       $relationship['source_type'] ?? ''
     ));
@@ -442,13 +370,6 @@ class RelationshipManagerService {
         $target_id
       );
     }
-    $canonical = $this->database
-      ->select('dungeoncrawler_content_relationships', 'r')
-      ->fields('r')
-      ->condition('relationship_id', $relationship_id)
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
     $existing = $this->database
       ->select('dc_campaign_relationships', 'r')
       ->fields('r')
@@ -458,9 +379,10 @@ class RelationshipManagerService {
       ->execute()
       ->fetchAssoc();
 
-    $base = is_array($canonical)
-      ? $this->canonicalRelationshipRow($canonical, $campaign_id)
-      : [];
+    if ($insert_only && is_array($existing)) {
+      return 0;
+    }
+    $base = [];
     $baseline = $base;
     if (is_array($existing)) {
       $existing_state = $this->decodeJsonColumn(
@@ -476,9 +398,7 @@ class RelationshipManagerService {
     $desired = array_replace($baseline, [
       'campaign_id' => $campaign_id,
       'relationship_id' => $relationship_id,
-      'default_relationship_id' => is_array($canonical)
-        ? $relationship_id
-        : NULL,
+      'default_relationship_id' => $relationship['default_relationship_id'] ?? NULL,
       'source_type' => $source_type,
       'source_id' => $source_id,
       'target_type' => $target_type,
@@ -506,18 +426,6 @@ class RelationshipManagerService {
           : []),
       'updated_at' => time(),
     ]);
-    if (is_array($canonical) && $this->matchesCanonicalRelationship(
-      $desired,
-      $base
-    )) {
-      if (is_array($existing)) {
-        $this->database->delete('dc_campaign_relationships')
-          ->condition('id', (int) $existing['id'])
-          ->execute();
-      }
-      return 0;
-    }
-
     $fields = [
       'campaign_id' => $campaign_id,
       'relationship_id' => $relationship_id,
@@ -565,6 +473,11 @@ class RelationshipManagerService {
     $row['created_at'] = (int) ($row['created'] ?? 0);
     $row['updated_at'] = (int) ($row['updated'] ?? 0);
     unset($row['relationship_data'], $row['created'], $row['updated']);
+    return $row;
+  }
+
+  private function campaignRelationshipRow(array $row): array {
+    $row['relationship_state'] = $this->decodeJsonColumn($row['relationship_state'] ?? NULL);
     return $row;
   }
 

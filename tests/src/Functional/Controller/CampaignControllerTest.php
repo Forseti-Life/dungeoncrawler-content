@@ -392,7 +392,7 @@ class CampaignControllerTest extends BrowserTestBase {
       ],
     ];
 
-    $database->insert('dc_campaign_dungeons')
+    $database->insert('dc_campaign_maps')
       ->fields([
         'campaign_id' => $campaign_id,
         'dungeon_id' => 'resume-map-1',
@@ -496,7 +496,7 @@ class CampaignControllerTest extends BrowserTestBase {
       ])
       ->execute();
 
-    $database->insert('dc_campaign_dungeons')
+    $database->insert('dc_campaign_maps')
       ->fields([
         'campaign_id' => $campaign_id,
         'dungeon_id' => 'ready-map-1',

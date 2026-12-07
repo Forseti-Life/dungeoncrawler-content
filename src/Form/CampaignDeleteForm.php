@@ -4,13 +4,13 @@ namespace Drupal\dungeoncrawler_content\Form;
 
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Database\Connection;
-use Drupal\dungeoncrawler_content\Service\StorylineQuestSourceBindingStorage;
 use Drupal\Core\Cache\Cache;
 use Drupal\Core\Form\ConfirmFormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\Core\Url;
 use Drupal\dungeoncrawler_content\Service\ChatSessionManager;
+use Drupal\dungeoncrawler_content\Service\CampaignDeletionService;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -20,9 +20,9 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  *
  * Cascading delete removes:
  *   - dc_campaigns row
- *   - dc_campaign_dungeons rows
- *   - dc_campaign_rooms rows
- *   - dc_campaign_room_states rows
+ *   - dc_campaign_maps rows
+ *   - dc_campaign_districts rows
+ *   - dc_campaign_district_states rows
  *   - dc_campaign_content_registry rows
  *   - dc_campaign_characters (campaign instances only)
  *   - dc_campaign_quests + quest progress/log/reward/confirmation rows
@@ -140,8 +140,6 @@ class CampaignDeleteForm extends ConfirmFormBase {
   public function submitForm(array &$form, FormStateInterface $form_state) {
     $campaign_id = (int) $this->campaign->id;
     $campaign_name = (string) $this->campaign->name;
-    (new StorylineQuestSourceBindingStorage($this->database))
-      ->assertCampaignDeletionReady($campaign_id);
     $preserved_player_characters = $this->preservePlayerCharacters($campaign_id);
 
     // Cascading delete — order matters for foreign key safety.
@@ -158,37 +156,9 @@ class CampaignDeleteForm extends ConfirmFormBase {
       }
     }
 
-    // 2. Quest-scoped rows.
-    foreach ([
-      'dc_campaign_quest_confirmations',
-      'dc_campaign_quest_log',
-      'dc_campaign_quest_progress',
-      'dc_campaign_quest_rewards_claimed',
-      'dc_campaign_quests',
-    ] as $table) {
-      $this->deleteCampaignScopedRows($table, $campaign_id);
-    }
+    (new CampaignDeletionService($this->database))->deleteCampaignRows($campaign_id);
 
-    // 3. Campaign room/item/content rows.
-    foreach ([
-      'dc_campaign_item_instances',
-      'dc_campaign_content_registry',
-      'dc_campaign_room_states',
-      'dc_campaign_rooms',
-      'dc_campaign_dungeons',
-      'dc_campaign_members',
-      'dc_campaign_discord',
-    ] as $table) {
-      $this->deleteCampaignScopedRows($table, $campaign_id);
-    }
-
-    // 4. Campaign character instances. Preserve player PCs by detaching them
-    // back to the library slot before deleting campaign-only runtime rows.
-    $this->database->delete('dc_campaign_characters')
-      ->condition('campaign_id', $campaign_id)
-      ->execute();
-
-    // 5. Campaign record itself.
+    // Campaign record itself.
     $this->database->delete('dc_campaigns')
       ->condition('id', $campaign_id)
       ->execute();
@@ -218,18 +188,6 @@ class CampaignDeleteForm extends ConfirmFormBase {
     $form_state->setRedirectUrl($this->getCancelUrl());
   }
 
-  /**
-   * Delete rows from one campaign-scoped table when it exists.
-   */
-  protected function deleteCampaignScopedRows(string $table, int $campaign_id): void {
-    if (!$this->database->schema()->tableExists($table)) {
-      return;
-    }
-
-    $this->database->delete($table)
-      ->condition('campaign_id', $campaign_id)
-      ->execute();
-  }
 
   /**
    * Preserve player characters so campaign deletion does not destroy the roster.

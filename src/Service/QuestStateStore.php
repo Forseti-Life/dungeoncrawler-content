@@ -66,13 +66,6 @@ class QuestStateStore {
   }
 
   /**
-   * Finds a verified source binding for an instance, if one exists.
-   */
-  public function loadStorylineSourceBinding(array $instance): ?array {
-    return (new StorylineQuestSourceBindingStorage($this->database))->find($instance);
-  }
-
-  /**
    * Load all progress rows for exactly one quest.
    *
    * The owner selects the single best applicable scope from these rows using

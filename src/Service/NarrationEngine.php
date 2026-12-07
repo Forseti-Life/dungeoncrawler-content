@@ -100,6 +100,7 @@ class NarrationEngine {
   protected PromptManager $promptManager;
   protected GameplayActionProcessor $actionProcessor;
   protected NumberGenerationService $numberGeneration;
+  protected SensoryPerceptionService $sensoryPerception;
 
   public function __construct(
     Connection $database,
@@ -117,6 +118,7 @@ class NarrationEngine {
     $this->promptManager = $prompt_manager;
     $this->actionProcessor = $action_processor;
     $this->numberGeneration = $number_generation;
+    $this->sensoryPerception = new SensoryPerceptionService();
   }
 
   // =========================================================================
@@ -170,6 +172,8 @@ class NarrationEngine {
         'perception' => $pc['perception'] ?? ($pc['stats']['perception'] ?? 0),
         'languages' => $pc['languages'] ?? ['Common'],
         'senses' => $pc['senses'] ?? [],
+        'sensory' => $pc['sensory']
+          ?? ($pc['perception']['sensory'] ?? []),
         'conditions' => $pc['conditions'] ?? [],
         'position' => $pc['position'] ?? NULL,
       ];
@@ -189,8 +193,10 @@ class NarrationEngine {
         'perception' => $stats['perception'] ?? 0,
         'languages' => $ent['languages'] ?? ['Common'],
         'senses' => $ent['senses'] ?? [],
+        'sensory' => $ent['sensory']
+          ?? ($meta['sensory'] ?? []),
         'conditions' => $ent['conditions'] ?? ($meta['conditions'] ?? []),
-        'position' => $ent['position'] ?? NULL,
+        'position' => $ent['position'] ?? ($ent['placement']['hex'] ?? NULL),
       ];
     }
 
@@ -217,8 +223,10 @@ class NarrationEngine {
         'perception' => $stats['perception'] ?? 0,
         'languages' => $ent['languages'] ?? ['Common'],
         'senses' => $ent['senses'] ?? [],
+        'sensory' => $ent['sensory']
+          ?? ($meta['sensory'] ?? []),
         'conditions' => $ent['conditions'] ?? ($meta['conditions'] ?? []),
-        'position' => $ent['position'] ?? NULL,
+        'position' => $ent['position'] ?? ($ent['placement']['hex'] ?? NULL),
       ];
     }
 
@@ -799,6 +807,9 @@ class NarrationEngine {
     $event_type = $event['type'] ?? 'unknown';
     $volume = $event['volume'] ?? 'normal';
     $perception_dc = $event['perception_dc'] ?? NULL;
+    $speaker_actor = is_array($event['speaker_actor'] ?? NULL)
+      ? $event['speaker_actor']
+      : [];
 
     $result = [
       'can_perceive' => TRUE,
@@ -836,13 +847,39 @@ class NarrationEngine {
       }
     }
 
-    // Whispered speech — only adjacent characters hear.
-    if ($volume === 'whisper' && $event_type !== 'shout') {
-      // TODO: Check actual distance between speaker and character positions.
-      // For now, assume all characters in the room are close enough for whisper
-      // EXCEPT for the Perception-checkable aspect.
-      $result['full_detail'] = FALSE;
-      $result['partial_description'] = 'You notice someone whispering nearby but can\'t make out the words.';
+    $speech_events = [
+      'dialogue',
+      'speech',
+      'shout',
+      'npc_speech',
+      'whispered_speech',
+    ];
+    if (in_array($event_type, $speech_events, TRUE)
+      && $speaker_actor !== []
+      && (is_array($character['position'] ?? NULL)
+        || is_numeric($character['position_q'] ?? NULL))) {
+      $speech_volume = match ($volume) {
+        'whisper' => 'whisper',
+        'shout' => 'projected',
+        default => 'relaxed',
+      };
+      $hearing = $this->sensoryPerception->resolveCheckContext(
+        $character,
+        $speaker_actor,
+        [
+          'sense' => 'hearing',
+          'speaker_ref' => (string) (
+            $event['speaker_ref'] ?? ''
+          ),
+          'speech_volume' => $speech_volume,
+          'utterance' => (string) ($event['content'] ?? ''),
+        ]
+      );
+      $result['can_hear'] = !empty($hearing['available']);
+      if (!$result['can_hear']) {
+        $result['full_detail'] = FALSE;
+        $result['partial_description'] = NULL;
+      }
     }
 
     // Perception-gated events require a check.

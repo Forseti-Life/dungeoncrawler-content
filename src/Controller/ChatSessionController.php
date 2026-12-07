@@ -133,6 +133,17 @@ class ChatSessionController extends ControllerBase {
       $before_id = (int) $request->query->get('before_id', 0);
       $type_filter = $request->query->get('type');
       $order = $request->query->get('order', 'desc');
+      $character_id = (int) $request->query->get('character_id', 0);
+      if ($character_id <= 0
+        || !$this->chatService->hasCharacterAccess(
+          $campaign_id,
+          $character_id
+        )) {
+        return new JsonResponse([
+          'success' => FALSE,
+          'error' => 'character_id is required for sensory session scope.',
+        ], 400);
+      }
 
       if ($order === 'asc') {
         $after_id = (int) $request->query->get('after_id', 0);
@@ -141,6 +152,11 @@ class ChatSessionController extends ControllerBase {
       else {
         $messages = $this->sessionManager->getMessages($session_id, $limit, $before_id, $type_filter);
       }
+      $messages = $this->chatService
+        ->filterNormalizedChatMessagesForCharacter(
+          $messages,
+          $character_id
+        );
 
       return new JsonResponse([
         'success' => TRUE,
@@ -159,18 +175,11 @@ class ChatSessionController extends ControllerBase {
   }
 
   /**
-   * Post a message to a specific session.
+   * Reject direct writes that would bypass canonical chat sensory scope.
    *
    * POST /api/campaign/{campaign_id}/sessions/{session_id}/messages
    *
-   * Payload: {
-   *   "speaker": "Torgar",
-   *   "speaker_type": "player",
-   *   "speaker_ref": "85",
-   *   "message": "I search the chest.",
-   *   "message_type": "dialogue",
-   *   "visibility": "public"
-   * }
+   * Use the room or channel endpoint so audience is captured at write time.
    */
   public function postSessionMessage(int $campaign_id, int $session_id, Request $request): JsonResponse {
     if (!$this->chatService->hasCampaignAccess($campaign_id)) {
@@ -187,45 +196,10 @@ class ChatSessionController extends ControllerBase {
         return new JsonResponse(['success' => FALSE, 'error' => 'Session is not active'], 400);
       }
 
-      $payload = json_decode($request->getContent(), TRUE);
-      if (!is_array($payload)) {
-        return new JsonResponse(['success' => FALSE, 'error' => 'Invalid JSON payload'], 400);
-      }
-
-      $speaker = trim($payload['speaker'] ?? '');
-      $message = trim($payload['message'] ?? '');
-      if ($speaker === '' || $message === '') {
-        return new JsonResponse(['success' => FALSE, 'error' => 'speaker and message are required'], 400);
-      }
-
-      $speaker_type = $payload['speaker_type'] ?? 'player';
-      $speaker_ref = (string) ($payload['speaker_ref'] ?? '');
-
-      $session_type = strtolower(trim((string) ($session['session_type'] ?? '')));
-      if (!in_array($session_type, ['party', 'gm_private'], TRUE)) {
-        return new JsonResponse([
-          'success' => FALSE,
-          'error' => 'Direct writes are not allowed for this session type.',
-        ], 403);
-      }
-
-      $msg_id = $this->sessionManager->postMessage(
-        $session_id,
-        $campaign_id,
-        $speaker,
-        $speaker_type,
-        $speaker_ref,
-        $message,
-        $payload['message_type'] ?? 'dialogue',
-        $payload['visibility'] ?? 'public',
-        $payload['metadata'] ?? [],
-        $payload['feed_up'] ?? TRUE
-      );
-
       return new JsonResponse([
-        'success' => TRUE,
-        'data' => ['message_id' => $msg_id, 'session_id' => $session_id],
-      ]);
+        'success' => FALSE,
+        'error' => 'Direct session writes are disabled; use the canonical room or channel endpoint.',
+      ], 409);
     }
     catch (\Exception $e) {
       return new JsonResponse(['success' => FALSE, 'error' => 'An error occurred'], 500);
@@ -360,28 +334,30 @@ class ChatSessionController extends ControllerBase {
     }
 
     try {
-      $key = $this->sessionManager->partySessionKey($campaign_id);
-      $session = $this->sessionManager->loadSession($key);
-
-      if (!$session) {
+      $character_id = (int) $request->query->get('character_id', 0);
+      if ($character_id <= 0
+        || !$this->chatService->hasCharacterAccess(
+          $campaign_id,
+          $character_id
+        )) {
         return new JsonResponse([
-          'success' => TRUE,
-          'data' => [
-            'session_id' => NULL,
-            'messages' => [],
-          ],
-        ]);
+          'success' => FALSE,
+          'error' => 'character_id is required for sensory chat scope.',
+        ], 400);
       }
-
       $limit = min((int) ($request->query->get('limit', 50)), 200);
-      $before_id = (int) $request->query->get('before_id', 0);
-      $messages = $this->sessionManager->getMessages((int) $session['id'], $limit, $before_id);
+      $messages = $this->chatService->getCurrentCharacterChatHistory(
+        $campaign_id,
+        $character_id,
+        'party',
+        $limit
+      );
 
       return new JsonResponse([
         'success' => TRUE,
         'data' => [
-          'session_id' => (int) $session['id'],
-          'messages' => $this->formatMessages(array_reverse($messages)),
+          'session_id' => NULL,
+          'messages' => $messages,
         ],
       ]);
     }
@@ -410,35 +386,29 @@ class ChatSessionController extends ControllerBase {
 
       $speaker = trim($payload['speaker'] ?? '');
       $message = trim($payload['message'] ?? '');
-      if ($speaker === '' || $message === '') {
-        return new JsonResponse(['success' => FALSE, 'error' => 'speaker and message are required'], 400);
+      $character_id = (int) ($payload['character_id'] ?? $payload['speaker_ref'] ?? 0);
+      if ($speaker === '' || $message === '' || $character_id <= 0) {
+        return new JsonResponse(['success' => FALSE, 'error' => 'speaker, character_id, and message are required'], 400);
       }
-
-      // Ensure party session exists.
-      $root = $this->sessionManager->ensureCampaignSessions($campaign_id);
-      $key = $this->sessionManager->partySessionKey($campaign_id);
-      $session = $this->sessionManager->loadSession($key);
-
-      if (!$session) {
-        return new JsonResponse(['success' => FALSE, 'error' => 'Party session not found'], 500);
+      if (!$this->chatService->hasCharacterAccess($campaign_id, $character_id)) {
+        return new JsonResponse(['success' => FALSE, 'error' => 'Access denied'], 403);
       }
-
-      $msg_id = $this->sessionManager->postMessage(
-        (int) $session['id'],
+      $result = $this->chatService->postCurrentCharacterChatMessage(
         $campaign_id,
+        $character_id,
         $speaker,
-        'player',
-        (string) ($payload['speaker_ref'] ?? ''),
         $message,
-        'dialogue',
-        'public',
-        [],
-        TRUE
+        'party'
       );
 
       return new JsonResponse([
         'success' => TRUE,
-        'data' => ['message_id' => $msg_id, 'session_id' => (int) $session['id']],
+        'data' => [
+          'message_id' => (int) (
+            $result['message']['sequence_index'] ?? 0
+          ),
+          'session_id' => NULL,
+        ],
       ]);
     }
     catch (\Exception $e) {
@@ -777,6 +747,10 @@ class ChatSessionController extends ControllerBase {
    */
   protected function formatMessages(array $messages): array {
     return array_map(function ($msg) {
+      $metadata = is_array($msg['metadata'] ?? NULL)
+        ? $msg['metadata']
+        : [];
+      unset($metadata['sensory_scope']);
       return [
         'id' => (int) $msg['id'],
         'session_id' => (int) $msg['session_id'],
@@ -786,7 +760,7 @@ class ChatSessionController extends ControllerBase {
         'message' => $msg['message'] ?? '',
         'message_type' => $msg['message_type'] ?? 'narrative',
         'visibility' => $msg['visibility'] ?? 'public',
-        'metadata' => $msg['metadata'] ?? [],
+        'metadata' => $metadata,
         'source_message_id' => $msg['source_message_id'] ? (int) $msg['source_message_id'] : NULL,
         'created' => isset($msg['created']) ? (int) $msg['created'] : 0,
       ];

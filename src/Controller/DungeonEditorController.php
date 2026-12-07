@@ -535,7 +535,7 @@ class DungeonEditorController extends ControllerBase {
         throw new \InvalidArgumentException('validation_profile_invalid');
       }
 
-      return new JsonResponse(['data' => $this->dungeonEditor->validateDraft($draft_id, $profile)]);
+      return new JsonResponse(['data' => $this->dungeonEditor->validateAndStoreDraft($draft_id, $profile)]);
     }
     catch (\Throwable $exception) {
       return $this->errorResponse($exception);

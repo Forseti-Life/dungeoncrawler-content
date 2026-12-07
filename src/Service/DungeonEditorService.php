@@ -102,6 +102,12 @@ class DungeonEditorService {
     'district_infill_disconnected' => 'room_editor',
     'district_infill_port_blocked' => 'room_editor',
     'district_footprint_origin_mismatch' => 'draft_command',
+    'district_standard_hex_count' => 'room_editor',
+    'district_r10_shape_mismatch' => 'draft_command',
+    'district_h3_origin_missing' => 'draft_command',
+    'district_r10_id_conflict' => 'draft_command',
+    'district_r10_id_missing' => 'draft_command',
+    'district_r10_parent_mismatch' => 'draft_command',
     'district_surface_not_compiled' => 'outside_editor',
     'district_surface_not_published' => 'outside_editor',
     'district_surface_compile_failed' => 'draft_command',
@@ -411,24 +417,6 @@ class DungeonEditorService {
     if (!in_array($profile, ['editing', 'publication'], TRUE)) {
       throw new \InvalidArgumentException('validation_profile_invalid');
     }
-    $draft_id = $this->latestAccessibleDraftId($dungeon_id);
-    if ($draft_id !== NULL) {
-      $draft = $this->getDraft($draft_id);
-      $validation = $this->validateDraft($draft_id, $profile);
-      $status = $this->summarizeDraftState($draft, $validation);
-      return [
-        'dungeon_id' => $dungeon_id,
-        'name' => (string) ($draft['dungeon']['name'] ?? $dungeon_id),
-        'completion_percent' => (int) $status['completion_percent'],
-        'valid' => $validation['is_valid'],
-        'source' => 'active_draft',
-        'draft_id' => $draft_id,
-        'canonical_valid' => $validation['is_valid'],
-        'error_count' => (int) $validation['counts']['error'],
-        'warning_count' => (int) $validation['counts']['warning'],
-        'findings' => $validation['findings'],
-      ];
-    }
     $row = $this->database->select('dungeoncrawler_content_dungeons', 'd')
       ->fields('d', ['published_version_id'])
       ->condition('dungeon_id', $dungeon_id)
@@ -451,10 +439,7 @@ class DungeonEditorService {
         ]],
       ];
     }
-    $result = $this->validationStatusForPublishedVersion($dungeon_id, $version_id, $profile);
-    $result['source'] = 'published';
-    unset($result['version_id']);
-    return $result;
+    return $this->lastValidationStatus($dungeon_id, $profile);
   }
 
   /**
@@ -540,6 +525,7 @@ class DungeonEditorService {
     if ($draft['status'] !== 'active') {
       throw new \DomainException('draft_not_active');
     }
+
     $changed = $this->database->update('dungeoncrawler_content_dungeon_editor_drafts')
       ->fields([
         'status' => 'abandoned',
@@ -555,6 +541,16 @@ class DungeonEditorService {
       throw new \RuntimeException('revision_conflict');
     }
     return $this->getDraft($draft_id);
+  }
+
+  /**
+   * Removes an uncommitted draft used to assemble a campaign-only object.
+   */
+  public function discardRuntimeDraft(string $draft_id): void {
+    $this->database->delete('dungeoncrawler_content_dungeon_editor_drafts')
+      ->condition('draft_id', $draft_id)
+      ->condition('status', 'active')
+      ->execute();
   }
 
   /**
@@ -829,6 +825,60 @@ class DungeonEditorService {
       }
     }
     return array_values($result);
+  }
+
+  /**
+   * Canonical world placement for a district and any conflicting owners.
+   */
+  public function districtWorldPlacement(string $dungeon_id, ?array $aggregate = NULL): array {
+    $dungeon_id = trim($dungeon_id);
+    $context = '';
+    $cell = '';
+    $anchor = '';
+    if (is_array($aggregate)) {
+      $origin = H3SpatialHelper::districtOrigin($aggregate);
+      if ($origin !== NULL) {
+        $anchor = H3SpatialHelper::latLngToH3Index(
+          (float) $origin['latitude'],
+          (float) $origin['longitude'],
+          H3SpatialHelper::TACTICAL_RESOLUTION,
+        );
+        $cell = H3SpatialHelper::h3CellParent($anchor, H3SpatialHelper::DISTRICT_RESOLUTION);
+      }
+      $context = trim((string) ($aggregate['metadata']['map_context_id'] ?? ''));
+    }
+    if ($anchor === '' || $cell === '') {
+      foreach ($this->districtLocationCatalog(TRUE) as $location) {
+        if ((string) ($location['dungeon_id'] ?? '') !== $dungeon_id) {
+          continue;
+        }
+        $context = trim((string) ($location['map_context_id'] ?? ''));
+        $cell = strtolower(trim((string) ($location['h3_cell'] ?? '')));
+        $anchor = strtolower(trim((string) ($location['h3_anchor'] ?? '')));
+        break;
+      }
+    }
+    $conflicts = [];
+    if ($context !== '' && $cell !== '') {
+      foreach ($this->districtLocationCatalog(TRUE) as $location) {
+        $other = trim((string) ($location['dungeon_id'] ?? ''));
+        if ($other !== '' && $other !== $dungeon_id
+          && trim((string) ($location['map_context_id'] ?? '')) === $context
+          && strtolower(trim((string) ($location['h3_cell'] ?? ''))) === $cell) {
+          $conflicts[$other] = TRUE;
+        }
+      }
+    }
+    $placed = $context !== '' && $cell !== '' && $anchor !== '';
+    return [
+      'dungeon_id' => $dungeon_id,
+      'placed' => $placed,
+      'canonical_mapping' => $placed && $conflicts === [],
+      'map_context_id' => $placed ? $context : NULL,
+      'h3_cell' => $placed ? $cell : NULL,
+      'h3_anchor' => $placed ? $anchor : NULL,
+      'conflicts' => array_keys($conflicts),
+    ];
   }
 
   /**
@@ -1157,8 +1207,20 @@ class DungeonEditorService {
       'created_at' => NULL,
       'updated_at' => NULL,
     ];
-    $draft['validation'] = $this->validateAggregate($draft);
-    $draft['authoring_status'] = $this->summarizeDraftState($draft, $draft['validation'], FALSE);
+    $published_row = $this->loadLatestPublishedDraftRow($dungeon_id);
+    $run = $published_row !== NULL
+      ? $this->validationRunFromRow($published_row, 'publication')
+      : NULL;
+    $draft['validation'] = $run['validation'] ?? [
+      'schema_version' => 'dungeon-editor-validation-result-v1',
+      'profile' => 'publication',
+      'is_valid' => FALSE,
+      'findings' => [],
+      'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
+    ];
+    $draft['authoring_status'] = $run !== NULL
+      ? $run['status']
+      : $this->summarizeDraftState($draft, $draft['validation']);
     $draft['model'] = $this->describeDraft($draft, $draft['validation']);
     return $draft;
   }
@@ -1296,7 +1358,9 @@ class DungeonEditorService {
   public function getDraft(string $draft_id): array {
     $row = $this->loadDraftRow($draft_id);
     $draft = $this->decodeDraft($row);
-    $draft['validation'] = $this->validateAggregate($draft);
+    $run = $this->validationRunFromRow($row);
+    $draft['validation'] = $run['validation'];
+    $draft['authoring_status'] = $this->summarizeDraftState($draft, $draft['validation']);
     return $draft;
   }
 
@@ -1310,7 +1374,9 @@ class DungeonEditorService {
    */
   public function describe(string $draft_id): array {
     $row = $this->loadDraftRow($draft_id);
-    return $this->describeDraft($this->decodeDraft($row));
+    $draft = $this->decodeDraft($row);
+    $run = $this->validationRunFromRow($row);
+    return $this->describeDraft($draft, $run['validation']);
   }
 
   private function describeDraft(array $draft, ?array $validation = NULL): array {
@@ -1655,6 +1721,49 @@ class DungeonEditorService {
     return $this->validateAggregate($draft, $profile);
   }
 
+  public function validateAndStoreDraft(string $draft_id, string $profile = 'editing'): array {
+    $draft = $this->decodeDraft($this->loadDraftRow($draft_id));
+    $validation = $this->validateAggregate($draft, $profile);
+    $status = $this->summarizeDraftState($draft, $validation);
+    $this->storeValidationRun($draft, $profile, $validation, $status);
+    return $validation;
+  }
+
+  public function lastValidationStatus(string $dungeon_id, string $profile = 'publication'): array {
+    $draft_id = $this->latestAccessibleDraftId($dungeon_id);
+    $row = $draft_id !== NULL ? $this->loadDraftRow($draft_id) : $this->loadLatestPublishedDraftRow($dungeon_id);
+    if ($row === NULL) {
+      return [
+        'dungeon_id' => $dungeon_id,
+        'name' => $dungeon_id,
+        'completion_percent' => 0,
+        'valid' => FALSE,
+        'canonical_valid' => FALSE,
+        'error_count' => 0,
+        'warning_count' => 0,
+        'source' => 'not_validated',
+        'findings' => [],
+      ];
+    }
+    $draft = $this->decodeDraft($row);
+    $run = $this->validationRunFromRow($row, $profile);
+    $status = $this->summarizeDraftState($draft, $run['validation']);
+    return [
+      'dungeon_id' => $dungeon_id,
+      'name' => (string) ($draft['dungeon']['name'] ?? $dungeon_id),
+      'completion_percent' => (int) ($status['completion_percent'] ?? 0),
+      'valid' => (bool) ($run['validation']['is_valid'] ?? FALSE),
+      'source' => $draft['status'] === 'active' ? 'active_draft' : 'published',
+      'draft_id' => $draft['draft_id'],
+      'canonical_valid' => (bool) ($run['validation']['is_valid'] ?? FALSE),
+      'error_count' => (int) ($run['validation']['counts']['error'] ?? 0),
+      'warning_count' => (int) ($run['validation']['counts']['warning'] ?? 0),
+      'findings' => array_values((array) ($run['validation']['findings'] ?? [])),
+      'validated_at' => $run['validated_at'],
+      'validation_revision' => $run['revision'],
+    ];
+  }
+
   /**
    * Loads the current warning identities under the editor's draft access rules.
    */
@@ -1735,7 +1844,7 @@ class DungeonEditorService {
       'saved' => TRUE,
       'decision' => $decision,
       'warning_count' => count($warnings),
-      'current_state' => $this->summarizeDraftState($fresh_draft, $this->validateDraft($draft_id, 'editing')),
+      'current_state' => $this->summarizeDraftState($fresh_draft, $this->validateAndStoreDraft($draft_id, 'editing')),
       'assistant_response' => $message,
       'next_steps' => [],
     ];
@@ -2010,7 +2119,7 @@ class DungeonEditorService {
   /**
    * Compares a dungeon's rooms and default entrance with storyline briefs.
    */
-  private function storyFindings(array $dungeon): array {
+  private function storyFindings(array $dungeon, string $purpose = 'validation'): array {
     $placed = array_column($dungeon['room_placements'], 'room_id');
     if ($placed === []) {
       // Nothing is built yet; the status already says rooms are needed.
@@ -2024,7 +2133,7 @@ class DungeonEditorService {
     foreach ($this->storiesUsing((string) $dungeon['dungeon_id']) as $story) {
       $missing = array_values(array_unique(array_diff(array_column($story['rooms'], 'room_id'), $placed)));
       if ($missing !== []) {
-        $findings[] = $this->finding('warning', 'story_room_not_placed', sprintf(
+        $findings[] = $this->finding($purpose === 'command' ? 'warning' : 'error', 'story_room_not_placed', sprintf(
           "The storyline '%s' puts %d room(s) in this dungeon that are not placed: %s.",
           $story['title'],
           count($missing),
@@ -2033,7 +2142,7 @@ class DungeonEditorService {
       }
       if ($story['entrance_room'] !== '' && !in_array($story['entrance_room'], $placed, TRUE)) {
         if (!in_array($story['entrance_room'], $missing, TRUE)) {
-          $findings[] = $this->finding('warning', 'story_entrance_not_placed', sprintf(
+          $findings[] = $this->finding($purpose === 'command' ? 'warning' : 'error', 'story_entrance_not_placed', sprintf(
             "The storyline '%s' names '%s' as its entrance, but that room is not placed in this dungeon.",
             $story['title'],
             $story['entrance_room'],
@@ -3297,6 +3406,11 @@ class DungeonEditorService {
     foreach ($building_hexes as $id => $keys) {
       $worst = NULL;
       foreach ($keys as $key) {
+        // Buildings may overhang the street. Only footprint hexes actually on
+        // the street are measured for clear approach margin.
+        if (!isset($street_hexes[$key])) {
+          continue;
+        }
         [$q, $r] = array_map('intval', explode(':', $key));
         for ($dq = -$margin; $dq <= $margin; $dq++) {
           for ($dr = max(-$margin, -$dq - $margin); $dr <= min($margin, -$dq + $margin); $dr++) {
@@ -3519,7 +3633,7 @@ class DungeonEditorService {
       }
       foreach ($this->buildingsCrowdingStreetEdge($occupancy, $streets, $labels) as $crowded) {
         $findings[] = $this->finding('warning', 'district_building_near_street_edge', sprintf(
-          '%s is within %d hexes of the street edge or outside it; move it (remove the placement and plan it again, or place the building over a door nearer the centre of the street) so the party can walk around it.',
+          '%s is within %d hexes of the street edge; move it nearer the centre of the street so the party can walk around it.',
           $crowded['placement'], $crowded['margin']
         ), [], $crowded['hex']);
       }
@@ -3651,7 +3765,7 @@ class DungeonEditorService {
     if (($dungeon['kind'] ?? 'dungeon') === 'district' && $purpose !== 'command') {
       $findings = [...$findings, ...$this->districtSurfaceFindings($draft, $purpose === 'validation', !in_array(FALSE, $resolved, TRUE))];
     }
-    $findings = [...$findings, ...$this->storyFindings($dungeon)];
+    $findings = [...$findings, ...$this->storyFindings($dungeon, $purpose)];
     if ($this->imageValidation !== NULL) {
       $findings = [
         ...$findings,
@@ -3757,6 +3871,71 @@ class DungeonEditorService {
     }
     $this->assertDraftAccess($row);
     return $row;
+  }
+
+  private function loadLatestPublishedDraftRow(string $dungeon_id): ?array {
+    $row = $this->database->select('dungeoncrawler_content_dungeon_editor_drafts', 'd')
+      ->fields('d')
+      ->condition('dungeon_id', $dungeon_id)
+      ->condition('status', 'published')
+      ->orderBy('updated_at', 'DESC')
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    if (!is_array($row)) {
+      return NULL;
+    }
+    $this->assertDraftAccess($row);
+    return $row;
+  }
+
+  private function validationRunFromRow(array $row, string $profile = 'editing'): array {
+    $run = json_decode((string) ($row['last_validation_run'] ?? ''), TRUE);
+    if (is_array($run)
+      && (int) ($run['revision'] ?? -1) === (int) $row['revision']
+      && (string) ($run['payload_hash'] ?? '') === (string) $row['payload_hash']
+      && is_array($run['validation'] ?? NULL)
+      && is_array($run['status'] ?? NULL)) {
+      return $run;
+    }
+    $draft = $this->decodeDraft($row);
+    return [
+      'revision' => (int) $row['revision'],
+      'profile' => $profile,
+      'payload_hash' => (string) $row['payload_hash'],
+      'validated_at' => NULL,
+      'validation' => [
+        'schema_version' => 'dungeon-editor-validation-result-v1',
+        'profile' => $profile,
+        'draft_id' => $draft['draft_id'],
+        'revision' => (int) $draft['revision'],
+        'is_valid' => FALSE,
+        'findings' => [],
+        'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
+      ],
+      'status' => $this->summarizeDraftState($draft, [
+        'profile' => $profile,
+        'is_valid' => FALSE,
+        'counts' => ['error' => 0, 'warning' => 0, 'info' => 0],
+        'findings' => [],
+      ]),
+    ];
+  }
+
+  private function storeValidationRun(array $draft, string $profile, array $validation, array $status): void {
+    $this->database->update('dungeoncrawler_content_dungeon_editor_drafts')
+      ->fields(['last_validation_run' => json_encode([
+        'revision' => (int) $draft['revision'],
+        'profile' => $profile,
+        'payload_hash' => (string) $draft['payload_hash'],
+        'validated_at' => time(),
+        'validation' => $validation,
+        'status' => $status,
+      ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)])
+      ->condition('draft_id', $draft['draft_id'])
+      ->condition('revision', (int) $draft['revision'])
+      ->condition('payload_hash', $draft['payload_hash'])
+      ->execute();
   }
 
   private function decodeDraft(array $row): array {
@@ -3893,6 +4072,114 @@ class DungeonEditorService {
     $dungeon = $draft['dungeon'];
     $dungeon_id = (string) $dungeon['dungeon_id'];
     $findings = [];
+    $origin = H3SpatialHelper::districtOrigin($dungeon);
+    $world_mapping = $this->districtWorldPlacement($dungeon_id, $dungeon);
+    if ($origin !== NULL && $world_mapping['conflicts'] !== []) {
+      $findings[] = $this->finding(
+        'error',
+        'district_r10_id_conflict',
+        sprintf(
+          'District R10 identifier %s:%s conflicts with %s.',
+          (string) $world_mapping['map_context_id'],
+          (string) $world_mapping['h3_cell'],
+          implode(', ', $world_mapping['conflicts']),
+        ),
+        [],
+      );
+    }
+    if (!$world_mapping['placed']) {
+      $findings[] = $this->finding(
+        'error',
+        'district_r10_id_missing',
+        'District is missing its canonical H3 R10 world identifier.',
+        [],
+      );
+    }
+    if ($origin === NULL) {
+      $findings[] = $this->finding(
+        'error',
+        'district_h3_origin_missing',
+        'District H3 origin is required for the canonical R10 district layout.',
+        [],
+      );
+    }
+    $street_parents = [];
+    foreach ((array) ($dungeon['room_placements'] ?? []) as $placement) {
+      $room = $this->roomVersion((string) ($placement['version_id'] ?? ''));
+      if (!is_array($room) || ($room['room_type'] ?? '') !== 'street') {
+        continue;
+      }
+      $hex_count = count((array) ($room['hexes'] ?? []));
+      $expected_hex_count = 2401;
+      $expected_cells = [];
+      $first_projected = NULL;
+      if ($origin !== NULL && ($room['hexes'][0] ?? NULL) !== NULL) {
+        $first_level = RoomPlacementTransformer::toLevel($room['hexes'][0], $placement);
+        $first_projected = H3SpatialHelper::projectDungeonLevelCell(
+          $dungeon_id,
+          (int) $first_level['q'],
+          (int) $first_level['r'],
+          'district',
+          $origin,
+        );
+        $expected_cells = H3SpatialHelper::districtTacticalCells($first_projected['h3_index']);
+        $expected_hex_count = count($expected_cells);
+      }
+      if ($hex_count !== $expected_hex_count) {
+        $findings[] = $this->finding(
+          'error',
+          'district_standard_hex_count',
+          sprintf(
+            'District ground "%s" has %d hexes; the H3 R10 standard requires %d.',
+            (string) ($room['name'] ?? $placement['room_id'] ?? 'street'),
+            $hex_count,
+            $expected_hex_count,
+          ),
+          [['placement_id' => (string) ($placement['placement_id'] ?? '')]],
+        );
+      }
+      if ($origin !== NULL) {
+        $street_cells = [];
+        foreach ((array) ($room['hexes'] ?? []) as $hex) {
+          $level = RoomPlacementTransformer::toLevel($hex, $placement);
+          $projected = H3SpatialHelper::projectDungeonLevelCell(
+            $dungeon_id,
+            (int) $level['q'],
+            (int) $level['r'],
+            'district',
+            $origin,
+          );
+          $cell = (string) $projected['h3_index'];
+          $street_cells[$cell] = TRUE;
+          $street_parents[H3SpatialHelper::h3CellParent($cell, 10)] = TRUE;
+        }
+        if ($expected_cells !== []
+          && (count($street_cells) !== count($expected_cells)
+            || array_diff($expected_cells, array_keys($street_cells)) !== []
+            || array_diff(array_keys($street_cells), $expected_cells) !== [])) {
+          $findings[] = $this->finding(
+            'error',
+            'district_r10_shape_mismatch',
+            sprintf(
+              'District ground "%s" does not exactly cover its H3 R10 tactical-child shape.',
+              (string) ($room['name'] ?? $placement['room_id'] ?? 'street'),
+            ),
+            [['placement_id' => (string) ($placement['placement_id'] ?? '')]],
+          );
+        }
+      }
+    }
+    if (count($street_parents) > 1) {
+      $findings[] = $this->finding(
+        'error',
+        'district_r10_parent_mismatch',
+        sprintf(
+          'District ground spans %d H3 R10 parents; the standard district must fit within one.',
+          count($street_parents),
+        ),
+        [],
+      );
+    }
     if ($require_publication) {
       if (($draft['status'] ?? '') === 'published') {
         $version_id = (string) ($draft['published_version_id'] ?? '');

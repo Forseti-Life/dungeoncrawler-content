@@ -84,8 +84,8 @@ class CharacterListController extends ControllerBase {
           'character_id' => (int) $record->id,
           'step' => $step,
         ];
-        if ($campaign_id !== NULL) {
-          $continue_query['campaign_id'] = $campaign_id;
+        if ((int) ($record->campaign_id ?? 0) > 0) {
+          $continue_query['campaign_id'] = (int) $record->campaign_id;
         }
         $continue_url = Url::fromRoute('dungeoncrawler_content.character_setup', [], [
           'query' => $continue_query,

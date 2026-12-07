@@ -27,7 +27,7 @@ use Drupal\dungeoncrawler_content\Service\ObjectState\ObjectStateProviderInterfa
  *   allowlist). The store is a pure query lane, extracted only to break the DI
  *   cycle so exactly one current-state authority remains.
  * - {@see CanonicalDefinitionService} owns library definitions. Campaign
- *   copies take precedence over their canonical sources.
+ *   items use their campaign-owned definitions.
  *
  * Every read is guarded by {@see CampaignLifecycleService}: archived/legacy
  * campaigns hard-fail with `legacy_campaign_archived` and are never read by the
@@ -85,9 +85,8 @@ class ItemStateService implements ObjectStateProviderInterface {
    *   campaign is treated as not found (never silently substituted).
    *
    * @return array<string,mixed>
-   *   Canonical item-instance state: identity, canonical definition ref/version,
-   *   campaign, owner actor/entity, location/container/slot, quantity, state
-   *   flags (equipped/consumed/visibility), instance version/timestamps.
+   *   Item-instance state: identity, campaign definition reference, owner,
+   *   location, quantity, state flags and timestamps.
    *
    * @throws \InvalidArgumentException
    *   When the instance id is empty or the instance cannot be found.
@@ -118,8 +117,6 @@ class ItemStateService implements ObjectStateProviderInterface {
    */
   public function getRoomStates(int $campaign_id, string $room_id): array {
     $this->campaignLifecycle->assertLaunchable($campaign_id);
-    (new StorylineActorSourceBindingStorage($this->database))
-      ->assertCampaignInventoryCompositionReady($campaign_id);
     return array_map(
       fn(array $row): array => $this->assembleItemState($row),
       $this->itemInstanceStore->loadRoomRows($campaign_id, $room_id)
@@ -129,7 +126,7 @@ class ItemStateService implements ObjectStateProviderInterface {
   /**
    * Assemble the canonical current-state read from a raw item-instance row.
    *
-   * Guards the owning campaign first, then binds the canonical definition,
+   * Guards the owning campaign first, then binds the campaign definition,
    * then projects owner/location/quantity/state flags uniformly, isolated from
    * inventory list shape.
    *
@@ -147,10 +144,7 @@ class ItemStateService implements ObjectStateProviderInterface {
     if ($campaign_id !== NULL && $campaign_id > 0) {
       $this->campaignLifecycle->assertLaunchable($campaign_id);
     }
-    (new StorylineActorSourceBindingStorage($this->database))
-      ->assertCampaignInventoryCompositionReady($campaign_id);
-
-    // 2) Bind the canonical definition or explicitly transient item.
+    // 2) Bind the campaign definition or explicitly transient item.
     if ($item_id === '') {
       throw new \OutOfBoundsException('item_definition_missing: instance references no definition id.');
     }
@@ -163,7 +157,8 @@ class ItemStateService implements ObjectStateProviderInterface {
       );
     }
     else {
-      $definition = $this->canonicalDefinitions->requireCurrentCanonicalItem($item_id);
+      $source = (new CampaignItemDefinitionStorage($this->database))->require((int) $campaign_id, $item_id);
+      $definition = $this->canonicalDefinitions->campaignItemDefinitionRef($item_id, $source);
     }
 
     $location_type = strtolower(trim((string) ($row['location_type'] ?? '')));
@@ -182,9 +177,6 @@ class ItemStateService implements ObjectStateProviderInterface {
 
     $flags = $this->deriveStateFlags($state, $location_type, $quantity);
     $owner = $this->resolveOwner($location_type, $location_ref);
-    $version = isset($state['version']) && is_numeric($state['version'])
-      ? (int) $state['version']
-      : ($updated > 0 ? $updated : NULL);
     $updated_at = $this->firstNonEmptyString([
       $state['updated_at'] ?? NULL,
       $updated > 0 ? date(DATE_ATOM, $updated) : NULL,
@@ -205,7 +197,6 @@ class ItemStateService implements ObjectStateProviderInterface {
       'quantity' => $quantity,
       'flags' => $flags,
       'state' => $state,
-      'version' => $version,
       'updated_at' => $updated_at,
       'created' => $created,
       'updated' => $updated,
@@ -213,7 +204,7 @@ class ItemStateService implements ObjectStateProviderInterface {
   }
 
   /**
-   * Builds an attested definition reference from one temporary item instance.
+   * Builds a definition reference from one temporary item instance.
    */
   private function transientItemDefinitionRef(
     array $state,
@@ -240,64 +231,11 @@ class ItemStateService implements ObjectStateProviderInterface {
     }
     return [
       'definition_id' => $item_id,
-      'version' => 'transient-campaign-item-v1',
       'family' => 'item',
       'label' => $name,
       'category' => $category,
       'source_table' => 'dc_campaign_item_instances',
-      'source_hash' => hash(
-        'sha256',
-        json_encode([
-          'item_id' => $item_id,
-          'name' => $name,
-          'category' => $category,
-          'lifecycle' => $lifecycle,
-        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)
-      ),
     ];
-  }
-
-  /**
-   * Selects the instance or campaign's captured item source version.
-   */
-  public static function resolveSourceVersion(Connection $database, array $row, array $state): ?string {
-    $has_instance_version = array_key_exists('source_item_version', $state);
-    $source_version = $state['source_item_version'] ?? NULL;
-    $campaign_id = (int) ($row['campaign_id'] ?? 0);
-    if (!$has_instance_version && $campaign_id > 0) {
-      $item_id = (string) ($row['item_id'] ?? '');
-      $source_version = $database->select('dc_campaign_content_registry', 'r')
-        ->fields('r', ['source_version'])
-        ->condition('campaign_id', $campaign_id)
-        ->condition('content_type', 'item')
-        ->condition('content_id', $item_id)
-        ->condition('source_content_id', $item_id)
-        ->execute()->fetchField();
-      $source_version = $source_version === FALSE ? NULL : $source_version;
-    }
-    if ($source_version !== NULL || $has_instance_version) {
-      if (!is_string($source_version) || $source_version === '') {
-        throw new \UnexpectedValueException('item_instance_source_version_invalid:' . (string) ($row['item_instance_id'] ?? ''));
-      }
-      return $source_version;
-    }
-    return NULL;
-  }
-
-  /**
-   * Loads the campaign-owned copy when the item was projected into a campaign.
-   */
-  public static function loadCampaignItemSource(Connection $database, array $row): ?array {
-    $campaign_id = (int) ($row['campaign_id'] ?? 0);
-    if ($campaign_id <= 0 || !$database->schema()->tableExists('dc_campaign_content_registry')) {
-      return NULL;
-    }
-    $item_id = (string) ($row['item_id'] ?? '');
-    $source = $database->select('dc_campaign_content_registry', 'r')->fields('r')
-      ->condition('campaign_id', $campaign_id)->condition('content_type', 'item')
-      ->condition('content_id', $item_id)->condition('source_content_id', $item_id)
-      ->execute()->fetchAssoc();
-    return is_array($source) && !empty($source['source_version']) ? $source : NULL;
   }
 
   /**
@@ -426,14 +364,13 @@ class ItemStateService implements ObjectStateProviderInterface {
       self::class,
       self::AUTHORITY_SOURCE,
       $state,
-      isset($state['version']) ? (int) $state['version'] : NULL,
+      NULL,
       isset($state['updated_at']) ? (string) $state['updated_at'] : NULL,
       [
         'owner_kind' => (string) ($owner['type'] ?? 'unknown'),
         'is_equipped' => (bool) ($flags['equipped'] ?? FALSE),
         'is_consumed' => (bool) ($flags['consumed'] ?? FALSE),
         'is_hidden' => (bool) ($flags['hidden'] ?? FALSE),
-        'definition_version' => (string) ($state['definition']['version'] ?? ''),
       ],
     );
   }

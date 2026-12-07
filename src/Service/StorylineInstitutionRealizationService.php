@@ -39,7 +39,6 @@ class StorylineInstitutionRealizationService {
     protected readonly InstitutionNormalizationService $institutionNormalization,
     protected readonly InstitutionMembershipService $institutionMembership,
     protected readonly InstitutionDispositionMatrixService $institutionDispositionMatrix,
-    protected readonly InstitutionLibraryService $institutionLibrary,
   ) {}
 
   /**
@@ -128,15 +127,12 @@ class StorylineInstitutionRealizationService {
         'domain' => (string) ($institution['domain'] ?? ''),
         'display_name' => (string) ($institution['name'] ?? ''),
       ]);
-      if ($this->institutionLibrary->loadRow($normalized['normalized_label']) === NULL) {
-        throw new \RuntimeException(sprintf('Storyline "%s" institution "%s" has no record in the canonical institution library; a campaign only instantiates library institutions.', $storyline_id, $institution_id));
-      }
       $parent_id = trim((string) ($institution['parent_institution_id'] ?? ''));
       $subject = $this->campaignSubjectRegistry->resolveOrCreateInstitutionSubject($campaign_id, [
         'domain' => $normalized['domain'],
         'display_name' => $normalized['display_name'],
-        'source_asset_type' => InstitutionLibraryService::CAMPAIGN_SOURCE_ASSET_TYPE,
-        'source_asset_id' => $normalized['normalized_label'],
+        'source_asset_type' => 'storyline_institution',
+        'source_asset_id' => $institution_id,
         'parent_subject_id' => isset($institutions[$parent_id]) ? $parent_id : '',
         'metadata' => array_filter([
           'source_storyline_id' => $storyline_id,

@@ -41,15 +41,15 @@ class CharacterCreationStepController extends ControllerBase {
       $existing_draft = $this->database->select('dc_campaign_characters', 'c')
         ->fields('c', ['id'])
         ->condition('uid', (int) $this->currentUser()->id())
-        ->condition('campaign_id', 0)
-        ->condition('lifecycle_state', 'draft_library')
+        ->condition('campaign_id', $campaign_id)
+        ->condition('lifecycle_state', $campaign_id > 0 ? 'campaign_runtime' : 'draft_library')
         ->condition('status', 0)
         ->range(0, 1)
         ->execute()
         ->fetchField();
       if ($existing_draft) {
         $character_id = (int) $existing_draft;
-        $this->messenger()->addWarning($this->t('Resuming your existing draft character.'));
+        $this->messenger()->addWarning($this->t('Resuming your unfinished character.'));
       }
     }
     $query = [];
@@ -58,6 +58,9 @@ class CharacterCreationStepController extends ControllerBase {
       if (!$character || ((int) $character->uid !== (int) $this->currentUser()->id()
         && !$this->currentUser()->hasPermission('administer dungeoncrawler content'))) {
         throw new \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException();
+      }
+      if ((int) $character->campaign_id === 0 && $campaign_id > 0) {
+        throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('A library character cannot be edited as a campaign character.');
       }
       $data = json_decode($character->character_data, TRUE, 512, JSON_THROW_ON_ERROR);
       $query = ['character_id' => $character_id, 'step' => max(1, min(8, (int) ($data['step'] ?? 1)))];

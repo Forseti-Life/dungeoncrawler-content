@@ -23,15 +23,13 @@ use Psr\Log\LoggerInterface;
  */
 final class StorylineGenerationServiceTest extends UnitTestCase {
 
-  public function testBootstrapQuestUsesStorylinePublishedVersion(): void {
+  public function testBootstrapQuestUsesExistingCampaignInstance(): void {
     $generator = $this->createMock(QuestGeneratorService::class);
-    $generator->expects($this->once())->method('generateQuestFromTemplate')
-      ->with('quest', 65, $this->callback(static fn(array $context): bool => ($context['quest_template_version'] ?? NULL) === '1.0.2' && ($context['storyline_id'] ?? NULL) === 'story-instance'))
-      ->willReturn(['quest_id' => 'instance']);
+    $generator->expects($this->never())->method('generateQuestFromTemplate');
     $lifecycle = $this->createMock(StorylineQuestLifecycleService::class);
     $lifecycle->expects($this->once())->method('ensureOfferedQuestFromTemplateAndLoad')
-      ->with(65, 'quest', $this->isType('callable'), '1.0.2', 'story-instance')
-      ->willReturnCallback(static fn(int $campaign_id, string $template_id, callable $factory): array => $factory());
+      ->with(65, 'quest', $this->isType('callable'))
+      ->willReturn(['quest_id' => 'instance']);
     $lifecycle->method('loadQuestById')->willReturn(['quest_id' => 'instance']);
     $manager = $this->createMock(StorylineManagerService::class);
     $service = new class(
@@ -51,13 +49,34 @@ final class StorylineGenerationServiceTest extends UnitTestCase {
       'storyline_id' => 'story-instance',
       'storyline_data' => [
         'questline' => ['primary_quest_id' => 'quest'],
-        'metadata' => [
-          'quest_capture_contract' => 'published-v1',
-          'quest_source_captures' => [['quest_id' => 'quest', 'version' => '1.0.2']],
-        ],
       ],
     ];
     $this->assertSame(['quest_id' => 'instance'], $service->bootstrapQuest(65, $storyline));
+  }
+
+  public function testBootstrapQuestFailsWhenCampaignInstanceIsMissing(): void {
+    $generator = $this->createMock(QuestGeneratorService::class);
+    $generator->expects($this->never())->method('generateQuestFromTemplate');
+    $lifecycle = $this->createMock(StorylineQuestLifecycleService::class);
+    $lifecycle->method('ensureOfferedQuestFromTemplateAndLoad')
+      ->willReturnCallback(static fn(int $campaign_id, string $template_id, callable $factory): array => $factory());
+    $service = new class(
+      $this->createMock(Connection::class), $this->loggerFactory(), NULL,
+      $this->createMock(StorylineManagerService::class),
+      $this->createMock(CampaignStateService::class), new TreasureByLevelService(),
+      $this->createMock(UuidInterface::class), $lifecycle, NULL, $generator
+    ) extends StorylineGenerationService {
+      public function bootstrapQuest(int $campaign_id, array $storyline): ?array {
+        return $this->materializeBootstrapQuest($campaign_id, $storyline, []);
+      }
+    };
+
+    $this->expectException(\RuntimeException::class);
+    $this->expectExceptionMessage('Generated campaign quest quest is missing from campaign 65.');
+    $service->bootstrapQuest(65, [
+      'storyline_id' => 'story-instance',
+      'storyline_data' => ['questline' => ['primary_quest_id' => 'quest']],
+    ]);
   }
 
   public function testStorylineGenerationHardFailsWhenCanonicalCoreMissing(): void {

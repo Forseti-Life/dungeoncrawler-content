@@ -32,12 +32,10 @@ class ItemStateServiceTest extends TestCase {
   private function definitionRef(string $item_id = 'dagger'): array {
     return [
       'definition_id' => $item_id,
-      'version' => '1.2.0',
       'family' => 'item',
       'label' => ucfirst($item_id),
       'category' => 'weapon',
-      'source_table' => 'dungeoncrawler_content_registry',
-      'source_hash' => 'abc123',
+      'source_table' => 'dc_campaign_content_registry',
     ];
   }
 
@@ -57,10 +55,10 @@ class ItemStateServiceTest extends TestCase {
 
     $definitions = $this->createMock(CanonicalDefinitionService::class);
     if ($definition_exception !== NULL) {
-      $definitions->method('requireCurrentCanonicalItem')->willThrowException($definition_exception);
+      $definitions->method('campaignItemDefinitionRef')->willThrowException($definition_exception);
     }
     else {
-      $definitions->method('requireCurrentCanonicalItem')->willReturn($definition_ref ?? $this->definitionRef());
+      $definitions->method('campaignItemDefinitionRef')->willReturn($definition_ref ?? $this->definitionRef());
     }
 
     $lifecycle = $this->createMock(CampaignLifecycleService::class);
@@ -73,7 +71,12 @@ class ItemStateServiceTest extends TestCase {
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, state_data TEXT)');
-    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, source_content_id TEXT, source_version TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, source_content_id TEXT, source_version TEXT, name TEXT, schema_data TEXT)');
+    $db->insert('dc_campaign_content_registry')->fields([
+      'campaign_id' => 986, 'content_type' => 'item', 'content_id' => 'dagger',
+      'source_content_id' => 'dagger', 'source_version' => '1.0.0',
+      'name' => 'Campaign dagger', 'schema_data' => '{"item_type":"weapon"}',
+    ])->execute();
     return new ItemStateService($store, $definitions, $lifecycle, $db);
   }
 
@@ -108,7 +111,7 @@ class ItemStateServiceTest extends TestCase {
     $this->assertSame('dagger', $state['item_id']);
     $this->assertSame(986, $state['campaign_id']);
     $this->assertSame(['type' => 'character', 'ref' => '5435'], $state['owner']);
-    $this->assertSame('1.2.0', $state['definition']['version']);
+    $this->assertArrayNotHasKey('version', $state['definition']);
     $this->assertFalse($state['flags']['equipped']);
     $this->assertFalse($state['flags']['consumed']);
   }
@@ -117,7 +120,12 @@ class ItemStateServiceTest extends TestCase {
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, state_data TEXT)');
-    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, source_content_id TEXT, source_version TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, source_content_id TEXT, source_version TEXT, name TEXT, schema_data TEXT)');
+    $db->insert('dc_campaign_content_registry')->fields([
+      'campaign_id' => 986, 'content_type' => 'item', 'content_id' => 'dagger',
+      'source_content_id' => 'dagger', 'source_version' => '1.0.0',
+      'name' => 'Campaign dagger', 'schema_data' => '{"item_type":"weapon"}',
+    ])->execute();
     $db->query('CREATE TABLE {dc_campaign_item_instances} (item_instance_id TEXT, item_id TEXT, campaign_id INTEGER, location_type TEXT, location_ref TEXT, quantity INTEGER, state_data TEXT, created INTEGER, updated INTEGER)');
     foreach ([
       ['inst-1', 986, 'room', 'room-a', '{"hidden":true}'],
@@ -133,7 +141,7 @@ class ItemStateServiceTest extends TestCase {
       ])->execute();
     }
     $definitions = $this->createMock(CanonicalDefinitionService::class);
-    $definitions->method('requireCurrentCanonicalItem')->willReturn($this->definitionRef());
+    $definitions->method('campaignItemDefinitionRef')->willReturn($this->definitionRef());
     $lifecycle = $this->createMock(CampaignLifecycleService::class);
     $service = new ItemStateService(new ItemInstanceStore($db), $definitions, $lifecycle, $db);
     $states = $service->getRoomStates(986, 'room-a');
@@ -159,35 +167,44 @@ class ItemStateServiceTest extends TestCase {
       ], JSON_THROW_ON_ERROR),
     ]);
 
-    $state = $this->service($row)->getState('inst-1', 986);
+    $service = $this->service($row);
+    $state = $service->getState('inst-1', 986);
 
-    $this->assertSame(
-      'transient-campaign-item-v1',
-      $state['definition']['version']
-    );
+    $this->assertArrayNotHasKey('version', $state);
+    $this->assertArrayNotHasKey('version', $state['definition']);
+    $this->assertArrayNotHasKey('source_hash', $state['definition']);
     $this->assertSame(
       'dc_campaign_item_instances',
       $state['definition']['source_table']
     );
     $this->assertSame('consumable', $state['definition']['category']);
+    $envelope = $service->getObjectState(ObjectRef::create('item', 'inst-1', ['campaign_id' => 986]))->toArray();
+    $this->assertNull($envelope['version']);
+    $this->assertArrayNotHasKey('definition_version', $envelope['projection']);
   }
 
-  public function testVersionedInstanceUsesCurrentCanonicalDefinition(): void {
+  public function testVersionedInstanceUsesCampaignDefinitionWithoutVersion(): void {
     $store = $this->createMock(ItemInstanceStore::class);
     $store->method('loadInstanceRow')->willReturn($this->row([
       'state_data' => '{"source_item_version":"1.0.0"}',
     ]));
     $definitions = $this->createMock(CanonicalDefinitionService::class);
-    $definitions->expects($this->once())->method('requireCurrentCanonicalItem')
-      ->with('dagger')->willReturn($this->definitionRef());
+    $definitions->expects($this->once())->method('campaignItemDefinitionRef')
+      ->willReturn($this->definitionRef());
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, state_data TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, source_content_id TEXT, source_version TEXT, name TEXT, schema_data TEXT)');
+    $db->insert('dc_campaign_content_registry')->fields([
+      'campaign_id' => 986, 'content_type' => 'item', 'content_id' => 'dagger',
+      'source_content_id' => 'dagger', 'source_version' => '1.0.0',
+      'name' => 'Campaign dagger', 'schema_data' => '{"item_type":"weapon"}',
+    ])->execute();
     $service = new ItemStateService($store, $definitions, $this->createMock(CampaignLifecycleService::class), $db);
-    $this->assertSame('1.2.0', $service->getState('inst-1', 986)['definition']['version']);
+    $this->assertArrayNotHasKey('version', $service->getState('inst-1', 986)['definition']);
   }
 
-  public function testItemUsesCurrentPublicationInsteadOfCampaignCopy(): void {
+  public function testItemUsesCampaignCopyWhenCanonicalChanges(): void {
     $store = $this->createMock(ItemInstanceStore::class);
     $store->method('loadInstanceRow')->willReturn($this->row([
       'state_data' => '{"source_item_version":"1.0.0"}',
@@ -213,9 +230,9 @@ class ItemStateServiceTest extends TestCase {
     $definitions = new CanonicalDefinitionService($db, new \Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator());
     $service = new ItemStateService($store, $definitions, $this->createMock(CampaignLifecycleService::class), $db);
     $definition = $service->getState('inst-1', 986)['definition'];
-    $this->assertSame('3.0.0', $definition['version']);
-    $this->assertSame('Canonical dagger', $definition['label']);
-    $this->assertSame('dungeoncrawler_content_registry', $definition['source_table']);
+    $this->assertArrayNotHasKey('version', $definition);
+    $this->assertSame('Campaign dagger', $definition['label']);
+    $this->assertSame('dc_campaign_content_registry', $definition['source_table']);
   }
 
   public function testStaleInstancePinDoesNotSelectCanonicalVersion(): void {
@@ -224,25 +241,36 @@ class ItemStateServiceTest extends TestCase {
       'state_data' => '{"source_item_version":null}',
     ]));
     $definitions = $this->createMock(CanonicalDefinitionService::class);
-    $definitions->expects($this->once())->method('requireCurrentCanonicalItem')
-      ->with('dagger')->willReturn($this->definitionRef());
+    $definitions->expects($this->once())->method('campaignItemDefinitionRef')
+      ->willReturn($this->definitionRef());
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, state_data TEXT)');
-    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, source_content_id TEXT, source_version TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, source_content_id TEXT, source_version TEXT, name TEXT, schema_data TEXT)');
+    $db->insert('dc_campaign_content_registry')->fields([
+      'campaign_id' => 986, 'content_type' => 'item', 'content_id' => 'dagger',
+      'source_content_id' => 'dagger', 'source_version' => '1.0.0',
+      'name' => 'Campaign dagger', 'schema_data' => '{"item_type":"weapon"}',
+    ])->execute();
     $service = new ItemStateService($store, $definitions, $this->createMock(CampaignLifecycleService::class), $db);
 
-    $this->assertSame('1.2.0', $service->getState('inst-1', 986)['definition']['version']);
+    $this->assertArrayNotHasKey('version', $service->getState('inst-1', 986)['definition']);
   }
 
   /**
    * Single-item reads cannot resolve mutable definitions in a bound campaign.
    */
-  public function testBoundCampaignItemReadsFailBeforeDefinitionResolution(): void {
+  public function testBoundCampaignActorDoesNotBlockItemReads(): void {
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, uuid TEXT, instance_id TEXT, source_character_id INTEGER, state_data TEXT)');
     $db->query('CREATE TABLE {dc_storyline_actor_source_bindings} (campaign_character_id INTEGER PRIMARY KEY, actor_uuid TEXT, campaign_id INTEGER, instance_id TEXT, actor_id TEXT, source_character_id INTEGER, source_hash TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, source_content_id TEXT, source_version TEXT, name TEXT, schema_data TEXT)');
+    $db->insert('dc_campaign_content_registry')->fields([
+      'campaign_id' => 986, 'content_type' => 'item', 'content_id' => 'dagger',
+      'source_content_id' => 'dagger', 'source_version' => '1.0.0',
+      'name' => 'Campaign dagger', 'schema_data' => '{"item_type":"weapon"}',
+    ])->execute();
     $db->insert('dc_campaign_characters')->fields([
       'id' => 1,
       'campaign_id' => 986,
@@ -265,17 +293,12 @@ class ItemStateServiceTest extends TestCase {
       fn(string $id): array => $this->row(['location_type' => $id])
     );
     $definitions = $this->createMock(CanonicalDefinitionService::class);
-    $definitions->expects($this->never())->method('requireCanonicalDefinitionRef');
+    $definitions->method('campaignItemDefinitionRef')->willReturn($this->definitionRef());
     $lifecycle = $this->createMock(CampaignLifecycleService::class);
     $service = new ItemStateService($store, $definitions, $lifecycle, $db);
     foreach (['carried', 'container', 'room'] as $location) {
-      try {
-        $service->getState($location, 986);
-        $this->fail('A source-bound campaign must not read mutable item definitions.');
-      }
-      catch (\LogicException $exception) {
-        $this->assertSame('storyline_actor_inventory_composition_unavailable:1', $exception->getMessage());
-      }
+      $state = $service->getState($location, 986);
+      $this->assertSame('dc_campaign_content_registry', $state['definition']['source_table']);
     }
   }
 
@@ -442,7 +465,20 @@ class ItemStateServiceTest extends TestCase {
    * getObjectState returns a canonical envelope with self-owner and projection.
    */
   public function testObjectStateEnvelope(): void {
-    $row = $this->row(['location_type' => 'worn', 'state_data' => json_encode(['equipped' => TRUE])]);
+    $row = $this->row([
+      'location_type' => 'worn',
+      'state_data' => json_encode([
+        'name' => 'Temporary dagger',
+        'type' => 'weapon',
+        'equipped' => TRUE,
+        'transient_campaign_item' => [
+          'schema_version' => 'transient-campaign-item-v1',
+          'source_definition' => 'spell:temporary_dagger',
+          'created_at' => 1000,
+          'expires_at' => 1600,
+        ],
+      ], JSON_THROW_ON_ERROR),
+    ]);
     $service = $this->service($row);
 
     $envelope = $service->getObjectState(ObjectRef::create('item', 'inst-1', ['campaign_id' => 986]));
@@ -456,7 +492,8 @@ class ItemStateServiceTest extends TestCase {
     $this->assertSame(ItemStateService::AUTHORITY_SOURCE, $array['authority']['source']);
     $this->assertTrue($array['projection']['is_equipped']);
     $this->assertSame('character', $array['projection']['owner_kind']);
-    $this->assertSame('1.2.0', $array['projection']['definition_version']);
+    $this->assertNull($array['version']);
+    $this->assertArrayNotHasKey('definition_version', $array['projection']);
   }
 
   /**

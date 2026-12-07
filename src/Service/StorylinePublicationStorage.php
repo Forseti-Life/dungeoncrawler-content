@@ -173,6 +173,52 @@ final class StorylinePublicationStorage {
   }
 
   /**
+   * Loads the highest published version of a storyline.
+   */
+  public function loadLatestPublished(string $template_id): array {
+    if ($template_id === '' || trim($template_id) !== $template_id) {
+      throw new \InvalidArgumentException('storyline_publication_reference_invalid');
+    }
+    $rows = $this->database->select(self::TABLE, 'v')
+      ->fields('v', ['publication_id', 'template_data', 'created_at'])
+      ->condition('template_id', $template_id)
+      ->condition('is_publication', 1)
+      ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    $latest = NULL;
+    $ambiguous = FALSE;
+    foreach ($rows as $row) {
+      $definition = json_decode((string) $row['template_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+      $version = $definition['metadata']['version'] ?? $definition['version'] ?? NULL;
+      if (!is_array($definition) || ($definition['template_id'] ?? NULL) !== $template_id
+        || !is_string($version) || trim($version) === '') {
+        continue;
+      }
+      $comparison = $latest === NULL ? 1 : version_compare($version, $latest['version']);
+      if ($comparison > 0) {
+        $latest = [
+          'publication_id' => (string) $row['publication_id'],
+          'template_id' => $template_id,
+          'template_data' => $definition,
+          'version' => $version,
+          'created_at' => (int) $row['created_at'],
+          'is_publication' => TRUE,
+        ];
+        $ambiguous = FALSE;
+      }
+      elseif ($comparison === 0) {
+        $ambiguous = TRUE;
+      }
+    }
+    if ($latest === NULL) {
+      throw new \OutOfBoundsException('storyline_publication_not_found:' . $template_id);
+    }
+    if ($ambiguous) {
+      throw new \UnexpectedValueException('storyline_publication_version_ambiguous:' . $template_id . ':' . $latest['version']);
+    }
+    return $latest;
+  }
+
+  /**
    * Requires valid storage metadata before trusting or replaying a snapshot.
    */
   private static function assertValidMetadata(array $row, string $publication_id): void {

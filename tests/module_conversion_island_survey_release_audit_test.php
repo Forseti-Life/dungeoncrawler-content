@@ -146,7 +146,7 @@ try {
   $objectives = is_array($quest) ? json_decode((string) $quest['generated_objectives'], TRUE, 512, JSON_THROW_ON_ERROR) : [];
   if ($campaign_id <= 0 || ($quest['status'] ?? NULL) !== 'offered'
     || count((array) ($objectives[0]['objectives'] ?? [])) !== 10
-    || (int) $database->select('dc_campaign_rooms', 'r')->condition('campaign_id', $campaign_id)->countQuery()->execute()->fetchField() !== 10) {
+    || (int) $database->select('dc_campaign_districts', 'r')->condition('campaign_id', $campaign_id)->countQuery()->execute()->fetchField() !== 10) {
     throw new \RuntimeException('Survey launch must materialize ten rooms and an offered ten-scene quest.');
   }
   $source_links = (int) $database->select('dungeoncrawler_content_connections', 'c')
@@ -174,7 +174,7 @@ if ($database->select('dungeoncrawler_content_module_releases', 'r')
   ->fields('r', ['publication_status'])->condition('release_id', $release_id)->execute()->fetchField() !== $expected_status) {
   throw new \RuntimeException('Rollback trial changed the Island survey publication status.');
 }
-if ((int) $database->select('dc_campaign_rooms', 'r')->condition('campaign_id', $campaign_id)->countQuery()->execute()->fetchField() !== 0
+if ((int) $database->select('dc_campaign_districts', 'r')->condition('campaign_id', $campaign_id)->countQuery()->execute()->fetchField() !== 0
   || (int) $database->select('dc_campaign_quests', 'q')->condition('campaign_id', $campaign_id)->countQuery()->execute()->fetchField() !== 0) {
   throw new \RuntimeException('Rollback trial left campaign rooms or quests behind.');
 }

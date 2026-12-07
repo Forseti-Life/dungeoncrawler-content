@@ -22,6 +22,9 @@ class RoomNpcProfileGathererTest extends UnitTestCase {
     $entities = [
       ['entity_instance_id' => 'placed-1', 'entity_ref' => ['content_id' => 'guard'], 'entity_type' => 'npc', 'placement' => ['room_id' => 'room']],
       ['entity_instance_id' => 'placed-2', 'entity_ref' => ['content_id' => 'guard'], 'entity_type' => 'npc', 'placement' => ['room_id' => 'room']],
+      ['entity_instance_id' => 'creature-1', 'entity_ref' => ['content_type' => 'creature'], 'placement' => ['room_id' => 'room']],
+      ['entity_instance_id' => 'pc-1', 'entity_type' => 'player_character', 'placement' => ['room_id' => 'room']],
+      ['entity_instance_id' => 'creature-2', 'entity_type' => 'creature', 'placement' => ['room_id' => 'elsewhere']],
     ];
     $loaded = [];
     $result = RoomNpcProfileGatherer::gather(
@@ -38,7 +41,7 @@ class RoomNpcProfileGathererTest extends UnitTestCase {
       static fn(): array => [],
       static fn(): NULL => NULL
     );
-    $this->assertSame(['placed-1', 'placed-2'], $loaded);
+    $this->assertSame(['placed-1', 'placed-2', 'creature-1'], $loaded);
     $this->assertSame($loaded, $result);
   }
 

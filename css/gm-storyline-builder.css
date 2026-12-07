@@ -378,6 +378,132 @@
   border-bottom: 1px solid rgba(186, 143, 76, 0.26);
 }
 
+.gm-storyline-wizard__row--compact-object {
+  min-height: 0;
+}
+
+.gm-storyline-wizard__row--compact-object > :not(.gm-storyline-wizard__row-headline):not(.gm-storyline-wizard__compact-object) {
+  display: none;
+}
+
+.gm-storyline-wizard__compact-object {
+  align-items: center;
+  display: flex;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.gm-storyline-wizard__compact-object-preview {
+  flex: 0 0 3rem;
+  height: 3rem;
+  overflow: hidden;
+  border: 1px solid rgba(240, 200, 122, 0.3);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.gm-storyline-wizard__compact-object-preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.gm-storyline-wizard__compact-object-link {
+  flex: 1 1 auto;
+  font-weight: 600;
+}
+
+.gm-storyline-wizard__compact-object-score {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.character-setup-page__tab-findings {
+  margin: 0.35rem 0 0;
+  padding-left: 1rem;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+.character-setup-page__tab-finding {
+  display: grid;
+  gap: 0.35rem;
+  margin-bottom: 0.45rem;
+}
+
+.character-setup-page__tab-finding-action {
+  justify-self: start;
+  font-size: 0.72rem;
+}
+
+.character-setup-page__tab-finding--error {
+  color: #fecaca;
+}
+
+.character-setup-page__tab-finding--warning {
+  color: #fde68a;
+}
+
+.gm-storyline-wizard__outline-card > :not(header) {
+  display: none;
+}
+
+.gm-storyline-wizard__section-validation {
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid rgba(240, 200, 122, 0.3);
+  border-radius: 10px;
+  background: rgba(8, 12, 22, 0.5);
+}
+
+.gm-storyline-wizard__section-validation ul {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
+}
+
+.gm-storyline-wizard__section-validation-item--error {
+  color: #fecaca;
+}
+
+.gm-storyline-wizard__section-validation-item--warning {
+  color: #fde68a;
+}
+
+.gm-storyline-wizard__world-row {
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr) auto;
+  gap: 0.25rem 0.75rem;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+
+.gm-storyline-wizard__world-preview {
+  grid-row: 1 / span 2;
+  width: 3rem;
+  height: 3rem;
+  overflow: hidden;
+  border: 1px solid rgba(240, 200, 122, 0.3);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.gm-storyline-wizard__world-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.gm-storyline-wizard__world-link {
+  min-width: 0;
+  font-weight: 600;
+}
+
+.gm-storyline-wizard__world-row small {
+  grid-column: 2 / 4;
+}
+
 .gm-storyline-wizard__row-category {
   flex: 0 0 auto;
   padding: 0.2rem 0.5rem;
