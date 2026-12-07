@@ -142,6 +142,59 @@ export function renderWarningReview(link, status) {
   }
 }
 
+export function setInlineWarningAvailability(link, disabled, notice) {
+  const section = link?.parentElement?.nextElementSibling;
+  if (!section?.hasAttribute('data-editor-inline-warnings')) return;
+  section.querySelectorAll('[data-editor-warning-action]').forEach((button) => {
+    button.disabled = disabled;
+  });
+  const message = section.querySelector('[data-editor-warning-notice]');
+  if (message) message.textContent = notice || 'Accepted warnings remain visible and can be reopened. Errors cannot be accepted.';
+}
+
+export function renderInlineWarningReview(reviewLink, status, options = {}) {
+  renderWarningReview(reviewLink, status);
+  if (!reviewLink || !options.onWarningDecision) return;
+  let inlineWarnings = reviewLink.parentElement.nextElementSibling;
+  if (!inlineWarnings?.hasAttribute('data-editor-inline-warnings')) {
+    inlineWarnings = document.createElement('div');
+    inlineWarnings.dataset.editorInlineWarnings = '';
+    reviewLink.parentElement.insertAdjacentElement('afterend', inlineWarnings);
+  }
+  const warnings = Object.entries(status?.reviewable_warnings || {});
+  inlineWarnings.hidden = warnings.length === 0;
+  inlineWarnings.replaceChildren();
+  if (!warnings.length) return;
+  reviewLink.hidden = true;
+  const heading = document.createElement('strong');
+  heading.textContent = 'Warnings';
+  const notice = document.createElement('p');
+  notice.dataset.editorWarningNotice = '';
+  notice.setAttribute('role', 'status');
+  const list = document.createElement('ul');
+  warnings.forEach(([id, warning]) => {
+    const item = document.createElement('li');
+    const message = document.createElement('span');
+    message.textContent = warning.message;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-secondary btn-sm';
+    button.dataset.editorWarningAction = '';
+    button.dataset.editorWarningId = id;
+    button.textContent = warning.accepted ? 'Reopen warning' : 'Accept warning';
+    button.addEventListener('click', () => options.onWarningDecision(id, warning.accepted, status));
+    item.append(message, document.createTextNode(' '), button);
+    list.appendChild(item);
+  });
+  inlineWarnings.append(heading, notice, list);
+  setInlineWarningAvailability(reviewLink, !!options.disabled, options.notice);
+  if (options.pendingWarningIds) {
+    inlineWarnings.querySelectorAll('[data-editor-warning-action]').forEach((button) => {
+      if (options.pendingWarningIds.has(button.dataset.editorWarningId)) button.disabled = true;
+    });
+  }
+}
+
 export function renderEditorDraftStatus(card, status, options = {}) {
   if (!card) return;
   const page = card.closest('.editor-page') || card;
@@ -161,7 +214,15 @@ export function renderEditorDraftStatus(card, status, options = {}) {
     details.textContent = ` (District room · (${Number(origin.q || 0)}, ${Number(origin.r || 0)}) · ${Number(placement.rotation_steps || 0) * 60}°)`;
     return [roomLink, details];
   });
-  renderWarningReview(page.querySelector('[data-editor-warning-review]'), status);
+  const reviewLink = page.querySelector('[data-editor-warning-review]');
+  renderInlineWarningReview(reviewLink, status, {
+    onWarningDecision: options.onWarningDecision,
+    disabled: options.warningBusy,
+    notice: options.warningNotice || (options.warningBusy
+      ? 'Waiting on the district editor to finish its current operation.'
+      : ''),
+    pendingWarningIds: options.pendingWarningIds,
+  });
 
   if (!status) {
     part('percent').textContent = '0%';

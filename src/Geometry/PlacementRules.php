@@ -148,6 +148,73 @@ final class PlacementRules {
   }
 
   /**
+   * Every hex a runtime obstacle that blocks movement covers.
+   *
+   * Movable furniture still blocks entry until it is moved; single-hex and
+   * multi-hex obstacles are treated alike.
+   *
+   * @return array<string, true>
+   */
+  public static function movementBlockedHexes(array $obstacles): array {
+    $blocked = [];
+    foreach ($obstacles as $obstacle) {
+      if (!is_array($obstacle)) {
+        throw new \RuntimeException('Runtime contract violation: malformed room obstacle.');
+      }
+      $covered = self::runtimeObstacleHexes($obstacle);
+      if (!$covered['definition']['movement']['blocks_movement']) {
+        continue;
+      }
+      foreach ($covered['hexes'] as $hex) {
+        $blocked[RoomPlacementTransformer::hexKey($hex)] = TRUE;
+      }
+    }
+    return $blocked;
+  }
+
+  /**
+   * The one sight rule: only structural walls block line of sight.
+   *
+   * Furniture, counters, crates and other blockers stop movement but never
+   * vision. Server perception scope and client LOS both read this.
+   */
+  public static function blocksSight(array $definition): bool {
+    if (!is_string($definition['category'] ?? NULL)) {
+      throw new \RuntimeException(sprintf('Runtime contract violation: obstacle definition %s has no category.', (string) ($definition['object_id'] ?? '?')));
+    }
+    return $definition['category'] === 'wall';
+  }
+
+  /**
+   * Every hex a runtime room obstacle covers, with its definition payload.
+   *
+   * Runtime obstacles carry position/orientation/footprint (not the
+   * placement anchor_hex/facing form) plus an immutable definition snapshot.
+   *
+   * @return array{definition: array, hexes: array<int, array{q:int,r:int}>}
+   */
+  public static function runtimeObstacleHexes(array $obstacle): array {
+    $definition = $obstacle['definition_snapshot']['payload'] ?? NULL;
+    if (!is_array($definition)
+      || !is_bool($definition['movable'] ?? NULL)
+      || !is_bool($definition['movement']['blocks_movement'] ?? NULL)
+      || !is_array($obstacle['position'] ?? NULL)) {
+      throw new \RuntimeException(sprintf('Runtime contract violation: obstacle %s is missing its immutable definition or position.', (string) ($obstacle['instance_id'] ?? '?')));
+    }
+    $footprint = is_array($obstacle['footprint'] ?? NULL) && $obstacle['footprint'] !== []
+      ? $obstacle['footprint']
+      : [['q' => 0, 'r' => 0]];
+    return [
+      'definition' => $definition,
+      'hexes' => self::placementHexes([
+        'anchor_hex' => $obstacle['position'],
+        'footprint' => $footprint,
+        'facing' => (int) ($obstacle['orientation'] ?? 0),
+      ]),
+    ];
+  }
+
+  /**
    * Why an object may not stand on a hex, or NULL when it may.
    *
    * @return array{reason: string, blocker: string}|null

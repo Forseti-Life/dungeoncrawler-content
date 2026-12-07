@@ -1,5 +1,100 @@
 # H3 resolution, object scope, and map lifecycle delivery plan
 
+## Actor and H3 authority cutover (2026-12-06)
+
+**Status:** Planning and implementation are paused for a cleanup exercise.
+This section supersedes conflicting actor, room-authority, campaign migration,
+hash and validation proposals elsewhere in this plan and its linked historical
+contracts. The cutover is not complete.
+
+### Intended authority
+
+- The canonical actor library is the one authority for canonical actors and
+  their mapped H3 locations. Its current and previous published actor versions
+  and storyline-specific actor drafts are the permitted actor authoring
+  history. Do not introduce hashes or extra actor versioning or validation
+  layers; reconcile existing storyline references before removing old history.
+- Rooms are construction tools. At publication, their contents and geometry
+  are flattened into canonical H3 locations. Room groups and local
+  coordinates may support editing or presentation, but are not a competing
+  runtime location authority.
+- A campaign has one live instantiation of a canonical actor. Its current
+  location and state belong to that instance, independently of the canonical
+  starting location. Encounter participant references, projections and caches
+  must not become separate actor or location authorities.
+- H3 cells identify locations, not object identities. Multiple objects can
+  occupy a cell; footprints can cover multiple cells. Retain the campaign,
+  map and level context needed to distinguish overlapping spaces. Never infer
+  actor identity from display names or by rewriting canonical IDs.
+- Existing R14 tactical and R9 overview views are presentation groupings;
+  R11 current-plus-neighbor loading is independent of the selected view.
+  An R10 cell is the standard new district footprint. Display resolution does
+  not create another object placement or change skills and gameplay rules.
+
+### Objects and context in scope
+
+The [spatial object register](H3_SPATIAL_OBJECT_REGISTER.md) contains the
+detailed inventory. Its older room-ownership and versioning proposals are
+historical wherever they conflict with the direction above.
+
+- **Actors:** PCs, NPCs, creatures, followers and summons; canonical library
+  placement and a single live campaign actor position, with encounter
+  participants referencing that actor.
+- **Map geometry:** terrain, elevation and environmental features on the
+  flattened surface; district/region extents and construction-room grouping.
+- **Placed objects:** buildings, furniture, props and obstacles, including
+  anchors, facing and multi-cell footprints.
+- **Items and containers:** ground items and quest collectibles have map
+  positions when placed; carried or contained items follow their owner and
+  are not separate map tokens.
+- **Navigation:** doors, ports and connectors retain endpoints, traversal
+  rules and discovery state.
+- **Interactables:** positioned interactive objects use their locations;
+  unpositioned descriptions do not acquire invented map points.
+- **Traps and hazards:** spatial coverage and trigger state are scoped without
+  revealing undetected hazards.
+- **Effects, auras and zones:** attached effects follow their host; independent
+  effects use their own locations or areas. Effects that reach into scope must
+  not be missed merely because their source is outside it.
+- **Lighting and environmental effects:** scope their spatial influence without
+  exposing hidden emitters.
+- **Fog, discovery and quest markers:** authorized knowledge and references
+  to existing objects or areas, not independent placement authorities.
+- **Map imagery:** backgrounds and generated assets follow their authorized
+  extent and presentation lifecycle.
+
+### Proposed cutover order
+
+1. Reconcile canonical actor placement with the library authority and publish
+   flattened district H3 surfaces. Build canonical spatial indexes from that
+   published surface, not separately reconstructed construction rooms.
+2. Consolidate campaign actor creation and reuse around canonical identity.
+   Remove campaign-instance versions, hashes and source-binding machinery,
+   while retaining authorization, locking and gameplay rules. Reconcile
+   storyline actor drafts and older references with the permitted authoring
+   history; do not prune references blindly.
+3. Cut over actor location reads and writes together across map scope,
+   movement, combat and other mutation paths. Use the campaign actor's H3
+   position as authority; derive necessary local presentation coordinates.
+   Resolve map-context and overlapping-location ambiguity explicitly.
+4. Route every placeable family above through its existing owner and the same
+   spatial authority. Reconcile anchors, footprints, containment, effects,
+   visibility and navigation; do not add a competing placement path.
+5. Load the actor-centered R11 neighborhood and its eligible objects. Replace
+   the presentation as scope changes; unloading presentation or cache data
+   must not delete campaign state. Apply the R14/R9 display and disclosure
+   rules without changing placement or gameplay.
+6. Review all affected creation, movement, loading and authorization paths.
+   Automated summon authorization remains unresolved and must not be bypassed.
+   Existing campaigns do not need repair or migration. Do not run tests during
+   this work unless the user changes that instruction; behavioral verification
+   remains for the validation handoff.
+
+**Known incomplete seam:** An unwired H3 reverse lookup has been added in the
+working tree. Its uniqueness and map-context assumptions need review before
+use. Runtime scope and movement still derive position from room coordinates;
+the H3-first runtime cutover has not happened.
+
 **World Editor direction (2026-12-06):** H3 is an immutable geolocation grid:
 indexes, boundaries and geographic positions do not move. Districts and
 objects are assigned to existing cells, not the reverse. R10 is the district

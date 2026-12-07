@@ -63,7 +63,7 @@ final class StorylinePlaceImageService {
     }
     $result = $this->images->generateImage([
       'prompt' => $prompt,
-      'style' => 'fantasy illustration',
+      'style' => $kind === 'dungeon' ? 'environmental illustration' : 'fantasy illustration',
       'aspect_ratio' => '16:9',
       'campaign_context' => 'storyline_place_preview',
       'requested_by_uid' => $owner_uid,
@@ -131,19 +131,19 @@ final class StorylinePlaceImageService {
     if ($row === []) {
       return [[], ''];
     }
-    $rooms = [];
-    foreach ((array) ($payload['objects']['rooms']['generation_specs'] ?? []) as $room) {
-      if (is_array($room) && (string) ($room['dungeon_id'] ?? '') === $id) {
-        $rooms[] = (string) ($room['room_id'] ?? '');
+    $details = [];
+    foreach (['name' => 'Name', 'theme' => 'Theme', 'purpose' => 'Description'] as $field => $label) {
+      $value = trim((string) ($row[$field] ?? ''));
+      if ($value !== '') {
+        $details[] = $label . ': ' . $value;
       }
     }
-    return [$row, sprintf(
-      "Create a cinematic establishing overview for the fantasy RPG dungeon or site '%s'.\\nPurpose: %s\\nChapter: %s\\nFeatured rooms: %s\\nShow the site's identity, entry, scale, connected spaces, and atmosphere. No text, UI, labels, map grid, or readable signs.",
-      $id,
-      (string) ($row['purpose'] ?? 'An authored adventure site.'),
-      (string) ($row['chapter_id'] ?? ''),
-      implode(', ', array_filter($rooms)),
-    )];
+    return [$row, implode("\n", [
+      'Create a cinematic establishing image of the place described below.',
+      ...$details,
+      'Treat the description as the authoritative visual brief, including any exclusions or empty landscape. Do not invent creatures, people, portals, buildings, ruins, entrances, or other prominent features unless the brief calls for them.',
+      'No text, UI, labels, map grid, or readable signs.',
+    ])];
   }
 
   private function institutionPrompt(string $id, array $payload): array {

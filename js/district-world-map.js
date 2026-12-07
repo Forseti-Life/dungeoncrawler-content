@@ -1,4 +1,4 @@
-import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261206-scope-fade-1';
+import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261206-los-2';
 import { GameEventBus } from './v2/GameEventBus.js';
 
 const maps = new WeakMap();

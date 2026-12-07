@@ -13,6 +13,10 @@
       "owner": "StorylineActorSheetService",
       "tool": "build_storyline_actor_sheets"
     },
+    "quest_template_publication": {
+      "owner": "StorylineAuthoringDraftService",
+      "tool": "publish_storyline_quest_templates"
+    },
     "dungeon_editor": {
       "owner": "DungeonEditorGmService",
       "tool": "route_to_editor"
@@ -40,6 +44,24 @@
     "authored_questline_edges": {"route": "draft_operation", "resolver": "generic"}
   },
   "findings": {
+    "storyline_entry_quest_giver_missing": {
+      "resolver": "storyline_entry_quest_giver",
+      "route": "draft_operation",
+      "fields": ["entry_actor_id", "role"],
+      "verification": "same_object"
+    },
+    "storyline_quest_goal_invalid": {
+      "resolver": "storyline_quest_goal",
+      "route": "draft_operation",
+      "fields": ["goal_text", "open_resolution", "approach"],
+      "verification": "same_object"
+    },
+    "linked_quest_template_missing": {
+      "resolver": "storyline_linked_quest",
+      "route": "canonical_definition",
+      "fields": [],
+      "verification": "same_object"
+    },
     "storyline_dependency_composition_unavailable": {
       "resolver": "storyline_dependency_blocker",
       "route": "draft_operation",
@@ -173,12 +195,6 @@
       "verification": "same_object"
     },
     "actor_sheet_missing": {
-      "resolver": "storyline_actor_sheet",
-      "route": "actor_sheet_build",
-      "fields": [],
-      "verification": "same_object"
-    },
-    "actor_sheet_outdated": {
       "resolver": "storyline_actor_sheet",
       "route": "actor_sheet_build",
       "fields": [],

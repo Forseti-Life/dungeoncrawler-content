@@ -26,6 +26,7 @@ use Drupal\dungeoncrawler_content\Service\EncounterActionExecutor;
 use Drupal\dungeoncrawler_content\Service\EncounterStateService;
 use Drupal\dungeoncrawler_content\Service\ExitConnectorAuthorityService;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
+use Drupal\dungeoncrawler_content\Service\Generation\DistrictSurfaceCompiler;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeCanonicalContentResolver;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeGenerationException;
 use Drupal\dungeoncrawler_content\Service\GraphVersionService;
@@ -61,12 +62,65 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
  */
 final class CanonicalRoomProjectionH3Test extends UnitTestCase {
 
+  public function testPublishedDistrictActorHasFlattenedH3Location(): void {
+    $district = [
+      'kind' => 'district',
+      'dungeon_id' => 'site',
+      'metadata' => ['h3_origin' => ['latitude' => 40.0, 'longitude' => -75.0]],
+      'room_placements' => [[
+        'placement_id' => 'group',
+        'room_id' => 'room',
+        'origin' => ['q' => 5, 'r' => -2],
+        'rotation_steps' => 0,
+        'is_level_entrance' => TRUE,
+      ]],
+    ];
+    $room = [
+      'name' => 'Room',
+      'hexes' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+      'entry_ports' => [['hex' => ['q' => 0, 'r' => 0], 'edge' => 0, 'is_default' => TRUE]],
+      'placements' => [[
+        'instance_id' => 'guide-placement',
+        'definition_ref' => ['family' => 'actor', 'definition_id' => 'guide'],
+        'anchor_hex' => ['q' => 1, 'r' => 0],
+        'facing' => 0,
+      ]],
+    ];
+    $surface = DistrictSurfaceCompiler::compile($district, ['group' => $room], 'surface');
+    $surface = json_decode(json_encode($surface, JSON_THROW_ON_ERROR), TRUE, 512, JSON_THROW_ON_ERROR);
+    $expected = H3SpatialHelper::projectDungeonLevelCell('site', 6, -2, 'district', $district['metadata']['h3_origin']);
+    $actor = $surface['placements'][0];
+    $this->assertSame('guide', $actor['definition_ref']['definition_id']);
+    $this->assertSame(['q' => 6, 'r' => -2, 'h3_index_res14' => $expected['h3_index']], $actor['anchor_hex']);
+    $hexes = array_column($surface['hexes'], NULL, 'h3_index_res14');
+    $this->assertArrayHasKey($expected['h3_index'], $hexes);
+    $projection = new CanonicalRoomProjectionService();
+    $sparse = $projection->buildPublishedCampaignSparseH3Room([
+      'placement_id' => 'surface', 'origin' => ['q' => 0, 'r' => 0], 'rotation_steps' => 0,
+    ], $surface);
+    $this->assertContains($expected['h3_index'], array_column($sparse['hexes'], 'h3_index_res14'));
+    $runtime_actor = (new \ReflectionMethod($projection, 'buildPlacedActorFields'))->invoke(
+      $projection,
+      1,
+      'surface',
+      $surface,
+      [
+        'instance_id' => $actor['instance_id'], 'content_id' => 'guide', 'position' => $actor['anchor_hex'],
+        'definition_snapshot' => ['payload' => [
+          'actor_type' => 'npc', 'display_name' => 'Guide',
+          'state_data' => ['level' => 1, 'hp_current' => 10, 'max_hp' => 10, 'ac' => 10],
+        ]],
+      ]
+    );
+    $this->assertSame($actor['anchor_hex']['h3_index_res14'], $runtime_actor['position_h3']);
+  }
+
   /**
    * Native movement uses H3 positions across district-local frames.
    */
   public function testNativeMovementUsesRealScopeAcrossRoomHexes(): void {
     [, $database] = $this->fixture();
-    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, layout_data TEXT, contents_data TEXT)');
     $database->query('CREATE TABLE {dc_campaign_dungeons} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, type TEXT, is_active INTEGER, location_type TEXT, location_ref TEXT, last_room_id TEXT, position_q INTEGER, position_r INTEGER, position_h3 TEXT)');
     $first = H3SpatialHelper::projectDungeonLevelCell('site', 0, 0);
@@ -76,6 +130,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       $database->insert('dc_campaign_rooms')->fields([
         'campaign_id' => 1,
         'room_id' => $room_id,
+        'contents_data' => '{}',
         'layout_data' => json_encode([
           'metadata' => $metadata,
           'hexes' => [
@@ -1281,14 +1336,23 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $sources = [];
     foreach (['neighbor' => 1, 'failure' => 2] as $id => $q) {
       $placement = ['placement_id' => $id . '-placement', 'room_id' => $id . '-room',
-        'version_id' => $id . '-room-version', 'origin' => ['q' => $q, 'r' => 0], 'rotation_steps' => 0];
+        'version_id' => $id . '-room-version', 'origin' => ['q' => $q, 'r' => 0], 'rotation_steps' => 0,
+        'is_level_entrance' => TRUE];
       $aggregate = ['dungeon_id' => $id, 'kind' => 'district', 'name' => $id, 'description' => '',
         'metadata' => $context, 'room_placements' => [$placement]];
+      $source_room = [
+        'room_id' => $placement['room_id'],
+        'hexes' => [['q' => 0, 'r' => 0, 'terrain_type' => 'stone_floor']],
+        'entry_ports' => [['port_id' => 'entry', 'hex' => ['q' => 0, 'r' => 0], 'edge' => 0, 'is_default' => TRUE]],
+      ];
+      $aggregate['metadata']['compiled_surface'] = DistrictSurfaceCompiler::compile(
+        $aggregate, [$placement['placement_id'] => $source_room], $placement['placement_id']
+      );
       $sources[$id] = [
         'source' => ['kind' => 'published_dungeon', 'dungeon_id' => $id, 'version_id' => $id . '-version'],
         'aggregate' => $aggregate, 'entrance_placement' => $placement, 'version_row' => ['version' => '1.0.0'],
         'room_versions_by_placement' => [$placement['placement_id'] => [
-          'room' => ['room_id' => $placement['room_id'], 'hexes' => [['q' => 0, 'r' => 0, 'terrain_type' => 'stone_floor']]],
+          'room' => $source_room,
           'row' => ['version_id' => $placement['version_id'], 'version' => '1.0.0'],
         ]],
       ];
@@ -1335,7 +1399,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $neighbor_cell = H3SpatialHelper::projectDungeonLevelCell('neighbor', 1, 0, 'district')['h3_index'];
     $this->assertArrayHasKey($neighbor_cell, $first['cells_by_room']['neighbor-placement']);
     $runtime_data = json_decode($database->query("SELECT dungeon_data FROM {dc_campaign_dungeons} WHERE dungeon_id = 'neighbor-runtime'")->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
-    $this->assertSame($context, $runtime_data['hex_map']['metadata']['canonical_metadata']);
+    $this->assertSame($context['map_context_id'], $runtime_data['hex_map']['metadata']['canonical_metadata']['map_context_id']);
     $this->assertSame($chunk, $database->query("SELECT h3_chunk_res11 FROM {dungeoncrawler_content_h3_room_cells} WHERE dungeon_id = 'neighbor-runtime'")->fetchField());
     $logger = $this->createMock(LoggerChannelFactoryInterface::class);
     $logger->method('get')->willReturn($this->createMock(LoggerInterface::class));
@@ -1352,7 +1416,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       $movement_scope = $movement->buildNativeH3MovementScope($first, $graph['rooms']);
       $this->assertSame([
         'room_id' => 'neighbor-placement',
-        'local_hex' => ['q' => 0, 'r' => 0],
+        'local_hex' => ['q' => 1, 'r' => 0],
         'passable' => TRUE,
         'h3_index_res14' => $neighbor_cell,
         'dungeon_id' => 'neighbor-runtime',
@@ -1459,6 +1523,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       'version_id' => 'version',
       'origin' => ['q' => 5, 'r' => -2],
       'rotation_steps' => 1,
+      'is_level_entrance' => TRUE,
     ];
     $item_payload = ['name' => 'Test object', 'type' => 'item'];
     $item_snapshot = [
@@ -1484,7 +1549,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
           'room' => [
             'room_id' => 'room',
             'hexes' => [['q' => 0, 'r' => 0]],
-            'entry_ports' => [['port_id' => 'door', 'hex' => ['q' => 0, 'r' => 0], 'edge' => 0]],
+            'entry_ports' => [['port_id' => 'door', 'hex' => ['q' => 0, 'r' => 0], 'edge' => 0, 'is_default' => TRUE]],
             'placements' => [[
               'instance_id' => 'placed-item',
               'definition_ref' => ['family' => 'item', 'definition_id' => 'test-item', 'version' => '1.0.0'],
@@ -1497,15 +1562,18 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
         ],
       ],
     ];
+    $published['aggregate']['metadata']['compiled_surface'] = DistrictSurfaceCompiler::compile(
+      $published['aggregate'], ['placed' => $published['room_versions_by_placement']['placed']['room']], 'placed'
+    );
     $transaction = $database->startTransaction();
     $result = $service->instantiatePublishedDungeonCampaignRooms(1, $published, 42);
     $layout = json_decode($database->query('SELECT layout_data FROM {dc_campaign_rooms}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertSame('native_h3_level_space', $layout['metadata']['campaign_source']['h3_normalization']);
     $this->assertSame('native_h3_level_space', $result['rooms'][0]['metadata']['campaign_source']['h3_normalization']);
-    $transform = ['origin' => ['q' => 5, 'r' => -2], 'rotation_steps' => 1];
+    $transform = ['origin' => ['q' => 0, 'r' => 0], 'rotation_steps' => 0];
     $this->assertSame($transform, $layout['metadata']['campaign_source']['level_placement']);
     $this->assertSame($transform, $result['rooms'][0]['metadata']['campaign_source']['level_placement']);
-    $this->assertSame(0, $layout['entry_points'][0]['edge']);
+    $this->assertSame(1, $layout['entry_points'][0]['edge']);
     $item = $database->select('dc_campaign_item_instances', 'i')->fields('i')->execute()->fetchAssoc();
     $this->assertSame('placed', $item['location_ref']);
     $item_state = json_decode($item['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);

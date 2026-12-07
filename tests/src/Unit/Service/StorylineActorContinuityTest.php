@@ -6,15 +6,23 @@ use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\ActiveEffectStoreService;
 use Drupal\dungeoncrawler_content\Service\Actor\CanonicalActorVersionStorage;
 use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\Actor\CampaignActorIdentityResolver;
 use Drupal\dungeoncrawler_content\Service\ActorDocumentConverter;
 use Drupal\dungeoncrawler_content\Service\ActorCatalogService;
 use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
+use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeSyncService;
+use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService;
+use Drupal\dungeoncrawler_content\Service\CampaignMembershipService;
 use Drupal\dungeoncrawler_content\Service\CampaignStateService;
+use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 use Drupal\dungeoncrawler_content\Service\CharacterStateService;
 use Drupal\dungeoncrawler_content\Service\FeatEffectManager;
+use Drupal\dungeoncrawler_content\Service\FollowerSubsystemService;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
+use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
 use Drupal\dungeoncrawler_content\Service\ImpactContractService;
+use Drupal\dungeoncrawler_content\Service\InstitutionMembershipService;
 use Drupal\dungeoncrawler_content\Service\NpcSheetGenerationService;
 use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
 use Drupal\dungeoncrawler_content\Service\StorylineRealizationService;
@@ -29,7 +37,7 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
 class StorylineActorContinuityTest extends UnitTestCase {
 
   #[DataProvider('actorTypes')]
-  public function testStorylineAddsMissingActorDetailsThroughRevisionAuthority(string $type): void {
+  public function testStorylineAddsMissingActorDetailsThroughActorAuthority(string $type): void {
     $db = $this->database();
     $db->schema()->createTable('dc_canonical_actor_publications', dungeoncrawler_content_schema()['dc_canonical_actor_publications']);
     foreach (_dungeoncrawler_content_actor_authority_tables() as $name => $schema) {
@@ -85,9 +93,9 @@ class StorylineActorContinuityTest extends UnitTestCase {
       ];
       $realization = new StorylineRealizationService($db);
       $transaction = $db->startTransaction();
-      $this->assertSame(['guide'], $realization->realizeStorylineNpcs(4, $storyline, [], [], NULL, $principal));
+      $this->assertSame(['guide'], $realization->realizeStorylineNpcs(4, $storyline, [], [], $principal));
       $mapping = ['guide' => ['action' => 'map', 'runtime_instance_id' => $type === 'pc' ? 'pc-4-17' : 'npc_guide']];
-      $this->assertSame(['guide'], $realization->realizeStorylineNpcs(4, $storyline, $mapping, [], NULL, $principal));
+      $this->assertSame(['guide'], $realization->realizeStorylineNpcs(4, $storyline, $mapping, [], $principal));
       unset($transaction);
     }
     finally {
@@ -97,7 +105,7 @@ class StorylineActorContinuityTest extends UnitTestCase {
     $this->assertSame($before['state_data'], $after['state_data']);
     $this->assertSame($type, $after['type']);
     $this->assertSame(0, (int) $after['hp_current']);
-    $this->assertSame(4, (int) $after['version']);
+    $this->assertSame(3, (int) $after['version']);
     $this->assertSame(100, (int) $after['updated']);
     $data = json_decode($after['character_data'], FALSE, 512, JSON_THROW_ON_ERROR);
     $this->assertSame('Campaign history', $data->backstory);
@@ -122,13 +130,46 @@ class StorylineActorContinuityTest extends UnitTestCase {
     $this->assertInstanceOf(\stdClass::class, $data->metadata);
     $this->assertSame(1.0, $data->weight);
     $history = $db->select('dc_actor_revisions', 'r')->fields('r')->execute()->fetchAll(\PDO::FETCH_ASSOC);
-    $this->assertCount(1, $history);
-    $this->assertSame('actor.storyline.add', $history[0]['command_type']);
-    $this->assertSame(9, (int) $history[0]['principal_uid']);
+    $this->assertCount(0, $history);
   }
 
   public static function actorTypes(): array {
     return [['npc'], ['pc']];
+  }
+
+  public function testCampaignCommandsAndPreparedWritesDoNotVersionActor(): void {
+    $db = $this->database();
+    foreach (_dungeoncrawler_content_actor_authority_tables() as $name => $schema) {
+      $db->schema()->createTable($name, $schema);
+    }
+    $actor_uuid = '00000000-0000-4000-8000-000000000123';
+    $db->insert('dc_campaign_characters')->fields([
+      'uuid' => $actor_uuid, 'uid' => 9, 'campaign_id' => 4, 'instance_id' => 'guide',
+      'name' => 'Guide', 'type' => 'npc', 'status' => 1, 'version' => 3,
+      'character_data' => '{"name":"Guide"}', 'state_data' => '{}',
+    ])->execute();
+    $authorization = $this->createMock(CampaignAuthorizationService::class);
+    $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
+    $principal->method('id')->willReturn(9);
+    $processor = $this->storylineDetailsProcessor($db, $authorization, FALSE);
+    $command = [
+      'contract_version' => 'actor-command-v1',
+      'command_id' => '00000000-0000-4000-8000-000000000124',
+      'target' => ['scope' => 'campaign_instance', 'actor_uuid' => $actor_uuid, 'campaign_id' => 4],
+      'type' => 'actor.narrative.patch',
+      'payload' => ['operations' => [['op' => 'set', 'path' => '/narrative/fears', 'value' => 'Deep water']]],
+    ];
+    $this->assertTrue($processor->execute($command, $principal)['committed']);
+    $this->assertSame([], $processor->execute($command, $principal)['changed']);
+    $receipt = $processor->commitPrepared($actor_uuid, 0, 'actor.creation.save', ['name' => 'Updated'], $principal);
+    $this->assertTrue($receipt['committed']);
+    $this->assertArrayNotHasKey('new_revision', $receipt);
+    $row = $db->select('dc_campaign_characters', 'c')->fields('c')->condition('uuid', $actor_uuid)->execute()->fetchAssoc();
+    $this->assertSame('Updated', $row['name']);
+    $this->assertSame('Deep water', json_decode($row['character_data'], TRUE)['fears']);
+    $this->assertSame(3, (int) $row['version']);
+    $this->assertSame(0, (int) $db->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
+    $this->assertSame(0, (int) $db->select('dc_actor_command_receipts', 'r')->countQuery()->execute()->fetchField());
   }
 
   #[DataProvider('actorTypes')]
@@ -161,7 +202,7 @@ class StorylineActorContinuityTest extends UnitTestCase {
     $this->assertSame(17, (int) $row['character_id']);
     $this->assertSame(17, (int) $row['source_character_id']);
     $this->assertSame(0, (int) $row['version']);
-    $this->assertSame(1, (int) $db->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
+    $this->assertSame(0, (int) $db->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
     try {
       $processor->createPrepared('actor.campaign.instantiate', $fields, $principal);
       $this->fail('A duplicate campaign instance must fail.');
@@ -169,6 +210,27 @@ class StorylineActorContinuityTest extends UnitTestCase {
     catch (\DomainException $exception) {
       $this->assertSame('actor_campaign_instance_exists:guide-instance', $exception->getMessage());
     }
+    $different = $fields;
+    $different['instance_id'] = 'another-guide';
+    try {
+      $processor->createPrepared('actor.campaign.instantiate', $different, $principal);
+      $this->fail('A different instance ID must not duplicate the same source.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('actor_campaign_source_instance_exists:guide', $exception->getMessage());
+    }
+    $different['state_data'] = '{"content_id":"other","_campaign_identity":{"explicit_clone":true}}';
+    try {
+      $processor->createPrepared('actor.campaign.instantiate', $different, $principal);
+      $this->fail('A clone cannot claim a different canonical source.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('actor_campaign_source_identity_conflict:another-guide', $exception->getMessage());
+    }
+    $different['state_data'] = '{"_campaign_identity":{"explicit_clone":true}}';
+    $clone = $processor->createPrepared('actor.campaign.instantiate', $different, $principal);
+    $this->assertNotSame($receipt['actor_row_id'], $clone['actor_row_id']);
+    $this->assertSame(2, (int) $db->select('dc_campaign_characters', 'c')->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
     $transaction->rollBack();
     $this->assertSame(0, (int) $db->select('dc_campaign_characters', 'c')->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
     $this->assertSame(0, (int) $db->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
@@ -224,13 +286,13 @@ class StorylineActorContinuityTest extends UnitTestCase {
       ];
       $service = new StorylineRealizationService($db);
       $transaction = $db->startTransaction();
-      $this->assertSame(['guide'], $service->realizeStorylineNpcs(4, $storyline, [], [], NULL, $principal));
-      $this->assertSame(['guide'], $service->realizeStorylineNpcs(4, $storyline, [], [], NULL, $principal));
+      $this->assertSame(['guide'], $service->realizeStorylineNpcs(4, $storyline, [], [], $principal));
+      $this->assertSame(['guide'], $service->realizeStorylineNpcs(4, $storyline, [], [], $principal));
       $row = $db->select('dc_campaign_characters', 'c')->fields('c')->condition('campaign_id', 4)->execute()->fetchAssoc();
       $character = json_decode($row['character_data'], TRUE, 512, JSON_THROW_ON_ERROR);
       $this->assertSame(['fact' => 'Canonical', 'clues' => ['river']], $character['additional_attributes']);
       $this->assertSame('Storms', $character['fears']);
-      $this->assertSame(2, (int) $db->query('SELECT COUNT(*) FROM {dc_actor_revisions}')->fetchField());
+      $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_actor_revisions}')->fetchField());
       $transaction->rollBack();
       unset($transaction);
       $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_characters} WHERE campaign_id = 4')->fetchField());
@@ -238,7 +300,7 @@ class StorylineActorContinuityTest extends UnitTestCase {
       $permitted = FALSE;
       $transaction = $db->startTransaction();
       try {
-        $service->realizeStorylineNpcs(4, $storyline, [], [], NULL, $principal);
+        $service->realizeStorylineNpcs(4, $storyline, [], [], $principal);
         $this->fail('Unauthorized additions must fail.');
       }
       catch (\InvalidArgumentException $exception) {
@@ -269,7 +331,7 @@ class StorylineActorContinuityTest extends UnitTestCase {
     $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
     $transaction = $db->startTransaction();
     try {
-      (new StorylineRealizationService($db))->realizeStorylineNpcs(4, $this->storyline('guide', 'Guide'), [], [], NULL, $principal);
+      (new StorylineRealizationService($db))->realizeStorylineNpcs(4, $this->storyline('guide', 'Guide'), [], [], $principal);
       $this->fail('Malformed source attributes must fail before changing the campaign actor.');
     }
     catch (\UnexpectedValueException $exception) {
@@ -324,8 +386,8 @@ class StorylineActorContinuityTest extends UnitTestCase {
     $this->assertSame($expected, $state['additional_attributes']);
     $this->assertSame(0, $state['hp']);
     $this->assertSame('Old', $character['age']);
-    $this->assertSame(4, (int) $row['version']);
-    $this->assertSame(1, (int) $db->query('SELECT COUNT(*) FROM {dc_actor_revisions}')->fetchField());
+    $this->assertSame(3, (int) $row['version']);
+    $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_actor_revisions}')->fetchField());
 
     $service = new class(
       $db,
@@ -435,6 +497,419 @@ class StorylineActorContinuityTest extends UnitTestCase {
     (new StorylineRealizationService($db))->findCampaignActorBySource(4, 'guide');
   }
 
+  public function testPlacedActorIsResolvedUsingItsPublishedProvenance(): void {
+    $db = $this->database();
+    $this->insertPlacedGuide($db);
+    $service = new StorylineRealizationService($db);
+    $actor = $service->findCampaignActorBySource(4, 'guide');
+    $this->assertSame(40, (int) $actor['id']);
+    $this->assertSame(['guide'], $service->realizeStorylineNpcs(4, $this->storyline('guide', 'Guide')));
+    $this->assertSame(['guide'], $service->realizeStorylineNpcs(4, $this->storyline('guide', 'Guide')));
+    $this->assertSame(1, (int) $db->select('dc_campaign_characters', 'c')
+      ->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
+  }
+
+  public function testLockedIdentityLookupUsesCurrentReadsForEverySource(): void {
+    $locks = [];
+    $database = $this->createMock(\Drupal\Core\Database\Connection::class);
+    $database->method('inTransaction')->willReturn(TRUE);
+    $database->method('select')->willReturnCallback(static function (string $table) use (&$locks) {
+      return new class($table, $locks) {
+        private array $locks;
+        private array $conditions = [];
+
+        public function __construct(private string $table, array &$locks) {
+          $this->locks = &$locks;
+        }
+        public function fields(string $alias, array $fields = []): static { return $this; }
+        public function condition(string $field, mixed $value, ?string $operator = NULL): static {
+          $this->conditions[$field] = $value;
+          return $this;
+        }
+        public function range(int $start, int $length): static { return $this; }
+        public function forUpdate(): static { $this->locks[] = $this->table; return $this; }
+        public function execute(): static { return $this; }
+        public function fetchAll(int $mode): array {
+          if (($this->conditions['campaign_id'] ?? NULL) === 0) {
+            return [['id' => 17, 'instance_id' => 'guide', 'type' => 'npc', 'status' => 1]];
+          }
+          return [[
+            'id' => 40, 'instance_id' => 'placed-' . hash('sha256', "district\0placement"),
+            'state_data' => json_encode([
+              'content_id' => 'guide',
+              '_spawn' => ['room_id' => 'district', 'placement_instance_id' => 'placement',
+                'definition_version' => '1.0.0', 'definition_hash' => str_repeat('a', 64)],
+            ], JSON_THROW_ON_ERROR),
+          ]];
+        }
+      };
+    });
+    $actor = (new CampaignActorIdentityResolver($database))->findBySource(4, 'guide', TRUE);
+    $this->assertSame(40, $actor['id']);
+    $this->assertSame([
+      'dc_campaign_characters', 'dc_campaign_characters',
+    ], $locks);
+  }
+
+  public function testExplicitClonesDoNotHideThePlacedActor(): void {
+    $db = $this->database();
+    $this->insertPlacedGuide($db);
+    foreach ([41, 42] as $id) {
+      $db->insert('dc_campaign_characters')->fields([
+        'id' => $id, 'uuid' => 'clone-' . $id, 'campaign_id' => 4,
+        'source_character_id' => 17, 'instance_id' => 'clone-' . $id,
+        'name' => 'Guide', 'type' => 'npc', 'status' => 1,
+        'state_data' => '{"content_id":"guide","_campaign_identity":{"explicit_clone":true}}',
+      ])->execute();
+    }
+    $service = new StorylineRealizationService($db);
+    $this->assertSame(40, (int) $service->findCampaignActorBySource(4, 'guide')['id']);
+    $this->assertSame(['guide'], $service->realizeStorylineNpcs(4, $this->storyline('guide', 'Guide')));
+    $this->assertSame(3, (int) $db->select('dc_campaign_characters', 'c')
+      ->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
+  }
+
+  public function testExplicitCloneAtDefaultInstanceRequiresMapping(): void {
+    $db = $this->database();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 17, 'uuid' => 'library-actor', 'campaign_id' => 0, 'instance_id' => 'guide',
+      'name' => 'Guide', 'type' => 'npc', 'status' => 1,
+    ])->execute();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 41, 'uuid' => 'clone-actor', 'campaign_id' => 4,
+      'source_character_id' => 17, 'instance_id' => 'npc_guide',
+      'name' => 'Guide', 'type' => 'npc', 'status' => 1,
+      'state_data' => '{"content_id":"guide","_campaign_identity":{"explicit_clone":true}}',
+    ])->execute();
+    $this->expectExceptionMessage('storyline_actor_explicit_mapping_required:guide');
+    (new StorylineRealizationService($db))->realizeStorylineNpcs(4, $this->storyline('guide', 'Guide'));
+  }
+
+  public function testDefaultStorylineInstanceDoesNotHidePlacedDuplicate(): void {
+    $db = $this->database();
+    $this->insertPlacedGuide($db);
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 41, 'uuid' => 'storyline-actor', 'campaign_id' => 4,
+      'source_character_id' => 17, 'instance_id' => 'npc_guide',
+      'name' => 'Guide', 'type' => 'npc', 'status' => 1,
+      'state_data' => '{"content_id":"guide"}',
+    ])->execute();
+    $this->expectExceptionMessage('storyline_actor_source_instance_ambiguous:guide');
+    (new StorylineRealizationService($db))->realizeStorylineNpcs(4, $this->storyline('guide', 'Guide'));
+  }
+
+  public function testStorylineReusesPlacementRegardlessOfPublishedVersion(): void {
+    $db = $this->database();
+    $this->insertPlacedGuide($db);
+    $storyline = $this->storyline('guide', 'Guide');
+    $storyline['storyline_data']['metadata'] = [
+      'actor_capture_contract' => 'published-v1',
+      'actor_source_captures' => [['actor_id' => 'guide', 'version' => '2.0.0']],
+    ];
+    $this->assertSame(['guide'], (new StorylineRealizationService($db))->realizeStorylineNpcs(4, $storyline));
+    $this->assertSame(1, (int) $db->select('dc_campaign_characters', 'c')
+      ->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
+  }
+
+  public function testMultiplePlacementsRequireExplicitActorMapping(): void {
+    $db = $this->database();
+    $this->insertPlacedGuide($db);
+    $hash = str_repeat('a', 64);
+    $contents = ['npcs' => [
+      ['instance_id' => 'guide-placement', 'content_id' => 'guide', 'version' => '1.0.0', 'definition_snapshot' => ['payload_hash' => $hash]],
+      ['instance_id' => 'another-placement', 'content_id' => 'guide', 'version' => '1.0.0', 'definition_snapshot' => ['payload_hash' => $hash]],
+    ]];
+    $db->update('dc_campaign_rooms')->fields(['contents_data' => json_encode($contents, JSON_THROW_ON_ERROR)])->execute();
+    $instance = 'placed-' . hash('sha256', "district\0another-placement");
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 41, 'uuid' => 'another-placed-actor', 'campaign_id' => 4,
+      'source_character_id' => 17,
+      'instance_id' => $instance, 'name' => 'Guide', 'type' => 'npc', 'status' => 1,
+      'state_data' => json_encode([
+        'content_id' => 'guide',
+        '_spawn' => [
+          'room_id' => 'district', 'placement_instance_id' => 'another-placement',
+          'definition_version' => '1.0.0', 'definition_hash' => $hash,
+        ],
+      ], JSON_THROW_ON_ERROR),
+    ])->execute();
+    $service = new StorylineRealizationService($db);
+    $this->assertSame(['guide'], $service->realizeStorylineNpcs(4, $this->storyline('guide', 'Guide'), [
+      'guide' => ['action' => 'map', 'runtime_instance_id' => $instance],
+    ]));
+    $this->expectExceptionMessage('storyline_actor_source_instance_ambiguous:guide');
+    $service->findCampaignActorBySource(4, 'guide');
+  }
+
+  public function testPlacedActorIdentityDoesNotDependOnRoomContents(): void {
+    $db = $this->database();
+    $this->insertPlacedGuide($db);
+    $db->update('dc_campaign_rooms')->fields(['contents_data' => '{"npcs":[]}'])->execute();
+    $actor = (new StorylineRealizationService($db))->findCampaignActorBySource(4, 'guide');
+    $this->assertSame(40, (int) $actor['id']);
+  }
+
+  public function testPlacedActorWithDifferentSourceIsNotMatched(): void {
+    $db = $this->database();
+    $this->insertPlacedGuide($db);
+    $db->update('dc_campaign_characters')->fields(['source_character_id' => 999])
+      ->condition('id', 40)->execute();
+    $this->assertNull((new StorylineRealizationService($db))->findCampaignActorBySource(4, 'guide'));
+  }
+
+  public function testPlacementBindsExistingStorylineActorThroughAuthority(): void {
+    [$db, $processor, $principal, $fields] = $this->unplacedGuideFixture();
+    $transaction = $db->startTransaction();
+    $receipt = $processor->createPrepared('actor.campaign.instantiate', $fields, $principal, TRUE);
+    $this->assertSame(41, $receipt['actor_row_id']);
+    $row = $db->select('dc_campaign_characters', 'c')->fields('c')->condition('id', 41)->execute()->fetchAssoc();
+    $state = json_decode($row['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertSame('npc_guide', $row['instance_id']);
+    $this->assertSame('district', $row['location_ref']);
+    $this->assertSame(3, (int) $row['position_q']);
+    $this->assertSame('8e754e64b8ae8df', $row['position_h3']);
+    $this->assertSame('guide-placement', $state['_spawn']['placement_instance_id']);
+    $this->assertSame('preserved', $state['campaign_fact']);
+    $this->assertSame(3, (int) $row['version']);
+    $this->assertSame(1, (int) $db->select('dc_campaign_characters', 'c')
+      ->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
+    $this->assertSame(['guide'], (new StorylineRealizationService($db))->realizeStorylineNpcs(4, $this->storyline('guide', 'Guide')));
+    $transaction->rollBack();
+  }
+
+  public function testRepeatedPlacementReusesActorWithoutMovingIt(): void {
+    [$db, $processor, $principal, $fields] = $this->unplacedGuideFixture();
+    $transaction = $db->startTransaction();
+    $first = $processor->createPrepared('actor.campaign.instantiate', $fields, $principal, TRUE);
+    $state = json_decode($fields['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $state['_spawn']['room_id'] = 'another-district';
+    $state['_spawn']['placement_instance_id'] = 'another-placement';
+    $fields['instance_id'] = 'placed-another';
+    $fields['state_data'] = json_encode($state, JSON_THROW_ON_ERROR);
+    $fields['last_room_id'] = $fields['location_ref'] = 'another-district';
+    $fields['position_q'] = 7;
+    $fields['position_h3'] = '8e754e64b8ae8df';
+    $second = $processor->createPrepared('actor.campaign.instantiate', $fields, $principal, TRUE);
+    $this->assertSame($first['actor_row_id'], $second['actor_row_id']);
+    $row = $db->select('dc_campaign_characters', 'c')->fields('c')
+      ->condition('id', $first['actor_row_id'])->execute()->fetchAssoc();
+    $this->assertSame('district', $row['location_ref']);
+    $this->assertSame(3, (int) $row['position_q']);
+    $this->assertSame(1, (int) $db->select('dc_campaign_characters', 'c')
+      ->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
+    $transaction->rollBack();
+  }
+
+  #[DataProvider('placementOrderProvider')]
+  public function testProjectionAndStorylineShareOneActorInEitherOrder(bool $storyline_first): void {
+    $db = $this->database();
+    foreach (['dc_campaign_rooms', 'dc_campaign_room_states'] as $table) {
+      $db->schema()->createTable($table, dungeoncrawler_content_schema()[$table]);
+    }
+    foreach (_dungeoncrawler_content_actor_authority_tables() as $name => $schema) {
+      $db->schema()->createTable($name, $schema);
+    }
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 17, 'uuid' => 'library-actor', 'campaign_id' => 0, 'instance_id' => 'guide',
+      'name' => 'Guide', 'type' => 'npc', 'status' => 1, 'lifecycle_state' => 'canonical_template',
+      'character_data' => '{"name":"Guide","canonical_actor_version":"1.0.0"}', 'state_data' => '{}',
+    ])->execute();
+    $authorization = $this->createMock(CampaignAuthorizationService::class);
+    $authorization->method('canManageCampaign')->willReturn(TRUE);
+    $authority = $this->storylineDetailsProcessor($db, $authorization);
+    $principal = $this->createMock(AccountProxyInterface::class);
+    $principal->method('id')->willReturn(9);
+    $container = new ContainerBuilder();
+    $container->set('current_user', $principal);
+    $container->set('dungeoncrawler_content.actor_command_processor', $authority);
+    $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    \Drupal::setContainer($container);
+    $source = ['placement_id' => 'district', 'source_room_id' => 'room', 'room_version_id' => 'version'];
+    $room = [
+      'room_id' => 'district',
+      '_layout_data' => [
+        'hexes' => [['q' => 3, 'r' => 2, 'h3_index_res14' => '8e754e64b8ae8df']],
+        'metadata' => ['campaign_source' => $source],
+      ],
+      '_contents_data' => [
+        '_source' => $source,
+        'npcs' => [[
+          'instance_id' => 'guide-placement', 'content_id' => 'guide', 'version' => '1.0.0',
+          'position' => ['q' => 3, 'r' => 2], 'definition_snapshot' => [
+            'payload_hash' => str_repeat('a', 64),
+            'payload' => ['actor_type' => 'npc', 'display_name' => 'Guide',
+              'state_data' => ['level' => 1, 'hp_current' => 10, 'max_hp' => 10, 'ac' => 10]],
+          ],
+        ]],
+      ],
+    ];
+    $storyline = $this->storyline('guide', 'Guide');
+    $realization = new StorylineRealizationService($db, NULL, NULL, $authority, $principal);
+    $projection = new CanonicalRoomProjectionService($db);
+    $transaction = $db->startTransaction();
+    try {
+      if ($storyline_first) {
+        $realization->realizeStorylineNpcs(4, $storyline);
+      }
+      $projection->persistProjectedRoom(4, $room, 100);
+      $realization->realizeStorylineNpcs(4, $storyline);
+      $projection->persistProjectedRoom(4, $room, 101);
+      $realization->realizeStorylineNpcs(4, $storyline);
+      $actors = $db->select('dc_campaign_characters', 'c')->fields('c')
+        ->condition('campaign_id', 4)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+      $this->assertCount(1, $actors);
+      $this->assertSame(17, (int) $actors[0]['source_character_id']);
+      if ($storyline_first) {
+        $this->assertSame('npc_guide', $actors[0]['instance_id']);
+      }
+      else {
+        $this->assertStringStartsWith('placed-', $actors[0]['instance_id']);
+      }
+      $this->assertSame('district', $actors[0]['location_ref']);
+      $this->assertSame(3, (int) $actors[0]['position_q']);
+      $this->assertSame('guide-placement', json_decode($actors[0]['state_data'], TRUE, 512, JSON_THROW_ON_ERROR)['_spawn']['placement_instance_id']);
+      $this->assertArrayNotHasKey('source_canonical_actor_version', json_decode($actors[0]['state_data'], TRUE, 512, JSON_THROW_ON_ERROR));
+      $transaction->rollBack();
+      $this->assertSame(0, (int) $db->select('dc_campaign_characters', 'c')
+        ->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
+      $this->assertSame(0, (int) $db->select('dc_campaign_rooms', 'r')->countQuery()->execute()->fetchField());
+    }
+    finally {
+      $previous ? \Drupal::setContainer($previous) : \Drupal::unsetContainer();
+    }
+  }
+
+  public static function placementOrderProvider(): array {
+    return ['storyline first' => [TRUE], 'placement first' => [FALSE]];
+  }
+
+  public function testPlacementBindsRegardlessOfSourceVersion(): void {
+    [$db, $processor, $principal, $fields] = $this->unplacedGuideFixture('2.0.0');
+    $transaction = $db->startTransaction();
+    $receipt = $processor->createPrepared('actor.campaign.instantiate', $fields, $principal, TRUE);
+    $this->assertSame(41, $receipt['actor_row_id']);
+    $this->assertSame(1, (int) $db->select('dc_campaign_characters', 'c')
+      ->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
+    $transaction->rollBack();
+  }
+
+  public function testPlacementDoesNotDependOnSourcePin(): void {
+    [$db, $processor, $principal, $fields] = $this->unplacedGuideFixture();
+    $db->schema()->createTable('dc_storyline_actor_source_bindings', dungeoncrawler_content_schema()['dc_storyline_actor_source_bindings']);
+    $uuid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    $hash = str_repeat('b', 64);
+    $state = [
+      'content_id' => 'guide', 'source_canonical_actor_id' => 'guide',
+      'source_canonical_actor_version' => '1.0.0', 'storyline_actor_source_hash' => $hash,
+    ];
+    $db->update('dc_campaign_characters')->fields([
+      'uuid' => $uuid, 'state_data' => json_encode($state, JSON_THROW_ON_ERROR),
+    ])->condition('id', 41)->execute();
+    $transaction = $db->startTransaction();
+    (new \Drupal\dungeoncrawler_content\Service\StorylineActorSourceBindingStorage($db))
+      ->record(41, 4, 'npc_guide', 'guide', 17, $hash);
+    $receipt = $processor->createPrepared('actor.campaign.instantiate', $fields, $principal, TRUE);
+    $this->assertSame(41, $receipt['actor_row_id']);
+    $this->assertSame(1, (int) $db->select('dc_campaign_characters', 'c')
+      ->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
+    $transaction->rollBack();
+  }
+
+  public function testExplicitStorylineCloneRemainsSeparateFromPlacement(): void {
+    [$db, $processor, $principal, $fields] = $this->unplacedGuideFixture();
+    $db->update('dc_campaign_characters')->fields([
+      'state_data' => '{"content_id":"guide","source_canonical_actor_version":"1.0.0","_campaign_identity":{"explicit_clone":true}}',
+    ])->condition('id', 41)->execute();
+    $fields += [
+      'name' => 'Guide', 'role' => 'npc', 'lifecycle_state' => 'campaign_npc',
+      'character_data' => '{"name":"Guide"}', 'status' => 1,
+    ];
+    $transaction = $db->startTransaction();
+    $receipt = $processor->createPrepared('actor.campaign.instantiate', $fields, $principal, TRUE);
+    $this->assertNotSame(41, $receipt['actor_row_id']);
+    $this->assertSame(2, (int) $db->select('dc_campaign_characters', 'c')
+      ->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
+    $transaction->rollBack();
+  }
+
+  public function testUnplacedStorylineActorDoesNotRequireRoomContentsToBind(): void {
+    [$db, $processor, $principal, $fields] = $this->unplacedGuideFixture();
+    $contents = json_decode((string) $db->select('dc_campaign_rooms', 'r')->fields('r', ['contents_data'])
+      ->condition('room_id', 'district')->execute()->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $contents['npcs'][] = $contents['npcs'][0];
+    $contents['npcs'][1]['instance_id'] = 'another-placement';
+    $db->update('dc_campaign_rooms')->fields(['contents_data' => json_encode($contents, JSON_THROW_ON_ERROR)])
+      ->condition('room_id', 'district')->execute();
+    $transaction = $db->startTransaction();
+    $receipt = $processor->createPrepared('actor.campaign.instantiate', $fields, $principal, TRUE);
+    $this->assertSame(41, $receipt['actor_row_id']);
+    $this->assertSame(1, (int) $db->select('dc_campaign_characters', 'c')
+      ->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
+    $transaction->rollBack();
+  }
+
+  private function unplacedGuideFixture(string $version = '1.0.0'): array {
+    $db = $this->database();
+    $this->insertPlacedGuide($db);
+    foreach (_dungeoncrawler_content_actor_authority_tables() as $name => $schema) {
+      $db->schema()->createTable($name, $schema);
+    }
+    $placed = $db->select('dc_campaign_characters', 'c')->fields('c')->condition('id', 40)->execute()->fetchAssoc();
+    $db->delete('dc_campaign_characters')->condition('id', 40)->execute();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 41, 'uuid' => 'storyline-actor', 'campaign_id' => 4, 'source_character_id' => 17,
+      'instance_id' => 'npc_guide', 'name' => 'Guide', 'type' => 'npc', 'status' => 1,
+      'lifecycle_state' => 'campaign_npc', 'version' => 3, 'hp_current' => 5, 'hp_max' => 10,
+      'location_type' => 'room', 'location_ref' => 'district',
+      'character_data' => '{"name":"Guide"}',
+      'state_data' => json_encode([
+        'content_id' => 'guide', 'source_canonical_actor_id' => 'guide',
+        'source_canonical_actor_version' => $version, 'campaign_fact' => 'preserved',
+      ], JSON_THROW_ON_ERROR),
+    ])->execute();
+    $authorization = $this->createMock(CampaignAuthorizationService::class);
+    $authorization->method('canManageCampaign')->willReturn(TRUE);
+    $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
+    $principal->method('id')->willReturn(9);
+    $fields = [
+      'campaign_id' => 4, 'instance_id' => $placed['instance_id'], 'type' => 'npc',
+      'state_data' => $placed['state_data'], 'position_q' => 3, 'position_r' => 2,
+      'position_h3' => '8e754e64b8ae8df', 'location_type' => 'room',
+      'location_ref' => 'district', 'last_room_id' => 'district',
+    ];
+    return [$db, $this->storylineDetailsProcessor($db, $authorization), $principal, $fields];
+  }
+
+  private function insertPlacedGuide(Connection $db): void {
+    $db->query('CREATE TABLE {dc_campaign_rooms} (campaign_id INTEGER, room_id TEXT, contents_data TEXT)');
+    $hash = str_repeat('a', 64);
+    $placement = [
+      'instance_id' => 'guide-placement', 'content_id' => 'guide', 'version' => '1.0.0',
+      'definition_snapshot' => ['payload_hash' => $hash],
+    ];
+    $db->insert('dc_campaign_rooms')->fields([
+      'campaign_id' => 4, 'room_id' => 'district',
+      'contents_data' => json_encode(['npcs' => [$placement]], JSON_THROW_ON_ERROR),
+    ])->execute();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 17, 'uuid' => 'library-actor', 'campaign_id' => 0,
+      'instance_id' => 'guide', 'name' => 'Guide', 'type' => 'npc', 'status' => 1,
+    ])->execute();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 40, 'uuid' => 'placed-actor', 'campaign_id' => 4,
+      'source_character_id' => 17,
+      'instance_id' => 'placed-' . hash('sha256', "district\0guide-placement"),
+      'name' => 'Guide', 'type' => 'npc', 'status' => 1,
+      'state_data' => json_encode([
+        'content_id' => 'guide',
+        '_spawn' => [
+          'room_id' => 'district', 'placement_instance_id' => 'guide-placement',
+          'definition_version' => '1.0.0', 'definition_hash' => $hash,
+        ],
+      ], JSON_THROW_ON_ERROR),
+    ])->execute();
+  }
+
   public function testSourceIdentityDoesNotOverrideConflictingContentIdentity(): void {
     $db = $this->database();
     $db->insert('dc_campaign_characters')->fields([
@@ -472,7 +947,7 @@ class StorylineActorContinuityTest extends UnitTestCase {
     $this->assertSame(3, (int) $db->query("SELECT version FROM {dc_campaign_characters} WHERE uuid = 'played-actor'")->fetchField());
   }
 
-  public function testInvalidStorylineActorDetailsRollBackRevision(): void {
+  public function testStorylineCampaignDetailsDoNotRunAuthoringValidation(): void {
     $db = $this->database();
     foreach (_dungeoncrawler_content_actor_authority_tables() as $name => $schema) {
       $db->schema()->createTable($name, $schema);
@@ -481,20 +956,15 @@ class StorylineActorContinuityTest extends UnitTestCase {
       'uuid' => 'played-actor', 'uid' => 1, 'campaign_id' => 4, 'instance_id' => 'npc_guide',
       'name' => 'Guide', 'type' => 'npc', 'version' => 3, 'character_data' => '{}', 'state_data' => '{}',
     ])->execute();
-    $before = $db->select('dc_campaign_characters', 'c')->fields('c')->condition('uuid', 'played-actor')->execute()->fetchAssoc();
     $authorization = $this->createMock(CampaignAuthorizationService::class);
     $authorization->method('canManageCampaign')->willReturn(TRUE);
     $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
     $principal->method('id')->willReturn(9);
     $processor = $this->storylineDetailsProcessor($db, $authorization, FALSE);
-    try {
-      $processor->addStorylineDetails(4, 'played-actor', ['fears' => 'Invalid'], $principal);
-      $this->fail('Invalid actor details must roll back.');
-    }
-    catch (\InvalidArgumentException $exception) {
-      $this->assertStringStartsWith('actor_contract_invalid:', $exception->getMessage());
-    }
-    $this->assertSame($before, $db->select('dc_campaign_characters', 'c')->fields('c')->condition('uuid', 'played-actor')->execute()->fetchAssoc());
+    $processor->addStorylineDetails(4, 'played-actor', ['fears' => 'Deep water'], $principal);
+    $after = $db->select('dc_campaign_characters', 'c')->fields('c')->condition('uuid', 'played-actor')->execute()->fetchAssoc();
+    $this->assertSame('Deep water', json_decode($after['character_data'], TRUE)['fears']);
+    $this->assertSame(3, (int) $after['version']);
     $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_actor_revisions}')->fetchField());
   }
 
@@ -510,7 +980,7 @@ class StorylineActorContinuityTest extends UnitTestCase {
     $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
     $principal->method('id')->willReturn(9);
     $processor = $this->storylineDetailsProcessor($db, $authorization);
-    $this->assertSame(3, $processor->addStorylineDetails(4, 'archived-actor', ['fears' => 'Incoming'], $principal)['new_revision']);
+    $this->assertSame([], $processor->addStorylineDetails(4, 'archived-actor', ['fears' => 'Incoming'], $principal)['changed']);
     try {
       $processor->addStorylineDetails(4, 'archived-actor', ['bonds' => 'Incoming'], $principal);
       $this->fail('Archived actor details must not be modified.');
@@ -540,14 +1010,14 @@ class StorylineActorContinuityTest extends UnitTestCase {
     $principal->method('id')->willReturn(9);
     $processor = $this->storylineDetailsProcessor($db, $authorization);
     $transaction = $db->startTransaction();
-    $this->assertSame(4, $processor->addStorylineDetails(4, 'played-actor', ['fears' => 'Deep water'], $principal, ['secret' => 'A clue'])['new_revision']);
+    $this->assertTrue($processor->addStorylineDetails(4, 'played-actor', ['fears' => 'Deep water'], $principal, ['secret' => 'A clue'])['committed']);
     $transaction->rollBack();
     $this->assertSame($before, $db->select('dc_campaign_characters', 'c')->fields('c')->condition('id', 40)->execute()->fetchAssoc());
     $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_actor_revisions}')->fetchField());
     $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM {dc_actor_command_receipts}')->fetchField());
   }
 
-  public function testStorylineDetailsPreserveInheritedRuntimeDefaults(): void {
+  public function testStorylineDetailsPreserveCampaignRuntimeDefaults(): void {
     $db = $this->database();
     $db->insert('dc_campaign_characters')->fields([
       'id' => 17, 'uuid' => 'library-actor', 'campaign_id' => 0, 'instance_id' => 'guide',
@@ -556,7 +1026,7 @@ class StorylineActorContinuityTest extends UnitTestCase {
     $db->insert('dc_campaign_characters')->fields([
       'uuid' => 'played-actor', 'uid' => 1, 'campaign_id' => 4, 'source_character_id' => 17,
       'instance_id' => 'npc_guide', 'name' => 'Guide', 'type' => 'npc', 'version' => 3,
-      'character_data' => '{}', 'default_character_data' => '{}', 'state_data' => '{}',
+      'character_data' => '{}', 'default_character_data' => '{"fears":"Inherited"}', 'state_data' => '{}',
     ])->execute();
     $authorization = $this->createMock(CampaignAuthorizationService::class);
     $authorization->method('canManageCampaign')->willReturn(TRUE);
@@ -564,7 +1034,7 @@ class StorylineActorContinuityTest extends UnitTestCase {
     $principal->method('id')->willReturn(9);
     $processor = $this->storylineDetailsProcessor($db, $authorization);
     $result = $processor->addStorylineDetails(4, 'played-actor', ['fears' => 'Incoming'], $principal);
-    $this->assertSame(3, $result['new_revision']);
+    $this->assertSame([], $result['changed']);
     $this->assertSame('{}', $db->query("SELECT character_data FROM {dc_campaign_characters} WHERE uuid = 'played-actor'")->fetchField());
   }
 
@@ -589,19 +1059,10 @@ class StorylineActorContinuityTest extends UnitTestCase {
     $uuid->method('generate')->willReturnCallback(static function () use (&$next_uuid): string {
       return sprintf('00000000-0000-4000-8000-%012d', ++$next_uuid);
     });
-    $character_state = new CharacterStateService(
-      $db,
-      $this->createMock(AccountProxyInterface::class),
-      $this->createMock(FeatEffectManager::class),
-      $this->createMock(GeneratedImageRepository::class),
-      $this->createMock(NumberGenerationService::class),
-      $this->createMock(ImpactContractService::class),
-      $this->createMock(ActiveEffectStoreService::class),
-    );
     return new ActorCommandProcessor(
       $db, new DefinitionSchemaValidator(),
       new ActorDocumentConverter($catalog),
-      $validation, $time, $uuid, $authorization, $character_state
+      $validation, $time, $uuid, $authorization
     );
   }
 
@@ -1080,14 +1541,15 @@ class StorylineActorContinuityTest extends UnitTestCase {
     $this->assertSame(22, (int) $instance['armor_class']);
     $this->assertSame('Original history', json_decode($instance['state_data'], TRUE)['description']);
     $this->assertSame('guide', json_decode($instance['state_data'], TRUE)['source_canonical_actor_id']);
-    $this->assertSame('1.0.0', json_decode($instance['state_data'], TRUE)['source_canonical_actor_version']);
+    $this->assertArrayNotHasKey('source_canonical_actor_version', json_decode($instance['state_data'], TRUE));
     $this->assertSame('Original history', json_decode($instance['character_data'], TRUE)['backstory']);
+    $this->assertArrayNotHasKey('canonical_actor_version', json_decode($instance['character_data'], TRUE));
     $this->assertSame(8, (int) $instance['level']);
-    $this->assertSame(1, (int) $db->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
-    $this->assertSame(1, (int) $db->select('dc_actor_command_receipts', 'r')->countQuery()->execute()->fetchField());
+    $this->assertSame(0, (int) $db->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
+    $this->assertSame(0, (int) $db->select('dc_actor_command_receipts', 'r')->countQuery()->execute()->fetchField());
   }
 
-  public function testInvalidRealizedActorRollsBackCreationAndHistory(): void {
+  public function testRealizedCampaignActorDoesNotRunAuthoringValidation(): void {
     $db = $this->database();
     foreach (_dungeoncrawler_content_actor_authority_tables() as $name => $schema) {
       $db->schema()->createTable($name, $schema);
@@ -1102,16 +1564,535 @@ class StorylineActorContinuityTest extends UnitTestCase {
     $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
     $principal->method('id')->willReturn(9);
     $service = new StorylineRealizationService($db, NULL, NULL, $this->storylineDetailsProcessor($db, $authorization, FALSE), $principal);
+    $service->realizeStorylineNpcs(4, $this->storyline('guide', 'Guide'));
+    $this->assertSame(1, (int) $db->select('dc_campaign_characters', 'c')->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
+    $this->assertSame(0, (int) $db->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
+    $this->assertSame(0, (int) $db->select('dc_actor_command_receipts', 'r')->countQuery()->execute()->fetchField());
+  }
+
+  public function testNpcServiceCreatesThroughActorAuthority(): void {
+    $db = $this->database();
+    foreach (_dungeoncrawler_content_actor_authority_tables() as $name => $schema) {
+      $db->schema()->createTable($name, $schema);
+    }
+    $authorization = $this->createMock(CampaignAuthorizationService::class);
+    $authorization->method('canManageCampaign')->willReturn(TRUE);
+    $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
+    $principal->method('id')->willReturn(9);
+    $membership = $this->createMock(\Drupal\dungeoncrawler_content\Service\CampaignMembershipService::class);
+    $membership->method('isMember')->willReturn(TRUE);
+    $service = new \Drupal\dungeoncrawler_content\Service\NpcService(
+      $db, $principal, $this->createMock(NpcSheetGenerationService::class),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\InstitutionMembershipService::class),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\FactionGenerationService::class),
+      NULL, $membership, $this->storylineDetailsProcessor($db, $authorization)
+    );
+    $npc = $service->createNpc(4, ['name' => 'Guide']);
+    $row = $db->select('dc_campaign_characters', 'c')->fields('c')
+      ->condition('id', $npc['id'])->execute()->fetchAssoc();
+    $this->assertSame('campaign_4_npc_guide', $row['instance_id']);
+    $this->assertSame(9, (int) $row['uid']);
+    $this->assertNotEmpty($row['uuid']);
+    $this->assertSame(0, (int) $db->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
+    $this->assertSame(0, (int) $db->select('dc_actor_command_receipts', 'r')->countQuery()->execute()->fetchField());
+  }
+
+  public function testGalleryAssignmentsCreateDistinctExplicitClonesThroughAuthority(): void {
+    $db = $this->database();
+    foreach (_dungeoncrawler_content_actor_authority_tables() as $name => $schema) {
+      $db->schema()->createTable($name, $schema);
+    }
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 17, 'uuid' => 'library-actor', 'campaign_id' => 0, 'instance_id' => 'guide',
+      'name' => 'Guide', 'type' => 'npc', 'status' => 1, 'lifecycle_state' => 'npc_gallery_template',
+      'character_data' => '{"name":"Guide"}', 'state_data' => '{"npc_profile":{"is_gallery_entry":1}}',
+    ])->execute();
+    $authorization = $this->createMock(CampaignAuthorizationService::class);
+    $authorization->method('canManageCampaign')->willReturn(TRUE);
+    $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
+    $principal->method('id')->willReturn(9);
+    $membership = $this->createMock(\Drupal\dungeoncrawler_content\Service\CampaignMembershipService::class);
+    $membership->method('isMember')->willReturn(TRUE);
+    $service = new \Drupal\dungeoncrawler_content\Service\NpcService(
+      $db, $principal, $this->createMock(NpcSheetGenerationService::class),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\InstitutionMembershipService::class),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\FactionGenerationService::class),
+      NULL, $membership, $this->storylineDetailsProcessor($db, $authorization)
+    );
+    $first = $service->assignGalleryEntryToScene(17, 4, 'room-1');
+    $second = $service->assignGalleryEntryToScene(17, 4, 'room-2');
+    $this->assertSame('campaign_4_gallery_17', $first['entity_ref']);
+    $this->assertSame('campaign_4_gallery_17_2', $second['entity_ref']);
+    $rows = $db->select('dc_campaign_characters', 'c')->fields('c')
+      ->condition('campaign_id', 4)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    $this->assertCount(2, $rows);
+    foreach ($rows as $row) {
+      $state = json_decode($row['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+      $this->assertTrue($state['_campaign_identity']['explicit_clone']);
+      $this->assertSame(17, $state['npc_profile']['gallery_source_id']);
+    }
+    $this->assertSame(0, (int) $db->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
+  }
+
+  public function testGalleryCreationUsesActorAuthorityAndAllocatesDistinctIdentities(): void {
+    $db = $this->database();
+    foreach (_dungeoncrawler_content_actor_authority_tables() as $name => $schema) {
+      $db->schema()->createTable($name, $schema);
+    }
+    $authorization = $this->createMock(CampaignAuthorizationService::class);
+    $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
+    $principal->method('id')->willReturn(9);
+    $service = new \Drupal\dungeoncrawler_content\Service\NpcService(
+      $db, $principal, $this->createMock(NpcSheetGenerationService::class),
+      $this->createMock(InstitutionMembershipService::class),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\FactionGenerationService::class),
+      NULL, $this->createMock(CampaignMembershipService::class),
+      $this->storylineDetailsProcessor($db, $authorization)
+    );
+    $first = $service->createGalleryEntry(['name' => 'Guide', 'npc_archetype' => 'guard']);
+    $second = $service->createGalleryEntry(['name' => 'Guide', 'npc_archetype' => 'guard']);
+    $this->assertNotSame($first['entity_ref'], $second['entity_ref']);
+    $this->assertSame(1, $first['is_gallery_entry']);
+    $this->assertSame('guard', $first['npc_archetype']);
+    $rows = $db->select('dc_campaign_characters', 'c')->fields('c')
+      ->condition('campaign_id', 0)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    $this->assertCount(2, $rows);
+    $this->assertNotSame($rows[0]['uuid'], $rows[1]['uuid']);
+    $this->assertSame(9, (int) $rows[0]['uid']);
+    $this->assertSame(2, (int) $db->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
+    $this->assertSame(2, (int) $db->select('dc_actor_command_receipts', 'r')->countQuery()->execute()->fetchField());
+  }
+
+  public function testGalleryCreationRollsBackWhenActorValidationFails(): void {
+    $db = $this->database();
+    foreach (_dungeoncrawler_content_actor_authority_tables() as $name => $schema) {
+      $db->schema()->createTable($name, $schema);
+    }
+    $authorization = $this->createMock(CampaignAuthorizationService::class);
+    $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
+    $principal->method('id')->willReturn(9);
+    $service = new \Drupal\dungeoncrawler_content\Service\NpcService(
+      $db, $principal, $this->createMock(NpcSheetGenerationService::class),
+      $this->createMock(InstitutionMembershipService::class),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\FactionGenerationService::class),
+      NULL, $this->createMock(CampaignMembershipService::class),
+      $this->storylineDetailsProcessor($db, $authorization, FALSE)
+    );
     try {
-      $service->realizeStorylineNpcs(4, $this->storyline('guide', 'Guide'));
-      $this->fail('Invalid actor creation must fail.');
+      $service->createGalleryEntry(['name' => 'Guide', 'npc_archetype' => 'guard']);
+      $this->fail('Invalid gallery actors must not be persisted.');
     }
     catch (\InvalidArgumentException $exception) {
       $this->assertStringStartsWith('actor_contract_invalid:', $exception->getMessage());
     }
-    $this->assertSame(0, (int) $db->select('dc_campaign_characters', 'c')->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
+    $this->assertSame(0, (int) $db->select('dc_campaign_characters', 'c')->countQuery()->execute()->fetchField());
     $this->assertSame(0, (int) $db->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
     $this->assertSame(0, (int) $db->select('dc_actor_command_receipts', 'r')->countQuery()->execute()->fetchField());
+  }
+
+  public function testNpcCreationRollsBackActorAuthorityWhenDependentWriteFails(): void {
+    $db = $this->database();
+    foreach (_dungeoncrawler_content_actor_authority_tables() as $name => $schema) {
+      $db->schema()->createTable($name, $schema);
+    }
+    $authorization = $this->createMock(CampaignAuthorizationService::class);
+    $authorization->method('canManageCampaign')->willReturn(TRUE);
+    $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
+    $principal->method('id')->willReturn(9);
+    $membership = $this->createMock(\Drupal\dungeoncrawler_content\Service\CampaignMembershipService::class);
+    $membership->method('isMember')->willReturn(TRUE);
+    $institutions = $this->createMock(\Drupal\dungeoncrawler_content\Service\InstitutionMembershipService::class);
+    $institutions->method('syncCampaignNpcMemberships')->willThrowException(new \RuntimeException('membership write failed'));
+    $service = new \Drupal\dungeoncrawler_content\Service\NpcService(
+      $db, $principal, $this->createMock(NpcSheetGenerationService::class), $institutions,
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\FactionGenerationService::class),
+      NULL, $membership, $this->storylineDetailsProcessor($db, $authorization)
+    );
+    try {
+      $service->createNpc(4, ['name' => 'Guide']);
+      $this->fail('Dependent failure must roll back NPC creation.');
+    }
+    catch (\RuntimeException $exception) {
+      $this->assertSame('membership write failed', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->select('dc_campaign_characters', 'c')
+      ->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
+    $this->assertSame(0, (int) $db->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
+    $this->assertSame(0, (int) $db->select('dc_actor_command_receipts', 'r')->countQuery()->execute()->fetchField());
+  }
+
+  #[DataProvider('invalidManualActorIdentityProvider')]
+  public function testManualActorAuthorityRejectsReservedOrForgedIdentity(string $instance, array $state, string $message): void {
+    $db = $this->database();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 17, 'uuid' => 'library-actor', 'campaign_id' => 0, 'instance_id' => 'guide',
+      'name' => 'Guide', 'type' => 'npc', 'status' => 1,
+    ])->execute();
+    $authorization = $this->createMock(CampaignAuthorizationService::class);
+    $authorization->method('canManageCampaign')->willReturn(TRUE);
+    $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
+    $principal->method('id')->willReturn(9);
+    $transaction = $db->startTransaction();
+    try {
+      $this->storylineDetailsProcessor($db, $authorization)->createPrepared('actor.campaign.create', [
+        'campaign_id' => 4, 'instance_id' => $instance, 'type' => 'npc',
+        'state_data' => json_encode($state, JSON_THROW_ON_ERROR),
+      ], $principal);
+      $this->fail('A manual actor must not impersonate a canonical or placed actor.');
+    }
+    catch (\DomainException|\InvalidArgumentException $exception) {
+      $this->assertSame($message, $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->select('dc_campaign_characters', 'c')
+      ->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
+    $transaction->rollBack();
+  }
+
+  public static function invalidManualActorIdentityProvider(): array {
+    return [
+      'canonical id' => ['guide', [], 'actor_campaign_create_canonical_identity:guide'],
+      'placed id' => ['placed-fake', [], 'actor_campaign_create_identity_invalid'],
+      'canonical content' => ['custom', ['content_id' => 'guide'], 'actor_campaign_create_identity_invalid'],
+      'placement provenance' => ['custom', ['_spawn' => []], 'actor_campaign_create_identity_invalid'],
+      'canonical provenance' => ['custom', ['source_canonical_actor_id' => 'guide'], 'actor_campaign_create_identity_invalid'],
+      'pinned provenance' => ['custom', ['storyline_actor_source_hash' => str_repeat('a', 64)], 'actor_campaign_create_identity_invalid'],
+    ];
+  }
+
+  public function testFullCharacterStateSavePreservesPlacementIdentity(): void {
+    $db = $this->database();
+    $identity = [
+      'content_id' => 'guide', 'source_canonical_actor_id' => 'guide',
+      '_spawn' => ['room_id' => 'district', 'placement_instance_id' => 'guide-placement'],
+      '_campaign_identity' => ['explicit_clone' => TRUE],
+    ];
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 40, 'uuid' => 'placed-actor', 'campaign_id' => 4, 'instance_id' => 'placed-guide',
+      'name' => 'Guide', 'type' => 'npc', 'status' => 1,
+      'character_data' => '{}', 'state_data' => json_encode($identity, JSON_THROW_ON_ERROR),
+    ])->execute();
+    $effects = $this->createMock(FeatEffectManager::class);
+    $effects->method('buildEffectState')->willReturn([
+      'spell_augments' => [],
+      'training_grants' => ['skills' => [], 'lore' => [], 'weapons' => [], 'armor' => []],
+      'derived_adjustments' => ['flags' => [], 'computed_speed' => 25, 'hp_max_bonus' => 0, 'initiative_bonus' => 0, 'perception_bonus' => 0],
+    ]);
+    $character = new CharacterStateService(
+      $db, $this->createMock(AccountProxyInterface::class), $effects,
+      $this->createMock(GeneratedImageRepository::class),
+      $this->createMock(NumberGenerationService::class),
+      $this->createMock(ImpactContractService::class),
+      $this->createMock(ActiveEffectStoreService::class)
+    );
+    $save = new \ReflectionMethod($character, 'saveState');
+    $row = $db->select('dc_campaign_characters', 'c')->fields('c')->condition('id', 40)->execute()->fetchAssoc();
+    $save->invoke($character, '40', ['type' => 'npc', 'basicInfo' => ['name' => 'Guide']], $row);
+    $persisted = json_decode($db->select('dc_campaign_characters', 'c')->fields('c', ['state_data'])
+      ->condition('id', 40)->execute()->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    foreach ($identity as $key => $value) {
+      $this->assertSame($value, $persisted[$key]);
+    }
+    try {
+      $save->invoke($character, '40', ['type' => 'npc', 'content_id' => 'other'], $row);
+      $this->fail('A state write must not replace actor identity.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('campaign_actor_identity_change_forbidden:content_id', $exception->getMessage());
+    }
+    $this->assertSame('guide', json_decode($db->select('dc_campaign_characters', 'c')
+      ->fields('c', ['state_data'])->condition('id', 40)->execute()->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR)['content_id']);
+  }
+
+  public function testGenericNpcSpawnUsesAuthorityAndRejectsUnverifiedSources(): void {
+    $db = $this->database();
+    foreach (_dungeoncrawler_content_actor_authority_tables() as $name => $schema) {
+      $db->schema()->createTable($name, $schema);
+    }
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 17, 'uuid' => 'library-actor', 'campaign_id' => 0, 'instance_id' => 'guide',
+      'name' => 'Guide', 'type' => 'npc', 'status' => 1,
+    ])->execute();
+    $authorization = $this->createMock(CampaignAuthorizationService::class);
+    $authorization->method('canManageCampaign')->willReturn(TRUE);
+    $access = $this->createMock(\Drupal\dungeoncrawler_content\Access\CampaignAccessCheck::class);
+    $access->method('access')->willReturn(\Drupal\Core\Access\AccessResult::allowed());
+    $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
+    $principal->method('id')->willReturn(9);
+    $controller = new \Drupal\dungeoncrawler_content\Controller\CampaignEntityController(
+      $db, $access, $authorization,
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\HazardService::class),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\CampaignRuntimeStateStore::class),
+      $principal, $this->createMock(\Drupal\dungeoncrawler_content\Service\NativeHexMovementService::class),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\RoomStateService::class),
+      $this->storylineDetailsProcessor($db, $authorization)
+    );
+    $request = static fn(array $changes = []): \Symfony\Component\HttpFoundation\Request =>
+      new \Symfony\Component\HttpFoundation\Request([], [], [], [], [], [], json_encode(array_replace([
+        'type' => 'npc', 'instanceId' => 'custom', 'locationType' => 'room',
+        'locationRef' => 'room', 'stateData' => ['name' => 'Custom', 'hp' => 8, 'maxHp' => 8],
+      ], $changes), JSON_THROW_ON_ERROR));
+    $this->assertSame(201, $controller->spawnEntity(4, $request())->getStatusCode());
+    $this->assertSame(409, $controller->spawnEntity(4, $request())->getStatusCode());
+    $this->assertSame(409, $controller->spawnEntity(4, $request(['instanceId' => 'guide']))->getStatusCode());
+    $this->assertSame(409, $controller->spawnEntity(4, $request(['instanceId' => 'other', 'characterId' => 17]))->getStatusCode());
+    $this->assertSame(400, $controller->spawnEntity(4, $request(['instanceId' => 'other', 'stateData' => ['name' => 'Other', 'content_id' => 'guide']]))->getStatusCode());
+    $this->assertSame(400, $controller->spawnEntity(4, $request(['instanceId' => 'other', 'stateData' => ['name' => 'Other', '_campaign_identity' => ['explicit_clone' => TRUE]]]))->getStatusCode());
+    $this->assertSame(400, $controller->spawnEntity(4, $request(['instanceId' => 'other', 'stateData' => ['name' => 'Other', 'source_canonical_actor_version' => '1.0.0']]))->getStatusCode());
+    $this->assertSame(1, (int) $db->select('dc_campaign_characters', 'c')->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
+    $this->assertSame(0, (int) $db->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
+  }
+
+  public function testPlayerSourceResolutionDoesNotTreatOwnedFollowerAsThePlayer(): void {
+    $db = $this->database();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 17, 'uuid' => 'library-player', 'campaign_id' => 0, 'instance_id' => 'hero',
+      'name' => 'Hero', 'type' => 'pc', 'status' => 1,
+      'character_data' => '{}', 'state_data' => '{}',
+    ])->execute();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 18, 'uuid' => 'runtime-player', 'campaign_id' => 4, 'instance_id' => 'hero-runtime',
+      'source_character_id' => 17, 'name' => 'Hero', 'type' => 'pc',
+      'character_data' => '{}', 'state_data' => '{}',
+    ])->execute();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 19, 'uuid' => 'runtime-follower', 'campaign_id' => 4, 'instance_id' => 'familiar-17',
+      'source_character_id' => 17, 'name' => 'Familiar', 'type' => 'npc', 'role' => 'familiar',
+      'character_data' => '{}', 'state_data' => '{}',
+    ])->execute();
+    $match = (new CampaignActorIdentityResolver($db))->findBySource(4, 'hero');
+    $this->assertSame(18, (int) $match['id']);
+  }
+
+  public function testMissingFollowerUsesActorAuthorityAndIsIdempotent(): void {
+    $db = $this->database();
+    foreach (_dungeoncrawler_content_actor_authority_tables() as $name => $schema) {
+      $db->schema()->createTable($name, $schema);
+    }
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 17, 'uuid' => 'library-player', 'campaign_id' => 0, 'instance_id' => 'hero',
+      'name' => 'Hero', 'type' => 'pc', 'status' => 1,
+      'character_data' => '{}', 'state_data' => '{}',
+    ])->execute();
+    $authorization = $this->createMock(CampaignAuthorizationService::class);
+    $authorization->method('canManageCampaign')->willReturn(TRUE);
+    $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
+    $principal->method('id')->willReturn(9);
+    $sync = new class($db, $this->createMock(FollowerSubsystemService::class), NULL, NULL, NULL, NULL, $this->storylineDetailsProcessor($db, $authorization), $principal) extends CampaignCharacterRuntimeSyncService {
+      public function materialize(int $owner): array {
+        return $this->materializeMissingFollowerRuntimeRecord(4, 'familiar-17', ['familiar'], 'Familiar', $owner);
+      }
+    };
+    $row = $sync->materialize(17);
+    $this->assertSame(17, (int) $row['source_character_id']);
+    $state = json_decode($row['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertTrue($state['_campaign_identity']['explicit_clone']);
+    $this->assertSame('owner', $state['_campaign_identity']['source_character_id_role']);
+    $this->assertSame($row['id'], $sync->materialize(17)['id']);
+    $this->assertSame(0, (int) $db->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
+    try {
+      $sync->materialize(18);
+      $this->fail('A follower instance cannot be reassigned to another owner.');
+    }
+    catch (\DomainException $e) {
+      $this->assertSame('campaign_follower_identity_conflict:familiar-17', $e->getMessage());
+    }
+  }
+
+  public function testFollowerCloneUsesActorAuthorityAcrossScopes(): void {
+    $db = $this->database();
+    foreach (_dungeoncrawler_content_actor_authority_tables() as $name => $schema) {
+      $db->schema()->createTable($name, $schema);
+    }
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 17, 'uuid' => 'library-player', 'campaign_id' => 0, 'instance_id' => 'hero',
+      'uid' => 9, 'name' => 'Hero', 'type' => 'pc', 'status' => 1,
+      'character_data' => '{}', 'state_data' => '{}',
+    ])->execute();
+    $authorization = $this->createMock(CampaignAuthorizationService::class);
+    $authorization->method('canManageCampaign')->willReturn(TRUE);
+    $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
+    $principal->method('id')->willReturn(9);
+    $authority = $this->storylineDetailsProcessor($db, $authorization);
+    $sync = new class($db, $this->createMock(FollowerSubsystemService::class), NULL, NULL, NULL, NULL, $authority, $principal) extends CampaignCharacterRuntimeSyncService {
+      public function materialize(): array {
+        return $this->materializeMissingFollowerRuntimeRecord(4, 'familiar-17', ['familiar'], 'Familiar', 17);
+      }
+    };
+    $source = $sync->materialize();
+    $resolver = new class($db, $this->createMock(CharacterManager::class), $this->createMock(InstitutionMembershipService::class), $this->createMock(FollowerSubsystemService::class), $this->createMock(\Drupal\Component\Datetime\TimeInterface::class), $this->createMock(CampaignMembershipService::class), $authority, $principal) extends CampaignCharacterRuntimeResolverService {
+      public function cloneFollower(int $campaign_id, array $source): int {
+        $transaction = $this->database->startTransaction();
+        try {
+          return $this->upsertFollowerCloneRow($campaign_id, $source, 17, 100);
+        }
+        catch (\Throwable $e) {
+          $transaction->rollBack();
+          throw $e;
+        }
+      }
+    };
+    $campaign_id = $resolver->cloneFollower(5, $source);
+    $this->assertSame($campaign_id, $resolver->cloneFollower(5, $source));
+    $library_id = $resolver->cloneFollower(0, $source);
+    $this->assertNotSame((int) $source['id'], $campaign_id);
+    $this->assertNotSame($campaign_id, $library_id);
+    $clone = $db->select('dc_campaign_characters', 'c')->fields('c')->condition('id', $campaign_id)->execute()->fetchAssoc();
+    $this->assertSame(17, (int) $clone['source_character_id']);
+    $this->assertSame(0, (int) $clone['version']);
+    $this->assertSame('owner', json_decode($clone['state_data'], TRUE, 512, JSON_THROW_ON_ERROR)['_campaign_identity']['source_character_id_role']);
+    $this->assertSame(1, (int) $db->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
+
+    $forged_state = json_decode($clone['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $forged_state['_campaign_identity']['source_character_id_role'] = 'source';
+    $transaction = $db->startTransaction();
+    try {
+      $authority->refreshFollowerActor($clone['uuid'], (int) $clone['version'], 5, [
+        'role' => $clone['role'],
+        'state_data' => json_encode($forged_state, JSON_THROW_ON_ERROR),
+        'character_data' => $clone['character_data'],
+      ], $principal);
+      $this->fail('Follower refresh must reject a forged owner identity.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('campaign_actor_identity_change_forbidden:_campaign_identity', $exception->getMessage());
+    }
+    finally {
+      $transaction->rollBack();
+    }
+    $this->assertSame($clone['state_data'], $db->select('dc_campaign_characters', 'c')
+      ->fields('c', ['state_data'])->condition('id', $campaign_id)->execute()->fetchField());
+  }
+
+  public function testFollowerSelectionUsesOwnerAndExactInstanceNotName(): void {
+    $db = $this->database();
+    foreach ([[21, 17, 'pet-a'], [22, 17, 'pet-b'], [23, 18, 'pet-c']] as [$id, $owner, $instance]) {
+      $db->insert('dc_campaign_characters')->fields([
+        'id' => $id, 'campaign_id' => 4, 'instance_id' => $instance, 'source_character_id' => $owner,
+        'name' => 'Familiar', 'type' => 'npc', 'role' => 'familiar', 'character_data' => '{}', 'state_data' => '{}',
+      ])->execute();
+    }
+    $resolver = new class($db, $this->createMock(CharacterManager::class), $this->createMock(InstitutionMembershipService::class), $this->createMock(FollowerSubsystemService::class), $this->createMock(\Drupal\Component\Datetime\TimeInterface::class), $this->createMock(CampaignMembershipService::class)) extends CampaignCharacterRuntimeResolverService {
+      public function candidates(bool $library): array {
+        $signals = ['instance_ids' => ['pet-a', 'pet-b', 'pet-c'], 'content_ids' => [], 'display_names' => ['Familiar'], 'roles' => []];
+        $rows = $library
+          ? $this->loadSourceFollowerRowsForCanonicalLibraryClone($signals, 17)
+          : $this->loadSourceFollowerRowsForClone(4, $signals, 17);
+        return $library ? $this->selectBestFollowerRowsAcrossCampaigns($rows) : $this->selectBestFollowerRowsForClone(4, $rows);
+      }
+    };
+    foreach ([FALSE, TRUE] as $library) {
+      $ids = array_column($resolver->candidates($library), 'instance_id');
+      sort($ids);
+      $this->assertSame(['pet-a', 'pet-b'], $ids);
+    }
+  }
+
+  public function testFollowerLibrarySelectionUsesExplicitScopeAndRejectsAmbiguity(): void {
+    $db = $this->database();
+    $resolver = new class($db, $this->createMock(CharacterManager::class), $this->createMock(InstitutionMembershipService::class), $this->createMock(FollowerSubsystemService::class), $this->createMock(\Drupal\Component\Datetime\TimeInterface::class), $this->createMock(CampaignMembershipService::class)) extends CampaignCharacterRuntimeResolverService {
+      public function select(array $rows, ?int $campaign = NULL): array {
+        return $this->selectBestFollowerRowsAcrossCampaigns($rows, $campaign);
+      }
+    };
+    $library = ['id' => 1, 'campaign_id' => 0, 'instance_id' => 'pet'];
+    $first = ['id' => 2, 'campaign_id' => 4, 'instance_id' => 'pet', 'portrait' => 'portrait'];
+    $second = ['id' => 3, 'campaign_id' => 5, 'instance_id' => 'pet', 'updated' => 999];
+    $this->assertSame([$library], $resolver->select([$first, $second, $library]));
+    $this->assertSame([$first], $resolver->select([$first, $second, $library], 4));
+    $this->assertSame([$library], $resolver->select([$second, $library], 4));
+    $this->assertSame([$first], $resolver->select([$first]));
+    try {
+      $resolver->select([$first, $second]);
+      $this->fail('Different campaign copies cannot be ranked without a source scope.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('campaign_follower_source_ambiguous:pet', $exception->getMessage());
+    }
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('campaign_follower_source_ambiguous:pet');
+    $resolver->select([$second], 4);
+  }
+
+  public function testLibrarySynchronizationAllowsCharactersWithoutFollowers(): void {
+    $db = $this->database();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 17, 'uuid' => 'library-player', 'campaign_id' => 0, 'instance_id' => 'hero',
+      'uid' => 9, 'name' => 'Hero', 'type' => 'pc', 'status' => 1,
+      'character_data' => '{}', 'state_data' => '{}',
+    ])->execute();
+    $followers = $this->createMock(FollowerSubsystemService::class);
+    $followers->method('backfillPersistedActorRecordsOnCharacterData')->willReturn(['updated' => FALSE]);
+    $resolver = new CampaignCharacterRuntimeResolverService(
+      $db, $this->createMock(CharacterManager::class),
+      $this->createMock(InstitutionMembershipService::class), $followers,
+      $this->createMock(\Drupal\Component\Datetime\TimeInterface::class),
+      $this->createMock(CampaignMembershipService::class)
+    );
+    $this->assertSame([], $resolver->ensureCanonicalLibraryFollowerDataset(17));
+    $db->update('dc_campaign_characters')->fields([
+      'character_data' => '{"follower_actor_records":{"familiar":{"state":{"metadata":{"display_name":"Pet"}}}}}',
+    ])->condition('id', 17)->execute();
+    $this->expectException(\UnexpectedValueException::class);
+    $this->expectExceptionMessage('campaign_follower_instance_required:17');
+    $resolver->ensureCanonicalLibraryFollowerDataset(17);
+  }
+
+  public function testStarterNpcUsesExactCanonicalSourceAndActorAuthority(): void {
+    $db = $this->database();
+    foreach (_dungeoncrawler_content_actor_authority_tables() as $name => $schema) {
+      $db->schema()->createTable($name, $schema);
+    }
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 17, 'uuid' => 'library-actor', 'campaign_id' => 0, 'instance_id' => 'npc_guide',
+      'name' => 'Guide', 'type' => 'npc', 'status' => 1,
+      'character_data' => '{"name":"Guide","canonical_actor_version":"1.0.0","backstory":"Canonical history"}',
+      'state_data' => '{"source_fact":"preserved"}',
+    ])->execute();
+    $authorization = $this->createMock(CampaignAuthorizationService::class);
+    $authorization->method('canManageCampaign')->willReturn(TRUE);
+    $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
+    $principal->method('id')->willReturn(9);
+    $container = new ContainerBuilder();
+    $container->set('dungeoncrawler_content.storyline_realization_service', new StorylineRealizationService($db));
+    $container->set('dungeoncrawler_content.actor_command_processor', $this->storylineDetailsProcessor($db, $authorization));
+    $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    \Drupal::setContainer($container);
+    $initialization = (new \ReflectionClass(\Drupal\dungeoncrawler_content\Service\CampaignInitializationService::class))->newInstanceWithoutConstructor();
+    (new \ReflectionProperty($initialization, 'database'))->setValue($initialization, $db);
+    $create = new \ReflectionMethod($initialization, 'createStarterNpcActor');
+    $fields = [
+      'instance_id' => 'npc_guide', 'character_data' => '{"name":"Guide","level":1}',
+      'state_data' => '{"content_id":"guide","quests":[{"quest_id":"search"}],"stats":{"currentHp":9,"maxHp":12,"ac":14}}',
+      'name' => 'Guide', 'level' => 1, 'hp_current' => 9, 'hp_max' => 12, 'armor_class' => 14,
+      'position_q' => 3, 'position_r' => 2, 'position_h3' => '8e754e64b8ae8df',
+      'last_room_id' => 'room', 'location_type' => 'room', 'location_ref' => 'room',
+      'is_active' => 1, 'joined' => 100, 'updated' => 100,
+    ];
+    $transaction = $db->startTransaction();
+    try {
+      $id = $create->invoke($initialization, 4, 'npc_guide', $fields, $principal);
+      $row = $db->select('dc_campaign_characters', 'c')->fields('c')->condition('id', $id)->execute()->fetchAssoc();
+      $state = json_decode($row['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+      $this->assertSame(17, (int) $row['source_character_id']);
+      $this->assertSame('npc_guide', $state['content_id']);
+      $this->assertSame('preserved', $state['source_fact']);
+      $this->assertSame('search', $state['quests'][0]['quest_id']);
+      $this->assertSame($state['stats']['currentHp'], (int) $row['hp_current']);
+      $this->assertSame($state['stats']['maxHp'], (int) $row['hp_max']);
+      $this->assertSame($state['stats']['ac'], (int) $row['armor_class']);
+      $this->assertSame('Canonical history', json_decode($row['character_data'], TRUE)['backstory']);
+      $this->assertSame('room', $row['location_ref']);
+      $this->assertSame('npc_guide', (new CampaignActorIdentityResolver($db))->findBySource(4, 'npc_guide', TRUE)['instance_id']);
+      $this->assertSame(0, (int) $db->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
+      $this->assertSame(['npc_guide'], (new StorylineRealizationService($db))
+        ->realizeStorylineNpcs(4, $this->storyline('npc_guide', 'Guide')));
+      $this->assertSame(1, (int) $db->select('dc_campaign_characters', 'c')
+        ->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
+      $transaction->rollBack();
+    }
+    finally {
+      $previous ? \Drupal::setContainer($previous) : \Drupal::unsetContainer();
+    }
   }
 
   public function testPinnedNpcRealizesThroughActorAuthorityWithoutChangingItsPin(): void {
@@ -1138,6 +2119,25 @@ class StorylineActorContinuityTest extends UnitTestCase {
     unset($transaction);
     $this->assertSame(0, (int) $db->select('dc_campaign_characters', 'c')->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
     $this->assertSame(0, (int) $db->select('dc_storyline_actor_source_bindings', 'b')->countQuery()->execute()->fetchField());
+  }
+
+  public function testInvalidSourcePinIsRejected(): void {
+    $db = $this->database();
+    $storyline = $this->storyline('guide', 'Guide');
+    $storyline['storyline_data']['metadata'] = [
+      'actor_capture_contract' => 'published-v1',
+      'actor_source_captures' => [['actor_id' => 'guide', 'version' => '1.0.0']],
+    ];
+    $transaction = $db->startTransaction();
+    try {
+      (new StorylineRealizationService($db))->realizeStorylineNpcs(4, $storyline, [], [], ['guide' => []]);
+      $this->fail('A publication version does not prove equivalence to a source pin.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame('storyline_actor_source_pin_invalid:guide', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $db->select('dc_campaign_characters', 'c')->condition('campaign_id', 4)->countQuery()->execute()->fetchField());
+    $transaction->rollBack();
   }
 
   public function testRoomMaterializationEnforcesActorAuthorityForLegacyRoom(): void {
@@ -1195,7 +2195,7 @@ class StorylineActorContinuityTest extends UnitTestCase {
         ->condition('campaign_id', 4)->condition('instance_id', 'npc_guide')->execute()->fetchAssoc();
       $this->assertSame('room-1', $row['location_ref']);
       $this->assertSame(8, (int) $row['uid']);
-      $this->assertSame(1, (int) $db->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
+      $this->assertSame(0, (int) $db->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
       $stored = json_decode($db->query('SELECT storyline_data FROM {dc_campaign_storylines}')->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
       $this->assertSame('npc_guide', $stored['contacts'][0]['runtime_entity_id']);
     }

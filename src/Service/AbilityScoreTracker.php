@@ -433,7 +433,9 @@ class AbilityScoreTracker {
     }
 
     $class_name = $class_data['name'];
-    $key_options = $this->normalizeAbilityOptions($class_data['key_ability'] ?? '');
+    $key_options = $class_id === 'rogue'
+      ? CharacterRulesUtility::rogueKeyAbilityOptions((string) ($character_data['subclass'] ?? ''))
+      : $this->normalizeAbilityOptions($class_data['key_ability'] ?? '');
     $selected_key_ability = $this->normalizeAbilityKey($selected_key_ability);
 
     // Validate selection

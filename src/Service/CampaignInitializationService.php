@@ -3459,8 +3459,7 @@ class CampaignInitializationService {
         ],
       ]);
 
-      $npc_row_id = (int) $this->database->insert('dc_campaign_characters')
-        ->fields([
+      $npc_fields = [
           'campaign_id' => $campaign_id,
           'character_id' => 0,
           'source_character_id' => NULL,
@@ -3511,8 +3510,12 @@ class CampaignInitializationService {
           'created' => $now,
           'changed' => $now,
           'updated' => $now,
-        ])
-        ->execute();
+      ];
+      $npc_row_id = $this->createStarterNpcActor(
+        $campaign_id,
+        (string) ($npc['content_id'] ?? ''),
+        $npc_fields,
+      );
       $this->seedRuntimeNpcPortraitFromExistingActor(
         $campaign_id,
         $npc_row_id,
@@ -3521,44 +3524,6 @@ class CampaignInitializationService {
         $now
       );
 
-      if ($this->npcSheetGenerationService) {
-        $this->npcSheetGenerationService->enqueueNpcSheetGeneration($campaign_id, $instance_id, [
-          'entity_ref' => $instance_id,
-          'instance_id' => $instance_id,
-          'content_id' => $content_id,
-          'name' => $npc['name'],
-          'role' => $npc_role,
-          'description' => $npc['description'] ?? '',
-          'backstory' => $npc['backstory'] ?? '',
-          'stats' => [
-            'currentHp' => $npc_hp_current,
-            'maxHp' => $npc_hp_max,
-            'ac' => $npc_ac,
-            'perception' => $npc_perception,
-            'fortitude' => $npc_fortitude,
-            'reflex' => $npc_reflex,
-            'will' => $npc_will,
-          ],
-          'equipment' => is_array($npc['equipment'] ?? NULL) ? $npc['equipment'] : [],
-          'level' => $npc_level,
-          'ancestry' => (string) ($npc['ancestry'] ?? 'Humanoid'),
-          'class' => (string) ($npc['class'] ?? 'npc'),
-          'alignment' => (string) ($npc['alignment'] ?? 'N'),
-          'attitude' => (string) ($npc['attitude'] ?? 'indifferent'),
-          'motivations' => (string) ($npc['motivations'] ?? ''),
-          'personality_traits' => is_array($npc['personality_traits'] ?? NULL) ? $npc['personality_traits'] : [],
-          'fears' => (string) ($npc['fears'] ?? ''),
-          'bonds' => (string) ($npc['bonds'] ?? ''),
-          'goals' => is_array($npc['goals'] ?? NULL) ? $npc['goals'] : [],
-          'languages' => is_array($npc['languages'] ?? NULL) ? $npc['languages'] : ['Common'],
-          'senses' => is_array($npc['senses'] ?? NULL) ? $npc['senses'] : [],
-          'psychology' => is_array($npc['psychology'] ?? NULL) ? $npc['psychology'] : [],
-        ], FALSE);
-      }
-    }
-
-    if ($this->npcSheetGenerationService) {
-      $this->npcSheetGenerationService->launchDetachedWorker();
     }
 
     $this->loadConnectedRoomsForActiveStarterRoom($campaign_id, $runtime_room_id, $now);
@@ -3571,6 +3536,52 @@ class CampaignInitializationService {
    */
   private function loadTavernEntranceRoom(int $campaign_id, int $now, array $starter_room): bool {
     return $this->loadStarterRoomIntoCampaign($campaign_id, $now, $starter_room);
+  }
+
+  private function createStarterNpcActor(int $campaign_id, string $actor_id, array $legacy_fields, ?\Drupal\Core\Session\AccountInterface $principal = NULL): int {
+    if ($actor_id === '' || trim($actor_id) !== $actor_id) {
+      throw new \UnexpectedValueException('starter_actor_source_invalid');
+    }
+    $identity = new \Drupal\dungeoncrawler_content\Service\Actor\CampaignActorIdentityResolver($this->database);
+    $identity->lockCampaign($campaign_id);
+    if ($principal === NULL) {
+      $uid = (int) $this->database->select('dc_campaigns', 'c')->fields('c', ['uid'])
+        ->condition('id', $campaign_id)->forUpdate()->execute()->fetchField();
+      $principal = \Drupal\user\Entity\User::load($uid);
+      if (!$principal) {
+        throw new \UnexpectedValueException('starter_actor_campaign_owner_missing:' . $campaign_id);
+      }
+    }
+    $realization = \Drupal::service('dungeoncrawler_content.storyline_realization_service');
+    $authority = \Drupal::service('dungeoncrawler_content.actor_command_processor');
+    if (!$realization instanceof StorylineRealizationService
+      || !$authority instanceof \Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor) {
+      throw new \LogicException('starter_actor_authority_unavailable');
+    }
+    $fields = $realization->prepareCanonicalCampaignActor($campaign_id, (string) $legacy_fields['instance_id'], $actor_id);
+    foreach (['character_data', 'state_data'] as $column) {
+      $canonical = json_decode((string) $fields[$column], TRUE, 512, JSON_THROW_ON_ERROR);
+      $overlay = json_decode((string) $legacy_fields[$column], TRUE, 512, JSON_THROW_ON_ERROR);
+      if (!is_array($canonical) || !is_array($overlay)) {
+        throw new \UnexpectedValueException('starter_actor_data_invalid:' . $actor_id . ':' . $column);
+      }
+      if ($column === 'state_data') {
+        unset($overlay['content_id'], $overlay['source_canonical_actor_id'], $overlay['source_canonical_actor_version']);
+      }
+      $fields[$column] = json_encode(array_replace_recursive($canonical, $overlay), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    }
+    foreach (['name', 'level', 'ancestry', 'class', 'role', 'hp_current', 'hp_max', 'armor_class', 'experience_points', 'position_q', 'position_r', 'position_h3', 'last_room_id', 'location_type', 'location_ref', 'is_active', 'joined', 'updated'] as $key) {
+      if (array_key_exists($key, $legacy_fields)) {
+        $fields[$key] = $legacy_fields[$key];
+      }
+    }
+    unset($fields['uid'], $fields['character_id'], $fields['version'], $fields['created'], $fields['changed']);
+    $receipt = $authority->createPrepared('actor.campaign.instantiate', $fields, $principal);
+    $id = (int) ($receipt['actor_row_id'] ?? 0);
+    if ($id <= 0) {
+      throw new \UnexpectedValueException('starter_actor_identity_invalid:' . $actor_id);
+    }
+    return $id;
   }
 
   /**

@@ -232,7 +232,11 @@ class CharacterStateServiceArmorClassTest extends UnitTestCase {
         'instances' => [
           ['definition_id' => 'mage_armor', 'target_subscope' => 'mage_armor'],
         ],
-        'adjustments' => ['armor_class' => 1, 'speed' => 0],
+        'adjustments' => [
+          'armor_class' => 1,
+          'speed' => 0,
+          'saving_throw' => 2,
+        ],
         'condition_tooltips' => [
           'mage_armor' => [
             'name' => 'Mage Armor',
@@ -271,10 +275,19 @@ class CharacterStateServiceArmorClassTest extends UnitTestCase {
       ],
       'defenses' => [
         'armorClass' => [],
+        'fortitude' => 8,
+        'reflex' => 7,
+        'will' => 9,
       ],
       'inventory' => [
         'worn' => [
-          'armor' => NULL,
+          'armor' => [
+            'item_id' => 'full-plate',
+            'name' => 'Full Plate',
+            'category' => 'heavy',
+            'armor_bonus' => 6,
+            'dex_cap' => 0,
+          ],
           'weapons' => [],
           'shield' => NULL,
           'accessories' => [],
@@ -298,6 +311,10 @@ class CharacterStateServiceArmorClassTest extends UnitTestCase {
     $updated = $method->invoke($service, $state);
 
     $this->assertSame(13, $updated['defenses']['armorClass']['total']);
+    $this->assertSame(5, $updated['defenses']['armorClass']['armorDexCap']);
+    $this->assertSame(10, $updated['defenses']['fortitude']);
+    $this->assertSame(9, $updated['defenses']['reflex']);
+    $this->assertSame(11, $updated['defenses']['will']);
     $this->assertSame(1, $updated['effectiveState']['sources']['conditions']['supported_adjustments']['armor_class']);
     $this->assertSame('mage_armor', $updated['effectiveState']['sources']['effect_instances'][0]['definition_id']);
     $this->assertSame('Mage Armor', $updated['effectiveState']['sources']['condition_tooltips']['mage_armor']['name']);

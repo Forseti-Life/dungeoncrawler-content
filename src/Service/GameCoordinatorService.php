@@ -2,6 +2,8 @@
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
+use Drupal\dungeoncrawler_content\Geometry\DistrictSurfaceLocator;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\File\FileUrlGeneratorInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
@@ -191,6 +193,8 @@ class GameCoordinatorService {
    */
   protected EncounterStateService $encounterState;
   protected ?QuestTouchpointService $questTouchpointService;
+
+  protected ?LocationPresenceService $locationPresence;
   protected array $actionAvailabilityTurnCache = [];
 
   /**
@@ -222,7 +226,8 @@ class GameCoordinatorService {
     ?NarrationEngine $narration_engine = NULL,
     ?TextToSpeechIntegrationService $text_to_speech_integration = NULL,
     ?FileUrlGeneratorInterface $file_url_generator = NULL,
-    ?QuestTouchpointService $quest_touchpoint_service = NULL
+    ?QuestTouchpointService $quest_touchpoint_service = NULL,
+    ?LocationPresenceService $location_presence = NULL
   ) {
     $this->database = $database;
     $this->campaignCharacterRuntimeSync = $campaign_character_runtime_sync;
@@ -249,6 +254,7 @@ class GameCoordinatorService {
     $this->fileUrlGenerator = $file_url_generator;
     $this->encounterState = $encounter_state;
     $this->questTouchpointService = $quest_touchpoint_service;
+    $this->locationPresence = $location_presence;
 
     $this->phaseHandlers['encounter'] = $encounter_handler;
   }
@@ -432,6 +438,7 @@ class GameCoordinatorService {
       $this->persistGameStateSlice($campaign_id, $game_state, (string) ($dungeon_data['active_room_id'] ?? ''));
     }
     $pre_action_slice_fingerprints = $this->computeRuntimeSliceFingerprints($dungeon_data);
+    $pre_action_actor_hex = $this->actorPlacementHexKey($dungeon_data, $actor_id);
 
     // 4. Validate the action.
     $published_placement = NULL;
@@ -517,15 +524,35 @@ class GameCoordinatorService {
           throw new \DomainException('Published interaction requires a campaign player actor.');
         }
         $item = ($published_placement['definition_ref']['family'] ?? NULL) === 'item';
+        $anchor = $published_placement['anchor_hex'] ?? NULL;
+        if (!is_array($anchor) || !isset($anchor['q'], $anchor['r'])) {
+          throw new \DomainException(sprintf('Published placement %s has no anchor hex.', (string) ($published_placement['instance_id'] ?? '?')));
+        }
+        $active_room = NULL;
+        foreach ((array) ($dungeon_data['rooms'] ?? []) as $room) {
+          if (is_array($room) && ($room['room_id'] ?? NULL) === $dungeon_data['active_room_id']) {
+            $active_room = $room;
+            break;
+          }
+        }
+        if ($active_room === NULL) {
+          throw new \RuntimeException('Published interaction active room is missing from runtime dungeon data.');
+        }
+        // Authored locations (district surface groups) at the placement's hex.
+        $placement_location_ids = DistrictSurfaceLocator::locationIdsForHexKeys(
+          $active_room,
+          [RoomPlacementTransformer::hexKey($anchor)],
+        );
         $touchpoint = $this->questTouchpointService->ingestEvent($campaign_id, [
           'character_id' => (int) $character_id,
           'touchpoint' => [
             'objective_type' => 'interact',
             'room_id' => (string) $dungeon_data['active_room_id'],
+            'location_ids' => $placement_location_ids,
             'confidence' => 'high',
             'matching_mode' => $item ? 'canonical_item_interaction' : 'direct_npc_dialogue',
             ...($item ? ['item_ref' => $definition_id] : [
-              'npc_ref' => (string) $published_placement['instance_id'],
+              'npc_ref' => $definition_id,
               'entity_ref' => (string) $published_placement['instance_id'],
             ]),
           ],
@@ -584,6 +611,19 @@ class GameCoordinatorService {
           : NULL;
       }
       $this->synchronizeActiveRoomAuthority($game_state, $dungeon_data);
+      // Arrival objectives follow the hex the player stands on: re-evaluate
+      // after the player moves, and on Search for where they already stand.
+      if (($action_result['success'] ?? TRUE) && $actor_id !== ''
+        && (($intent['type'] ?? '') === 'search'
+          || $this->actorPlacementHexKey($dungeon_data, $actor_id) !== $pre_action_actor_hex)) {
+        if ($this->locationPresence === NULL) {
+          throw new \LogicException('Player arrival tracking requires the location presence service.');
+        }
+        $arrivals = $this->locationPresence->syncActorArrival($campaign_id, $actor_id, $dungeon_data);
+        if ($arrivals !== []) {
+          $action_result['result']['arrival_objectives_completed'] = $arrivals;
+        }
+      }
       $navigated_room_id = trim((string) ($dungeon_data['active_room_id'] ?? ''));
       $did_traverse = ($intent['type'] ?? '') === 'transition'
         && ($action_result['success'] ?? TRUE)
@@ -934,6 +974,27 @@ class GameCoordinatorService {
    *
    * This avoids runtime-graph assembly and only loads the mutable runtime slice.
      */
+  /**
+   * The acting entity's room and hex as a comparable key, or NULL.
+   */
+  protected function actorPlacementHexKey(array $dungeon_data, string $actor_id): ?string {
+    if ($actor_id === '') {
+      return NULL;
+    }
+    foreach ((array) ($dungeon_data['entities'] ?? []) as $entity) {
+      if (is_array($entity) && in_array($actor_id, [
+        (string) ($entity['instance_id'] ?? ''),
+        (string) ($entity['entity_instance_id'] ?? ''),
+      ], TRUE)) {
+        $hex = $entity['placement']['hex'] ?? NULL;
+        return is_array($hex)
+          ? sprintf('%s|%d:%d', (string) ($dungeon_data['active_room_id'] ?? ''), (int) ($hex['q'] ?? 0), (int) ($hex['r'] ?? 0))
+          : NULL;
+      }
+    }
+    return NULL;
+  }
+
   public function getEncounterProgressState(int $campaign_id): array {
     if ($campaign_id <= 0) {
       return [];

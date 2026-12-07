@@ -16,7 +16,7 @@ final class ListUnattachedDungeonsTool implements EditorGmToolInterface {
     return new EditorGmToolDefinition(
       'list_unattached_dungeons',
       EditorGmToolDefinition::FAMILY_CONTEXT,
-      'List every published dungeon that no storyline names, with how many campaigns use each. Use it when the author asks which dungeons are unattached, orphaned or unused.',
+      'List every published dungeon that no storyline names. Use it when the author asks which dungeons are unattached, orphaned or unused.',
       FALSE,
       'DungeonEditorService::unattachedDungeons()',
     );

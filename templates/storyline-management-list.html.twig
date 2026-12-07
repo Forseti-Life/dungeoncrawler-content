@@ -42,7 +42,7 @@
             {% if storyline.archive_url %}
               <a href="{{ storyline.archive_url }}" class="dc-character-card__archive-btn" title="Archive {{ storyline.name }}">Archive</a>
             {% endif %}
-            <a href="{{ storyline.edit_url }}" class="dc-character-card__main-link">
+            <a href="{{ storyline.view_url|default(storyline.edit_url) }}" class="dc-character-card__main-link">
               <div class="dc-character-card__portrait">
                 {% if not storyline.cover_url %}
                   <div class="dc-character-card__portrait-placeholder">
@@ -63,17 +63,20 @@
                 </div>
                 {% if storyline.narrative_completeness is not null %}
                   <div class="storyline-completeness">
+                    <span><strong>Authoring status</strong></span>
                     <span><strong>Narrative:</strong> {{ storyline.narrative_completeness }}%</span>
                     <span><strong>Structure/object:</strong> {{ storyline.structure_object_completeness }}%</span>
                     <span><strong>Overall:</strong> {{ storyline.overall_completeness }}%</span>
                   </div>
                 {% endif %}
-                <div class="dc-character-card__action-text">
-                  <span class="dc-btn dc-btn-primary">{{ storyline.action_label }}</span>
-                </div>
               </div>
               <div class="dc-character-card__arrow" aria-hidden="true">&rsaquo;</div>
             </a>
+            {% if storyline.draft_action_label %}
+              <a href="{{ storyline.edit_url }}" class="dc-btn dc-btn-primary storyline-card__draft-action">{{ storyline.draft_action_label }}</a>
+            {% elseif storyline.status == 'draft' %}
+              <a href="{{ storyline.edit_url }}" class="dc-btn dc-btn-primary storyline-card__draft-action">Continue Draft</a>
+            {% endif %}
             {% if storyline.history_url %}
               <a href="{{ storyline.history_url }}" class="dc-btn dc-btn-secondary">Revision History</a>
             {% endif %}

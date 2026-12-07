@@ -107,7 +107,6 @@ trait TestDataFactoryTrait {
     $defaults = [
       'type' => 'npc',
       'instanceId' => 'test-entity-' . uniqid(),
-      'characterId' => 999,
       'locationType' => 'room',
       'locationRef' => 'room-1',
       'stateData' => [

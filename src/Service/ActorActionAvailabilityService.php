@@ -12,7 +12,8 @@ class ActorActionAvailabilityService {
 
   public function __construct(
     protected ?SpellCatalogService $spellCatalog = NULL,
-    protected ?CombatEffectModifierService $combatEffectModifier = NULL
+    protected ?CombatEffectModifierService $combatEffectModifier = NULL,
+    protected ?MindControlSubsystemService $mindControl = NULL
   ) {}
 
   /**
@@ -21,6 +22,13 @@ class ActorActionAvailabilityService {
   protected const ACTION_DEFINITIONS = [
     'sustain_spell' => [
       'label' => 'Sustain Spell',
+      'cost' => 1,
+      'category' => 'magic',
+      'requires_turn' => TRUE,
+      'targeting' => 'contextual',
+    ],
+    'repeat_aoe_action' => [
+      'label' => 'Repeat Spell Area Action',
       'cost' => 1,
       'category' => 'magic',
       'requires_turn' => TRUE,
@@ -47,8 +55,57 @@ class ActorActionAvailabilityService {
       'requires_turn' => TRUE,
       'targeting' => 'hex',
     ],
+    'release' => [
+      'label' => 'Release',
+      'cost' => 0,
+      'category' => 'utility',
+      'requires_turn' => TRUE,
+      'targeting' => 'held_item',
+    ],
+    'stand' => [
+      'label' => 'Stand',
+      'cost' => 1,
+      'category' => 'movement',
+      'requires_turn' => TRUE,
+      'targeting' => 'none',
+    ],
+    'drop_prone' => [
+      'label' => 'Drop Prone',
+      'cost' => 1,
+      'category' => 'movement',
+      'requires_turn' => TRUE,
+      'targeting' => 'none',
+    ],
+    'hold_position' => [
+      'label' => 'Hold Position',
+      'cost' => 1,
+      'category' => 'movement',
+      'requires_turn' => TRUE,
+      'targeting' => 'none',
+    ],
+    'actor_decision_accept' => [
+      'label' => 'Accept Actor Decision',
+      'cost' => 0,
+      'category' => 'decision',
+      'requires_turn' => FALSE,
+      'targeting' => 'none',
+    ],
+    'actor_decision_refuse' => [
+      'label' => 'Refuse Actor Decision',
+      'cost' => 0,
+      'category' => 'decision',
+      'requires_turn' => FALSE,
+      'targeting' => 'none',
+    ],
     'stride' => [
       'label' => 'Stride',
+      'cost' => 1,
+      'category' => 'movement',
+      'requires_turn' => TRUE,
+      'targeting' => 'hex',
+    ],
+    'leap' => [
+      'label' => 'Leap',
       'cost' => 1,
       'category' => 'movement',
       'requires_turn' => TRUE,
@@ -446,13 +503,43 @@ class ActorActionAvailabilityService {
         is_array($entry)
         && ($entry['sustain_required'] ?? TRUE)
     ) !== [];
-    $has_dismissible_spell = $active_spells !== [];
+    $has_dismissible_spell = array_filter(
+      $active_spells,
+      static fn(mixed $entry): bool =>
+        is_array($entry)
+        && (
+          ($entry['sustain_required'] ?? TRUE)
+          || ($entry['dismissible'] ?? empty($entry['repeat_action']))
+        )
+    ) !== [];
+    $has_repeat_aoe_action = array_filter(
+      $active_spells,
+      static fn(mixed $entry): bool =>
+        is_array($entry)
+        && !empty($entry['repeat_action'])
+        && (int) ($entry['start_round'] ?? 0)
+          < (int) ($game_state['round'] ?? 0)
+        && (int) ($entry['last_repeat_round'] ?? 0)
+          !== (int) ($game_state['round'] ?? 0)
+    ) !== [];
     if ($has_sustained_spell
       && ($room_scene || ($is_active_turn_actor && $actions_remaining > 0))) {
       $available_actions[] = 'sustain_spell';
     }
+    if ($has_repeat_aoe_action
+      && ($room_scene || ($is_active_turn_actor && $actions_remaining > 0))) {
+      $available_actions[] = 'repeat_aoe_action';
+    }
     if ($has_dismissible_spell) {
       $available_actions[] = 'dismiss_spell';
+    }
+    if ($effective_actor_id !== NULL
+      && $this->combatEffectModifier !== NULL
+      && $this->combatEffectModifier->actorDecisionRequest(
+        $effective_actor_id
+      ) !== NULL) {
+      $available_actions[] = 'actor_decision_accept';
+      $available_actions[] = 'actor_decision_refuse';
     }
     if ($effective_actor_id !== NULL
       && $this->combatEffectModifier !== NULL
@@ -501,12 +588,110 @@ class ActorActionAvailabilityService {
         static fn(string $action_id): bool => $action_id !== 'transition'
       ));
     }
+    $mind_control = $effective_actor_id !== NULL
+      && $this->mindControl !== NULL
+      ? $this->mindControl->activeDirective($effective_actor_id)
+      : NULL;
+    if (is_array($mind_control)) {
+      $allowed = array_values(array_unique(array_map(
+        'strval',
+        (array) ($mind_control['allowed_actions'] ?? [])
+      )));
+      if ((int) ($mind_control['required_actions'] ?? 0) > 0
+        && (int) ($mind_control['remaining_actions'] ?? 0) <= 0) {
+        $allowed = [];
+      }
+      $available_actions = array_values(array_filter(
+        $available_actions,
+        static fn(string $action): bool =>
+          in_array($action, $allowed, TRUE)
+      ));
+      if (!empty($mind_control['blocks_delay'])) {
+        $available_actions = array_values(array_filter(
+          $available_actions,
+          static fn(string $action): bool => $action !== 'delay'
+        ));
+        $high_option_families = array_diff_key(
+          $high_option_families,
+          ['delay' => TRUE]
+        );
+      }
+      if (!empty($mind_control['blocks_reactions'])) {
+        $available_actions = array_values(array_filter(
+          $available_actions,
+          static fn(string $action): bool => $action !== 'reaction'
+        ));
+        unset($high_option_families['reaction']);
+      }
+    }
+    if ($effective_actor_id !== NULL
+      && $this->combatEffectModifier !== NULL
+      && $this->combatEffectModifier->blocksReactions(
+        $effective_actor_id
+      )) {
+      $available_actions = array_values(array_filter(
+        $available_actions,
+        static fn(string $action): bool => $action !== 'reaction'
+      ));
+      unset($high_option_families['reaction']);
+    }
     $action_contract = $this->buildActionContractFromAvailableActions(
       $available_actions,
       $effective_actor_id,
       $current_entity !== '' ? $current_entity : $effective_actor_id,
       $high_option_families
     );
+    if (is_array($mind_control)) {
+      $action_contract['mind_control'] = $mind_control;
+      foreach ($action_contract['actions'] as &$action) {
+        if (in_array(
+          (string) ($action['id'] ?? ''),
+          (array) ($mind_control['allowed_actions'] ?? []),
+          TRUE
+        )) {
+          $action['forced_parameters'] = (array) (
+            $mind_control['forced_parameters'] ?? []
+          );
+        }
+      }
+      unset($action);
+    }
+    if ($effective_actor_id !== NULL
+      && $this->combatEffectModifier !== NULL) {
+      $action_contract['actor_task_contexts'] =
+        $this->combatEffectModifier->actorTaskContexts(
+          $effective_actor_id
+        );
+      $fixed_roll_options =
+        $this->combatEffectModifier->fixedRollOptions(
+          $effective_actor_id
+        );
+      if ($fixed_roll_options !== []) {
+        foreach ($action_contract['actions'] as &$action) {
+          $action_id = (string) ($action['id'] ?? '');
+          $action['fixed_roll_options'] = array_values(array_filter(
+            $fixed_roll_options,
+            static fn(array $option): bool =>
+              in_array($action_id, [
+                'strike',
+                'skill',
+                'recall_knowledge',
+              ], TRUE)
+              || in_array('saving_throw', (array) (
+                $option['check_kinds'] ?? []
+              ), TRUE)
+              || in_array(
+                $action_id === 'skill'
+                  ? 'skill'
+                  : 'saving_throw',
+                (array) ($option['check_kinds'] ?? []),
+                TRUE
+              )
+          ));
+        }
+        unset($action);
+      }
+    }
     $availability_envelope = $this->buildAvailabilityEnvelopeFromAvailableActions(
       $effective_actor_id,
       $is_active_turn_actor,
@@ -526,6 +711,30 @@ class ActorActionAvailabilityService {
       'action_contract' => $action_contract,
       'availability_envelope' => $availability_envelope,
     ];
+  }
+
+  public function validateMindControlledIntent(
+    string $actor_id,
+    string $action_type,
+    array $params,
+    array $context = []
+  ): array {
+    return $this->mindControl === NULL
+      ? ['valid' => TRUE, 'error' => NULL, 'directive' => NULL]
+      : $this->mindControl->validateIntent(
+        $actor_id,
+        $action_type,
+        $params,
+        $context
+      );
+  }
+
+  public function completeMindControlledAction(string $actor_id): ?array {
+    return $this->mindControl?->completeAction($actor_id);
+  }
+
+  public function startMindControlledTurn(string $actor_id): ?array {
+    return $this->mindControl?->startTurn($actor_id);
   }
 
   /**
@@ -596,6 +805,7 @@ class ActorActionAvailabilityService {
         'strike',
         'step',
         'stride',
+        'leap',
         'interact',
         'demoralize',
         'create_diversion',
@@ -608,7 +818,11 @@ class ActorActionAvailabilityService {
         'battle_medicine',
         'raise_shield',
         'delay',
+        'stand',
+        'drop_prone',
+        'hold_position',
       ]);
+      $actions[] = 'release';
       if ($heritage === 'chameleon') {
         $actions[] = 'minor_color_shift';
       }

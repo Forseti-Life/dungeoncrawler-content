@@ -3,6 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\CombatCalculator;
+use Drupal\dungeoncrawler_content\Service\CombatEncounterStore;
 use Drupal\dungeoncrawler_content\Service\CombatEffectModifierService;
 use Drupal\dungeoncrawler_content\Service\EffectLifecycleService;
 use Drupal\dungeoncrawler_content\Service\EffectRollModifierService;
@@ -14,6 +15,548 @@ use Drupal\Tests\UnitTestCase;
  * @group effect_framework
  */
 class CombatEffectModifierServiceTest extends UnitTestCase {
+
+  public function testBanePenaltyOnlyAppliesInsideEnemyAura(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')
+      ->willReturnCallback(
+        static function (string $scope, string $target): array {
+          if ($target !== 'enemy') {
+            return [];
+          }
+          return [[
+            'id' => 21,
+            'definition_id' => 'spell-bane-penalty',
+            'source_id' => 'caster',
+            'value_payload' => [
+              'kind' => 'modifier_effect',
+              'stats' => ['attack'],
+              'value' => -1,
+              'modifier_type' => 'status',
+              'aura_definition_id' => 'spell-bane-aura',
+            ],
+          ]];
+        }
+      );
+    $lifecycle->method('activeTargetEffectsByPayloadKind')
+      ->willReturnCallback(
+        static function (string $kind): array {
+          if ($kind !== 'modifier_aura') {
+            return [];
+          }
+          return [[
+            'id' => 9,
+            'definition_id' => 'spell-bane-aura',
+            'source_id' => 'caster',
+            'value_payload' => [
+              'kind' => 'modifier_aura',
+              'radius_ft' => 5,
+              'recipient_team' => 'enemy',
+              'requires_save' => TRUE,
+            ],
+          ]];
+        }
+      );
+    $target_position = 1;
+    $store = $this->createMock(CombatEncounterStore::class);
+    $store->method('loadEncounter')->willReturnCallback(
+      static function (int $id) use (&$target_position): array {
+        return [
+          'participants' => [[
+            'id' => 1,
+            'entity_id' => 'caster',
+            'team' => 'players',
+            'position_q' => 0,
+            'position_r' => 0,
+          ], [
+            'id' => 2,
+            'entity_id' => 'enemy',
+            'team' => 'foes',
+            'position_q' => $target_position,
+            'position_r' => 0,
+          ]],
+        ];
+      }
+    );
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      ),
+      $store
+    );
+
+    $this->assertSame(-1, $service->resolve(
+      'enemy',
+      'attack',
+      ['encounter_id' => 4]
+    )['value']);
+    $target_position = 2;
+    $this->assertSame(0, $service->resolve(
+      'enemy',
+      'attack',
+      ['encounter_id' => 4]
+    )['value']);
+  }
+
+  public function testBaneResolvesOnlyUntestedEnemyEntrants(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffectsByPayloadKind')
+      ->willReturnCallback(static fn(string $kind): array => $kind !== 'modifier_aura' ? [] : [[
+        'id' => 9,
+        'definition_id' => 'spell-bane-aura',
+        'source_id' => 'caster',
+        'value_payload' => [
+          'kind' => 'modifier_aura',
+          'radius_ft' => 10,
+          'recipient_team' => 'enemy',
+          'requires_save' => TRUE,
+          'save_type' => 'will',
+          'spell_dc' => 15,
+        ],
+      ]]);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+    $participants = [[
+      'id' => 1,
+      'entity_id' => 'caster',
+      'team' => 'players',
+      'position_q' => 0,
+      'position_r' => 0,
+    ], [
+      'id' => 2,
+      'entity_id' => 'enemy',
+      'team' => 'foes',
+      'position_q' => 1,
+      'position_r' => 0,
+      'entity_ref' => '{"entity_id":"enemy"}',
+    ], [
+      'id' => 3,
+      'entity_id' => 'ally',
+      'team' => 'players',
+      'position_q' => 1,
+      'position_r' => 0,
+      'entity_ref' => '{"entity_id":"ally"}',
+    ]];
+
+    $enemy = $service->resolveSaveAreaAuras(
+      $participants[1],
+      $participants
+    );
+    $ally = $service->resolveSaveAreaAuras(
+      $participants[2],
+      $participants
+    );
+    $participants[1]['entity_ref'] = json_encode([
+      'entity_id' => 'enemy',
+      'area_save_attempts' => [
+        'spell-bane-aura' => ['degree' => 'success'],
+      ],
+    ]);
+    $attempted = $service->resolveSaveAreaAuras(
+      $participants[1],
+      $participants
+    );
+
+    $this->assertCount(1, $enemy);
+    $this->assertCount(0, $ally);
+    $this->assertCount(0, $attempted);
+  }
+
+  public function testBlessAutomaticAuraOnlyAppliesInsideToAllies(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([]);
+    $lifecycle->method('activeTargetEffectsByPayloadKind')
+      ->willReturnCallback(
+        static fn(string $kind): array => $kind !== 'modifier_aura'
+          ? []
+          : [[
+            'id' => 11,
+            'definition_id' => 'spell-bless-aura',
+            'source_id' => 'caster',
+            'value_payload' => [
+              'kind' => 'modifier_aura',
+              'radius_ft' => 5,
+              'recipient_team' => 'ally',
+              'requires_save' => FALSE,
+              'stats' => ['attack'],
+              'value' => 1,
+              'modifier_type' => 'status',
+            ],
+          ]]
+      );
+    $target_position = 1;
+    $store = $this->createMock(CombatEncounterStore::class);
+    $store->method('loadEncounter')->willReturnCallback(
+      static function (int $id) use (&$target_position): array {
+        return [
+          'participants' => [[
+            'id' => 1,
+            'entity_id' => 'caster',
+            'team' => 'players',
+            'position_q' => 0,
+            'position_r' => 0,
+          ], [
+            'id' => 2,
+            'entity_id' => 'ally',
+            'team' => 'players',
+            'position_q' => $target_position,
+            'position_r' => 0,
+          ], [
+            'id' => 3,
+            'entity_id' => 'enemy',
+            'team' => 'foes',
+            'position_q' => 1,
+            'position_r' => 0,
+          ]],
+        ];
+      }
+    );
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      ),
+      $store
+    );
+
+    $this->assertSame(1, $service->resolve(
+      'ally',
+      'attack',
+      ['encounter_id' => 4]
+    )['value']);
+    $target_position = 2;
+    $this->assertSame(0, $service->resolve(
+      'ally',
+      'attack',
+      ['encounter_id' => 4]
+    )['value']);
+    $this->assertSame(0, $service->resolve(
+      'enemy',
+      'attack',
+      ['encounter_id' => 4]
+    )['value']);
+  }
+
+  public function testProtectiveWardAuraAddsAcOnlyToAlliesInsideRadius(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([]);
+    $lifecycle->method('activeTargetEffectsByPayloadKind')
+      ->willReturnCallback(
+        static fn(string $kind): array => $kind !== 'modifier_aura'
+          ? []
+          : [[
+            'id' => 12,
+            'definition_id' => 'spell-protective-ward-aura',
+            'source_id' => 'caster',
+            'value_payload' => [
+              'kind' => 'modifier_aura',
+              'radius_ft' => 5,
+              'recipient_team' => 'ally',
+              'requires_save' => FALSE,
+              'stats' => ['armor_class'],
+              'value' => 1,
+              'modifier_type' => 'status',
+            ],
+          ]]
+      );
+    $store = $this->createMock(CombatEncounterStore::class);
+    $store->method('loadEncounter')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'team' => 'players',
+        'position_q' => 0,
+        'position_r' => 0,
+      ], [
+        'id' => 2,
+        'entity_id' => 'ally',
+        'team' => 'players',
+        'position_q' => 1,
+        'position_r' => 0,
+      ], [
+        'id' => 3,
+        'entity_id' => 'enemy',
+        'team' => 'foes',
+        'position_q' => 0,
+        'position_r' => 0,
+      ]],
+    ]);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      ),
+      $store
+    );
+
+    $this->assertSame(1, $service->resolve(
+      'ally',
+      'armor_class',
+      ['encounter_id' => 4]
+    )['value']);
+    $this->assertSame(0, $service->resolve(
+      'enemy',
+      'armor_class',
+      ['encounter_id' => 4]
+    )['value']);
+  }
+
+  public function testCharmBlocksHostileActionsAgainstItsSource(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')
+      ->with('participant', 'target')
+      ->willReturn([[
+        'value_payload' => [
+          'kind' => 'hostile_action_restriction',
+          'against_entity_ref' => 'caster',
+        ],
+      ]]);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+
+    $this->assertTrue(
+      $service->blocksHostileAction('target', 'caster')
+    );
+    $this->assertFalse(
+      $service->blocksHostileAction('target', 'other')
+    );
+  }
+
+  public function testDiabolicEdictBranchesTaskBonusAndRefusalPenalty(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturnCallback(
+      static function (string $scope, string $target): array {
+        if ($target === 'accepted') {
+          return [[
+            'value_payload' => [
+              'kind' => 'modifier_effect',
+              'stats' => ['attack', 'skill'],
+              'value' => 1,
+              'modifier_type' => 'status',
+              'required_context_traits' => ['diabolic_edict_task'],
+            ],
+          ]];
+        }
+        return [[
+          'value_payload' => [
+            'kind' => 'modifier_effect',
+            'stats' => ['attack', 'skill'],
+            'value' => -1,
+            'modifier_type' => 'status',
+          ],
+        ]];
+      }
+    );
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+
+    $this->assertSame(0, $service->resolve(
+      'accepted',
+      'attack'
+    )['value']);
+    $this->assertSame(1, $service->resolve(
+      'accepted',
+      'skill:athletics',
+      ['traits' => ['diabolic_edict_task']]
+    )['value']);
+    $this->assertSame(-1, $service->resolve(
+      'refused',
+      'attack'
+    )['value']);
+    $this->assertSame(-1, $service->resolve(
+      'refused',
+      'skill:deception'
+    )['value']);
+  }
+
+  public function testDivinersSightUsesOptionalFixedRollAndConsumesIt(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'id' => 17,
+      'definition_id' => 'spell-diviners-sight',
+      'application_policy' => ['consume_on_use' => TRUE],
+      'value_payload' => [
+        'kind' => 'roll_fortune_effect',
+        'forced_roll' => 18,
+        'optional_forced_roll' => TRUE,
+        'check_kinds' => ['saving_throw', 'skill'],
+      ],
+    ]]);
+    $lifecycle->expects($this->once())
+      ->method('consumeTargetEffect')
+      ->with(17)
+      ->willReturn(['expired' => 1]);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+
+    $unused = $service->resolveRollOptions('target', [
+      'check_kind' => 'saving_throw',
+    ]);
+    $used = $service->resolveRollOptions('target', [
+      'check_kind' => 'skill',
+      'use_forced_roll' => TRUE,
+    ]);
+
+    $this->assertArrayNotHasKey('forced_roll', $unused);
+    $this->assertSame(18, $used['forced_roll']);
+    $this->assertCount(1, $used['consumed_effects']);
+  }
+
+  public function testFaerieDustBlocksReactionsWhileRestrictionActive(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'value_payload' => [
+        'kind' => 'action_restriction',
+        'blocks_reactions' => TRUE,
+      ],
+    ]]);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+
+    $this->assertTrue($service->blocksReactions('target'));
+  }
+
+  public function testHealersBlessingAppliesOncePerHealingCast(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $used_keys = [];
+    $lifecycle->method('activeTargetEffects')
+      ->willReturnCallback(
+        static function () use (&$used_keys): array {
+          return [[
+            'id' => 44,
+            'definition_id' => 'spell-healers-blessing',
+            'value_payload' => [
+              'kind' => 'healing_bonus',
+              'value' => 2,
+              'value_per_cast_rank_above_one' => 2,
+              'modifier_type' => 'status',
+              'used_healing_cast_keys' => $used_keys,
+            ],
+          ]];
+        }
+      );
+    $lifecycle->expects($this->exactly(2))
+      ->method('recordTargetEffectPayloadUse')
+      ->willReturnCallback(
+        static function (
+          int $id,
+          string $key,
+          string $value
+        ) use (&$used_keys): array {
+          $used_keys[] = $value;
+          return [
+            'id' => $id,
+            'value_payload' => [$key => $used_keys],
+          ];
+        }
+      );
+    $lifecycle->method('activeTargetEffectsByPayloadKind')->willReturn([]);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+    $target = [
+      'entity_id' => 'target',
+      'team' => 'players',
+    ];
+
+    $this->assertSame(
+      4,
+      $service->resolveHealingAuraBonus(
+        'heal',
+        2,
+        $target,
+        [],
+        'cast-one'
+      )
+    );
+    $this->assertSame(
+      2,
+      $service->resolveHealingAuraBonus(
+        'soothe',
+        1,
+        $target,
+        [],
+        'cast-two'
+      )
+    );
+    $this->assertSame(
+      0,
+      $service->resolveHealingAuraBonus(
+        'heal',
+        2,
+        $target,
+        [],
+        'cast-one'
+      )
+    );
+    try {
+      $service->resolveHealingAuraBonus(
+        'heal',
+        1,
+        $target,
+        []
+      );
+      $this->fail('Healing bonus must require a cast-instance key.');
+    }
+    catch (\UnexpectedValueException $exception) {
+      $this->assertSame(
+        'Healing bonus requires a canonical healing cast key.',
+        $exception->getMessage()
+      );
+    }
+  }
+
+  public function testJumpLeapPolicyExtendsHarnessLeapDistance(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'value_payload' => [
+        'kind' => 'leap_policy',
+        'maximum_distance_ft' => 30,
+      ],
+    ]]);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+
+    $this->assertSame(30, $service->resolveLeapDistance('target'));
+  }
 
   public function testChillingSprayProjectsStatusSpeedPenalty(): void {
     $lifecycle = $this->createMock(EffectLifecycleService::class);
@@ -272,7 +815,10 @@ class CombatEffectModifierServiceTest extends UnitTestCase {
     $lifecycle = $this->createMock(EffectLifecycleService::class);
     $lifecycle->method('activeTargetEffects')->willReturn([[
       'value_payload' => [
-        'kind' => 'inventory_gift_compulsion',
+        'kind' => 'mind_control_action',
+        'allowed_actions' => ['gift_item'],
+        'required_actions' => 1,
+        'remaining_actions' => 1,
         'action_id' => 'gift_item',
         'repeat_each_turn' => TRUE,
       ],
@@ -287,27 +833,6 @@ class CombatEffectModifierServiceTest extends UnitTestCase {
     $this->assertSame(
       'gift_item',
       $service->inventoryGiftCompulsions('target')[0]['action_id']
-    );
-  }
-
-  public function testPhantasmalTreasureExposesTargetCompulsion(): void {
-    $lifecycle = $this->createMock(EffectLifecycleService::class);
-    $lifecycle->method('activeTargetEffects')->willReturn([[
-      'value_payload' => [
-        'kind' => 'treasure_focus_compulsion',
-        'treasure_hex' => ['q' => 4, 'r' => 2],
-      ],
-    ]]);
-    $service = new CombatEffectModifierService(
-      $lifecycle,
-      new EffectRollModifierService(
-        new NumberGenerationService(),
-        new CombatCalculator()
-      )
-    );
-    $this->assertSame(
-      4,
-      $service->treasureCompulsion('target')['treasure_hex']['q']
     );
   }
 
@@ -329,6 +854,140 @@ class CombatEffectModifierServiceTest extends UnitTestCase {
     $this->assertSame(
       0.5,
       $service->healingMultiplier('living-target')
+    );
+  }
+
+  public function testTouchOfUndeathHalvesPositiveHealing(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')
+      ->with('participant', 'living-target')
+      ->willReturn([[
+        'definition_id' => 'spell-touch-of-undeath-healing',
+        'value_payload' => [
+          'kind' => 'healing_multiplier',
+          'multiplier' => 0.5,
+          'healing_traits' => ['positive'],
+        ],
+      ]]);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+
+    $this->assertSame(
+      0.5,
+      $service->healingMultiplier('living-target')
+    );
+  }
+
+  public function testProtectionUsesHighestApplicableAlignmentBonus(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')
+      ->with('participant', 'warded')
+      ->willReturn([[
+        'definition_id' => 'spell-protection-alignment',
+        'value_payload' => [
+          'kind' => 'modifier_effect',
+          'stats' => ['armor_class', 'saving_throw'],
+          'value' => 1,
+          'modifier_type' => 'status',
+          'required_context_traits' => 'evil',
+        ],
+      ], [
+        'definition_id' => 'spell-protection-alignment-suppression',
+        'value_payload' => [
+          'kind' => 'modifier_effect',
+          'stats' => ['armor_class', 'saving_throw'],
+          'value' => 3,
+          'modifier_type' => 'status',
+          'required_context_traits' => 'evil',
+          'required_context_traits_any' => ['control', 'summoned'],
+        ],
+      ]]);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+
+    $this->assertSame(
+      1,
+      $service->resolve('warded', 'armor_class', ['traits' => ['evil']])['value']
+    );
+    $this->assertSame(
+      3,
+      $service->resolve('warded', 'will_save', [
+        'traits' => ['evil', 'control'],
+      ])['value']
+    );
+    $this->assertSame(
+      0,
+      $service->resolve('warded', 'armor_class', ['traits' => ['good']])['value']
+    );
+  }
+
+  public function testSavorTheStingGrantsBonusOnlyWhileTargetHasLinkedPain(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')
+      ->willReturnCallback(
+        static function (string $scope, string $target): array {
+          if ($target !== 'foe') {
+            return [];
+          }
+          return [[
+            'definition_id' => 'spell-savor-the-sting',
+            'source_id' => 'cleric',
+            'value_payload' => [
+              'kind' => 'modifier_effect',
+              'stats' => ['attack', 'skill'],
+              'value' => 1,
+              'modifier_type' => 'status',
+              'grants_modifier_to_source' => TRUE,
+              'linked_condition' => 'persistent_damage_mental',
+            ],
+          ]];
+        }
+      );
+    $lifecycle->method('hasActiveTargetEffectDefinition')
+      ->willReturnCallback(
+        static fn(
+          string $scope,
+          string $target,
+          string $definition
+        ): bool => $scope === 'participant'
+          && $target === 'foe'
+          && $definition === 'persistent_damage_mental'
+      );
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+
+    $this->assertSame(
+      1,
+      $service->resolve('cleric', 'attack', [
+        'against_entity_ref' => 'foe',
+      ])['value']
+    );
+    $this->assertSame(
+      1,
+      $service->resolve('cleric', 'skill:religion', [
+        'against_entity_ref' => 'foe',
+      ])['value']
+    );
+    $this->assertSame(
+      0,
+      $service->resolve('other', 'attack', [
+        'against_entity_ref' => 'foe',
+      ])['value']
     );
   }
 
@@ -512,6 +1171,44 @@ class CombatEffectModifierServiceTest extends UnitTestCase {
         'against_entity_ref' => 'ally',
       ])['value']
     );
+  }
+
+  public function testLoremastersEtudeConsumesFortuneOnSkillOnly(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'id' => 44,
+      'definition_id' => 'spell-loremasters-etude',
+      'application_policy' => ['consume_on_use' => TRUE],
+      'value_payload' => [
+        'kind' => 'roll_fortune_effect',
+        'grants_fortune' => TRUE,
+        'check_kinds' => ['skill'],
+      ],
+    ]]);
+    $lifecycle->expects($this->once())
+      ->method('consumeTargetEffect')
+      ->with(44)
+      ->willReturn(['expired' => 1]);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+
+    $attack = $service->resolveRollOptions(
+      'ally',
+      ['check_kind' => 'attack']
+    );
+    $skill = $service->resolveRollOptions(
+      'ally',
+      ['check_kind' => 'skill']
+    );
+
+    $this->assertFalse($attack['fortune']);
+    $this->assertTrue($skill['fortune']);
+    $this->assertCount(1, $skill['consumed_effects']);
   }
 
   public function testBloodWardAppliesOnlyAgainstSelectedAncestry(): void {

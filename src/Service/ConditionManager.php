@@ -424,9 +424,68 @@ class ConditionManager {
         $condition_row['source'] ?? 'condition_removed',
         $encounter_id !== NULL ? (int) $encounter_id : NULL
       );
+      $this->removeLinkedConditions(
+        (int) $participant_id,
+        (int) $encounter_id,
+        $condition_row['source'] ?? ''
+      );
     }
 
     return $count > 0;
+  }
+
+  private function removeLinkedConditions(
+    int $participant_id,
+    int $encounter_id,
+    mixed $encoded_source
+  ): void {
+    if (!is_string($encoded_source) || $encoded_source === '') {
+      return;
+    }
+    $source = json_decode($encoded_source, TRUE);
+    if (!is_array($source)) {
+      return;
+    }
+    $group = trim((string) (
+      $source['condition_link_group'] ?? ''
+    ));
+    $condition_types = array_values(array_filter(array_map(
+      'strtolower',
+      array_map(
+        'strval',
+        (array) ($source['ends_linked_conditions'] ?? [])
+      )
+    )));
+    if ($group === '' || $condition_types === []) {
+      return;
+    }
+    foreach ($this->getActiveConditions(
+      $participant_id,
+      $encounter_id
+    ) as $active) {
+      if (!in_array(
+        strtolower((string) ($active['condition_type'] ?? '')),
+        $condition_types,
+        TRUE
+      )) {
+        continue;
+      }
+      $active_source = json_decode(
+        (string) ($active['source'] ?? ''),
+        TRUE
+      );
+      if (!is_array($active_source)
+        || trim((string) (
+          $active_source['condition_link_group'] ?? ''
+        )) !== $group) {
+        continue;
+      }
+      $this->removeCondition(
+        $participant_id,
+        (int) ($active['id'] ?? 0),
+        $encounter_id
+      );
+    }
   }
 
   /**
@@ -488,11 +547,11 @@ class ConditionManager {
       }
       $new_value = (int) $row['value'] - $amount;
       if ($new_value <= 0) {
-        $this->database->update('combat_conditions')
-          ->fields(['removed_at_round' => $removed_at_round, 'updated' => $now])
-          ->condition('id', $row['id'])
-          ->execute();
-        $this->queueConditionEvent('removed', $participant_id, $condition_type, (int) $row['value'], $row['source'] ?? 'condition_tick', $encounter_id);
+        $this->removeCondition(
+          $participant_id,
+          (int) $row['id'],
+          $encounter_id
+        );
       }
       else {
         $this->database->update('combat_conditions')

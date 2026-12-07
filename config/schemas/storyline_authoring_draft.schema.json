@@ -257,6 +257,27 @@
         "adventure_requirements"
       ],
       "properties": {
+        "deferred_checks": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "content_conflicts",
+              "content_decisions",
+              "narrative_beat_inciting_incident",
+              "narrative_beat_threshold_of_no_return",
+              "narrative_beat_progressive_complications",
+              "narrative_beat_crisis",
+              "narrative_beat_climax",
+              "narrative_beat_denouement",
+              "adventure_requirement_physical_quest",
+              "adventure_requirement_antagonistic_force",
+              "adventure_requirement_mentor_guide",
+              "adventure_requirement_boon_macguffin"
+            ]
+          }
+        },
         "beats": {
           "type": "object",
           "additionalProperties": false,

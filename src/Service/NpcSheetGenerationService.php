@@ -148,6 +148,15 @@ class NpcSheetGenerationService {
         $campaign_id = (int) ($payload['campaign_id'] ?? $job->campaign_id ?? 0);
         $content_id = (string) ($payload['content_id'] ?? $job->content_id ?? '');
         $seed_data = $payload['seed_data'] ?? [];
+        $transaction = $this->database->startTransaction();
+        try {
+          $this->loadSheetReplacementTarget($campaign_id, $content_id, $seed_data);
+        }
+        catch (\Throwable $e) {
+          $transaction->rollBack();
+          throw $e;
+        }
+        unset($transaction);
         $sheet = (string) ($payload['schema_version'] ?? '') === 'npc-sheet-canonical-r7'
           ? $this->generateNpcSheet($campaign_id, $content_id, $seed_data)
           : $this->generateLegacyNpcSheet($campaign_id, $content_id, $seed_data);
@@ -270,14 +279,14 @@ class NpcSheetGenerationService {
     }
 
     try {
-      $result = $this->canonicalDefinitionGeneration->generateRuntimeDefinitionAndSave('actor', [
+      $result = $this->canonicalDefinitionGeneration->generateDefinitionByFamily('actor', [
         'prompt' => $this->npcDefinitionPrompt($campaign_id, $content_id, $seed_data),
         'definition_id' => $content_id,
         'level' => max(1, (int) ($seed_data['level'] ?? $seed_data['stats']['level'] ?? 1)),
         'role' => (string) ($seed_data['role'] ?? $seed_data['class'] ?? 'npc'),
         'attitude' => (string) ($seed_data['attitude'] ?? 'indifferent'),
         'seed' => abs(crc32($campaign_id . '|' . $content_id . '|' . json_encode($seed_data))) % 2147483647,
-      ], (int) ($seed_data['requested_by_uid'] ?? 0));
+      ], ['family' => 'actor', 'definition_id' => '', 'validation_profile' => 'runtime_generation']);
     }
     catch (CanonicalGenerationException $e) {
       throw new RuntimeGenerationException('runtime_generation_failed', $e->getFindings(), $e->httpStatus(), $e);
@@ -352,10 +361,8 @@ class NpcSheetGenerationService {
         ? $state['psychology']
         : (is_array($seed_data['psychology'] ?? NULL) ? $seed_data['psychology'] : []),
     ]);
-    $sheet['source'] = 'runtime_generated_canonical_actor';
-    $sheet['canonical_actor_id'] = (string) ($result['definition_id'] ?? $payload['actor_id'] ?? '');
-    $sheet['canonical_actor_version'] = (string) ($result['version'] ?? $payload['version'] ?? '1.0.0');
-    $sheet['canonical_actor_payload'] = $payload;
+    $sheet['source'] = 'runtime_generated_actor_proposal';
+    $sheet['generated_actor_payload'] = $payload;
     return $sheet;
   }
 
@@ -590,20 +597,8 @@ class NpcSheetGenerationService {
   protected function persistGeneratedSheet(int $campaign_id, string $content_id, array $sheet, array $seed_data): void {
     $transaction = $this->database->startTransaction();
     try {
-      $instance_id = trim((string) ($seed_data['instance_id'] ?? $content_id));
-      $actors = $this->database->select('dc_campaign_characters', 'c')
-        ->fields('c', ['id', 'state_data'])
-        ->condition('campaign_id', $campaign_id)
-        ->condition('instance_id', $instance_id)
-        ->forUpdate()
-        ->execute()->fetchAll(\PDO::FETCH_ASSOC);
-      $bindings = new StorylineActorSourceBindingStorage($this->database);
-      foreach ($actors as $actor) {
-        if ($bindings->isBoundOrMarked((int) $actor['id'], $actor['state_data'] ?? NULL)) {
-          throw new \DomainException('storyline_actor_sheet_replacement_forbidden:' . $instance_id);
-        }
-      }
-      $this->writeGeneratedSheet($campaign_id, $content_id, $sheet, $seed_data);
+      $actor = $this->loadSheetReplacementTarget($campaign_id, $content_id, $seed_data);
+      $this->writeGeneratedSheet($campaign_id, $content_id, $sheet, $seed_data, $actor);
     }
     catch (\Throwable $e) {
       $transaction->rollBack();
@@ -611,7 +606,39 @@ class NpcSheetGenerationService {
     }
   }
 
-  private function writeGeneratedSheet(int $campaign_id, string $content_id, array $sheet, array $seed_data): void {
+  private function loadSheetReplacementTarget(int $campaign_id, string $content_id, array $seed_data): ?array {
+    $instance_id = trim((string) ($seed_data['instance_id'] ?? $content_id));
+    $actors = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['id', 'source_character_id', 'character_data', 'state_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('instance_id', $instance_id)
+      ->forUpdate()
+      ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($actors) > 1) {
+      throw new \UnexpectedValueException('campaign_actor_instance_ambiguous:' . $instance_id);
+    }
+    if ($actors === []) {
+      return NULL;
+    }
+    $actor = $actors[0];
+    if ((new StorylineActorSourceBindingStorage($this->database))
+      ->isBoundOrMarked((int) $actor['id'], $actor['state_data'] ?? NULL)) {
+      throw new \DomainException('storyline_actor_sheet_replacement_forbidden:' . $instance_id);
+    }
+    $state = json_decode((string) ($actor['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+    $character = json_decode((string) ($actor['character_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($state) || !is_array($character)) {
+      throw new \UnexpectedValueException('campaign_actor_identity_data_invalid:' . $instance_id);
+    }
+    if ((int) ($actor['source_character_id'] ?? 0) > 0
+      || isset($state['_spawn']) || isset($state['source_canonical_actor_id'])
+      || isset($character['source_canonical_actor_id'])) {
+      throw new \DomainException('campaign_actor_sheet_replacement_forbidden:' . $instance_id);
+    }
+    return $actor;
+  }
+
+  private function writeGeneratedSheet(int $campaign_id, string $content_id, array $sheet, array $seed_data, ?array $actor): void {
     $schema_data = json_encode($sheet);
     $tags = json_encode(array_values(array_filter([
       'npc',
@@ -665,13 +692,17 @@ class NpcSheetGenerationService {
 
     $character_payload = $this->buildCampaignCharacterPayload($sheet);
     $state_payload = $this->buildCampaignStatePayload($sheet);
-    if (!empty($sheet['canonical_actor_id'])) {
-      $character_payload['source_canonical_actor_id'] = (string) $sheet['canonical_actor_id'];
-      $character_payload['source_canonical_actor_version'] = (string) ($sheet['canonical_actor_version'] ?? '1.0.0');
-      $state_payload['source_canonical_actor_id'] = (string) $sheet['canonical_actor_id'];
-      $state_payload['source_canonical_actor_version'] = (string) ($sheet['canonical_actor_version'] ?? '1.0.0');
+    if ($actor !== NULL) {
+      $identity = \Drupal\dungeoncrawler_content\Service\Actor\CampaignActorIdentityResolver::class;
+      $character_payload = $identity::preserveRuntimeIdentity(
+        json_decode((string) ($actor['character_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR),
+        $character_payload
+      );
+      $state_payload = $identity::preserveRuntimeIdentity(
+        json_decode((string) ($actor['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR),
+        $state_payload
+      );
     }
-
     $this->database->update('dc_campaign_characters')
       ->fields([
         'name' => $sheet['name'],
@@ -692,7 +723,7 @@ class NpcSheetGenerationService {
       ->execute();
 
     if ($this->npcPsychologyService) {
-      $profile = $this->npcPsychologyService->getOrCreateProfile($campaign_id, $content_id, $seed_data + [
+      $profile = $this->npcPsychologyService->getOrCreateProfile($campaign_id, $instance_id, $seed_data + [
         'display_name' => $sheet['name'],
         'creature_type' => $content_id,
         'level' => $sheet['level'],
@@ -701,7 +732,7 @@ class NpcSheetGenerationService {
         'role' => $sheet['role'],
       ]);
       if ($profile) {
-        $this->npcPsychologyService->updateProfile($campaign_id, $content_id, [
+        $this->npcPsychologyService->updateProfile($campaign_id, $instance_id, [
           'display_name' => $sheet['name'],
           'character_sheet' => $sheet,
           'personality_traits' => implode(', ', $sheet['personality_traits'] ?? []),
@@ -816,7 +847,7 @@ class NpcSheetGenerationService {
   protected function buildCampaignCharacterPayload(array $sheet): array {
     return [
       'schema_version' => 'character-state-v1',
-      'actor_id' => (string) ($sheet['canonical_actor_id'] ?? $sheet['content_id'] ?? ''),
+      'actor_id' => (string) ($sheet['content_id'] ?? ''),
       'actor_type' => 'npc',
       'step' => 8,
       'wizard_complete' => TRUE,

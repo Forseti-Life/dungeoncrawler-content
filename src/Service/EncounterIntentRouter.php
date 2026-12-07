@@ -2136,6 +2136,11 @@ class EncounterIntentRouter {
       'sustain_activation' => ['handled' => TRUE, 'payload' => $handle_sustain_activation($actor_id, $params, $game_state)],
       'dismiss_activation' => ['handled' => TRUE, 'payload' => $handle_dismiss_activation($actor_id, $params, $game_state)],
       'sustain_spell' => ['handled' => TRUE, 'payload' => $handle_sustain_spell($actor_id, $params, $game_state)],
+      'repeat_aoe_action' => ['handled' => TRUE, 'payload' => $handle_sustain_spell(
+        $actor_id,
+        $params + ['repeat_aoe_action' => TRUE],
+        $game_state
+      )],
       'dismiss_spell' => ['handled' => TRUE, 'payload' => $handle_dismiss_spell($actor_id, $params, $game_state)],
       'cast_from_scroll' => ['handled' => TRUE, 'payload' => $handle_cast_from_scroll($actor_id, $params, $game_state)],
       'cast_from_staff' => ['handled' => TRUE, 'payload' => $handle_cast_from_staff($actor_id, $params, $game_state)],

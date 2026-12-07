@@ -57,6 +57,9 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
       $actor_id,
       $prepared_active_pool
     );
+    $this->actionAvailability->completeMindControlledAction(
+      (string) $actor_id
+    );
     if (!empty($game_state['entities'][$actor_id]['cover_active'])) {
       $game_state['entities'][$actor_id]['cover_active'] = FALSE;
     }
@@ -2489,6 +2492,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
     array $dungeon_data,
     int $campaign_id
   ): array {
+    $this->actionAvailability->startMindControlledTurn($actor_id);
     $index = $this->findDungeonEntityIndexByInstanceId($dungeon_data, $actor_id);
     if ($index === NULL) {
       return [];

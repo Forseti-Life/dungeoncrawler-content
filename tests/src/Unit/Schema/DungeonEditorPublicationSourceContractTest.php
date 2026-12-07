@@ -39,9 +39,7 @@ class DungeonEditorPublicationSourceContractTest extends TestCase {
       '->forUpdate()',
       "throw new \\RuntimeException('revision_conflict')",
       "throw new \\RuntimeException('base_version_conflict')",
-      "validateAggregate(\$draft, 'publication')",
-      "activeCampaignBlockers(\$dungeon_id)",
-      "publication_blocked_by_active_campaign",
+      "validateAggregate(\$draft, 'publication', 'publication')",
       "connectorProjection->project(\$dungeon_id, \$dungeon)",
       "->insert('dungeoncrawler_content_dungeon_versions')",
       "->delete('dungeoncrawler_content_connections')",
@@ -53,6 +51,7 @@ class DungeonEditorPublicationSourceContractTest extends TestCase {
     ] as $needle) {
       $this->assertStringContainsString($needle, $body);
     }
+    $this->assertStringNotContainsString('activeCampaignBlockers', $source);
 
     $version_insert = strpos($body, "->insert('dungeoncrawler_content_dungeon_versions')");
     $connector_delete = strpos($body, "->delete('dungeoncrawler_content_connections')");

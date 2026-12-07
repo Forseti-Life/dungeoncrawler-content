@@ -139,7 +139,7 @@ final class SchemaDrivenDefinitionForm extends FormBase {
       array_filter($stored_findings, static fn(array $f): bool => $f['code'] === 'additional_property'),
       'pointer'
     )));
-    $redundant_content_id = $definition_id !== NULL
+    $redundant_content_id = $family !== 'item' && $definition_id !== NULL
       && trim((string) ($payload['content_id'] ?? '')) === $definition_id;
     if ($redundant_content_id) {
       $discard_pointers = array_values(array_filter(

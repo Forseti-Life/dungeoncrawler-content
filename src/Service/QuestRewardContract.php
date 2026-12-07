@@ -7,6 +7,35 @@ namespace Drupal\dungeoncrawler_content\Service;
  */
 final class QuestRewardContract {
 
+  public const DEFAULT_BASE_XP = 100;
+
+  /**
+   * Completes an authored replacement reward without changing explicit values.
+   */
+  public static function completeAuthoredReward(array $reward, array $previous = []): array {
+    $completed = $reward + array_intersect_key($previous, array_flip(['xp', 'gold', 'items', 'reputation'])) + [
+      'xp' => self::DEFAULT_BASE_XP,
+      'gold' => 0,
+      'items' => [],
+    ];
+    if (is_array($completed['items']) && array_is_list($completed['items'])) {
+      foreach ($completed['items'] as &$item) {
+        $item = self::authoredItem($item);
+      }
+      unset($item);
+    }
+    return $completed;
+  }
+
+  /**
+   * Converts an authored item identifier to the concrete reward item shape.
+   */
+  public static function authoredItem(mixed $item): mixed {
+    return is_string($item) && trim($item) !== ''
+      ? ['item_id' => trim($item), 'quantity' => 1]
+      : $item;
+  }
+
   /**
    * Normalizes concrete item rewards.
    *

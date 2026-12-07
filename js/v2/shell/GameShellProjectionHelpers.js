@@ -297,7 +297,18 @@ export function _getAxialLine(fromQ, fromR, toQ, toR, movementSystem = null) {
   return points;
 }
 
-export function _hasLineOfSight(fromQ, fromR, toQ, toR, getObstacleMobilityAtHex, movementSystem = null) {
+/**
+ * Whether a hex blocks sight. The server projects `blocks_sight` onto every
+ * obstacle hex object (PlacementRules::blocksSight — walls only); furniture,
+ * counters and crates block movement but never vision.
+ */
+export function _hexBlocksSight(room = null, q, r) {
+  const roomHex = _getActiveRoomHex(room, q, r);
+  const roomObjects = Array.isArray(roomHex?.objects) ? roomHex.objects : [];
+  return roomObjects.some((object) => object?.blocks_sight === true);
+}
+
+export function _hasLineOfSight(fromQ, fromR, toQ, toR, hexBlocksSight, movementSystem = null) {
   if (fromQ === toQ && fromR === toR) {
     return true;
   }
@@ -305,8 +316,7 @@ export function _hasLineOfSight(fromQ, fromR, toQ, toR, getObstacleMobilityAtHex
   const line = _getAxialLine(fromQ, fromR, toQ, toR, movementSystem);
   for (let i = 1; i < line.length - 1; i += 1) {
     const { q, r } = line[i];
-    const obstacle = getObstacleMobilityAtHex(q, r);
-    if (obstacle && !obstacle.passable) {
+    if (hexBlocksSight(q, r)) {
       return false;
     }
   }

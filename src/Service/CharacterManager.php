@@ -11749,8 +11749,8 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
   /**
    * Commits an actor row write prepared by a domain rule owner.
    *
-   * The actor authority locks the row, compares the revision, writes,
-   * validates the result against the actor contract and records history.
+   * The actor authority locks and writes the row; library writes also use
+   * authoring revisions, validation and history.
    */
   public function commitPreparedActorWrite(string $actor_uuid, int $expected_revision, string $type, array $fields, ?AccountInterface $principal = NULL): array {
     return \Drupal::service('dungeoncrawler_content.actor_command_processor')
@@ -15593,10 +15593,13 @@ the triggering spell. You then attempt to counteract the triggering spell.'],
    * @return int  Copper pieces earned (deducted from remaining cost) per additional day.
    */
   public static function craftingDailyRate(int $item_level, string $degree): int {
+    if (!array_key_exists($item_level, self::CRAFTING_DAILY_INCOME_TABLE)) {
+      throw new \DomainException('crafting_daily_rate_level_unsupported:' . $item_level);
+    }
     if ($degree === 'critical_failure') {
       return 0;
     }
-    $row = self::CRAFTING_DAILY_INCOME_TABLE[$item_level] ?? self::CRAFTING_DAILY_INCOME_TABLE[20];
+    $row = self::CRAFTING_DAILY_INCOME_TABLE[$item_level];
     return (int) ($row[$degree] ?? $row['failure']);
   }
 

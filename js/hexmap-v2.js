@@ -15,7 +15,7 @@
  * During Phase 10 parallel testing it runs alongside the old hexmap library.
  */
 
-import { GameShell } from './v2/GameShell.js?v=20261206-scope-fade-1';
+import { GameShell } from './v2/GameShell.js?v=20261206-los-2';
 
 const HEXMAP_V2_ENTRY_VERSION = '20261205-protect-companion-1';
 

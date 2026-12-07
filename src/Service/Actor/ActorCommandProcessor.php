@@ -10,11 +10,9 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\dungeoncrawler_content\Service\ActorDocumentConverter;
 use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
-use Drupal\dungeoncrawler_content\Service\CharacterStateService;
 use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 use Drupal\dungeoncrawler_content\Service\StateValidationService;
 use Drupal\dungeoncrawler_content\Service\StorylineAdditiveOverlayService;
-use Drupal\dungeoncrawler_content\Service\StorylineActorSourceBindingStorage;
 
 /**
  * Executes typed actor commands (DC-ACTOR-AUTHORITY-20261114 C1-C9).
@@ -22,10 +20,9 @@ use Drupal\dungeoncrawler_content\Service\StorylineActorSourceBindingStorage;
  * Internal collaborator of the CharacterManager facade; callers use
  * CharacterManager::executeActorCommand() and previewActorCommand().
  *
- * One command changes one actor in one transaction: lock, re-read, apply only
- * the requested operations, validate the whole candidate, write, advance the
- * aggregate revision, append history and store the receipt. A failed contract
- * changes nothing and returns a typed failure; there is no alternate path.
+ * One command changes one actor in one transaction. Campaign instances are
+ * locked and updated in place without authoring revisions or stored receipts.
+ * Library editing retains its existing authoring and publication machinery.
  *
  * Commands address canonical document paths. Until actor rows store the
  * canonical document directly, PATHS maps each supported path to the stored
@@ -62,8 +59,8 @@ class ActorCommandProcessor {
    * Row writes a domain rule owner may prepare for the authority to commit.
    *
    * The owner (for example the character creation rules) computes the stored
-   * values; the authority locks, compares the revision, writes, validates the
-   * result against the actor contract, and records history and a receipt.
+   * values; the authority locks and writes the row. Library writes additionally
+   * use authoring revision and validation machinery.
    */
   public const PREPARED_WRITES = [
     'actor.creation.save' => [
@@ -75,12 +72,13 @@ class ActorCommandProcessor {
       'instance_id', 'type', 'role', 'name', 'level', 'ancestry', 'class', 'hp_current', 'hp_max', 'armor_class',
       'character_data', 'status', 'lifecycle_state',
     ],
+    'actor.portrait.update' => ['portrait'],
   ];
 
   /**
    * Columns a domain rule owner may supply when creating a new actor row.
    *
-   * UUID, owner, character ID and revision are allocated by the authority.
+   * UUID, owner and character ID are allocated by the authority.
    * Selected domain rules may supply a stable instance ID and runtime fields.
    */
   public const PREPARED_CREATES = [
@@ -99,6 +97,30 @@ class ActorCommandProcessor {
       'hp_current', 'hp_max', 'armor_class', 'experience_points', 'position_q', 'position_r', 'position_h3',
       'last_room_id', 'character_data', 'default_character_data', 'default_locations', 'state_data',
       'portrait', 'status', 'lifecycle_state', 'location_type', 'location_ref', 'is_active', 'joined', 'updated',
+    ],
+    'actor.campaign.create' => [
+      'instance_id', 'campaign_id', 'type', 'role', 'name', 'level', 'ancestry', 'class',
+      'hp_current', 'hp_max', 'armor_class', 'experience_points', 'position_q', 'position_r', 'position_h3',
+      'last_room_id', 'character_data', 'state_data', 'status', 'lifecycle_state',
+      'location_type', 'location_ref', 'is_active', 'joined', 'updated',
+    ],
+    'actor.library.gallery.create' => [
+      'instance_id', 'campaign_id', 'type', 'role', 'name', 'level', 'ancestry', 'class',
+      'hp_current', 'hp_max', 'armor_class', 'experience_points', 'position_q', 'position_r', 'position_h3',
+      'last_room_id', 'character_data', 'state_data', 'status', 'lifecycle_state',
+      'location_type', 'location_ref', 'is_active', 'joined', 'updated',
+    ],
+    'actor.campaign.follower.create' => [
+      'instance_id', 'campaign_id', 'source_character_id', 'type', 'role', 'name', 'level', 'ancestry', 'class',
+      'hp_current', 'hp_max', 'armor_class', 'experience_points', 'position_q', 'position_r', 'position_h3',
+      'last_room_id', 'character_data', 'default_character_data', 'default_locations', 'portrait', 'state_data', 'status', 'lifecycle_state',
+      'location_type', 'location_ref', 'is_active', 'joined', 'updated',
+    ],
+    'actor.library.follower.create' => [
+      'instance_id', 'campaign_id', 'source_character_id', 'type', 'role', 'name', 'level', 'ancestry', 'class',
+      'hp_current', 'hp_max', 'armor_class', 'experience_points', 'position_q', 'position_r', 'position_h3',
+      'last_room_id', 'character_data', 'default_character_data', 'default_locations', 'portrait', 'state_data', 'status', 'lifecycle_state',
+      'location_type', 'location_ref', 'is_active', 'joined', 'updated',
     ],
   ];
 
@@ -133,7 +155,6 @@ class ActorCommandProcessor {
     protected TimeInterface $time,
     protected UuidInterface $uuid,
     protected ?CampaignAuthorizationService $campaignAuthorization = NULL,
-    protected ?CharacterStateService $characterState = NULL,
   ) {}
 
   /**
@@ -156,32 +177,35 @@ class ActorCommandProcessor {
     }
     $converted = $this->converter->convertRow($row, self::decode($row['character_data']) ?? [], self::decode($row['state_data']) ?? []);
     $scope = (int) $row['campaign_id'] > 0 ? 'campaign_instance' : ($row['lifecycle_state'] === 'draft_library' ? 'draft' : 'template');
+    $result = [
+      'contract' => 'actor-inspection-v1',
+      'target' => ['scope' => $scope, 'actor_uuid' => $actor_uuid] + ($scope === 'campaign_instance' ? ['campaign_id' => (int) $row['campaign_id']] : []),
+      'archived' => (int) $row['status'] === self::STATUS_ARCHIVED,
+      'document' => $converted['document'],
+      'instance_state' => $converted['instance_state'],
+      'conversion_issues' => $converted['issues'],
+      'commands' => array_map('array_keys', self::PATHS) + array_fill_keys(self::LIFECYCLE_COMMANDS, []) + ['actor.build.apply_choices' => ['wizard choice fields; see get_character_creation_reference']],
+    ];
+    if ($scope === 'campaign_instance') {
+      return $result;
+    }
     $history = $this->database->select('dc_actor_revisions', 'h')
       ->fields('h', ['revision', 'parent_revision', 'command_type', 'principal_uid', 'changed_paths', 'created'])
       ->condition('actor_uuid', $actor_uuid)
       ->orderBy('revision', 'DESC')
       ->range(0, max(1, min(25, $history_limit)))
       ->execute()->fetchAll(\PDO::FETCH_ASSOC);
-
-    return [
-      'contract' => 'actor-inspection-v1',
-      'target' => ['scope' => $scope, 'actor_uuid' => $actor_uuid] + ($scope === 'campaign_instance' ? ['campaign_id' => (int) $row['campaign_id']] : []),
-      'revision' => (int) $row['version'],
-      'archived' => (int) $row['status'] === self::STATUS_ARCHIVED,
-      'document' => $converted['document'],
-      'instance_state' => $converted['instance_state'],
-      'conversion_issues' => $converted['issues'],
-      'validation' => $converted['issues'] === [] ? $this->validation->validateActor($converted['document'], 'actor_authoring') : NULL,
-      'commands' => array_map('array_keys', self::PATHS) + array_fill_keys(self::LIFECYCLE_COMMANDS, []) + ['actor.build.apply_choices' => ['wizard choice fields; see get_character_creation_reference']],
-      'history' => array_map(static fn(array $entry): array => [
+    $result['revision'] = (int) $row['version'];
+    $result['validation'] = $converted['issues'] === [] ? $this->validation->validateActor($converted['document'], 'actor_authoring') : NULL;
+    $result['history'] = array_map(static fn(array $entry): array => [
         'revision' => (int) $entry['revision'],
         'parent_revision' => (int) $entry['parent_revision'],
         'command_type' => $entry['command_type'],
         'principal_uid' => (int) $entry['principal_uid'],
         'changed_paths' => json_decode($entry['changed_paths'], TRUE),
         'created' => (int) $entry['created'],
-      ], $history),
-    ];
+      ], $history);
+    return $result;
   }
 
   /**
@@ -203,35 +227,41 @@ class ActorCommandProcessor {
       if ($planned['blocking_errors'] !== []) {
         return $this->failure($command, 'actor_choice_ineligible', 'These choices are not valid for this character.', FALSE, ['Review the listed choices and pick valid options.'], $planned['blocking_errors']);
       }
-      return [
+      $preview = [
         'contract' => self::RECEIPT_CONTRACT,
         'intent' => 'preview',
         'committed' => FALSE,
         'command_id' => $command['command_id'],
         'target' => $command['target'],
-        'applied_from_revision' => (int) $located['row']['version'],
         'applied_fields' => $planned['applied_fields'],
         'next_steps' => $this->creationRules()->validationNextSteps($planned['validation']),
         'executable_command' => $command,
       ];
+      if ($located['scope'] !== 'campaign_instance') {
+        $preview['applied_from_revision'] = (int) $located['row']['version'];
+      }
+      return $preview;
     }
     $plan = $this->plan($command, $principal, FALSE);
     if (isset($plan['failure'])) {
       return $plan['failure'];
     }
 
-    return [
+    $preview = [
       'contract' => self::RECEIPT_CONTRACT,
       'intent' => 'preview',
       'committed' => FALSE,
       'command_id' => $command['command_id'],
       'target' => $command['target'],
-      'applied_from_revision' => $plan['revision'],
       'changed' => $plan['changed'],
-      'validation' => $plan['validation'],
       'next_steps' => $plan['next_steps'],
       'executable_command' => $command,
     ];
+    if ($command['target']['scope'] !== 'campaign_instance') {
+      $preview['applied_from_revision'] = $plan['revision'];
+      $preview['validation'] = $plan['validation'];
+    }
+    return $preview;
   }
 
   /**
@@ -246,14 +276,46 @@ class ActorCommandProcessor {
       return $envelope;
     }
     $uid = (int) $principal->id();
-    $request_hash = 'sha256:' . hash('sha256', json_encode(self::canonicalize($command), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
-
     $transaction = $this->database->startTransaction();
     try {
       // Lock the actor first so concurrent retries of one command serialize.
       $this->database->select('dc_campaign_characters', 'c')->fields('c', ['id'])
         ->condition('uuid', $command['target']['actor_uuid'])->forUpdate()->execute()->fetchField();
 
+      if ($command['target']['scope'] === 'campaign_instance') {
+        if ($command['type'] === 'actor.build.apply_choices') {
+          return $this->executeChoices($command, $principal);
+        }
+        $plan = $this->plan($command, $principal, TRUE);
+        if (isset($plan['failure'])) {
+          return $plan['failure'];
+        }
+        if ($plan['changed'] !== []) {
+          $now = $this->time->getRequestTime();
+          $fields = ['changed' => $now, 'updated' => $now];
+          foreach (['character_data', 'state_data'] as $column) {
+            if ($plan['stored'][$column] !== NULL) {
+              $fields[$column] = json_encode($plan['stored'][$column] === [] ? (object) [] : $plan['stored'][$column], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+            }
+          }
+          $updated = $this->database->update('dc_campaign_characters')
+            ->fields(array_replace($fields, $plan['columns']))
+            ->condition('id', (int) $plan['row']['id'])->execute();
+          if ($updated !== 1) {
+            throw new \RuntimeException('actor_write_failed:' . $command['target']['actor_uuid']);
+          }
+        }
+        return [
+          'contract' => self::RECEIPT_CONTRACT,
+          'committed' => TRUE,
+          'command_id' => $command['command_id'],
+          'command_type' => $command['type'],
+          'target' => $command['target'],
+          'changed' => $plan['changed'],
+          'next_steps' => $plan['next_steps'],
+        ];
+      }
+      $request_hash = 'sha256:' . hash('sha256', json_encode(self::canonicalize($command), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
       $stored = $this->database->select('dc_actor_command_receipts', 'r')
         ->fields('r', ['request_hash', 'receipt'])
         ->condition('principal_uid', $uid)
@@ -363,7 +425,7 @@ class ActorCommandProcessor {
    * @param string $actor_uuid
    *   Actor to change.
    * @param int $expected_revision
-   *   Revision the owner prepared against; a mismatch is a conflict.
+   *   Library authoring revision; campaign instances do not use revisions.
    * @param string $type
    *   One of the PREPARED_WRITES keys.
    * @param array $fields
@@ -375,16 +437,16 @@ class ActorCommandProcessor {
    *   A committed receipt.
    *
    * @throws \RuntimeException
-   *   `revision_conflict` (409) when the actor changed since it was prepared.
+   *   `revision_conflict` (409) when a library actor changed since preparation.
    * @throws \InvalidArgumentException
-   *   `actor_contract_invalid` (422) when the result violates the contract.
+   *   `actor_contract_invalid` (422) when a library actor violates its contract.
    */
   public function commitPrepared(string $actor_uuid, int $expected_revision, string $type, array $fields, AccountInterface $principal): array {
     return $this->commitPreparedWrite($actor_uuid, $expected_revision, $type, $fields, $principal);
   }
 
   /**
-   * Adds absent authored details to a campaign actor under its revision owner.
+   * Adds absent authored details to a campaign actor under its write authority.
    */
   public function addStorylineDetails(int $campaign_id, string $actor_uuid, array $details, AccountInterface $principal, array $attributes = []): array {
     return $this->commitPreparedWrite($actor_uuid, NULL, 'actor.storyline.add', $details, $principal, $campaign_id, $attributes);
@@ -413,6 +475,9 @@ class ActorCommandProcessor {
    */
   private function commitPreparedWrite(string $actor_uuid, ?int $expected_revision, string $type, array $fields, AccountInterface $principal, ?int $campaign_id = NULL, array $attributes = []): array {
     $storyline_add = $type === 'actor.storyline.add';
+    $placement_bind = $type === 'actor.campaign.bind_placement';
+    $summon_refresh = $type === 'actor.campaign.summon.refresh';
+    $follower_refresh = in_array($type, ['actor.campaign.follower.refresh', 'actor.library.follower.refresh'], TRUE);
     if ($storyline_add) {
       if ($campaign_id === NULL || $campaign_id <= 0
         || array_diff(array_keys($fields), self::STORYLINE_DETAILS) !== []) {
@@ -427,7 +492,11 @@ class ActorCommandProcessor {
         throw new \InvalidArgumentException('storyline_actor_attributes_invalid');
       }
     }
-    $allowed = $storyline_add ? self::STORYLINE_DETAILS : (self::PREPARED_WRITES[$type] ?? NULL);
+    $allowed = $storyline_add ? self::STORYLINE_DETAILS : (($summon_refresh || $follower_refresh)
+      ? ['name', 'level', 'ancestry', 'class', 'hp_current', 'hp_max', 'armor_class', 'experience_points', 'position_q', 'position_r', 'position_h3', 'last_room_id', 'character_data', 'default_character_data', 'default_locations', 'portrait', 'state_data', 'status', 'role', 'lifecycle_state', 'location_type', 'location_ref', 'is_active', 'joined', 'updated']
+      : ($placement_bind
+      ? ['position_q', 'position_r', 'position_h3', 'last_room_id', 'location_type', 'location_ref', 'state_data']
+      : (self::PREPARED_WRITES[$type] ?? NULL)));
     if ($allowed === NULL || ($unknown = array_diff(array_keys($fields), $allowed)) !== []) {
       throw new \LogicException('actor_prepared_write_invalid:' . $type . ':' . implode(',', $unknown ?? []));
     }
@@ -435,39 +504,87 @@ class ActorCommandProcessor {
     try {
       $row = $this->database->select('dc_campaign_characters', 'c')->fields('c')
         ->condition('uuid', $actor_uuid)->forUpdate()->execute()->fetchAssoc();
-      if ($storyline_add) {
+      if ($storyline_add || $placement_bind || $summon_refresh || ($follower_refresh && $campaign_id > 0)) {
         $authorization = $this->campaignAuthorization ?? \Drupal::service('dungeoncrawler_content.campaign_authorization');
         if (!$authorization instanceof CampaignAuthorizationService
           || !$authorization->canManageCampaign($campaign_id, (int) $principal->id())
           || !$row || (int) $row['campaign_id'] !== $campaign_id) {
           throw new \InvalidArgumentException('actor_not_found', 404);
         }
-        $expected_revision = (int) $row['version'];
+        if ($storyline_add) {
+          $expected_revision = (int) $row['version'];
+        }
       }
       elseif (!$row || !self::mayEdit($row, $principal)) {
         throw new \InvalidArgumentException('actor_not_found', 404);
       }
-      if ((int) $row['version'] !== $expected_revision) {
+      $campaign_instance = (int) $row['campaign_id'] > 0 || (int) ($fields['campaign_id'] ?? 0) > 0;
+      if (!$campaign_instance && (int) $row['version'] !== $expected_revision) {
         throw new \RuntimeException('revision_conflict', 409);
       }
-      if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked((int) $row['id'], $row['state_data'] ?? NULL)) {
-        throw new \DomainException('storyline_actor_prepared_replacement_forbidden:' . $row['id']);
+      if ($type === 'actor.portrait.update') {
+        if (!isset($fields['portrait']) || !is_string($fields['portrait']) || trim($fields['portrait']) === '') {
+          throw new \InvalidArgumentException('actor_portrait_invalid:' . $actor_uuid);
+        }
+        if (!$campaign_instance && $row['lifecycle_state'] === 'canonical_template'
+          && (string) ($row['portrait'] ?? '') !== $fields['portrait']) {
+          $data = json_decode((string) $row['character_data'], FALSE, 512, JSON_THROW_ON_ERROR);
+          if (!$data instanceof \stdClass || !isset($data->canonical_actor_version) || !is_string($data->canonical_actor_version)) {
+            throw new \UnexpectedValueException('canonical_actor_version_source_invalid:' . $row['instance_id']);
+          }
+          $next = \Drupal::service('dungeoncrawler_content.canonical_definitions')->incrementPatch($data->canonical_actor_version);
+          $collision = $this->database->select('dc_canonical_actor_publications', 'p')
+            ->fields('p', ['version'])->condition('actor_id', $row['instance_id'])
+            ->condition('version', $next)->execute()->fetchField();
+          if ($collision !== FALSE) {
+            throw new \DomainException('canonical_actor_version_conflict:' . $row['instance_id'] . ':' . $next);
+          }
+          $data->canonical_actor_version = $next;
+          $fields['character_data'] = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        }
+      }
+      if ($summon_refresh) {
+        $current_state = json_decode((string) ($row['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+        $new_state = json_decode((string) ($fields['state_data'] ?? ''), TRUE, 512, JSON_THROW_ON_ERROR);
+        $current_character = json_decode((string) ($row['character_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+        $new_character = json_decode((string) ($fields['character_data'] ?? ''), TRUE, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($current_state) || !is_array($new_state) || !is_array($current_character) || !is_array($new_character)
+          || ($current_state['_campaign_identity']['explicit_clone'] ?? FALSE) !== TRUE
+          || (int) ($row['source_character_id'] ?? 0) <= 0
+          || ($row['role'] ?? '') !== 'summoned_creature') {
+          throw new \DomainException('summoned_actor_identity_invalid:' . $actor_uuid);
+        }
+        $new_state = CampaignActorIdentityResolver::preserveRuntimeIdentity($current_state, $new_state);
+        $new_character = CampaignActorIdentityResolver::preserveRuntimeIdentity($current_character, $new_character);
+        foreach (['source_actor_id', 'source_definition', 'canonical_actor_definition_id'] as $key) {
+          if (!isset($current_state['summon_contract'][$key])
+            || ($current_state['summon_contract'][$key] !== ($new_state['summon_contract'][$key] ?? NULL))) {
+            throw new \DomainException('summoned_actor_identity_conflict:' . $actor_uuid . ':' . $key);
+          }
+        }
+        $fields['state_data'] = json_encode($new_state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $fields['character_data'] = json_encode($new_character, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+      }
+      if ($follower_refresh) {
+        $current_state = json_decode((string) ($row['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+        $new_state = json_decode((string) ($fields['state_data'] ?? ''), TRUE, 512, JSON_THROW_ON_ERROR);
+        $current_character = json_decode((string) ($row['character_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+        $new_character = json_decode((string) ($fields['character_data'] ?? ''), TRUE, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($current_state) || !is_array($new_state) || !is_array($current_character) || !is_array($new_character)
+          || ($current_state['_campaign_identity']['explicit_clone'] ?? NULL) !== TRUE
+          || ($current_state['_campaign_identity']['source_character_id_role'] ?? NULL) !== 'owner'
+          || (int) ($row['source_character_id'] ?? 0) <= 0
+          || ($row['type'] ?? NULL) !== 'npc' || ($fields['role'] ?? NULL) !== ($row['role'] ?? NULL)
+          || ($type === 'actor.library.follower.refresh' && (int) $row['campaign_id'] !== 0)) {
+          throw new \DomainException('campaign_follower_identity_invalid:' . $actor_uuid);
+        }
+        $fields['state_data'] = json_encode(CampaignActorIdentityResolver::preserveRuntimeIdentity($current_state, $new_state), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $fields['character_data'] = json_encode(CampaignActorIdentityResolver::preserveRuntimeIdentity($current_character, $new_character), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
       }
       if ($storyline_add) {
         $character_data = $this->decodeStorylineDetailsContainer($row['character_data'] ?? NULL);
         $state_data = $this->decodeStorylineDetailsContainer($row['state_data'] ?? NULL);
-        $default_data = $this->decodeStorylineDetailsContainer($row['default_character_data'] ?? NULL);
-        $state_service = $this->characterState ?? \Drupal::service('dungeoncrawler_content.character_state');
-        if (!$state_service instanceof CharacterStateService) {
-          throw new \RuntimeException('storyline_actor_state_authority_unavailable');
-        }
-        $defaults = $state_service->resolveRuntimeDefaultCharacterData(
-          (object) $row,
-          json_decode(json_encode($default_data, JSON_THROW_ON_ERROR), TRUE, 512, JSON_THROW_ON_ERROR),
-          NULL,
-          json_decode(json_encode($character_data, JSON_THROW_ON_ERROR), TRUE, 512, JSON_THROW_ON_ERROR)
-        );
-        $effective_defaults = json_decode(json_encode((object) $defaults, JSON_THROW_ON_ERROR), FALSE, 512, JSON_THROW_ON_ERROR);
+        $effective_defaults = $this->decodeStorylineDetailsContainer($row['default_character_data'] ?? NULL);
         $changed = FALSE;
         foreach ($fields as $key => $value) {
           $present = FALSE;
@@ -535,7 +652,7 @@ class ActorCommandProcessor {
           $changed = TRUE;
         }
         if (!$changed) {
-          return ['committed' => TRUE, 'new_revision' => $expected_revision, 'changed' => []];
+          return ['committed' => TRUE, 'changed' => []];
         }
         if ((int) $row['status'] === self::STATUS_ARCHIVED) {
           throw new \DomainException('storyline_actor_archived:' . $row['id']);
@@ -544,6 +661,40 @@ class ActorCommandProcessor {
         if ($operations !== [] && $state_attributes_present) {
           $fields['state_data'] = json_encode($state_data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
         }
+      }
+      if ($campaign_instance) {
+        $fields = $this->withoutCampaignActorVersions($fields);
+        $now = $this->time->getRequestTime();
+        if ($storyline_add) {
+          $fields['updated'] = $now;
+        }
+        $changed = [];
+        foreach ($fields as $column => $value) {
+          if (($row[$column] ?? NULL) != $value) {
+            $changed[] = ['path' => '/' . $column, 'before' => $row[$column] ?? NULL, 'after' => $value];
+          }
+        }
+        if ($changed !== []) {
+          $updated = $this->database->update('dc_campaign_characters')
+            ->fields($fields + ['changed' => $now])
+            ->condition('id', (int) $row['id'])
+            ->execute();
+          if ($updated !== 1) {
+            throw new \RuntimeException('actor_write_failed:' . $actor_uuid);
+          }
+        }
+        $command = $this->activeCommand ?? ['command_id' => $this->uuid->generate(), 'type' => $type];
+        $receipt = [
+          'contract' => self::RECEIPT_CONTRACT,
+          'committed' => TRUE,
+          'command_id' => $command['command_id'],
+          'command_type' => $command['type'],
+          'target' => ['scope' => 'campaign_instance', 'actor_uuid' => $actor_uuid, 'campaign_id' => (int) ($fields['campaign_id'] ?? $row['campaign_id'])],
+          'changed' => $changed,
+          'next_steps' => [],
+        ];
+        $this->lastPreparedReceipt = $receipt;
+        return $receipt;
       }
       $this->recordCanonicalVersion($row);
       $before = $this->converter->convertRow($row, self::decode($row['character_data']) ?? [], self::decode($row['state_data']) ?? []);
@@ -626,6 +777,21 @@ class ActorCommandProcessor {
     return $object;
   }
 
+  public function refreshSummonedActor(string $actor_uuid, int $revision, int $campaign_id, array $fields, AccountInterface $principal): array {
+    if ($campaign_id <= 0 || !$this->database->inTransaction()) {
+      throw new \LogicException('summoned_actor_transaction_required');
+    }
+    return $this->commitPreparedWrite($actor_uuid, $revision, 'actor.campaign.summon.refresh', $fields, $principal, $campaign_id);
+  }
+
+  public function refreshFollowerActor(string $actor_uuid, int $revision, int $campaign_id, array $fields, AccountInterface $principal): array {
+    if ($campaign_id < 0 || !$this->database->inTransaction()) {
+      throw new \LogicException('campaign_follower_transaction_required');
+    }
+    $type = $campaign_id === 0 ? 'actor.library.follower.refresh' : 'actor.campaign.follower.refresh';
+    return $this->commitPreparedWrite($actor_uuid, $revision, $type, $fields, $principal, $campaign_id);
+  }
+
   /**
    * Creates a new actor row from values prepared by a domain rule owner.
    *
@@ -638,22 +804,69 @@ class ActorCommandProcessor {
    * @throws \InvalidArgumentException
    *   `actor_contract_invalid` (422) when the new actor violates the contract.
    */
-  public function createPrepared(string $type, array $fields, AccountInterface $principal): array {
+  public function createPrepared(string $type, array $fields, AccountInterface $principal, bool $placement = FALSE): array {
+    if ($placement && $type !== 'actor.campaign.instantiate') {
+      throw new \LogicException('actor_campaign_placement_type_invalid');
+    }
     $allowed = self::PREPARED_CREATES[$type] ?? NULL;
     if ($allowed === NULL || ($unknown = array_diff(array_keys($fields), $allowed)) !== []) {
       throw new \LogicException('actor_prepared_create_invalid:' . $type . ':' . implode(',', $unknown ?? []));
     }
-    if ($type === 'actor.campaign.instantiate' && !$this->database->inTransaction()) {
+    if (in_array($type, ['actor.campaign.instantiate', 'actor.campaign.create', 'actor.campaign.follower.create', 'actor.library.follower.create', 'actor.library.gallery.create'], TRUE) && !$this->database->inTransaction()) {
       throw new \LogicException('actor_campaign_instantiate_transaction_required');
     }
     $transaction = $this->database->startTransaction();
     try {
-      if ($type === 'actor.campaign.instantiate') {
+      if ($type === 'actor.library.gallery.create') {
+        $instance_id = $fields['instance_id'] ?? NULL;
+        $state = json_decode((string) ($fields['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+        if (($fields['campaign_id'] ?? NULL) !== 0 || !is_string($instance_id) || $instance_id === ''
+          || trim($instance_id) !== $instance_id || ($fields['type'] ?? NULL) !== 'npc'
+          || ($fields['lifecycle_state'] ?? NULL) !== 'npc_gallery_template'
+          || !is_array($state) || ($state['content_id'] ?? NULL) !== $instance_id
+          || ($state['npc_profile']['is_gallery_entry'] ?? NULL) !== 1
+          || array_key_exists('_spawn', $state) || array_key_exists('_campaign_identity', $state)
+          || array_key_exists('source_canonical_actor_id', $state) || array_key_exists('source_canonical_actor_version', $state)
+          || array_key_exists('storyline_actor_source_hash', $state)) {
+          throw new \InvalidArgumentException('actor_library_gallery_identity_invalid');
+        }
+        $existing = $this->database->select('dc_campaign_characters', 'c')->fields('c', ['id'])
+          ->condition('campaign_id', 0)->condition('instance_id', $instance_id)->forUpdate()->execute()->fetchField();
+        if ($existing !== FALSE) {
+          throw new \DomainException('actor_library_gallery_instance_exists:' . $instance_id);
+        }
+      }
+      elseif ($type === 'actor.library.follower.create') {
+        $instance_id = $fields['instance_id'] ?? NULL;
+        $source_id = $fields['source_character_id'] ?? NULL;
+        if (($fields['campaign_id'] ?? NULL) !== 0 || !is_string($instance_id) || $instance_id === ''
+          || trim($instance_id) !== $instance_id || !is_int($source_id) || $source_id <= 0) {
+          throw new \InvalidArgumentException('actor_library_follower_identity_invalid');
+        }
+        $source = $this->database->select('dc_campaign_characters', 'c')->fields('c')
+          ->condition('id', $source_id)->condition('campaign_id', 0)->forUpdate()->execute()->fetchAssoc();
+        if (!$source || !self::mayEdit($source, $principal)) {
+          throw new \InvalidArgumentException('actor_not_found', 404);
+        }
+        $this->assertFollowerCreateIdentity($fields, $source);
+        $existing = $this->database->select('dc_campaign_characters', 'c')->fields('c', ['id'])
+          ->condition('campaign_id', 0)->condition('instance_id', $instance_id)->forUpdate()->execute()->fetchField();
+        if ($existing !== FALSE) {
+          throw new \DomainException('actor_library_follower_instance_exists:' . $instance_id);
+        }
+        $fields['uid'] = (int) $principal->id();
+        $fields['character_id'] = 0;
+      }
+      elseif (in_array($type, ['actor.campaign.instantiate', 'actor.campaign.create', 'actor.campaign.follower.create'], TRUE)) {
         $campaign_id = (int) ($fields['campaign_id'] ?? 0);
+        if ($placement && !isset($fields['instance_id'])) {
+          $fields['instance_id'] = 'placed-' . $this->uuid->generate();
+        }
         $instance_id = $fields['instance_id'] ?? NULL;
         $authorization = $this->campaignAuthorization ?? \Drupal::service('dungeoncrawler_content.campaign_authorization');
         if ($campaign_id <= 0 || !$authorization instanceof CampaignAuthorizationService
-          || !$authorization->canManageCampaign($campaign_id, (int) $principal->id())) {
+          || (!$authorization->canManageCampaign($campaign_id, (int) $principal->id())
+            && !($type === 'actor.campaign.create' && $principal->hasPermission('administer dungeoncrawler content')))) {
           throw new \InvalidArgumentException('actor_not_found', 404);
         }
         if (!is_string($instance_id) || trim($instance_id) === '' || trim($instance_id) !== $instance_id
@@ -671,36 +884,105 @@ class ActorCommandProcessor {
         if ($existing !== FALSE) {
           throw new \DomainException('actor_campaign_instance_exists:' . $instance_id);
         }
+        if ($type === 'actor.campaign.create') {
+          $state = json_decode((string) ($fields['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+          if (!is_array($state)
+            || (isset($state['content_id']) && $state['content_id'] !== $instance_id)
+            || array_key_exists('_spawn', $state)
+            || array_key_exists('source_canonical_actor_id', $state)
+            || array_key_exists('source_canonical_actor_version', $state)
+            || array_key_exists('storyline_actor_source_hash', $state)
+            || (array_key_exists('_campaign_identity', $state) && $state['_campaign_identity'] !== ['explicit_clone' => TRUE])
+            || str_starts_with($instance_id, 'placed-')) {
+            throw new \InvalidArgumentException('actor_campaign_create_identity_invalid');
+          }
+          if ((new CampaignActorIdentityResolver($this->database))->loadSource($instance_id, TRUE) !== []) {
+            throw new \DomainException('actor_campaign_create_canonical_identity:' . $instance_id);
+          }
+        }
+        if ($placement) {
+          $bound = $this->bindExistingPlacement($campaign_id, $fields, $principal);
+          if ($bound !== NULL) {
+            return $bound;
+          }
+          $state = json_decode((string) $fields['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+          $source = (new CampaignActorIdentityResolver($this->database))->loadSource((string) $state['content_id'], TRUE, TRUE);
+          if ($source === []) {
+            throw new \OutOfBoundsException('campaign_actor_source_missing:' . $state['content_id']);
+          }
+          $existing_actor = (new CampaignActorIdentityResolver($this->database))
+            ->findBySource($campaign_id, (string) $source['instance_id'], TRUE);
+          if ($existing_actor !== NULL) {
+            return [
+              'committed' => TRUE,
+              'actor_row_id' => (int) $existing_actor['id'],
+              'target' => ['scope' => 'campaign_instance', 'actor_uuid' => $existing_actor['uuid'], 'campaign_id' => $campaign_id],
+            ];
+          }
+          $fields['source_character_id'] = (int) $source['id'];
+        }
         $source_ref = $fields['source_character_id'] ?? NULL;
         if ($source_ref !== NULL && (!is_int($source_ref) || $source_ref <= 0)) {
           throw new \InvalidArgumentException('actor_campaign_source_invalid');
         }
         $source_id = $source_ref ?? 0;
-        $owner_id = 0;
+        $owner_id = in_array($type, ['actor.campaign.create', 'actor.campaign.follower.create'], TRUE) ? (int) $principal->id() : 0;
         if ($source_id > 0) {
-          $source = $this->database->select('dc_campaign_characters', 'c')->fields('c', ['id', 'uid'])
+          $source = $this->database->select('dc_campaign_characters', 'c')->fields('c', ['id', 'uid', 'instance_id', 'type'])
             ->condition('id', $source_id)->condition('campaign_id', 0)->forUpdate()->execute()->fetchAssoc();
           if (!$source) {
             throw new \UnexpectedValueException('actor_campaign_source_invalid:' . $source_id);
           }
-          $owner_id = (int) $source['uid'];
+          if ($type === 'actor.campaign.follower.create') {
+            $this->assertFollowerCreateIdentity($fields, $source);
+          }
+
+          else {
+            $owner_id = (int) $source['uid'];
+          }
+          if (!$placement && $type !== 'actor.campaign.follower.create') {
+            $state = json_decode((string) ($fields['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+            if (!is_array($state)
+              || (isset($state['content_id']) && $state['content_id'] !== $source['instance_id'])
+              || (isset($state['source_canonical_actor_id']) && $state['source_canonical_actor_id'] !== $source['instance_id'])) {
+              throw new \UnexpectedValueException('actor_campaign_source_identity_conflict:' . $instance_id);
+            }
+            if (($state['_campaign_identity']['explicit_clone'] ?? FALSE) !== TRUE
+              && (new CampaignActorIdentityResolver($this->database))->findBySource($campaign_id, $source['instance_id'], TRUE) !== NULL) {
+              throw new \DomainException('actor_campaign_source_instance_exists:' . $source['instance_id']);
+            }
+          }
+        }
+        elseif ($type === 'actor.campaign.follower.create') {
+          throw new \UnexpectedValueException('actor_campaign_follower_owner_missing:' . $instance_id);
         }
         $fields['uid'] = $owner_id;
-        $fields['character_id'] = $source_id;
+        $fields['character_id'] = $type === 'actor.campaign.follower.create' ? 0 : $source_id;
       }
       $now = $this->time->getRequestTime();
       $actor_uuid = $this->uuid->generate();
+      if ((int) ($fields['campaign_id'] ?? 0) > 0) {
+        $fields = $this->withoutCampaignActorVersions($fields);
+      }
       $id = (int) $this->database->insert('dc_campaign_characters')->fields($fields + [
         'instance_id' => $actor_uuid,
       ] + [
         'uuid' => $actor_uuid,
         'uid' => (int) $principal->id(),
         'character_id' => 0,
-        'version' => 0,
         'created' => $now,
         'changed' => $now,
       ])->execute();
       $row = $this->database->select('dc_campaign_characters', 'c')->fields('c')->condition('id', $id)->execute()->fetchAssoc();
+      if ((int) $row['campaign_id'] > 0) {
+        return [
+          'committed' => TRUE,
+          'command_type' => $type,
+          'target' => ['scope' => 'campaign_instance', 'actor_uuid' => $actor_uuid, 'campaign_id' => (int) $row['campaign_id']],
+          'actor_row_id' => $id,
+          'changed' => [['path' => '/lifecycle/created', 'before' => FALSE, 'after' => TRUE]],
+        ];
+      }
       $created = $this->converter->convertRow($row, self::decode($row['character_data']) ?? [], self::decode($row['state_data']) ?? []);
       if ($created['issues'] !== []) {
         throw new \InvalidArgumentException('actor_contract_invalid: ' . implode('; ', array_map(static fn(array $issue): string => $issue['path'] . ' ' . $issue['code'] . ' ' . $issue['detail'], $created['issues'])), 422);
@@ -743,6 +1025,62 @@ class ActorCommandProcessor {
     }
   }
 
+  private function assertFollowerCreateIdentity(array $fields, array $owner): void {
+    $state = json_decode((string) ($fields['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+    if (($owner['type'] ?? NULL) !== 'pc' || ($fields['type'] ?? NULL) !== 'npc'
+      || !in_array($fields['role'] ?? NULL, ['familiar', 'animal_companion', 'construct_companion', 'eidolon', 'companion', 'follower'], TRUE)
+      || !is_array($state) || ($state['_campaign_identity']['explicit_clone'] ?? NULL) !== TRUE
+      || ($state['_campaign_identity']['source_character_id_role'] ?? NULL) !== 'owner'
+      || array_key_exists('_spawn', $state) || array_key_exists('source_canonical_actor_id', $state)) {
+      throw new \UnexpectedValueException('actor_campaign_follower_identity_invalid:' . (string) ($fields['instance_id'] ?? ''));
+    }
+  }
+
+  /**
+   * Bind an unplaced campaign actor to a unique published placement.
+   */
+  private function bindExistingPlacement(int $campaign_id, array $fields, AccountInterface $principal): ?array {
+    $placement_state = json_decode((string) ($fields['state_data'] ?? ''), TRUE, 512, JSON_THROW_ON_ERROR);
+    $spawn = $placement_state['_spawn'] ?? NULL;
+    $actor_id = $placement_state['content_id'] ?? NULL;
+    $room_id = $fields['location_ref'] ?? NULL;
+    if (!is_array($placement_state) || !is_array($spawn)
+      || !is_string($actor_id) || $actor_id === ''
+      || !is_string($room_id) || $room_id === ''
+      || ($fields['location_type'] ?? NULL) !== 'room'
+      || ($fields['last_room_id'] ?? NULL) !== $room_id
+      || !is_int($fields['position_q'] ?? NULL) || !is_int($fields['position_r'] ?? NULL)
+      || !is_string($fields['position_h3'] ?? NULL) || $fields['position_h3'] === ''
+      || ($spawn['room_id'] ?? NULL) !== $room_id
+      || !is_string($spawn['placement_instance_id'] ?? NULL) || $spawn['placement_instance_id'] === ''
+      || !is_array($spawn['state_defaults'] ?? []) || !is_array($spawn['overrides'] ?? [])
+      || !is_array($placement_state['quests'] ?? [])) {
+      throw new \UnexpectedValueException('campaign_actor_placement_identity_invalid');
+    }
+    $resolver = new CampaignActorIdentityResolver($this->database);
+    $actor = $resolver->findUnplacedForPlacement($campaign_id, $room_id, $actor_id);
+    if ($actor === NULL) {
+      return NULL;
+    }
+    $state = json_decode((string) ($actor['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+    if (isset($state['quests']) && $state['quests'] !== [] && $state['quests'] !== ($placement_state['quests'] ?? [])) {
+      throw new \DomainException('campaign_actor_placement_quests_conflict:' . $actor_id);
+    }
+    $state += (array) ($spawn['state_defaults'] ?? []);
+    if (array_key_exists('hidden', (array) ($spawn['overrides'] ?? []))) {
+      $state['hidden'] = $placement_state['hidden'];
+    }
+    $state['quests'] = $placement_state['quests'] ?? [];
+    $state['_spawn'] = $spawn;
+    $updates = array_intersect_key($fields, array_flip([
+      'position_q', 'position_r', 'position_h3', 'last_room_id', 'location_type', 'location_ref',
+    ]));
+    $updates['state_data'] = json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    $receipt = $this->commitPreparedWrite((string) $actor['uuid'], (int) $actor['version'], 'actor.campaign.bind_placement', $updates, $principal, $campaign_id);
+    $receipt['actor_row_id'] = (int) $actor['id'];
+    return $receipt;
+  }
+
   /**
    * Whether the principal may read and change this actor.
    *
@@ -755,6 +1093,20 @@ class ActorCommandProcessor {
       || $principal->hasPermission('edit any dungeoncrawler characters')
       || ($row['lifecycle_state'] === 'canonical_template' && (int) $row['campaign_id'] === 0
         && $principal->hasPermission('edit canonical dungeoncrawler definitions'));
+  }
+
+  private function withoutCampaignActorVersions(array $fields): array {
+    foreach (['character_data', 'default_character_data', 'state_data'] as $column) {
+      if (!isset($fields[$column]) || $fields[$column] === '') {
+        continue;
+      }
+      $payload = json_decode((string) $fields[$column], FALSE, 512, JSON_THROW_ON_ERROR);
+      if ($payload instanceof \stdClass && (property_exists($payload, 'canonical_actor_version') || property_exists($payload, 'source_canonical_actor_version'))) {
+        unset($payload->canonical_actor_version, $payload->source_canonical_actor_version);
+        $fields[$column] = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
+      }
+    }
+    return $fields;
   }
 
   /**
@@ -819,9 +1171,6 @@ class ActorCommandProcessor {
     if ($scope !== $target['scope'] || ($scope === 'campaign_instance' && (int) $row['campaign_id'] !== (int) $target['campaign_id'])) {
       return ['failure' => $this->failure($command, 'actor_scope_mismatch', "This actor is a {$scope}; the command addressed a {$target['scope']}.", FALSE, ['Inspect the actor again and address its actual scope.'])];
     }
-    if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked((int) $row['id'], $row['state_data'] ?? NULL)) {
-      return ['failure' => $this->failure($command, 'storyline_actor_composition_unavailable', 'This actor is linked to a storyline whose source is not ready to edit safely.', FALSE, ['Wait until the storyline sources are composed before editing this actor.'])];
-    }
     $is_lifecycle = in_array($command['type'], self::LIFECYCLE_COMMANDS, TRUE);
     if ((int) $row['status'] === self::STATUS_ARCHIVED && !$is_lifecycle) {
       return ['failure' => $this->failure($command, 'actor_precondition_failed', 'Archived actors cannot be edited. Restore the actor first.', FALSE, ['Restore the actor, then repeat the edit.'])];
@@ -845,7 +1194,7 @@ class ActorCommandProcessor {
     $this->activeCommand = ['command_id' => $command['command_id'], 'type' => $command['type']];
     $this->lastPreparedReceipt = NULL;
     try {
-      $result = $this->creationRules()->applyValidatedChoices((int) $located['row']['id'], (int) $command['base_revision'], $command['payload']['choices']);
+      $result = $this->creationRules()->applyValidatedChoices((int) $located['row']['id'], (int) ($command['base_revision'] ?? 0), $command['payload']['choices']);
     }
     catch (\InvalidArgumentException $exception) {
       if ($exception->getCode() !== 422) {
@@ -860,15 +1209,18 @@ class ActorCommandProcessor {
       throw new \RuntimeException('actor_projection_invariant_failed: creation rules reported success without committing through the actor authority.');
     }
 
-    return [
+    $receipt = [
       'command_id' => $command['command_id'],
       'command_type' => $command['type'],
       'target' => $command['target'],
-      'inspected_revision' => $command['base_revision'],
       'applied_fields' => $result['applied_fields'],
       'next_steps' => $result['next_steps'],
       'assistant_response' => $result['assistant_response'],
     ] + $this->lastPreparedReceipt;
+    if ($located['scope'] !== 'campaign_instance') {
+      $receipt['inspected_revision'] = $command['base_revision'];
+    }
+    return $receipt;
   }
 
   /**
@@ -977,6 +1329,18 @@ class ActorCommandProcessor {
       }
     }
 
+    if ($scope === 'campaign_instance') {
+      return [
+        'row' => $row,
+        'revision' => (int) $row['version'],
+        'candidate' => $candidate,
+        'stored' => $stored,
+        'columns' => $columns,
+        'changed' => $changed,
+        'validation' => NULL,
+        'next_steps' => $changed === [] ? ['Nothing changed: the actor already has these values.'] : [],
+      ];
+    }
     $report = $this->validation->validateActor($candidate, 'actor_authoring');
     if ($command['type'] === 'actor.delete') {
       $report['next_steps'] = ['The actor was deleted. Its final state is kept in the revision history.'];

@@ -20,6 +20,54 @@ class NativeRoomPositionResolver {
   }
 
   /**
+   * Resolve presentation coordinates from the campaign actor's H3 cell.
+   *
+   * @param array<string>|null $dungeon_ids
+   *   Restrict the lookup to the current map context, when known.
+   *
+   * @return array{h3_index: string, dungeon_id: string, room_id: string, q: int, r: int, level_q: int, level_r: int}
+   *   Indexed location and its room-local presentation coordinates.
+   */
+  public function resolveH3(int $campaign_id, string $h3, ?array $dungeon_ids = NULL): array {
+    $h3 = strtolower(trim($h3));
+    if ($campaign_id <= 0 || $h3 === '' || $dungeon_ids === []) {
+      throw new \InvalidArgumentException('Native H3 position requires a campaign and cell.');
+    }
+    $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c');
+    $query->innerJoin('dc_campaign_dungeons', 'd', 'd.dungeon_id = c.dungeon_id');
+    $query->fields('c', ['dungeon_id', 'room_id', 'source_q', 'source_r'])
+      ->condition('d.campaign_id', $campaign_id)
+      ->condition('c.h3_index', $h3)
+      ->condition('c.h3_resolution', 14)
+      ->condition('c.cell_role', 'room_hex');
+    if ($dungeon_ids !== NULL) {
+      $query->condition('c.dungeon_id', $dungeon_ids, 'IN');
+    }
+    $rows = $query->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($rows) !== 1) {
+      throw new \RuntimeException(sprintf('Campaign %d has no unique H3 location for %s.', $campaign_id, $h3));
+    }
+    $row = $rows[0];
+    $room_id = (string) $row['room_id'];
+    $hexes = $this->nativeRoomHexes($campaign_id, $room_id);
+    $matches = array_values(array_filter($hexes ?? [], static fn($hex): bool =>
+      is_array($hex) && strtolower((string) ($hex['h3_index_res14'] ?? '')) === $h3
+    ));
+    if (count($matches) !== 1 || !is_int($matches[0]['q'] ?? NULL) || !is_int($matches[0]['r'] ?? NULL)) {
+      throw new \RuntimeException(sprintf('Campaign %d H3 cell %s has no unique presentation coordinate.', $campaign_id, $h3));
+    }
+    return [
+      'h3_index' => $h3,
+      'dungeon_id' => (string) $row['dungeon_id'],
+      'room_id' => $room_id,
+      'q' => $matches[0]['q'],
+      'r' => $matches[0]['r'],
+      'level_q' => (int) $row['source_q'],
+      'level_r' => (int) $row['source_r'],
+    ];
+  }
+
+  /**
    * Returns campaign-owned room-local hexes, or NULL for a legacy/missing room.
    */
   public function nativeRoomHexes(int $campaign_id, string $room_id): ?array {

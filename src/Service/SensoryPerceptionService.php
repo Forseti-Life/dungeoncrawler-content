@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\dungeoncrawler_content\Geometry\DistrictSurfaceLocator;
+use Drupal\dungeoncrawler_content\Geometry\PlacementRules;
+use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
+
 /**
  * Canonical actor speaking, sensing, and perception-range authority.
  */
@@ -243,6 +247,7 @@ final class SensoryPerceptionService {
     $available = TRUE;
     $precision = '';
     $effective_range = NULL;
+    $sense_blocked = FALSE;
 
     if ($sense === 'vision') {
       $precision = (string) $profile['vision']['precision'];
@@ -312,7 +317,12 @@ final class SensoryPerceptionService {
       $effective_range = $observer_range
         + (int) $target_profile['emissions']
           ['body_scent_radius_ft'];
-      $available = TRUE;
+      $scent_suppressed = $this->emissionSuppressed($target, 'scent');
+      if ($scent_suppressed) {
+        $effective_range = 0;
+        $sense_blocked = TRUE;
+      }
+      $available = !$scent_suppressed;
     }
     elseif ($sense === 'touch') {
       $precision = (string) $profile['touch']['precision'];
@@ -366,9 +376,41 @@ final class SensoryPerceptionService {
       'interaction_zone' => $this->interactionZone($distance),
       'barrier_between' => $barrier,
       'denial_reason' => !$available
-        ? (!$in_range ? 'out_of_range' : 'sense_blocked')
+        ? ($sense_blocked ? 'sense_blocked' : (
+          !$in_range ? 'out_of_range' : 'sense_blocked'
+        ))
         : NULL,
     ];
+  }
+
+  private function emissionSuppressed(array $actor, string $sense): bool {
+    if ($this->effects === NULL) {
+      return FALSE;
+    }
+    $actor_ref = trim((string) (
+      $actor['entity_instance_id']
+      ?? $actor['instance_id']
+      ?? $actor['entity_id']
+      ?? $actor['id']
+      ?? ''
+    ));
+    if ($actor_ref === '') {
+      return FALSE;
+    }
+    $sense = strtolower($sense);
+    foreach ($this->effects->activeTargetPayloads(
+      $actor_ref,
+      'sensory_emission_suppression'
+    ) as $payload) {
+      $senses = array_map(
+        'strtolower',
+        array_map('strval', (array) ($payload['senses'] ?? []))
+      );
+      if (in_array($sense, $senses, TRUE)) {
+        return TRUE;
+      }
+    }
+    return FALSE;
   }
 
   /**
@@ -818,6 +860,84 @@ final class SensoryPerceptionService {
     );
     return in_array('magical', $traits, TRUE)
       || in_array('magic', $traits, TRUE);
+  }
+
+  /**
+   * Hexes an actor can sense within a radius, stopped by sight barriers.
+   *
+   * Flood-fills outward from the actor's hex over room hexes. Fixed obstacles
+   * that block movement (walls, counters) and closed hex objects (doors) are
+   * sensed but not seen past. Returns the sensed hex keys and the authored
+   * location ids (district surface groups) they belong to.
+   *
+   * @return array{origin: array{q: int, r: int}, hex_keys: array<int, string>, location_ids: array<int, string>}
+   */
+  public function perceptionScope(array $actor, array $room, int $radius_ft): array {
+    $origin = $this->entityHex($actor);
+    if ($origin === NULL) {
+      throw new \InvalidArgumentException(sprintf('Perception scope requires a positioned actor (%s).', $this->entityRef($actor)));
+    }
+    if ($radius_ft < 0) {
+      throw new \InvalidArgumentException('Perception scope radius must be non-negative.');
+    }
+    $room_hexes = [];
+    $barriers = [];
+    foreach ((array) ($room['hexes'] ?? []) as $hex) {
+      $key = ((int) $hex['q']) . ':' . ((int) $hex['r']);
+      $room_hexes[$key] = TRUE;
+    }
+    foreach ((array) ($room['obstacles'] ?? []) as $obstacle) {
+      $covered = PlacementRules::runtimeObstacleHexes($obstacle);
+      if (!PlacementRules::blocksSight($covered['definition'])) {
+        continue;
+      }
+      foreach ($covered['hexes'] as $hex) {
+        $barriers[RoomPlacementTransformer::hexKey($hex)] = TRUE;
+      }
+    }
+    $origin_key = $origin['q'] . ':' . $origin['r'];
+    if (!isset($room_hexes[$origin_key])) {
+      throw new \UnexpectedValueException(sprintf('Perception scope: actor hex %s is outside room %s.', $origin_key, (string) ($room['room_id'] ?? '')));
+    }
+    $max_steps = intdiv($radius_ft, self::HEX_FEET);
+    $seen = [$origin_key => 0];
+    $frontier = [$origin];
+    $directions = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
+    while ($frontier !== []) {
+      $next_frontier = [];
+      foreach ($frontier as $hex) {
+        $key = $hex['q'] . ':' . $hex['r'];
+        $steps = $seen[$key];
+        if ($steps >= $max_steps || ($key !== $origin_key && isset($barriers[$key]))) {
+          continue;
+        }
+        foreach ($directions as [$dq, $dr]) {
+          $neighbor = ['q' => $hex['q'] + $dq, 'r' => $hex['r'] + $dr];
+          $neighbor_key = $neighbor['q'] . ':' . $neighbor['r'];
+          if (isset($seen[$neighbor_key]) || !isset($room_hexes[$neighbor_key])) {
+            continue;
+          }
+          $seen[$neighbor_key] = $steps + 1;
+          $next_frontier[] = $neighbor;
+        }
+      }
+      $frontier = $next_frontier;
+    }
+    $hex_keys = array_keys($seen);
+    return [
+      'origin' => $origin,
+      'hex_keys' => $hex_keys,
+      'location_ids' => DistrictSurfaceLocator::locationIdsForHexKeys($room, $hex_keys),
+    ];
+  }
+
+  /**
+   * Authored location ids of the hex an actor stands on.
+   *
+   * @return array<int, string>
+   */
+  public function standingLocationIds(array $actor, array $room): array {
+    return $this->perceptionScope($actor, $room, 0)['location_ids'];
   }
 
   private function windAdjustedScentRange(

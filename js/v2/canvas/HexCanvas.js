@@ -432,6 +432,7 @@ export class HexCanvas {
     finally {
       this._crossFadeHexes(previousHexes);
     }
+    this.bus?.emit('canvas:grid-rendered', { mapSerial });
   }
 
   _renderHexGrid(mapSerial) {
@@ -2290,7 +2291,8 @@ function _resolveRoomHexStyle(roomHex = {}) {
   const terrain = String(roomHex?.terrain_type || '').toLowerCase();
   const terrainKey = terrain === 'water' ? 'water_shallow' : terrain;
   const lighting = String(roomHex?.lighting || '').toLowerCase();
-  const blocked = objects.some((object) => object?.blocks_movement === true || object?.passable === false);
+  // Movable blockers (barrels, tables) are furniture, not walls.
+  const blocked = objects.some((object) => object?.movable !== true && (object?.blocks_movement === true || object?.passable === false));
   const isWall = terrain === 'wall' || blocked || objectCategories.some((category) => ['wall', 'barrier', 'barricade', 'collapsed'].some((token) => category.includes(token)));
   const isDoor = objectCategories.some((category) => category.includes('door'));
   const isHazard = terrain.includes('lava') || terrain.includes('hazard') || objectCategories.some((category) => ['trap', 'hazard'].some((token) => category.includes(token)));

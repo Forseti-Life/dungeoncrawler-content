@@ -102,8 +102,12 @@ class DungeonEditorService {
     'district_infill_disconnected' => 'room_editor',
     'district_infill_port_blocked' => 'room_editor',
     'district_footprint_origin_mismatch' => 'draft_command',
+    'district_surface_not_compiled' => 'outside_editor',
+    'district_surface_not_published' => 'outside_editor',
+    'district_surface_compile_failed' => 'draft_command',
     'placement_version_unresolved' => 'room_editor',
     'room_validation_failed' => 'room_editor',
+    'site_contents_empty' => 'room_editor',
     'port_link_endpoint_missing' => 'draft_command',
     'port_link_direction_invalid' => 'draft_command',
     'port_already_linked' => 'draft_command',
@@ -125,7 +129,6 @@ class DungeonEditorService {
     'dungeon_id_invalid' => 'outside_editor',
     'dungeon_id_reserved' => 'outside_editor',
     'dungeon_id_scope_mismatch' => 'outside_editor',
-    'publication_blocked_by_active_campaign' => 'outside_editor',
     // The build differs from what a storyline says about this site.
     'story_room_not_placed' => 'draft_command',
     'story_entrance_differs' => 'draft_command',
@@ -1653,6 +1656,92 @@ class DungeonEditorService {
   }
 
   /**
+   * Loads the current warning identities under the editor's draft access rules.
+   */
+  public function warningDecisionSnapshot(string $draft_id, string $scope): array {
+    if (!in_array($scope, ['all', 'empty_site'], TRUE)) {
+      throw new \InvalidArgumentException('dungeon_warning_scope_invalid');
+    }
+    if (!$this->currentUser->isAuthenticated()) {
+      throw new \DomainException('dungeon_warning_review_access_denied');
+    }
+    if ($this->warningReview === NULL) {
+      throw new \LogicException('dungeon_warning_review_unavailable');
+    }
+    $draft = $this->getDraft($draft_id);
+    if (!EditorWarningReview::isEditable('dungeon', $draft)) {
+      throw new \DomainException('dungeon_draft_not_editable');
+    }
+    $warnings = $this->warningReview->warnings('dungeon', $draft_id, $this->validateDraft($draft_id, 'editing'));
+    if ($scope === 'empty_site') {
+      $warnings = array_filter($warnings, static fn(array $row): bool => $row['code'] === 'site_contents_empty');
+    }
+    ksort($warnings);
+    $current = $this->getDraft($draft_id);
+    if ($current['revision'] !== $draft['revision'] || !EditorWarningReview::isEditable('dungeon', $current)) {
+      throw new \DomainException('dungeon_warning_review_changed');
+    }
+    return [$current, $warnings];
+  }
+
+  /**
+   * Records an explicit decision against the same warning review as the form.
+   */
+  public function decideWarnings(string $draft_id, int $revision, array $expected, string $scope, string $decision, ?string $selected_id = NULL, ?bool $expected_accepted = NULL): array {
+    if (!in_array($decision, ['accept', 'reopen'], TRUE)) {
+      throw new \InvalidArgumentException('dungeon_warning_decision_invalid');
+    }
+    if (!array_is_list($expected) || count(array_filter($expected, static fn($id): bool => is_string($id) && preg_match('/^[a-f0-9]{64}$/', $id) === 1)) !== count($expected)) {
+      throw new \InvalidArgumentException('dungeon_warning_ids_invalid');
+    }
+    sort($expected);
+    [$draft, $warnings] = $this->warningDecisionSnapshot($draft_id, $scope);
+    if ($draft['revision'] !== $revision || array_keys($warnings) !== $expected) {
+      throw new \DomainException('dungeon_warning_review_changed');
+    }
+    if ($selected_id !== NULL) {
+      if (!isset($warnings[$selected_id]) || $expected_accepted === NULL || $warnings[$selected_id]['accepted'] !== $expected_accepted) {
+        throw new \DomainException('dungeon_warning_review_changed');
+      }
+      $warnings = [$selected_id => $warnings[$selected_id]];
+    }
+    if ($warnings === []) {
+      return [
+        'saved' => FALSE,
+        'assistant_response' => $scope === 'empty_site'
+          ? 'There is no current empty-site warning to review. Nothing was changed.'
+          : 'There are no current warnings to review. Nothing was changed.',
+        'next_steps' => [],
+      ];
+    }
+    $selected = array_keys($warnings);
+    $this->warningReview->save('dungeon', $draft_id, array_fill_keys($selected, $decision === 'accept'), (int) $this->currentUser->id());
+    [$fresh_draft, $fresh_warnings] = $this->warningDecisionSnapshot($draft_id, $scope);
+    if ($fresh_draft['revision'] !== $revision || array_keys($fresh_warnings) !== $expected
+      || count(array_filter(array_intersect_key($fresh_warnings, $warnings), static fn(array $row): bool => $row['accepted'] !== ($decision === 'accept'))) !== 0) {
+      throw new \DomainException('dungeon_warning_review_changed_after_save');
+    }
+    $empty_site = count(array_filter($warnings, static fn(array $row): bool => $row['code'] === 'site_contents_empty')) > 0;
+    $message = sprintf('%d warning%s %s %s.', count($warnings), count($warnings) === 1 ? '' : 's', count($warnings) === 1 ? 'was' : 'were', $decision === 'accept' ? 'accepted' : 'reopened');
+    if ($empty_site) {
+      $message .= $decision === 'accept'
+        ? ' The intentionally empty site now defers the contents and encounters check.'
+        : ' The contents and encounters check is no longer deferred.';
+    }
+    if ($decision === 'accept') {
+      $message .= ' The underlying findings remain and validation errors are not waived.';
+    }
+    return [
+      'saved' => TRUE,
+      'decision' => $decision,
+      'warning_count' => count($warnings),
+      'current_state' => $this->summarizeDraftState($fresh_draft, $this->validateDraft($draft_id, 'editing')),
+      'assistant_response' => $message,
+      'next_steps' => [],
+    ];
+  }
+
+  /**
    * Builds one status projection shared by the GM and the Dungeon Editor UI.
    *
    * Every value comes from the saved draft, its pinned room versions and the
@@ -1660,6 +1749,11 @@ class DungeonEditorService {
    */
   public function summarizeDraftState(array $draft, array $validation): array {
     $review = $this->warningReview?->summary('dungeon', $draft, $validation) ?? [];
+    $reviewed_warnings = $this->warningReview?->warnings('dungeon', (string) $draft['draft_id'], $validation) ?? [];
+    $empty_deferred = (bool) array_filter(
+      $reviewed_warnings,
+      static fn(array $warning): bool => $warning['code'] === 'site_contents_empty' && $warning['accepted'],
+    );
     $dungeon = $draft['dungeon'];
     $placements = $dungeon['room_placements'];
     $resolved = 0;
@@ -1727,6 +1821,14 @@ class DungeonEditorService {
       $item('encounter_present', 'At least one placed room has an actor', $with_encounter > 0, sprintf('%d/%d', $with_encounter, count($placements)), 'optional'),
       $item('canonical_validation', 'Validation passes', $is['valid'], sprintf('%d errors, %d warnings', $validation['counts']['error'], $validation['counts']['warning']), 'validation'),
     ];
+    if ($empty_deferred) {
+      foreach ($checklist as &$check) {
+        if (in_array($check['id'], ['contents_present', 'encounter_present'], TRUE)) {
+          $check['deferred'] = TRUE;
+        }
+      }
+      unset($check);
+    }
     $result = EditorDraftStatusProjection::project('dungeon-draft-status-v1', $draft, $validation, $checklist, [
       1 => [
         'label' => 'Identity and purpose',
@@ -1744,9 +1846,9 @@ class DungeonEditorService {
         'metrics' => ['level_entrances' => $entrances, 'port_links' => $counts['port_links'], 'unreachable' => $unreachable, 'open_exits' => $open_exits],
       ],
       4 => [
-        'label' => 'Contents and encounters',
-        'checks' => [$is['contents']],
-        'metrics' => ['rooms_with_contents' => $with_contents, 'rooms_with_encounter' => $with_encounter],
+        'label' => $empty_deferred ? 'Contents and encounters (deferred)' : 'Contents and encounters',
+        'checks' => $empty_deferred ? [] : [$is['contents']],
+        'metrics' => ['rooms_with_contents' => $with_contents, 'rooms_with_encounter' => $with_encounter, 'empty_site_deferred' => $empty_deferred],
       ],
       5 => [
         'label' => 'Validation',
@@ -1759,6 +1861,7 @@ class DungeonEditorService {
         'metrics' => ['published_version_id' => $draft['published_version_id']],
       ],
     ], $counts) + $review;
+    $result['reviewable_warnings'] = EditorWarningReview::isEditable('dungeon', $draft) ? $reviewed_warnings : [];
     $result['storylines'] = array_map(
       static fn(array $story): array => array_intersect_key($story, array_flip(['draft_id', 'title', 'status'])),
       $this->storiesUsing((string) $dungeon['dungeon_id']),
@@ -1829,20 +1932,23 @@ class DungeonEditorService {
   /**
    * Published dungeons no storyline names.
    *
-   * @return array<int, array{dungeon_id: string, name: string, campaigns: int}>
+   * @return array<int, array{dungeon_id: string, name: string}>
    */
   public function unattachedDungeons(): array {
     if ($this->storylines === NULL) {
       throw new \LogicException('dungeon_editor_storylines_unavailable');
     }
-    $rows = $this->database->query(
-      "SELECT d.dungeon_id, d.name, (SELECT COUNT(DISTINCT c.campaign_id) FROM {dc_campaign_dungeons} c WHERE c.source_dungeon_id = d.dungeon_id OR c.dungeon_id = d.dungeon_id) AS campaigns FROM {dungeoncrawler_content_dungeons} d WHERE d.published_version_id IS NOT NULL ORDER BY d.name, d.dungeon_id"
-    )->fetchAll(\PDO::FETCH_ASSOC);
+    $rows = $this->database->select('dungeoncrawler_content_dungeons', 'd')
+      ->fields('d', ['dungeon_id', 'name'])
+      ->isNotNull('published_version_id')
+      ->orderBy('name')
+      ->orderBy('dungeon_id')
+      ->execute()->fetchAll(\PDO::FETCH_ASSOC);
     $attached = $this->storylines->placeUsageIndex()['dungeons'];
     $unattached = [];
     foreach ($rows as $row) {
       if (!isset($attached[(string) $row['dungeon_id']])) {
-        $unattached[] = ['dungeon_id' => (string) $row['dungeon_id'], 'name' => (string) $row['name'], 'campaigns' => (int) $row['campaigns']];
+        $unattached[] = ['dungeon_id' => (string) $row['dungeon_id'], 'name' => (string) $row['name']];
       }
     }
     return $unattached;
@@ -1966,7 +2072,7 @@ class DungeonEditorService {
         'Exactly one level entrance' => 'Choose which room is the level entrance.',
         'Every room can be reached from the entrance' => 'Have the GM link the next unreachable room.',
         'Every exit is linked' => 'Have the GM link the next open exit.',
-        'At least one placed room has contents' => 'Add contents to a placed room in the Room Editor, or place a room that has contents.',
+        'At least one placed room has contents' => 'Add contents, or ask the GM to accept the empty-site warning if the site is intentionally empty.',
         default => throw new \LogicException('dungeon_status_label_unmapped:' . $label),
       }];
     }
@@ -1996,13 +2102,13 @@ class DungeonEditorService {
   }
 
   /**
-   * Publication-profile validation plus non-ended campaign guard state.
+   * Publication-profile validation for a canonical draft.
    */
   public function publicationReadiness(string $draft_id): array {
     $draft = $this->decodeDraft($this->loadDraftRow($draft_id));
     $dungeon_id = (string) ($draft['dungeon_id'] ?: ($draft['dungeon']['dungeon_id'] ?? ''));
     try {
-      $validation = $this->validateAggregate($draft, 'publication');
+      $validation = $this->validateAggregate($draft, 'publication', 'publication');
     }
     catch (DungeonAggregateException $exception) {
       $findings = array_map(fn(array $finding): array => $this->schemaFinding($finding), $exception->getFindings());
@@ -2031,10 +2137,9 @@ class DungeonEditorService {
         $validation['is_valid'] = FALSE;
       }
     }
-    $campaign_blockers = $dungeon_id !== '' ? $this->activeCampaignBlockers($dungeon_id) : [];
-    $blockers = array_values(array_merge(
-      array_filter($validation['findings'], static fn(array $finding): bool => ($finding['severity'] ?? 'error') === 'error'),
-      $campaign_blockers
+    $blockers = array_values(array_filter(
+      $validation['findings'],
+      static fn(array $finding): bool => ($finding['severity'] ?? 'error') === 'error'
     ));
 
     $latest_version = '';
@@ -2063,10 +2168,6 @@ class DungeonEditorService {
       'ready' => $blockers === [],
       'blockers' => $blockers,
       'validation' => $validation,
-      'campaign_guard' => [
-        'blocked' => $campaign_blockers !== [],
-        'blockers' => $campaign_blockers,
-      ],
     ];
   }
 
@@ -2178,7 +2279,7 @@ class DungeonEditorService {
         throw new \DomainException('dungeon_draft_not_active');
       }
       try {
-        $validation = $this->validateAggregate($draft, 'publication');
+        $validation = $this->validateAggregate($draft, 'publication', 'publication');
       }
       catch (DungeonAggregateException $exception) {
         throw new DungeonCommandRejectedException('dungeon_validation_failed', array_map(fn(array $finding): array => $this->schemaFinding($finding), $exception->getFindings()), $exception);
@@ -2186,10 +2287,6 @@ class DungeonEditorService {
       $errors = array_values(array_filter($validation['findings'], static fn(array $finding): bool => $finding['severity'] === 'error'));
       if ($errors !== []) {
         throw new DungeonCommandRejectedException('dungeon_validation_failed', $validation['findings']);
-      }
-      $campaign_blockers = $this->activeCampaignBlockers($dungeon_id);
-      if ($campaign_blockers !== []) {
-        throw new DungeonCommandRejectedException('publication_blocked_by_active_campaign', $campaign_blockers);
       }
       $projected_rows = $this->connectorProjection->project($dungeon_id, $dungeon);
 
@@ -2511,7 +2608,7 @@ class DungeonEditorService {
     catch (DungeonAggregateException $exception) {
       throw new DungeonCommandPayloadException('dungeon_command_payload_invalid', $exception->findings, $exception);
     }
-    $result = $this->validateAggregate(['draft_id' => $draft_id, 'revision' => $revision, 'dungeon' => $after], 'editing');
+    $result = $this->validateAggregate(['draft_id' => $draft_id, 'revision' => $revision, 'dungeon' => $after], 'editing', 'command');
     $errors = array_values(array_filter($result['findings'], static fn(array $f): bool => $f['severity'] === 'error'));
     if ($errors !== []) {
       // Errors first: the rejecting finding leads, advisories follow.
@@ -3225,10 +3322,16 @@ class DungeonEditorService {
    * reachability, dangling exits) and strict about incorrectness (overlap,
    * unresolved versions, illegal links, unresolved region references). The
    * code list is closed by the contract, so nothing outside it is emitted.
+   *
+   * Validation reports missing publications; publication checks compilation
+   * without requiring its own output. Commands check structural edits only.
    */
-  public function validateAggregate(array $draft, string $profile = 'editing'): array {
+  public function validateAggregate(array $draft, string $profile = 'editing', string $purpose = 'validation'): array {
     if (!in_array($profile, ['editing', 'publication'], TRUE)) {
       throw new \InvalidArgumentException('validation_profile_invalid');
+    }
+    if (!in_array($purpose, ['validation', 'publication', 'command'], TRUE)) {
+      throw new \InvalidArgumentException('validation_purpose_invalid');
     }
     $dungeon = $draft['dungeon'];
     // An empty draft is incomplete, not corrupt; publication findings below
@@ -3287,6 +3390,22 @@ class DungeonEditorService {
           ]],
         );
       }
+    }
+    if ($dungeon['room_placements'] !== []
+      && count($placement_rooms) === count($dungeon['room_placements'])
+      && !array_filter($placement_rooms, static fn(array $room): bool => !empty($room['placements']))) {
+      $subjects = array_map(static fn(array $placement): array => [
+        'placement_id' => $placement['placement_id'],
+        'room_id' => $placement['room_id'],
+        'version_id' => $placement['version_id'],
+      ], $dungeon['room_placements']);
+      usort($subjects, static fn(array $a, array $b): int => strcmp($a['placement_id'], $b['placement_id']));
+      $findings[] = $this->finding(
+        'warning',
+        'site_contents_empty',
+        'No placed room has contents or encounters. If this site is intentionally empty, accept this warning under Review warnings to defer the contents check; you can reopen it later.',
+        $subjects,
+      );
     }
 
     $reported = [];
@@ -3529,6 +3648,9 @@ class DungeonEditorService {
       }
     }
 
+    if (($dungeon['kind'] ?? 'dungeon') === 'district' && $purpose !== 'command') {
+      $findings = [...$findings, ...$this->districtSurfaceFindings($draft, $purpose === 'validation', !in_array(FALSE, $resolved, TRUE))];
+    }
     $findings = [...$findings, ...$this->storyFindings($dungeon)];
     if ($this->imageValidation !== NULL) {
       $findings = [
@@ -3732,31 +3854,6 @@ class DungeonEditorService {
     return $normalized;
   }
 
-  /**
-   * Reads only campaign identity tables to block republishing live dungeons.
-   */
-  private function activeCampaignBlockers(string $dungeon_id): array {
-    $rows = $this->database->query(
-      'SELECT c.id AS campaign_id, c.name AS campaign_name, c.status, cd.dungeon_id, cd.source_dungeon_id
-       FROM {dc_campaign_dungeons} cd
-       INNER JOIN {dc_campaigns} c ON c.id = cd.campaign_id
-       WHERE (cd.dungeon_id = :dungeon_id OR cd.source_dungeon_id = :dungeon_id)
-       AND c.status NOT IN (:ended[])',
-      [
-        ':dungeon_id' => $dungeon_id,
-        ':ended[]' => ['completed', 'archived', 'ended', 'cancelled'],
-      ]
-    )->fetchAll(\PDO::FETCH_ASSOC);
-    return array_map(function (array $row) use ($dungeon_id): array {
-      return $this->finding(
-        'error',
-        'publication_blocked_by_active_campaign',
-        sprintf('Dungeon %s is referenced by non-ended campaign %s (%s).', $dungeon_id, $row['campaign_name'] ?? $row['campaign_id'], $row['status'] ?? 'unknown'),
-        [['campaign_id' => (int) $row['campaign_id']], ['dungeon_id' => $dungeon_id]]
-      );
-    }, $rows ?: []);
-  }
-
   private function isUuid(string $value): bool {
     return (bool) preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i', $value);
   }
@@ -3780,8 +3877,68 @@ class DungeonEditorService {
       }
       $rooms[$placement_id] = RoomEditorService::decodePublishedRoomSource($version_id, $row);
     }
-    $surface_id = DistrictSurfaceCompiler::stableUuid('district-surface:' . $dungeon['dungeon_id'] . ':' . $this->encodeDungeon($dungeon));
+    $surface_id = $this->districtSurfaceId($dungeon);
     return DistrictSurfaceCompiler::compile($dungeon, $rooms, $surface_id);
+  }
+
+  private function districtSurfaceId(array $dungeon): string {
+    unset($dungeon['metadata']['compiled_surface']);
+    return DistrictSurfaceCompiler::stableUuid('district-surface:' . $dungeon['dungeon_id'] . ':' . $this->encodeDungeon($dungeon));
+  }
+
+  /**
+   * Checks compilation without storing it, and published readiness for readers.
+   */
+  private function districtSurfaceFindings(array $draft, bool $require_publication, bool $placements_resolved): array {
+    $dungeon = $draft['dungeon'];
+    $dungeon_id = (string) $dungeon['dungeon_id'];
+    $findings = [];
+    if ($require_publication) {
+      if (($draft['status'] ?? '') === 'published') {
+        $version_id = (string) ($draft['published_version_id'] ?? '');
+      }
+      else {
+        $version_id = (string) ($this->database->select('dungeoncrawler_content_dungeons', 'd')
+          ->fields('d', ['published_version_id'])
+          ->condition('dungeon_id', $dungeon_id)
+          ->execute()->fetchField() ?: '');
+      }
+      $published = $version_id !== '' ? $this->loadPublishedDungeonPayload($dungeon_id, $version_id)[0] : [];
+      $surface = $published['metadata']['compiled_surface'] ?? NULL;
+      if (!is_array($surface)
+        || ($surface['schema_version'] ?? NULL) !== DistrictSurfaceCompiler::SCHEMA_VERSION
+        || !is_string($surface['surface_id'] ?? NULL) || $surface['surface_id'] === ''
+        || !is_array($surface['hexes'] ?? NULL) || $surface['hexes'] === []
+        || !is_array($surface['groups'] ?? NULL) || $surface['groups'] === []) {
+        $findings[] = $this->finding('error', 'district_surface_not_compiled', sprintf(
+          'District "%s" has no compiled published surface. Publish the district to compile its surface before using it in a campaign.',
+          $dungeon_id,
+        ), []);
+      }
+      elseif ($surface['surface_id'] !== $this->districtSurfaceId($dungeon)) {
+        $findings[] = $this->finding('error', 'district_surface_not_published', sprintf(
+          'District "%s" has changes that are not compiled and published. Publish this draft to update its campaign surface.',
+          $dungeon_id,
+        ), []);
+      }
+    }
+    if (!$placements_resolved) {
+      return $findings;
+    }
+    try {
+      $this->compileDistrictSurface($dungeon);
+    }
+    catch (\UnexpectedValueException $exception) {
+      if (!str_starts_with($exception->getMessage(), 'district_surface_')) {
+        throw $exception;
+      }
+      $findings[] = $this->finding('error', 'district_surface_compile_failed', sprintf(
+        'District "%s" surface compilation failed: %s. Fix the district and its placed rooms before publishing.',
+        $dungeon_id,
+        $exception->getMessage(),
+      ), []);
+    }
+    return $findings;
   }
 
   private function encodeDungeon(array $dungeon): string {

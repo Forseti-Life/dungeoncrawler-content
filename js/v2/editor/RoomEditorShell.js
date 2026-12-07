@@ -33,7 +33,7 @@
 /* global PIXI */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261206-scope-fade-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261206-los-2';
 import { SpriteService } from '../../SpriteService.js?v=20261129-terrain-texture-wire-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
 import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-terrain-texture-wire-1';
@@ -51,7 +51,7 @@ import {
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
 } from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
-import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261202-district-room-list-3';
+import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261207-district-warning-sidebar-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {

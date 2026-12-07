@@ -9,6 +9,9 @@ final class StorylineValidationTroubleshootingGuide {
 
   private const RESOLVERS = [
     'generic',
+    'storyline_quest_goal',
+    'storyline_linked_quest',
+    'storyline_entry_quest_giver',
     'storyline_quest_objective',
     'storyline_choice_reward',
     'storyline_dependency_blocker',
@@ -23,7 +26,7 @@ final class StorylineValidationTroubleshootingGuide {
   private static ?array $registry = NULL;
 
   /**
-   * Builds a packet for the current open warning only.
+   * Builds a packet for the first blocking error or current open warning.
    */
   public static function packet(array $payload, array $validation, array $status): array {
     $selected_message = trim((string) ($status['first_open_warning'] ?? ''));
@@ -47,18 +50,88 @@ final class StorylineValidationTroubleshootingGuide {
       'tool' => (string) ($route_owner['tool'] ?? ''),
       'resolver' => (string) ($entry['resolver'] ?? 'generic'),
       'verification' => (string) ($entry['verification'] ?? 'selected_code'),
-      'code_change_required' => !$registered_finding && ($entry['resolver'] ?? 'generic') === 'generic',
-      'coding_handoff' => !$registered_finding && ($entry['resolver'] ?? 'generic') === 'generic'
-        ? [
-          'required' => TRUE,
-          'reason' => 'No object-specific troubleshooting resolver is registered for this finding.',
-          'scope' => 'Add a registry entry and, only if necessary, one resolver. Do not alter storyline data in this turn.',
-          'defect_tool' => 'submit_backlog_suggestion',
-          'user_action' => 'Explain the impasse and route it to a coding session; do not ask the author for workaround data.',
-        ]
-        : [],
+      'code_change_required' => FALSE,
+      'coding_handoff' => [],
       'scope_rule' => 'Resolve this finding and other findings on the same owning row only. Do not discuss or edit unrelated warnings.',
     ];
+    if (!$registered_finding && ($entry['resolver'] ?? 'generic') === 'generic') {
+      $packet['user_action'] = 'Explain the actual finding and inspect the owning data or contract. An unregistered resolver alone does not establish a code defect; do not make unsupported changes.';
+    }
+    if (($entry['resolver'] ?? 'generic') === 'storyline_quest_goal') {
+      $task_id = (string) ($finding['task_id'] ?? '');
+      $tasks = array_values(array_filter(
+        (array) ($payload['process_flow']['tasks'] ?? []),
+        static fn(mixed $task): bool => is_array($task) && ($task['task_id'] ?? '') === $task_id,
+      ));
+      $objectives = array_values(array_filter(
+        (array) ($payload['process_flow']['objective_completion_criteria'] ?? []),
+        static fn(mixed $objective): bool => is_array($objective) && ($objective['task_id'] ?? '') === $task_id,
+      ));
+      $choices = array_values(array_filter(
+        (array) ($payload['process_flow']['branch_choices'] ?? []),
+        static fn(mixed $choice): bool => is_array($choice) && ($choice['source_task_id'] ?? '') === $task_id,
+      ));
+      $packet += [
+        'object' => [
+          'type' => 'storyline_task_goal',
+          'id' => $task_id,
+          'task' => $tasks[0] ?? NULL,
+          'objectives' => $objectives,
+          'choices' => $choices,
+        ],
+        'editable' => [
+          'tool' => 'plan_storyline_draft_operations',
+          'paths' => ['/process_flow/tasks', '/process_flow/branch_choices'],
+        ],
+        'user_action' => 'Explain the specific goal error in plain language using this task and its objectives. An approach is a defined way to complete the goal; open resolution also allows unplanned ways. For a missing approach, suggest an existing objective as a possible known approach when it fits, but ask for the creative choice if unclear. Apply changes only when authorized; a task-level choice changes its continuation, so preserve the intended destination.',
+        'verification_codes' => ['storyline_quest_goal_invalid'],
+      ];
+    }
+    if (($entry['resolver'] ?? 'generic') === 'storyline_linked_quest') {
+      $quest_id = (string) ($finding['quest_id'] ?? '');
+      $owned_tasks = array_values(array_filter(
+        (array) ($payload['process_flow']['tasks'] ?? []),
+        static fn(mixed $task): bool => is_array($task) && ($task['task_id'] ?? '') === $quest_id,
+      ));
+      $packet['object'] = [
+        'type' => 'linked_quest',
+        'id' => $quest_id,
+        'current_draft_task' => count($owned_tasks) === 1,
+      ];
+      if (count($owned_tasks) === 1) {
+        $packet['route'] = 'quest_template_publication';
+        $packet['owner'] = 'StorylineAuthoringDraftService';
+        $packet['tool'] = 'publish_storyline_quest_templates';
+      }
+      $packet['user_action'] = count($owned_tasks) === 1
+        ? 'This quest is a task in the current draft. It may not exist canonically before publication. Storyline publication creates task quest records; the authorized publish_storyline_quest_templates tool can create selected task records separately after blocking validation errors are resolved. Neither action is authorized by a request to explain the warning.'
+        : 'This quest is not a task in the current draft. Inspect the reference and its canonical owner; do not assume current-draft publication creates it or invent a replacement.';
+      $packet['verification_codes'] = ['linked_quest_template_missing'];
+    }
+    if (($entry['resolver'] ?? 'generic') === 'storyline_entry_quest_giver') {
+      $actors = array_values(array_filter(
+        (array) ($payload['objects']['actors']['generation_specs'] ?? []),
+        'is_array',
+      ));
+      $givers = array_values(array_filter($actors, static fn(array $actor): bool =>
+        ($actor['role'] ?? '') === 'quest_giver'
+        && trim((string) ($actor['actor_id'] ?? '')) !== ''
+        && trim((string) ($actor['display_name'] ?? '')) !== ''
+      ));
+      $packet['object'] = [
+        'type' => 'storyline_entry_point',
+        'id' => 'entry_point',
+        'entry_actor_id' => (string) ($payload['entry_actor_id'] ?? ''),
+        'actors' => $actors,
+        'quest_giver_candidates' => $givers,
+      ];
+      $packet['editable'] = [
+        'tool' => 'plan_storyline_draft_operations',
+        'paths' => ['/entry_actor_id', '/objects/actors/generation_specs'],
+      ];
+      $packet['user_action'] = 'The entry actor ID is an authored string; the canonical name and briefing are derived from that actor. If exactly one named actor is already a quest giver and no entry actor is selected, set /entry_actor_id to that actor ID. Otherwise explain what is missing and resolve the intended quest giver with the author; do not assume an interaction target gives the quest. If authorized to change an actor role, patch its actor row with an object such as {"role":"quest_giver"}, not a string. Never edit generated canonical metadata directly.';
+      $packet['verification_codes'] = ['storyline_entry_quest_giver_missing'];
+    }
     if (($entry['resolver'] ?? 'generic') === 'storyline_quest_objective'
       && ($finding['entity_type'] ?? '') === 'storyline_quest_objective') {
       $packet += self::objectivePacket(
@@ -95,7 +168,7 @@ final class StorylineValidationTroubleshootingGuide {
           'fields' => ['approach'],
           'tool' => 'plan_storyline_draft_operations',
         ],
-        'user_action' => 'Correct the replacement reward using the intended amounts and items, or remove it to use the quest reward. Preserve the rest of the approach, then revalidate.',
+        'user_action' => 'For an author-requested repair, use plan_storyline_choice_reward_repair with the saved choice and decision IDs. It converts item IDs to item objects and fills missing fields without changing explicit values. Preserve the requested items and the rest of the approach, state the amounts used, then revalidate. Invalid explicit values need author direction.',
         'verification_codes' => ['choice_approach_rewards_invalid'],
       ];
     }
@@ -169,7 +242,7 @@ final class StorylineValidationTroubleshootingGuide {
     if (($entry['resolver'] ?? 'generic') === 'storyline_actor_sheet') {
       $actor_ids = [];
       foreach (self::validationFindings($validation) as $actor_finding) {
-        if (in_array((string) ($actor_finding['code'] ?? ''), ['actor_sheet_missing', 'actor_sheet_outdated'], TRUE)
+        if (($actor_finding['code'] ?? '') === 'actor_sheet_missing'
           && trim((string) ($actor_finding['actor_id'] ?? '')) !== '') {
           $actor_ids[] = (string) $actor_finding['actor_id'];
         }
@@ -185,7 +258,7 @@ final class StorylineValidationTroubleshootingGuide {
           'actor_ids' => array_values(array_unique($actor_ids)),
         ],
         'user_action' => 'Build and link the selected roster character sheets with the native sheet authority, then revalidate.',
-        'verification_codes' => ['actor_sheet_missing', 'actor_sheet_outdated'],
+        'verification_codes' => ['actor_sheet_missing'],
         'code_change_required' => FALSE,
         'coding_handoff' => [],
       ];
@@ -472,7 +545,7 @@ final class StorylineValidationTroubleshootingGuide {
           return [$stage, $finding];
         }
       }
-      return [$stage, []];
+      return [$stage, ['message' => $selected, 'severity' => 'error']];
     }
     foreach ((array) ($validation['stages'] ?? []) as $stage) {
       if (!is_array($stage)) {
@@ -485,12 +558,19 @@ final class StorylineValidationTroubleshootingGuide {
             return [$stage, $finding];
           }
         }
-        return [$stage, []];
+        return [$stage, ['message' => $message, 'severity' => 'warning']];
       }
     }
     foreach ((array) ($validation['stages'] ?? []) as $stage) {
       if (is_array($stage) && (array) ($stage['warnings'] ?? []) !== []) {
-        return [$stage, []];
+        $warnings = (array) $stage['warnings'];
+        $selected = (string) reset($warnings);
+        foreach ((array) ($stage['findings'] ?? []) as $finding) {
+          if (is_array($finding) && ($finding['message'] ?? '') === $selected) {
+            return [$stage, $finding];
+          }
+        }
+        return [$stage, ['message' => $selected, 'severity' => 'warning']];
       }
     }
     return [[], []];

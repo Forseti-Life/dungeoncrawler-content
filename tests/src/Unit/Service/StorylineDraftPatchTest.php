@@ -637,6 +637,80 @@ class StorylineDraftPatchTest extends UnitTestCase {
     $this->assertStringNotContainsString('actor-first', json_encode($plan['payload']));
   }
 
+  public function testActorRebindPreservesOnlyUnambiguousAssetReferenceMetadata(): void {
+    [$service] = $this->fixture();
+    $method = new \ReflectionMethod($service, 'applyCanonicalTemplateObjectEdits');
+    $reference = [
+      'asset_type' => 'npc', 'asset_id' => 'old', 'source_scope' => 'derived',
+      'notes' => 'Original provenance', 'link_data' => ['derived' => TRUE],
+    ];
+    $contact = ['contact_id' => 'stable', 'entity_id' => 'old'];
+    $row = ['contact_id' => 'stable', 'actor_id' => 'new'];
+    $apply = static function (array $contacts, array $rows, array $references) use ($method, $service): array {
+      $payload = ['objects' => ['actors' => ['generation_specs' => $rows]]];
+      return $method->invoke($service, $payload, ['contacts' => $contacts, 'asset_references' => $references]);
+    };
+
+    $result = $apply([$contact], [$row], [$reference]);
+    $this->assertSame('new', $result['asset_references'][0]['asset_id']);
+    $this->assertSame('derived', $result['asset_references'][0]['source_scope']);
+    $this->assertSame('Original provenance', $result['asset_references'][0]['notes']);
+    $this->assertTrue($result['asset_references'][0]['link_data']['derived']);
+
+    $equivalent = $reference;
+    $equivalent['asset_role'] = 'another-role';
+    $equivalent['link_data']['location_id'] = 'old-location';
+    $result = $apply([$contact], [$row], [$reference, $equivalent]);
+    $this->assertSame('derived', $result['asset_references'][0]['source_scope']);
+    $this->assertTrue($result['asset_references'][0]['link_data']['derived']);
+
+    $second = ['contact_id' => 'other', 'entity_id' => 'old'];
+    $cases = [
+      [[$contact, $second], [$row], [$reference]],
+      [[$contact, $second], [$row, ['contact_id' => 'other', 'actor_id' => 'old']], [$reference]],
+      [[$contact], [$row, ['contact_id' => 'other', 'actor_id' => 'new']], [$reference]],
+    ];
+    foreach ($cases as [$contacts, $rows, $references]) {
+      $result = $apply($contacts, $rows, $references);
+      $this->assertSame('asset_reference', $result['asset_references'][0]['source_scope']);
+      $this->assertArrayNotHasKey('derived', $result['asset_references'][0]['link_data']);
+    }
+
+    $destination = ['asset_type' => 'npc', 'asset_id' => 'new', 'source_scope' => 'existing', 'notes' => 'Destination'];
+    $result = $apply([$contact], [$row], [$reference, $destination]);
+    $this->assertSame('existing', $result['asset_references'][0]['source_scope']);
+    $this->assertSame('Destination', $result['asset_references'][0]['notes']);
+
+    $conflicting = $reference;
+    $conflicting['notes'] = 'Different provenance';
+    $this->expectExceptionMessage('storyline_draft_actor_reference_ambiguous:old');
+    $apply([$contact], [$row], [$reference, $conflicting]);
+  }
+
+  public function testChangingEntryActorRebindsInheritedBootstrapReferences(): void {
+    [$service, $draft] = $this->fixture();
+    $manager = $this->createMock(StorylineManagerService::class);
+    $manager->method('resolveAuthoredRoomDungeonBindings')->willReturn(['rooms' => []]);
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'storylineManager'))->setValue($service, $manager);
+    (new \ReflectionProperty(StorylineAuthoringDraftService::class, 'actorMirror'))->setValue($service, $this->createMock(ActorDefinitionMirror::class));
+    $build = new \ReflectionMethod($service, 'buildTemplateDefinitionFromDraftPayload');
+    $payload = $draft['payload'];
+    $template = $build->invoke($service, $payload);
+    $template['metadata']['generated_outline']['entry_point']['primary_quest_giver_id'] = 'actor-first';
+    $template['metadata']['generated_outline']['bootstrap_handoff']['speaker_npc_id'] = 'actor-first';
+    $template['metadata']['generated_outline']['progression_connectors'] = [
+      ['source_type' => 'npc', 'source_id' => 'actor-first'],
+      ['source_type' => 'npc', 'source_id' => 'actor-second'],
+    ];
+    $payload['canonical_template'] = $template;
+    $payload['entry_actor_id'] = 'library-scout';
+    $result = $build->invoke($service, $payload);
+    $outline = $result['metadata']['generated_outline'];
+    $this->assertSame('library-scout', $outline['bootstrap_handoff']['speaker_npc_id']);
+    $this->assertSame('library-scout', $outline['progression_connectors'][0]['source_id']);
+    $this->assertSame('actor-second', $outline['progression_connectors'][1]['source_id']);
+  }
+
   /**
    * IDs inside a comma-separated list are rebound too.
    */

@@ -13,6 +13,114 @@ use Drupal\Tests\UnitTestCase;
  */
 class EffectInstanceServiceTest extends UnitTestCase {
 
+  public function testIncrementTargetEffectPayloadNumberGrowsAuraRadius(): void {
+    $database = $this->fixture();
+    $service = new EffectInstanceService(
+      $database,
+      new EffectDefinitionRegistryService()
+    );
+    $service->upsertTargetEffectInstance(
+      ['scope' => 'participant', 'id' => 'caster'],
+      ['scope' => 'participant', 'id' => 'caster'],
+      [
+        'kind' => 'effect_instance_upsert',
+        'definition_id' => 'spell-bane-aura',
+        'value_payload' => [
+          'kind' => 'modifier_aura',
+          'radius_ft' => 5,
+        ],
+      ],
+      ['encounter_id' => 9]
+    );
+
+    $updated = $service->incrementTargetEffectPayloadNumber(
+      'participant',
+      'caster',
+      'spell-bane-aura',
+      'radius_ft',
+      5
+    );
+
+    $this->assertSame(10, $updated['value_payload']['radius_ft']);
+    $this->assertSame(
+      1,
+      count($service->listActiveTargetEffectInstances(
+        'participant',
+        'caster'
+      ))
+    );
+  }
+
+  public function testTargetEffectExpiresFromAdditionalTrigger(): void {
+    $database = $this->fixture();
+    $service = new EffectInstanceService(
+      $database,
+      new EffectDefinitionRegistryService()
+    );
+    $service->upsertTargetEffectInstance(
+      ['scope' => 'participant', 'id' => 'target'],
+      ['scope' => 'participant', 'id' => 'caster'],
+      [
+        'kind' => 'effect_instance_upsert',
+        'definition_id' => 'spell-charm-attitude',
+        'duration' => [
+          'type' => 'fixed_seconds',
+          'seconds' => 3600,
+          'triggers' => ['hostile_action'],
+        ],
+        'value_payload' => [
+          'kind' => 'relationship_attitude_override',
+        ],
+      ],
+      ['encounter_id' => 9]
+    );
+
+    $expired = $service->expireTargetEffectsByTrigger(
+      'participant',
+      'target',
+      'hostile_action'
+    );
+
+    $this->assertSame(1, $expired['expired_count']);
+  }
+
+  public function testTargetDefinitionReplacementEndsOtherCasterSight(): void {
+    $database = $this->fixture();
+    $service = new EffectInstanceService(
+      $database,
+      new EffectDefinitionRegistryService()
+    );
+    $mutation = [
+      'kind' => 'effect_instance_upsert',
+      'definition_id' => 'spell-diviners-sight',
+      'application_policy' => [
+        'replace_target_definition' => TRUE,
+      ],
+      'value_payload' => [
+        'kind' => 'roll_fortune_effect',
+      ],
+    ];
+    $service->upsertTargetEffectInstance(
+      ['scope' => 'participant', 'id' => 'target'],
+      ['scope' => 'participant', 'id' => 'caster-one'],
+      $mutation,
+      ['encounter_id' => 9]
+    );
+    $service->upsertTargetEffectInstance(
+      ['scope' => 'participant', 'id' => 'target'],
+      ['scope' => 'participant', 'id' => 'caster-two'],
+      $mutation,
+      ['encounter_id' => 9]
+    );
+
+    $active = $service->listActiveTargetEffectInstances(
+      'participant',
+      'target'
+    );
+    $this->assertCount(1, $active);
+    $this->assertSame('caster-two', $active[0]['source_id']);
+  }
+
   public function testSourceDefinitionReplacementAndDailyTrigger(): void {
     $database = $this->fixture();
     $service = new EffectInstanceService(

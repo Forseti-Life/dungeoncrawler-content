@@ -17,6 +17,7 @@ class AfflictionManager {
   protected $calculator;
   protected $conditionManager;
   protected ?UnifiedStateEffectEngine $stateEffectEngine;
+  protected ?UnifiedDamageEngine $damageEngine;
 
   /**
    * Constructor.
@@ -25,12 +26,14 @@ class AfflictionManager {
     Connection $database,
     Calculator $calculator,
     ConditionManager $condition_manager,
-    ?UnifiedStateEffectEngine $state_effect_engine = NULL
+    ?UnifiedStateEffectEngine $state_effect_engine = NULL,
+    ?UnifiedDamageEngine $damage_engine = NULL
   ) {
     $this->database = $database;
     $this->calculator = $calculator;
     $this->conditionManager = $condition_manager;
     $this->stateEffectEngine = $state_effect_engine;
+    $this->damageEngine = $damage_engine;
   }
 
   /**
@@ -134,6 +137,115 @@ class AfflictionManager {
       'degree'        => $degree,
       'applied'       => TRUE,
       'save_roll'     => $save_roll,
+    ];
+  }
+
+  /**
+   * Apply an affliction from an already-resolved spell save.
+   *
+   * The spell resolver owns the save roll. This method must not roll again.
+   */
+  public function applyResolvedAffliction(
+    int $participant_id,
+    array $affliction_def,
+    int $encounter_id,
+    string $degree
+  ): array {
+    $degree = strtolower(trim($degree));
+    $stage_map = is_array($affliction_def['stage_by_degree'] ?? NULL)
+      ? $affliction_def['stage_by_degree']
+      : [
+        'critical_success' => 0,
+        'success' => 0,
+        'failure' => 1,
+        'critical_failure' => 2,
+      ];
+    if (!array_key_exists($degree, $stage_map)
+      || !is_numeric($stage_map[$degree])) {
+      throw new \InvalidArgumentException(
+        "Affliction '{$degree}' degree has no stage mapping."
+      );
+    }
+    $initial_stage = max(0, (int) $stage_map[$degree]);
+    if ($initial_stage === 0) {
+      return [
+        'affliction_id' => NULL,
+        'stage' => 0,
+        'degree' => $degree,
+        'applied' => FALSE,
+      ];
+    }
+    $name = trim((string) (
+      $affliction_def['name'] ?? $affliction_def['affliction_name'] ?? ''
+    ));
+    if ($name === '') {
+      throw new \InvalidArgumentException(
+        'Resolved affliction requires a name.'
+      );
+    }
+    $max_stage = max(1, (int) (
+      $affliction_def['max_stage']
+      ?? count((array) ($affliction_def['stages'] ?? []))
+    ));
+    $initial_stage = min($initial_stage, $max_stage);
+    $target_entity_ref = trim((string) (
+      $affliction_def['target_entity_ref'] ?? ''
+    ));
+    $stages = array_map(
+      static function (mixed $stage) use ($target_entity_ref): array {
+        $stage = is_array($stage) ? $stage : [];
+        if ($target_entity_ref !== '') {
+          $stage['target_entity_ref'] = $target_entity_ref;
+        }
+        return $stage;
+      },
+      array_values((array) ($affliction_def['stages'] ?? []))
+    );
+    $affliction_def['stages'] = $stages;
+    $now = time();
+    $affliction_id = $this->database->insert('combat_afflictions')
+      ->fields([
+        'encounter_id' => $encounter_id,
+        'participant_id' => $participant_id,
+        'affliction_type' => (string) (
+          $affliction_def['type'] ?? 'poison'
+        ),
+        'affliction_name' => $name,
+        'affliction_level' => (int) ($affliction_def['level'] ?? 1),
+        'save_type' => (string) ($affliction_def['save_type'] ?? 'Fortitude'),
+        'save_dc' => (int) ($affliction_def['save_dc'] ?? 15),
+        'current_stage' => $initial_stage,
+        'max_stage' => $max_stage,
+        'onset' => $affliction_def['onset'] ?? NULL,
+        'onset_elapsed' => empty($affliction_def['onset']) ? 1 : 0,
+        'max_duration' => isset($affliction_def['max_duration'])
+          ? (int) $affliction_def['max_duration']
+          : NULL,
+        'duration_elapsed' => 0,
+        'is_virulent' => !empty($affliction_def['is_virulent']) ? 1 : 0,
+        'consecutive_successes' => 0,
+        'stages_json' => json_encode(
+          $stages,
+          JSON_THROW_ON_ERROR
+        ),
+        'status' => 'active',
+        'created' => $now,
+        'updated' => $now,
+      ])
+      ->execute();
+    if (empty($affliction_def['onset'])) {
+      $this->applyStageConditions(
+        $participant_id,
+        $affliction_def,
+        $initial_stage,
+        $encounter_id
+      );
+    }
+    return [
+      'affliction_id' => (int) $affliction_id,
+      'stage' => $initial_stage,
+      'degree' => $degree,
+      'applied' => TRUE,
     ];
   }
 
@@ -297,6 +409,14 @@ class AfflictionManager {
    * @param int $affliction_id
    */
   public function endAffliction(int $affliction_id): void {
+    $row = $this->loadAffliction($affliction_id);
+    if (is_array($row)) {
+      $this->removeStageEffects(
+        (int) $row['participant_id'],
+        (int) $row['encounter_id'],
+        json_decode((string) ($row['stages_json'] ?? '[]'), TRUE) ?: []
+      );
+    }
     $this->database->update('combat_afflictions')
       ->fields(['status' => 'ended', 'updated' => time()])
       ->condition('id', $affliction_id)
@@ -355,18 +475,25 @@ class AfflictionManager {
       return;
     }
     $stages = $affliction_def['stages'] ?? [];
+    $this->removeStageEffects(
+      $participant_id,
+      $encounter_id,
+      $stages
+    );
     $stage_idx = $stage - 1;
     if (!isset($stages[$stage_idx])) {
       return;
     }
 
-    $effects_str = $stages[$stage_idx]['effects'] ?? '';
-    if (!$effects_str) {
-      return;
-    }
+    $stage_definition = is_array($stages[$stage_idx])
+      ? $stages[$stage_idx]
+      : [];
+    $effects_str = (string) ($stage_definition['effects'] ?? '');
 
     // Parse comma-separated effects like "sickened 1, enfeebled 2".
-    $parts = array_map('trim', explode(',', $effects_str));
+    $parts = $effects_str === ''
+      ? []
+      : array_map('trim', explode(',', $effects_str));
     foreach ($parts as $part) {
       // Match "condition_name optional_value" e.g. "sickened 1", "drained 2", "slowed"
       if (preg_match('/^([a-z_]+)\s*(\d+)?$/i', $part, $m)) {
@@ -383,6 +510,7 @@ class AfflictionManager {
             'kind' => 'condition_apply',
             'condition' => $cond_type,
             'value' => $cond_value,
+            'replace_value' => TRUE,
             'duration' => [
               'type' => 'affliction',
               'remaining' => NULL,
@@ -400,6 +528,128 @@ class AfflictionManager {
               'scope' => 'participant',
               'id' => (string) $participant_id,
               'participant_id' => $participant_id,
+            ],
+          ]
+        );
+      }
+    }
+    foreach ((array) ($stage_definition['damage'] ?? []) as $damage) {
+      if (!is_array($damage)
+        || $this->damageEngine === NULL) {
+        if (is_array($damage)) {
+          throw new \RuntimeException(
+            'Affliction stage damage requires the unified damage engine.'
+          );
+        }
+        continue;
+      }
+      $formula = trim((string) ($damage['formula'] ?? ''));
+      $damage_type = trim((string) ($damage['type'] ?? 'physical'));
+      if ($formula === '') {
+        throw new \InvalidArgumentException(
+          'Affliction stage damage requires a formula.'
+        );
+      }
+      $amount = (int) (
+        $this->calculator->rollDamage($formula)['total'] ?? 0
+      );
+      if ($amount <= 0) {
+        continue;
+      }
+      $this->damageEngine->applyDamageMutation(
+        $participant_id,
+        $amount,
+        $damage_type,
+        [
+          'action_id' => 'affliction:' . (
+            $affliction_def['name'] ?? 'stage'
+          ),
+          'affliction_stage' => $stage,
+        ],
+        $encounter_id
+      );
+    }
+    $target_ref = trim((string) (
+      $stage_definition['target_entity_ref']
+      ?? $affliction_def['target_entity_ref']
+      ?? ''
+    ));
+    foreach ((array) ($stage_definition['effect_mutations'] ?? []) as $effect) {
+      if (!is_array($effect)
+        || $this->stateEffectEngine === NULL) {
+        throw new \RuntimeException(
+          'Affliction stage effects require the unified state effect engine.'
+        );
+      }
+      if ($target_ref === '') {
+        throw new \InvalidArgumentException(
+          'Affliction stage effects require a target entity reference.'
+        );
+      }
+      $this->stateEffectEngine->applyTargetEffectMutation(
+        [
+          'scope' => 'participant',
+          'id' => $target_ref,
+          'participant_id' => $participant_id,
+        ],
+        $effect,
+        [
+          'encounter_id' => $encounter_id,
+          'source' => [
+            'scope' => 'participant',
+            'id' => (string) ($affliction_def['name'] ?? 'affliction'),
+          ],
+          'action_id' => 'affliction:' . (
+            $affliction_def['name'] ?? 'stage'
+          ),
+        ]
+      );
+    }
+  }
+
+  private function removeStageEffects(
+    int $participant_id,
+    int $encounter_id,
+    array $stages
+  ): void {
+    if ($this->stateEffectEngine === NULL) {
+      return;
+    }
+    foreach ($stages as $stage) {
+      if (!is_array($stage)) {
+        continue;
+      }
+      $target_ref = trim((string) (
+        $stage['target_entity_ref'] ?? ''
+      ));
+      if ($target_ref === '') {
+        continue;
+      }
+      foreach ((array) ($stage['effect_mutations'] ?? []) as $effect) {
+        if (!is_array($effect)) {
+          continue;
+        }
+        $definition_id = trim((string) (
+          $effect['definition_id'] ?? $effect['effect_name'] ?? ''
+        ));
+        if ($definition_id === '') {
+          continue;
+        }
+        $this->stateEffectEngine->applyTargetEffectMutation(
+          [
+            'scope' => 'participant',
+            'id' => $target_ref,
+            'participant_id' => $participant_id,
+          ],
+          [
+            'kind' => 'effect_instance_remove',
+            'definition_id' => $definition_id,
+          ],
+          [
+            'encounter_id' => $encounter_id,
+            'source' => [
+              'scope' => 'participant',
+              'id' => 'affliction',
             ],
           ]
         );

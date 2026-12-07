@@ -31,6 +31,8 @@ final class StorylineWarningReviewTool implements EditorGmToolInterface {
         EditorGmToolDefinition::argument('expected_revision', 'integer', TRUE, 'Current storyline revision.'),
         EditorGmToolDefinition::argument('warning_id', 'string', TRUE, 'Exact ID returned by inspect_storyline_warnings.'),
         EditorGmToolDefinition::argument('decision', 'string', TRUE, 'accept or reopen, as explicitly requested by the author.'),
+        EditorGmToolDefinition::argument('expected_accepted', 'boolean', FALSE, 'Previously displayed decision for this warning.'),
+        EditorGmToolDefinition::argument('expected_warning_ids', 'array', FALSE, 'Complete previously displayed set of current warning IDs.'),
       ] : [],
     );
   }
@@ -59,6 +61,27 @@ final class StorylineWarningReviewTool implements EditorGmToolInterface {
     }
     if (!isset($warnings[$id])) {
       throw new \DomainException('storyline_warning_changed_or_missing');
+    }
+    if (array_key_exists('expected_accepted', $arguments)
+      && (!is_bool($arguments['expected_accepted']) || $warnings[$id]['accepted'] !== $arguments['expected_accepted'])) {
+      throw new \DomainException('storyline_warning_changed_or_missing');
+    }
+    if (array_key_exists('expected_warning_ids', $arguments)) {
+      $expected = $arguments['expected_warning_ids'];
+      if (!is_array($expected) || !array_is_list($expected)
+        || count(array_filter($expected, static fn($value): bool => is_string($value) && preg_match('/^[a-f0-9]{64}$/D', $value) === 1)) !== count($expected)) {
+        throw new \InvalidArgumentException('storyline_warning_ids_invalid');
+      }
+      sort($expected);
+      $current = array_keys($warnings);
+      sort($current);
+      if ($expected !== $current) {
+        throw new \DomainException('storyline_warning_changed_or_missing');
+      }
+    }
+    $current_draft = $context->drafts->getDraft($context->draftId);
+    if ((int) $current_draft['revision'] !== (int) $draft['revision'] || !EditorWarningReview::isEditable('storyline', $current_draft)) {
+      throw new \DomainException('storyline_draft_revision_conflict');
     }
     $this->review->save('storyline', $context->draftId, [$id => $decision === 'accept'], (int) $this->account->id());
     $status = $context->drafts->summarizeDraftStatus($context->draftId);

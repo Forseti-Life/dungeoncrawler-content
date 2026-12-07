@@ -19,7 +19,7 @@ class EffectDefinitionRegistryService {
         'label' => 'Mage Armor',
         'category' => 'condition',
         'phase_scope' => 'persistent-sheet',
-        'stacking_type' => 'status',
+        'stacking_type' => ImpactContractService::STACKING_ITEM,
         'condition_code' => 'mage_armor',
         'instance_managed' => TRUE,
         'impacts' => [
@@ -33,13 +33,13 @@ class EffectDefinitionRegistryService {
           'trigger' => self::TRIGGER_NEXT_DAILY_PREPARATIONS,
         ],
         'tooltip' => [
-          'summary' => 'You gain +1 status bonus to AC until your next daily preparations.',
+          'summary' => 'You gain a +1 item bonus to AC until your next daily preparations.',
           'mechanics' => [
             [
               'target' => 'Armor Class',
               'operation' => '+',
               'value' => 1,
-              'type' => 'status',
+              'type' => ImpactContractService::STACKING_ITEM,
             ],
           ],
         ],
@@ -169,6 +169,12 @@ class EffectDefinitionRegistryService {
       }
       if ($target === ImpactContractService::TARGET_SPEED_TOTAL && $operation === ImpactContractService::OPERATION_ADD) {
         $stats[] = ['stat' => 'Speed', 'val' => sprintf('%+d ft', $value)];
+      }
+      if ($target === ImpactContractService::TARGET_SAVING_THROWS_ALL && $operation === ImpactContractService::OPERATION_ADD) {
+        $stats[] = [
+          'stat' => 'Saving Throws',
+          'val' => sprintf('%+d', $value),
+        ];
       }
     }
 

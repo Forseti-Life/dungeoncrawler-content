@@ -373,9 +373,22 @@ final class StorylineCampaignAttachmentService {
       $entity_ref = (string) $actor['entity_ref'];
       $has_source_version = $actor_versions !== NULL && isset($actor_versions[$entity_ref]);
       $source_match = FALSE;
-      if (!isset($snapshot['actors'][$instance_id]) && !array_key_exists($entity_ref, (array) ($decisions['actors'] ?? []))) {
+      if (!array_key_exists($entity_ref, (array) ($decisions['actors'] ?? []))) {
         $source_actor = $this->storylineRealization->findCampaignActorBySource($campaign_id, $entity_ref);
         if ($source_actor !== NULL) {
+          if (isset($snapshot['actors'][$instance_id]) && $source_actor['instance_id'] !== $instance_id) {
+            $findings[] = $this->finding(
+              'campaign_actor_source_instance_ambiguous',
+              'error',
+              'blocking_conflict',
+              'actor',
+              $entity_ref,
+              'The default actor instance conflicts with another actor from the same source. Choose an explicit mapping.',
+              ['map', 'clone'],
+              ['runtime_instance_id' => $instance_id, 'source_instance_id' => $source_actor['instance_id']]
+            );
+            continue;
+          }
           $instance_id = (string) $source_actor['instance_id'];
           $source_match = TRUE;
         }
@@ -417,6 +430,19 @@ final class StorylineCampaignAttachmentService {
       }
       $existing = $snapshot['actors'][$instance_id];
       $state = json_decode((string) ($existing['state_data'] ?? '{}'), TRUE);
+      if (is_array($state) && ($state['_campaign_identity']['explicit_clone'] ?? FALSE) === TRUE) {
+        $findings[] = $this->finding(
+          'campaign_actor_mapping_required',
+          'warning',
+          'mapping_required',
+          'actor',
+          $entity_ref,
+          'This instance is an explicit clone. Choose a mapping or a new clone instance.',
+          ['map', 'clone'],
+          ['runtime_instance_id' => $instance_id]
+        );
+        continue;
+      }
       $content_id = is_array($state) ? trim((string) ($state['content_id'] ?? '')) : '';
       if ($source_match && $content_id !== '' && $content_id !== $entity_ref) {
         throw new \DomainException('storyline_actor_source_conflict:' . $entity_ref);
@@ -1141,7 +1167,6 @@ final class StorylineCampaignAttachmentService {
         $storyline,
         is_array($decisions['actors'] ?? NULL) ? $decisions['actors'] : [],
         $this->collectRoomMappings((array) $plan['operations']),
-        NULL,
         $this->currentUser ?? \Drupal::currentUser(),
       );
       $attachment = [

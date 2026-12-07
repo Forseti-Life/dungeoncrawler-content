@@ -4,6 +4,7 @@ namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\dungeoncrawler_content\Service\RoomChat\ConversationReach;
 use Drupal\dungeoncrawler_content\Service\RoomChat\NpcPromptAssembler;
+use Drupal\dungeoncrawler_content\Service\RoomChat\RoomNpcProfileGatherer;
 
 trait RoomChatServiceChannelAndSessionTrait {
 
@@ -74,24 +75,10 @@ trait RoomChatServiceChannelAndSessionTrait {
     }
 
     // Find the live entity instance for real-time stats.
-    $live_entity = [];
-    $entities = $room_meta['entities'] ?? [];
-    foreach ($entities as $ent) {
-      $ent_ref = $ent['entity_ref']['content_id'] ?? $ent['entity_ref'] ?? '';
-      $ent_name = $ent['state']['metadata']['display_name'] ?? $ent['name'] ?? '';
-      if ($ent_ref === $target_entity || $ent_name === $target_name) {
-        $live_entity = $ent;
-        break;
-      }
-    }
+    $live_entity = RoomNpcProfileGatherer::findTargetEntity($room_meta['entities'] ?? [], (string) $target_entity);
 
     // Ensure this NPC has a psychology profile (auto-create if needed).
-    $npc_ref = $target_entity;
-    if ($live_entity && !$npc_ref) {
-      $npc_ref = $live_entity['entity_ref']['content_id']
-        ?? $live_entity['entity_instance_id']
-        ?? $target_entity;
-    }
+    $npc_ref = $live_entity['entity_instance_id'] ?? $live_entity['instance_id'] ?? $target_entity;
     if ($npc_ref) {
       $seed_data = [];
       if ($live_entity) {

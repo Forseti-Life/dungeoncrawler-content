@@ -294,6 +294,82 @@ class EncounterActionExecutor {
     ]);
   }
 
+  public function resolveActorDecision(
+    int $encounter_id,
+    string $actor_id,
+    string $choice
+  ): array {
+    if ($this->combatEffectModifier === NULL) {
+      throw new \RuntimeException(
+        'Actor decisions require the shared effect consumer.'
+      );
+    }
+    $request = $this->combatEffectModifier
+      ->actorDecisionRequest($actor_id);
+    if (!is_array($request)) {
+      throw new \InvalidArgumentException(
+        "Actor '{$actor_id}' has no pending decision."
+      );
+    }
+    $choice = strtolower(trim($choice));
+    if (!in_array($choice, ['accept', 'refuse'], TRUE)) {
+      throw new \InvalidArgumentException(
+        'Actor decision must be accept or refuse.'
+      );
+    }
+    $payload = is_array($request['value_payload'] ?? NULL)
+      ? $request['value_payload']
+      : [];
+    $options = is_array($payload['options'] ?? NULL)
+      ? $payload['options']
+      : [];
+    $mutations = array_values(array_filter(
+      (array) ($options[$choice] ?? []),
+      'is_array'
+    ));
+    if ($mutations === []) {
+      throw new \RuntimeException(
+        "Actor decision '{$choice}' has no mutation contract."
+      );
+    }
+    foreach ($mutations as &$mutation) {
+      if (is_array($mutation['value_payload'] ?? NULL)) {
+        $mutation['value_payload']['task'] = (string) (
+          $payload['task'] ?? ''
+        );
+        $mutation['value_payload']['reward'] = (string) (
+          $payload['reward'] ?? ''
+        );
+      }
+      $mutation['metadata'] = array_replace(
+        (array) ($mutation['metadata'] ?? []),
+        [
+          'decision_request_id' => (string) (
+            $request['definition_id'] ?? ''
+          ),
+          'task' => (string) ($payload['task'] ?? ''),
+          'reward' => (string) ($payload['reward'] ?? ''),
+          'choice' => $choice,
+        ]
+      );
+    }
+    unset($mutation);
+    $this->combatEffectModifier->expireTargetEffects(
+      'participant',
+      $actor_id,
+      [(string) ($request['definition_id'] ?? '')]
+    );
+    return $this->applyParticipantMutationBatch(
+      $encounter_id,
+      $actor_id,
+      [[
+        'target' => $actor_id,
+        'mutations' => $mutations,
+      ]],
+      'actor-decision:' . $choice
+    );
+  }
+
   public function processItemTransfer(
     int $encounter_id,
     string $source_actor_id,
@@ -769,15 +845,38 @@ class EncounterActionExecutor {
       if (!$attacker_participant || !$target_participant) {
         return ['error' => 'Attacker or target is not present in the encounter.'];
       }
+      if ($this->combatEffectModifier !== NULL
+        && $this->combatEffectModifier->blocksHostileAction(
+          $actor_id,
+          $target_id
+        )) {
+        return [
+          'error' => 'This target is protected by an active effect.',
+          'mutations' => [],
+        ];
+      }
 
       $weapon = $resolve_strike_weapon($actor_id, $params, $dungeon_data, $campaign_id);
       if (!empty($weapon['error'])) {
         return ['error' => $weapon['error']];
       }
+      if (!empty($params['related_to_diabolic_edict'])) {
+        $weapon['traits'] = array_values(array_unique(array_merge(
+          (array) ($weapon['traits'] ?? []),
+          ['diabolic_edict_task']
+        )));
+      }
       $this->expireHostileActionItemEffects(
         $params,
         $weapon
       );
+      if ($this->combatEffectModifier !== NULL) {
+        $this->combatEffectModifier->expireTargetEffectsForTrigger(
+          'participant',
+          $target_id,
+          'hostile_action'
+        );
+      }
       $restricted_pools_before = (array) ($game_state['turn']['restricted_action_pools'] ?? []);
       $used_restricted_action = FALSE;
       if ((int) ($game_state['turn']['actions_remaining'] ?? 0) <= 0) {
@@ -1203,9 +1302,10 @@ class EncounterActionExecutor {
       )) {
         continue;
       }
+      $on_failure = (array) ($payload['on_failure'] ?? []);
       $branch = (array) (
-        $payload['on_failure'][$is_undead ? 'undead' : 'living']
-        ?? []
+        $on_failure[$is_undead ? 'undead' : 'living']
+        ?? $on_failure
       );
       $mutation = match (strtolower((string) (
         $branch['kind'] ?? ''
@@ -1230,6 +1330,31 @@ class EncounterActionExecutor {
             'multiplier' => (float) ($branch['multiplier'] ?? 1),
           ],
         ]],
+        'modifier_effect' => [[
+          'kind' => 'modifier_effect',
+          'definition_id' => (string) (
+            $branch['definition_id']
+            ?? $aura['definition_id'] . '-penalty'
+          ),
+          'effect_name' => (string) (
+            $branch['effect_name'] ?? 'Area modifier'
+          ),
+          'duration' => (array) (
+            $branch['duration']
+            ?? ['type' => 'fixed_seconds', 'seconds' => 60]
+          ),
+          'value_payload' => [
+            'kind' => 'modifier_effect',
+            'stats' => (array) ($branch['stats'] ?? ['attack']),
+            'value' => (int) ($branch['value'] ?? 0),
+            'modifier_type' => (string) (
+              $branch['modifier_type'] ?? 'status'
+            ),
+            'aura_definition_id' => (string) (
+              $aura['definition_id'] ?? ''
+            ),
+          ],
+        ]],
         default => [],
       };
       if ($mutation !== []) {
@@ -1244,6 +1369,69 @@ class EncounterActionExecutor {
         );
       }
     }
+  }
+
+  public function repeatCanonicalAoeAction(
+    int $encounter_id,
+    string $source_actor_id,
+    array $repeat_action
+  ): array {
+    if ($this->combatEffectModifier === NULL) {
+      throw new \RuntimeException(
+        'Repeat area actions require the shared effect consumer.'
+      );
+    }
+    $definition_id = trim((string) (
+      $repeat_action['definition_id'] ?? ''
+    ));
+    $increment = (float) (
+      $repeat_action['radius_increment_ft'] ?? 0
+    );
+    if ($definition_id === '' || $increment <= 0) {
+      throw new \InvalidArgumentException(
+        'Repeat area action requires definition_id and positive radius increment.'
+      );
+    }
+    $maximum = is_numeric($repeat_action['maximum_radius_ft'] ?? NULL)
+      ? (float) $repeat_action['maximum_radius_ft']
+      : NULL;
+    $aura = $this->combatEffectModifier->growModifierAura(
+      $source_actor_id,
+      $definition_id,
+      $increment,
+      $maximum
+    );
+    $encounter = $this->encounterStore->loadEncounter($encounter_id);
+    if (!is_array($encounter)) {
+      throw new \RuntimeException(
+        "Encounter {$encounter_id} is unavailable for repeat area action."
+      );
+    }
+    $checked = [];
+    foreach ((array) ($encounter['participants'] ?? []) as $participant) {
+      if (!is_array($participant)) {
+        continue;
+      }
+      $target_id = trim((string) (
+        $participant['entity_id'] ?? ''
+      ));
+      if ($target_id === '' || $target_id === $source_actor_id) {
+        continue;
+      }
+      $this->applySaveAreaAuraOnEntry(
+        $encounter_id,
+        $target_id,
+        $participant
+      );
+      $checked[] = $target_id;
+    }
+    return [
+      'definition_id' => $definition_id,
+      'radius_ft' => (int) (
+        $aura['value_payload']['radius_ft'] ?? 0
+      ),
+      'checked_targets' => $checked,
+    ];
   }
 
   public function processStride(
@@ -1266,6 +1454,9 @@ class EncounterActionExecutor {
 
     if ($this->movementResolver && !$is_forced) {
       $movement_scope = $this->movementResolver->buildMovementScope($dungeon_data);
+      $movement_scope['all_squares_difficult_terrain'] = !empty(
+        $params['all_squares_difficult_terrain']
+      );
       $encounter_for_actor = $this->encounterStore->loadEncounter($encounter_id);
       $actor_participant = $encounter_for_actor ? $this->findEncounterParticipantByEntityId($encounter_for_actor, $actor_id) : NULL;
 
@@ -1728,6 +1919,26 @@ class EncounterActionExecutor {
         '@targets' => json_encode($params['targets'] ?? [], JSON_UNESCAPED_SLASHES),
       ]
     );
+    if ($target_id !== NULL
+      && !empty($params['is_negative_effect_spell'])) {
+      if ($this->combatEffectModifier !== NULL) {
+        if ($this->combatEffectModifier->blocksHostileAction(
+          $actor_id,
+          $target_id
+        )) {
+          return [
+            'cast' => FALSE,
+            'error' => 'This target is protected by an active effect.',
+            'mutations' => [],
+          ];
+        }
+        $this->combatEffectModifier->expireTargetEffectsForTrigger(
+          'participant',
+          $target_id,
+          'hostile_action'
+        );
+      }
+    }
     $target_refs = $this->actionTargetingService->normalizeTargetRefs($target_id, $params);
     \Drupal::logger('dungeoncrawler_targeting')->debug(
       'cast_spell normalized targets refs=@refs',
@@ -1788,6 +1999,14 @@ class EncounterActionExecutor {
       $spell_contract,
       (int) ($params['action_cost'] ?? 0)
     );
+    $spell_contract = $this->materializeSpellAreaForRank(
+      $spell_contract,
+      max(1, $cast_at_level)
+    );
+    $spell_contract = $this->materializeSpellTargetForRank(
+      $spell_contract,
+      max(1, $cast_at_level)
+    );
     if ($this->rulesDataValidator === NULL) {
       return ['cast' => FALSE, 'error' => 'Canonical spell contract validator is unavailable.', 'mutations' => [], 'narration' => NULL];
     }
@@ -1829,40 +2048,6 @@ class EncounterActionExecutor {
       ),
       TRUE
     );
-    if ($is_bard_composition
-      && strtolower((string) (
-        $canonical_state['basicInfo']['class']
-        ?? $canonical_state['class']
-        ?? ''
-      )) === 'bard'
-      && $has_canonical_sheet) {
-      try {
-        $composition = $this->characterStateService->castBardComposition(
-          $canonical_character_id,
-          (string) $spell_id,
-          (int) ($game_state['round'] ?? 0),
-          $is_cantrip,
-          $campaign_id > 0 ? $campaign_id : NULL,
-          $canonical_instance_id
-        );
-        $canonical_state = $composition['state'];
-        $sync_canonical_spellcasting_projection(
-          $encounter_id,
-          $actor_id,
-          $campaign_id,
-          $dungeon_data,
-          $canonical_state
-        );
-      }
-      catch (\RuntimeException $exception) {
-        return [
-          'cast' => FALSE,
-          'error' => $exception->getMessage(),
-          'mutations' => [],
-          'narration' => NULL,
-        ];
-      }
-    }
     if ($is_witch_hex
       && strtolower((string) (
         $canonical_state['basicInfo']['class']
@@ -2244,8 +2429,19 @@ class EncounterActionExecutor {
         $canonical_state = NULL;
       }
     }
+    $spell_cast_sequence = (int) (
+      $game_state['spell_cast_sequence'][$actor_id] ?? 0
+    ) + 1;
+    $game_state['spell_cast_sequence'][$actor_id] = $spell_cast_sequence;
     $gm_runtime_context = [
       'actor_id' => $actor_id,
+      'spell_cast_key' => implode(':', [
+        'spell-cast',
+        $actor_id,
+        (int) $encounter_id,
+        $spell_id,
+        $spell_cast_sequence,
+      ]),
       'actor_name' => (string) (
         $edata_cs['name']
         ?? $edata_cs['basicInfo']['name']
@@ -2253,6 +2449,12 @@ class EncounterActionExecutor {
       ),
       'character_id' => (int) $canonical_character_id,
       'target_hex' => $selected_hex,
+      'destination_hex' => $selected_hex,
+      'destination_room_id' => (string) (
+        $dungeon_data['active_room_id']
+        ?? $dungeon_data['current_room_id']
+        ?? ''
+      ),
       'room_id' => (string) (
         $dungeon_data['active_room_id']
         ?? $dungeon_data['current_room_id']
@@ -2283,10 +2485,186 @@ class EncounterActionExecutor {
       return ['cast' => FALSE, 'error' => 'Cannot cast spells while in a polymorph battle form.', 'mutations' => [], 'narration' => NULL];
     }
 
+    $pending_metamagic_result = NULL;
+    $next_cast_metamagic = is_array(
+      $spell_contract['metamagic']['next_cast'] ?? NULL
+    ) ? $spell_contract['metamagic']['next_cast'] : [];
+    if ($next_cast_metamagic !== []) {
+      if (!$has_canonical_sheet || !is_array($canonical_state)) {
+        throw new \RuntimeException(
+          "'{$spell_name}' requires canonical character state."
+        );
+      }
+      return $this->deferNextCastMetamagic(
+        $actor_id,
+        $spell_contract,
+        $next_cast_metamagic,
+        $canonical_state,
+        $game_state
+      );
+    }
+
     $metamagic_applied = NULL;
     if (!empty($game_state['turn']['metamagic_pending'][$actor_id])) {
-      $metamagic_applied = $game_state['turn']['metamagic_pending'][$actor_id];
+      $metamagic_applied = (string) $game_state['turn']['metamagic_pending'][$actor_id];
       unset($game_state['turn']['metamagic_pending'][$actor_id]);
+    }
+    $applied_metamagic_contract = $metamagic_applied !== NULL
+      ? $this->spellCatalog->getSpell($metamagic_applied)
+      : NULL;
+    $applied_metamagic = is_array(
+      $applied_metamagic_contract['metamagic']['next_cast'] ?? NULL
+    ) ? $applied_metamagic_contract['metamagic']['next_cast'] : [];
+    if ($applied_metamagic !== []
+      && $this->matchesNextCastMetamagicRequirements(
+        $applied_metamagic,
+        $spell_contract,
+        $is_cantrip
+      )) {
+      $check = is_array($applied_metamagic['check'] ?? NULL)
+        ? $applied_metamagic['check']
+        : [];
+      $skill = strtolower(trim((string) ($check['skill'] ?? '')));
+      if ($skill === '') {
+        throw new \RuntimeException(
+          "Metamagic '{$metamagic_applied}' requires a check skill."
+        );
+      }
+      $skill_bonus = $this->resolveCanonicalSkillBonus(
+        $skill,
+        $edata_cs,
+        is_array($canonical_state) ? $canonical_state : []
+      );
+      $dc_parameter = (string) ($check['dc_parameter'] ?? '');
+      $check_dc = is_numeric(
+        $dc_parameter !== '' ? ($params[$dc_parameter] ?? NULL) : NULL
+      )
+        ? (int) $params[$dc_parameter]
+        : (new DcAdjustmentService())->levelDc(
+          $this->resolveHighestMetamagicTargetLevel(
+            $enc_cs ?: [],
+            $target_refs,
+            (array) ($params['selected_target_set'] ?? []),
+            $actor_id,
+            $params,
+            (string) ($check['target_levels_parameter'] ?? ''),
+            (string) ($metamagic_applied ?? 'metamagic')
+          )
+        );
+      $roll_override_parameter = (string) (
+        $check['roll_override_parameter'] ?? ''
+      );
+      $pending_metamagic_result = $this->resolveNextCastMetamagicCheck(
+        $applied_metamagic,
+        (string) $metamagic_applied,
+        $skill,
+        $check_dc,
+        $skill_bonus,
+        is_numeric(
+          $roll_override_parameter !== ''
+            ? ($params[$roll_override_parameter] ?? NULL)
+            : NULL
+        )
+          ? (int) $params[$roll_override_parameter]
+          : NULL
+      );
+      $spell_contract = $this->materializeMetamagicDuration(
+        $spell_contract,
+        (int) $pending_metamagic_result['duration_rounds']
+      );
+    }
+    elseif ($applied_metamagic !== []) {
+      $metamagic_applied = NULL;
+    }
+
+    if ($is_bard_composition
+      && strtolower((string) (
+        $canonical_state['basicInfo']['class']
+        ?? $canonical_state['class']
+        ?? ''
+      )) === 'bard'
+      && $has_canonical_sheet) {
+      try {
+        $composition = $this->characterStateService->castBardComposition(
+          $canonical_character_id,
+          (string) $spell_id,
+          (int) ($game_state['round'] ?? 0),
+          $is_cantrip,
+          $campaign_id > 0 ? $campaign_id : NULL,
+          $canonical_instance_id,
+          (int) (
+            $pending_metamagic_result['duration_rounds']
+            ?? 1
+          )
+        );
+        $canonical_state = $composition['state'];
+        if (!is_array($pending_metamagic_result)
+          || empty($pending_metamagic_result['spend_focus_point'])) {
+          $sync_canonical_spellcasting_projection(
+            $encounter_id,
+            $actor_id,
+            $campaign_id,
+            $dungeon_data,
+            $canonical_state
+          );
+        }
+      }
+      catch (\RuntimeException $exception) {
+        return [
+          'cast' => FALSE,
+          'error' => $exception->getMessage(),
+          'mutations' => [],
+          'narration' => NULL,
+        ];
+      }
+    }
+
+    if (is_array($pending_metamagic_result)
+      && !empty($pending_metamagic_result['spend_focus_point'])) {
+      try {
+        $consume_result = $this->characterStateService->castSpell(
+          $canonical_character_id,
+          (string) $metamagic_applied,
+          0,
+          TRUE,
+          $campaign_id > 0 ? $campaign_id : NULL,
+          $canonical_instance_id
+        );
+        $canonical_state = $this->characterStateService->getState(
+          $canonical_character_id,
+          $campaign_id > 0 ? $campaign_id : NULL,
+          $canonical_instance_id
+        );
+        $pending_metamagic_result['focus_points_remaining'] = max(
+          0,
+          (int) ($consume_result['remaining'] ?? 0)
+        );
+        $apply_canonical_state_after_spell_consume(
+          $canonical_state,
+          TRUE,
+          0,
+          (int) $pending_metamagic_result['focus_points_remaining']
+        );
+        $sync_canonical_spellcasting_projection(
+          $encounter_id,
+          $actor_id,
+          $campaign_id,
+          $dungeon_data,
+          $canonical_state
+        );
+      }
+      catch (\InvalidArgumentException $exception) {
+        return [
+          'cast' => FALSE,
+          'error' => $normalize_spell_resource_error_message(
+            $exception->getMessage(),
+            TRUE,
+            0
+          ),
+          'mutations' => [],
+          'narration' => NULL,
+        ];
+      }
     }
 
     $spellcasting_ability_modifier = self::spellcastingAbilityModifier($canonical_state);
@@ -2333,6 +2711,7 @@ class EncounterActionExecutor {
               [
                 'against_entity_ref' => (string) ($target_id ?? ''),
                 'traits' => (array) ($spell_contract['traits'] ?? []),
+                'encounter_id' => $encounter_id,
               ]
             )['value'] ?? 0
           );
@@ -2343,6 +2722,7 @@ class EncounterActionExecutor {
               [
                 'against_entity_ref' => (string) ($target_id ?? ''),
                 'traits' => (array) ($spell_contract['traits'] ?? []),
+                'encounter_id' => $encounter_id,
               ]
             )['value'] ?? 0
           );
@@ -2441,7 +2821,15 @@ class EncounterActionExecutor {
         (int) ($ptcp_cs['id'] ?? 0),
         [
           'type' => 'spell_save',
-          'traits' => ['spell', 'save'],
+          'traits' => array_values(array_unique(array_merge(
+            ['spell', 'save'],
+            array_map(
+              'strtolower',
+              array_map('strval', (array) (
+                $spell_contract['traits'] ?? []
+              ))
+            )
+          ))),
           'actor_id' => (int) ($ptcp_cs['id'] ?? 0),
           'actor_entity_id' => (string) $actor_id,
           'target_id' => (int) ($target_participant['id'] ?? 0),
@@ -2533,9 +2921,10 @@ class EncounterActionExecutor {
         ];
       }
       $effect_resolution = [];
-      if (($target_id !== NULL && trim($target_id) !== '')
+      if ((int) ($pending_metamagic_result['duration_rounds'] ?? 1) > 0
+        && (($target_id !== NULL && trim($target_id) !== '')
         || $target_refs !== []
-        || $this->spellEffectsApplyToSource($spell_contract)) {
+        || $this->spellEffectsApplyToSource($spell_contract))) {
         $effect_resolution = $this->resolveCanonicalSpellEffects(
           $encounter_id,
           $effect_source_actor_id,
@@ -2628,6 +3017,15 @@ class EncounterActionExecutor {
         'spell_reflected' => $spell_reflected,
         'spell' => $spell_name,
         'is_cantrip' => TRUE,
+        'metamagic_applied' => $metamagic_applied,
+        'metamagic_result' => $pending_metamagic_result,
+        'focus_points_remaining' => is_array($pending_metamagic_result)
+          ? (int) (
+            $pending_metamagic_result['focus_points_remaining']
+            ?? $canonical_state['resources']['focusPoints']['current']
+            ?? 0
+          )
+          : NULL,
         'effective_level' => $effective_level,
         'spell_dc' => $spell_dc,
         'attack_result' => $attack_result,
@@ -2785,6 +3183,24 @@ class EncounterActionExecutor {
           $disposition_change = $damage_disposition_change;
         }
       }
+      $this->registerSustainedSpell(
+        $game_state,
+        $actor_id,
+        $spell_contract,
+        max(1, $cast_at_level > 0 ? $cast_at_level : $spell_level),
+        $this->normalizeSustainedTargetSet(
+          (array) ($params['selected_target_set'] ?? []),
+          (array) $effect_target_refs
+        ),
+        array_replace(
+          (array) ($params['spell_runtime_context'] ?? []),
+          $gm_runtime_context
+        ) + [
+          'campaign_id' => $campaign_id,
+          'encounter_id' => $encounter_id,
+          'dungeon_data' => $dungeon_data,
+        ]
+      );
       return [
         'cast' => TRUE,
         'execution_request' => $this->combatResolutionContractService->buildCombatExecutionRequest(
@@ -2797,6 +3213,10 @@ class EncounterActionExecutor {
         'spell_reflected' => $spell_reflected,
         'spell' => $spell_name,
         'is_focus_spell' => TRUE,
+        'spell_level' => $spell_level,
+        'cast_at_level' => max(1, $cast_at_level > 0
+          ? $cast_at_level
+          : $spell_level),
         'focus_points_remaining' => max(0, (int) ($focus_remaining ?? 0)),
         'spell_dc' => $spell_dc,
         'attack_result' => $attack_result,
@@ -2881,6 +3301,7 @@ class EncounterActionExecutor {
     }
 
     $slots_remaining = NULL;
+    $sustained_cast_trigger_results = [];
     $canonical_consumed = FALSE;
     if ($use_divine_font && $has_canonical_sheet) {
       try {
@@ -2956,6 +3377,14 @@ class EncounterActionExecutor {
         'narration' => NULL,
       ];
     }
+
+    $sustained_cast_trigger_results =
+      $this->applySustainedSlotCastTriggers(
+        $encounter_id,
+        $actor_id,
+        $slot_level,
+        $game_state
+      );
 
     if (($target_id !== NULL && trim($target_id) !== '')
       || $target_refs !== []
@@ -3103,6 +3532,7 @@ class EncounterActionExecutor {
       'cast_at_level' => $slot_level,
       'heightened' => $slot_level > $spell_level,
       'slots_remaining' => max(0, (int) ($slots_remaining ?? ($slots_avail - 1))),
+      'sustained_cast_triggers' => $sustained_cast_trigger_results,
       'spell_dc' => $spell_dc,
       'spell_attack_modifier' => $spell_attack_mod,
       'attack_result' => $attack_result,
@@ -3397,6 +3827,79 @@ class EncounterActionExecutor {
     ));
   }
 
+  /**
+   * Apply declarative rank overrides to a spell area template.
+   *
+   * @param array<string,mixed> $spell
+   *
+   * @return array<string,mixed>
+   */
+  private function materializeSpellAreaForRank(
+    array $spell,
+    int $cast_rank
+  ): array {
+    foreach ((array) (
+      $spell['area_rank_overrides'] ?? []
+    ) as $override) {
+      if (!is_array($override)
+        || $cast_rank < (int) ($override['minimum_rank'] ?? 0)) {
+        continue;
+      }
+      if (array_key_exists('area', $override)) {
+        $spell['area'] = $override['area'];
+      }
+      if (is_array($override['area_options'] ?? NULL)) {
+        $spell['area_options'] = $override['area_options'];
+      }
+    }
+    $increment = max(0, (int) (
+      $spell['area_rank_increment_ft'] ?? 0
+    ));
+    $step = max(1, (int) (
+      $spell['area_rank_increment_every'] ?? 3
+    ));
+    $base_rank = max(1, (int) ($spell['rank'] ?? 1));
+    $applications = (int) floor(
+      max(0, $cast_rank - $base_rank) / $step
+    );
+    if ($increment > 0 && $applications > 0) {
+      $area_options = (array) ($spell['area_options'] ?? []);
+      if (!is_numeric($area_options['size_ft'] ?? NULL)) {
+        throw new \UnexpectedValueException(
+          "Spell '{$spell['id']}' rank area increment requires size_ft."
+        );
+      }
+      $area_options['size_ft'] =
+        (int) $area_options['size_ft'] + ($increment * $applications);
+      $spell['area_options'] = $area_options;
+      $spell['area'] = (int) $area_options['size_ft']
+        . '-foot '
+        . (string) ($area_options['shape'] ?? 'burst');
+    }
+    unset($spell['area_rank_overrides']);
+    return $spell;
+  }
+
+  private function materializeSpellTargetForRank(
+    array $spell,
+    int $cast_rank
+  ): array {
+    foreach ((array) ($spell['target_rank_overrides'] ?? [])
+      as $override) {
+      if (!is_array($override)
+        || $cast_rank < (int) ($override['minimum_rank'] ?? 0)) {
+        continue;
+      }
+      foreach (['range', 'targets', 'targeting'] as $field) {
+        if (array_key_exists($field, $override)) {
+          $spell[$field] = $override[$field];
+        }
+      }
+    }
+    unset($spell['target_rank_overrides']);
+    return $spell;
+  }
+
   private function firstGmAdjudicationNarration(array $resolution): ?string {
     $narration = trim((string) (
       $resolution['gm_adjudications'][0]['narration'] ?? ''
@@ -3416,6 +3919,9 @@ class EncounterActionExecutor {
       'damage' => is_array($spell['damage'] ?? NULL) ? $spell['damage'] : [],
       'conditions_caused' => is_array($spell['conditions_caused'] ?? NULL) ? $spell['conditions_caused'] : [],
       'outcomes' => is_array($spell['effects']['outcomes'] ?? NULL) ? $spell['effects']['outcomes'] : [],
+      'reaction' => is_array($spell['reaction'] ?? NULL)
+        ? $spell['reaction']
+        : [],
     ];
   }
 
@@ -3584,7 +4090,12 @@ class EncounterActionExecutor {
   ): void {
     $duration = strtolower(trim((string) ($spell['duration'] ?? '')));
     $is_sustained = str_contains($duration, 'sustained');
-    if (!$is_sustained && empty($spell['dismissible'])) {
+    $repeat_action = is_array($spell['repeat_action'] ?? NULL)
+      ? $spell['repeat_action']
+      : [];
+    if (!$is_sustained
+      && empty($spell['dismissible'])
+      && $repeat_action === []) {
       return;
     }
     $spell_id = trim((string) ($spell['id'] ?? $spell['name'] ?? ''));
@@ -3611,12 +4122,23 @@ class EncounterActionExecutor {
           break;
         }
       }
+      if ($repeat_action !== []) {
+        $source_target = [
+          'scope' => 'participant',
+          'id' => $actor_id,
+          'entity_ref' => $actor_id,
+        ];
+        if (!in_array($source_target, $target_set, TRUE)) {
+          $target_set[] = $source_target;
+        }
+      }
     }
     $game_state['spells']['sustained'][$actor_id][$spell_id] = [
       'source_actor_id' => $actor_id,
       'start_round' => (int) ($game_state['round'] ?? 1),
       'expires_at' => $this->resolveSpellExpirationTimestamp($spell),
       'last_sustained_round' => NULL,
+      'last_repeat_round' => NULL,
       'cast_rank' => $cast_rank,
       'target_set' => $target_set,
       'runtime_context' => $runtime_context,
@@ -3684,6 +4206,11 @@ class EncounterActionExecutor {
       )),
       'max_rounds' => $this->resolveSustainedMaximumRounds($duration),
       'sustain_required' => $is_sustained,
+      'dismissible' => !empty($spell['dismissible']),
+      'repeat_action' => $repeat_action,
+      'sustain_trigger' => is_array($spell['sustain_trigger'] ?? NULL)
+        ? $spell['sustain_trigger']
+        : [],
       'sustain_repeat' => array_reduce(
         (array) ($spell['mutations'] ?? []),
         static fn(bool $repeat, mixed $mutation): bool =>
@@ -3711,6 +4238,353 @@ class EncounterActionExecutor {
         []
       )),
     ];
+  }
+
+  private function applySustainedSlotCastTriggers(
+    int $encounter_id,
+    string $actor_id,
+    int $slot_rank,
+    array &$game_state
+  ): array {
+    $results = [];
+    if (!is_array(
+      $game_state['spells']['sustained'][$actor_id] ?? NULL
+    )) {
+      return $results;
+    }
+    $sustained_spells =&
+      $game_state['spells']['sustained'][$actor_id];
+    foreach ($sustained_spells as $spell_id => &$sustained) {
+      $trigger = is_array($sustained['sustain_trigger'] ?? NULL)
+        ? $sustained['sustain_trigger']
+        : [];
+      $mutation = is_array($trigger['mutation'] ?? NULL)
+        ? $trigger['mutation']
+        : [];
+      if (strtolower((string) ($trigger['event'] ?? ''))
+          !== 'slot_spell_cast'
+        || empty($trigger['automatic_sustain'])
+        || $mutation === []) {
+        continue;
+      }
+      if (!empty(
+        is_array($mutation['value_payload'] ?? NULL)
+          ? $mutation['value_payload']['value_from_cast_rank']
+          : FALSE
+      )) {
+        $mutation['value_payload']['value'] = $slot_rank;
+      }
+      $targets = [];
+      foreach ((array) ($sustained['target_set'] ?? []) as $target) {
+        if (!is_array($target)) {
+          continue;
+        }
+        $target_ref = trim((string) (
+          $target['id'] ?? $target['entity_ref'] ?? ''
+        ));
+        if ($target_ref !== '') {
+          $targets[] = [
+            'target' => $target_ref,
+            'mutations' => [$mutation],
+          ];
+        }
+      }
+      if ($targets === []) {
+        throw new \RuntimeException(
+          "Sustained spell '{$spell_id}' slot-cast trigger has no targets."
+        );
+      }
+      $application = $this->applyParticipantMutationBatch(
+        $encounter_id,
+        $actor_id,
+        $targets,
+        'sustained-slot-cast:' . $spell_id
+      );
+      $sustained['last_sustained_round'] = (int) (
+        $game_state['round'] ?? 1
+      );
+      $results[] = [
+        'spell_id' => (string) $spell_id,
+        'cast_rank' => $slot_rank,
+        'target_results' => $application['target_results'] ?? [],
+      ];
+    }
+    unset($sustained);
+    return $results;
+  }
+
+  private function deferNextCastMetamagic(
+    string $actor_id,
+    array $spell,
+    array $metamagic,
+    array $canonical_state,
+    array &$game_state
+  ): array {
+    $spell_id = strtolower(trim((string) ($spell['id'] ?? '')));
+    $required_class = strtolower(trim((string) (
+      $metamagic['required_class'] ?? ''
+    )));
+    $actor_class = strtolower(trim((string) (
+      $canonical_state['basicInfo']['class']
+      ?? $canonical_state['class']
+      ?? ''
+    )));
+    if ($spell_id === '') {
+      throw new \RuntimeException(
+        'Deferred metamagic requires a spell id.'
+      );
+    }
+    if ($required_class !== '' && $actor_class !== $required_class) {
+      return [
+        'cast' => FALSE,
+        'error' => sprintf(
+          "%s requires class '%s'.",
+          (string) ($spell['name'] ?? $spell_id),
+          $required_class
+        ),
+        'mutations' => [],
+        'narration' => NULL,
+      ];
+    }
+    $focus_points = (int) (
+      $canonical_state['resources']['focusPoints']['current'] ?? 0
+    );
+    if ($focus_points <= 0) {
+      return [
+        'cast' => FALSE,
+        'error' => 'No focus points remaining.',
+        'mutations' => [],
+        'narration' => NULL,
+      ];
+    }
+    $game_state['turn']['metamagic_pending'][$actor_id] =
+      $spell_id;
+    return [
+      'cast' => TRUE,
+      'spell' => (string) ($spell['name'] ?? $spell_id),
+      'is_focus_spell' => TRUE,
+      'focus_points_remaining' => $focus_points,
+      'focus_point_deferred' => TRUE,
+      'metamagic_pending' => $spell_id,
+      'mutations' => [],
+      'narration' => NULL,
+    ];
+  }
+
+  private function matchesNextCastMetamagicRequirements(
+    array $metamagic,
+    array $spell,
+    bool $is_cantrip
+  ): bool {
+    $requirements = is_array($metamagic['requires'] ?? NULL)
+      ? $metamagic['requires']
+      : [];
+    if (array_key_exists('is_cantrip', $requirements)
+      && (bool) $requirements['is_cantrip'] !== $is_cantrip) {
+      return FALSE;
+    }
+    $required_traits = array_map(
+      'strtolower',
+      array_map('strval', (array) ($requirements['traits'] ?? []))
+    );
+    $spell_traits = array_map(
+      'strtolower',
+      array_map('strval', (array) ($spell['traits'] ?? []))
+    );
+    if (array_diff($required_traits, $spell_traits) !== []) {
+      return FALSE;
+    }
+    $duration = strtolower(trim((string) (
+      $requirements['duration'] ?? ''
+    )));
+    return $duration === ''
+      || strtolower(trim((string) ($spell['duration'] ?? ''))) === $duration;
+  }
+
+  private function resolveCanonicalSkillBonus(
+    string $skill,
+    array $participant_entity,
+    array $canonical_state
+  ): int {
+    $skill = strtolower(trim($skill));
+    $skill_title = ucfirst($skill);
+    $candidates = [
+      $participant_entity[$skill . '_bonus'] ?? NULL,
+      $participant_entity['skill_modifiers'][$skill] ?? NULL,
+      $participant_entity['skills'][$skill]['modifier'] ?? NULL,
+      $participant_entity['skills'][$skill_title]['modifier'] ?? NULL,
+      $canonical_state[$skill . '_bonus'] ?? NULL,
+      $canonical_state['skill_modifiers'][$skill] ?? NULL,
+      $canonical_state['skills'][$skill]['modifier'] ?? NULL,
+      $canonical_state['skills'][$skill_title]['modifier'] ?? NULL,
+    ];
+    foreach ($candidates as $candidate) {
+      if (is_numeric($candidate)) {
+        return (int) $candidate;
+      }
+    }
+    throw new \RuntimeException(
+      "Next-cast metamagic requires a canonical {$skill_title} modifier."
+    );
+  }
+
+  private function resolveHighestMetamagicTargetLevel(
+    array $encounter,
+    array $target_refs,
+    array $selected_target_set,
+    string $actor_id,
+    array $params,
+    string $target_levels_parameter,
+    string $metamagic_id
+  ): int {
+    $levels = [];
+    foreach ((array) (
+      $target_levels_parameter !== ''
+        ? ($params[$target_levels_parameter] ?? [])
+        : []
+    ) as $level) {
+      if (is_numeric($level)) {
+        $levels[] = (int) $level;
+      }
+    }
+    foreach (['lingering_target_level', 'target_level'] as $key) {
+      if (is_numeric($params[$key] ?? NULL)) {
+        $levels[] = (int) $params[$key];
+      }
+    }
+    foreach ($selected_target_set as $target) {
+      if (!is_array($target)) {
+        continue;
+      }
+      if (is_numeric($target['level'] ?? NULL)) {
+        $levels[] = (int) $target['level'];
+      }
+      $ref = (string) (
+        $target['id']
+        ?? $target['entity_ref']
+        ?? ''
+      );
+      if ($ref !== '' && !in_array($ref, $target_refs, TRUE)) {
+        $target_refs[] = $ref;
+      }
+    }
+    foreach ($target_refs as $target_ref) {
+      $participant = $this->findEncounterParticipantByEntityId(
+        $encounter,
+        (string) $target_ref
+      );
+      if (!is_array($participant)) {
+        continue;
+      }
+      $entity = json_decode(
+        (string) ($participant['entity_ref'] ?? '{}'),
+        TRUE
+      );
+      $level = $this->resolveMetamagicEntityLevel(
+        is_array($entity) ? $entity : []
+      );
+      if ($level !== NULL) {
+        $levels[] = $level;
+      }
+    }
+    if ($levels === []) {
+      $source = $this->findEncounterParticipantByEntityId(
+        $encounter,
+        $actor_id
+      );
+      $source_level = is_array($source)
+        ? $this->resolveMetamagicEntityLevel(
+          is_array(
+            $entity = json_decode(
+              (string) ($source['entity_ref'] ?? '{}'),
+              TRUE
+            )
+          ) ? $entity : []
+        )
+        : NULL;
+      if ($source_level !== NULL) {
+        $levels[] = $source_level;
+      }
+    }
+    if ($levels === []) {
+      throw new \RuntimeException(
+        "Metamagic '{$metamagic_id}' requires the highest target level or an explicit DC."
+      );
+    }
+    return max(0, max($levels));
+  }
+
+  private function resolveMetamagicEntityLevel(array $entity): ?int {
+    foreach ([
+      $entity['level'] ?? NULL,
+      $entity['character_level'] ?? NULL,
+      $entity['basicInfo']['level'] ?? NULL,
+      $entity['state']['basicInfo']['level'] ?? NULL,
+    ] as $level) {
+      if (is_numeric($level)) {
+        return (int) $level;
+      }
+    }
+    return NULL;
+  }
+
+  private function resolveNextCastMetamagicCheck(
+    array $metamagic,
+    string $metamagic_id,
+    string $skill,
+    int $dc,
+    int $skill_bonus,
+    ?int $roll_override = NULL
+  ): array {
+    $roll = $roll_override
+      ?? $this->numberGenerationService->rollPathfinderDie(20);
+    $total = $roll + $skill_bonus;
+    $degree = $this->combatCalculator->calculateDegreeOfSuccess(
+      $total,
+      $dc,
+      $roll
+    );
+    $outcome = $metamagic['outcomes'][$degree] ?? NULL;
+    if (!is_array($outcome)
+      || !is_numeric($outcome['duration_rounds'] ?? NULL)
+      || !array_key_exists('spend_focus_point', $outcome)) {
+      throw new \RuntimeException(
+        "Metamagic '{$metamagic_id}' lacks a valid '{$degree}' outcome."
+      );
+    }
+    return [
+      'metamagic_id' => $metamagic_id,
+      'skill' => $skill,
+      'roll' => $roll,
+      'modifier' => $skill_bonus,
+      'total' => $total,
+      'dc' => $dc,
+      'degree' => $degree,
+      'duration_rounds' => (int) $outcome['duration_rounds'],
+      'spend_focus_point' => (bool) $outcome['spend_focus_point'],
+    ];
+  }
+
+  private function materializeMetamagicDuration(
+    array $spell,
+    int $duration_rounds
+  ): array {
+    $spell['duration'] = $duration_rounds . ' round'
+      . ($duration_rounds === 1 ? '' : 's');
+    $spell['mutations'] = is_array($spell['mutations'] ?? NULL)
+      ? $spell['mutations']
+      : [];
+    foreach ($spell['mutations'] as &$mutation) {
+      if (!is_array($mutation)) {
+        continue;
+      }
+      $mutation['duration'] = [
+        'type' => 'rounds',
+        'remaining' => max(0, $duration_rounds),
+      ];
+    }
+    unset($mutation);
+    return $spell;
   }
 
   private function resolveSpellExpirationTimestamp(array $spell): ?int {

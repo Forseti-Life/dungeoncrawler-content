@@ -31,6 +31,7 @@ final class DungeonEditorGmContextAssembler implements EditorGmContextAssemblerI
     $draft = $context->draft();
     $dungeon = $context->dungeon();
     $validation = $context->validation();
+    $status = $context->status();
 
     $placements = (array) ($dungeon['room_placements'] ?? []);
     $entrances = array_values(array_map(
@@ -77,7 +78,13 @@ final class DungeonEditorGmContextAssembler implements EditorGmContextAssemblerI
         'region_ids' => array_values(array_map(static fn(array $r): string => (string) $r['region_id'], (array) ($dungeon['regions'] ?? []))),
         'regions' => array_values((array) ($dungeon['regions'] ?? [])),
       ],
-      'current_state' => $context->status(),
+      'current_state' => $status,
+      'authoring_workflow' => [
+        'warning_resolution' => [
+          'review_url' => $status['warning_review_url'] ?? NULL,
+          'instructions' => 'An empty site can be intentional. The author can ask the GM to accept or reopen the empty-site warning, or use Review warnings. Accepting it defers the contents and encounters progress check without adding content, removing the finding, or waiving validation errors. Do not invent encounters or ask for filler in an intentionally barren site.',
+        ],
+      ],
       'troubleshooting' => DungeonValidationTroubleshootingGuide::packet($context),
       'validation_summary' => [
         'profile' => (string) ($validation['profile'] ?? $context->validationProfile),
@@ -96,7 +103,7 @@ final class DungeonEditorGmContextAssembler implements EditorGmContextAssemblerI
       'authority_boundary' => self::AUTHORITY_BOUNDARY,
       'assistant' => [
         'natural_language_available' => $this->intentParser->isAvailable(),
-        'natural_language_may_mutate' => FALSE,
+        'natural_language_may_mutate' => TRUE,
       ],
       'tools' => $this->registry->manifest(),
     ];

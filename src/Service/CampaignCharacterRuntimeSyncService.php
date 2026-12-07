@@ -4,6 +4,9 @@ namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\Statement\FetchAs;
+use Drupal\Core\Session\AccountInterface;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\Actor\CampaignActorIdentityResolver;
 
 /**
  * Re-syncs active campaign characters into the canonical dungeon payload.
@@ -36,6 +39,8 @@ class CampaignCharacterRuntimeSyncService {
     ?CharacterPortraitGenerationService $character_portrait_generator = NULL,
     ?InstitutionMembershipService $institution_membership_service = NULL,
     ?InstitutionDispositionMatrixService $institution_disposition_matrix_service = NULL,
+    protected ?ActorCommandProcessor $actorCommands = NULL,
+    protected ?AccountInterface $principal = NULL,
   ) {
     $this->database = $database;
     $this->followerSubsystem = $follower_subsystem;
@@ -874,7 +879,7 @@ class CampaignCharacterRuntimeSyncService {
       $this->ensureRuntimeNpcGenerationPipeline($campaign_id, $record, $state, $content_id);
       $generation_pipeline_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
       $name = trim((string) ($record['name'] ?? ''));
-      $is_published_placement = isset($state['_spawn']['definition_hash']);
+      $is_published_placement = isset($state['_spawn']['room_id'], $state['_spawn']['placement_instance_id']);
       $visibility = array_intersect_key($state, ['hidden' => TRUE, 'detected' => TRUE]);
       $authored_facing = $this->normalizeFacingDirection((int) ($state['_spawn']['orientation'] ?? 0));
       $matched = FALSE;
@@ -885,21 +890,10 @@ class CampaignCharacterRuntimeSyncService {
       foreach ($dungeon_payload['entities'] as &$entity) {
         $entity_runtime_character_id = (int) ($entity['state']['metadata']['campaign_character_id'] ?? 0);
         $entity_instance_id = trim((string) ($entity['instance_id'] ?? $entity['entity_instance_id'] ?? ''));
-        $entity_content_id = $this->canonicalizeNpcContentId((string) ($entity['entity_ref']['content_id'] ?? ''));
         $entity_room_id = trim((string) ($entity['placement']['room_id'] ?? ''));
-        $entity_display_name = strtolower(trim((string) (
-          $entity['state']['metadata']['display_name']
-          ?? $entity['state']['metadata']['name']
-          ?? $entity['name']
-          ?? ''
-        )));
-        $record_display_name = strtolower($name);
-        $same_room_scope = $entity_room_id !== '' && in_array($entity_room_id, $room_refs, TRUE);
         if (
-          $entity_runtime_character_id === (int) ($record['id'] ?? 0)
+          ($entity_runtime_character_id > 0 && $entity_runtime_character_id === (int) ($record['id'] ?? 0))
           || ($instance_id !== '' && $entity_instance_id === $instance_id)
-          || (!$is_published_placement && $same_room_scope && $content_id !== '' && $entity_content_id === $content_id)
-          || (!$is_published_placement && $same_room_scope && $record_display_name !== '' && $entity_display_name === $record_display_name)
         ) {
           $resolved_room_id = $entity_room_id !== '' ? $entity_room_id : $active_room_id;
           if ($resolved_room_id === '') {
@@ -1203,13 +1197,7 @@ class CampaignCharacterRuntimeSyncService {
    */
   protected function ensureRuntimeNpcGenerationPipeline(int $campaign_id, array $record, array $state, string $content_id): void {
     $spawn = $state['_spawn'] ?? NULL;
-    if (is_array($spawn) && array_key_exists('definition_hash', $spawn)) {
-      if (!is_string($spawn['definition_hash']) || !preg_match('/^[a-f0-9]{64}$/', $spawn['definition_hash'])
-        || !is_string($spawn['definition_version'] ?? NULL) || trim($spawn['definition_version']) === ''
-        || !is_string($spawn['placement_instance_id'] ?? NULL) || trim($spawn['placement_instance_id']) === ''
-        || !is_string($spawn['room_id'] ?? NULL) || trim($spawn['room_id']) === '') {
-        throw new \UnexpectedValueException('campaign_room_actor_spawn_provenance_invalid:' . (string) ($record['instance_id'] ?? ''));
-      }
+    if (is_array($spawn) && isset($spawn['room_id'], $spawn['placement_instance_id'])) {
       return;
     }
     if (!$this->npcSheetGenerationService && !$this->characterPortraitGenerator) {
@@ -1221,10 +1209,16 @@ class CampaignCharacterRuntimeSyncService {
 
     $character_data = $this->decodeCharacterData($record);
     $seed_data = $this->buildRuntimeNpcSeedData($campaign_id, $record, $state, $content_id, $character_data);
-    $library_npc_id = $this->ensureCampaignNpcLibraryRecord($campaign_id, $content_id, $seed_data);
-
-    if ($this->npcSheetGenerationService && $content_id !== '') {
-      $this->npcSheetGenerationService->enqueueNpcSheetGeneration($campaign_id, $content_id, $seed_data);
+    if ($this->npcSheetGenerationService && $content_id !== ''
+      && (int) ($record['source_character_id'] ?? 0) <= 0
+      && !isset($state['source_canonical_actor_id'])
+      && !isset($character_data['source_canonical_actor_id'])) {
+      $instance_id = (string) ($record['instance_id'] ?? '');
+      if ($instance_id === '') {
+        throw new \UnexpectedValueException('campaign_actor_instance_id_missing');
+      }
+      $seed_data['instance_id'] = $instance_id;
+      $this->npcSheetGenerationService->enqueueNpcSheetGeneration($campaign_id, $instance_id, $seed_data);
     }
 
     if (
@@ -1245,9 +1239,6 @@ class CampaignCharacterRuntimeSyncService {
       );
     }
 
-    if ($library_npc_id !== NULL) {
-      $this->syncCampaignPortraitToLibraryNpc($campaign_id, (int) ($record['id'] ?? 0), $library_npc_id);
-    }
   }
 
   /**
@@ -1780,173 +1771,6 @@ class CampaignCharacterRuntimeSyncService {
   }
 
   /**
-   * Ensure a runtime NPC also has a campaign NPC library row.
-   */
-  protected function ensureCampaignNpcLibraryRecord(int $campaign_id, string $content_id, array $seed_data): ?int {
-    $content_id = trim($content_id);
-    if ($campaign_id <= 0 || $content_id === '') {
-      return NULL;
-    }
-
-    $instance_id = str_starts_with($content_id, 'npc_') ? $content_id : 'npc_' . $content_id;
-
-    $existing_id = $this->database->select('dc_campaign_characters', 'lib')
-      ->fields('lib', ['id'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('type', 'npc')
-      ->condition('instance_id', $instance_id)
-      ->range(0, 1)
-      ->execute()
-      ->fetchField();
-    if ($existing_id !== FALSE) {
-      return (int) $existing_id;
-    }
-
-    $now = time();
-    $role = (string) ($seed_data['role'] ?? 'npc');
-    $state_data = [
-      'content_id' => $content_id,
-      'role' => $role,
-      'description' => (string) ($seed_data['description'] ?? ''),
-      'backstory' => (string) ($seed_data['backstory'] ?? ''),
-      'follower_kind' => (string) ($seed_data['follower_kind'] ?? ''),
-      'familiar_type' => (string) ($seed_data['familiar_type'] ?? ''),
-      'familiar_species_name' => (string) ($seed_data['familiar_species_name'] ?? ''),
-      'stats' => [
-        'perception' => (int) ($seed_data['stats']['perception'] ?? 0),
-        'ac' => (int) ($seed_data['stats']['ac'] ?? 10),
-        'currentHp' => (int) ($seed_data['stats']['maxHp'] ?? 0),
-        'maxHp' => (int) ($seed_data['stats']['maxHp'] ?? 0),
-        'fortitude' => (int) ($seed_data['stats']['fortitude'] ?? 0),
-        'reflex' => (int) ($seed_data['stats']['reflex'] ?? 0),
-        'will' => (int) ($seed_data['stats']['will'] ?? 0),
-      ],
-      'npc_profile' => [
-        'attitude' => (string) ($seed_data['attitude'] ?? 'indifferent'),
-        'alignment' => (string) ($seed_data['alignment'] ?? 'N'),
-        'lore_notes' => (string) ($seed_data['backstory'] ?? ''),
-        'dialogue_notes' => (string) ($seed_data['description'] ?? ''),
-      ],
-    ];
-    $character_data = [
-      'name' => (string) ($seed_data['name'] ?? $content_id),
-      'type' => 'npc',
-      'role' => $role,
-      'level' => (int) ($seed_data['level'] ?? 1),
-      'attitude' => (string) ($seed_data['attitude'] ?? 'indifferent'),
-      'alignment' => (string) ($seed_data['alignment'] ?? 'N'),
-      'description' => (string) ($seed_data['description'] ?? ''),
-      'backstory' => (string) ($seed_data['backstory'] ?? ''),
-      'stats' => is_array($seed_data['stats'] ?? NULL) ? $seed_data['stats'] : [],
-      'languages' => is_array($seed_data['languages'] ?? NULL) ? $seed_data['languages'] : ['Common'],
-      'senses' => is_array($seed_data['senses'] ?? NULL) ? $seed_data['senses'] : [],
-      'equipment' => is_array($seed_data['equipment'] ?? NULL) ? $seed_data['equipment'] : [],
-      'motivations' => (string) ($seed_data['motivations'] ?? ''),
-      'fears' => (string) ($seed_data['fears'] ?? ''),
-      'bonds' => (string) ($seed_data['bonds'] ?? ''),
-      'follower_kind' => (string) ($seed_data['follower_kind'] ?? ''),
-      'familiar_type' => (string) ($seed_data['familiar_type'] ?? ''),
-      'familiar_species_name' => (string) ($seed_data['familiar_species_name'] ?? ''),
-    ];
-
-    return (int) $this->database->insert('dc_campaign_characters')
-      ->fields([
-        'campaign_id' => $campaign_id,
-        'character_id' => 0,
-        'source_character_id' => NULL,
-        'name' => (string) ($seed_data['name'] ?? $content_id),
-        'role' => $role,
-        'uid' => 0,
-        'is_active' => 1,
-        'joined' => $now,
-        'instance_id' => $instance_id,
-        'type' => 'npc',
-        'state_data' => json_encode($state_data, JSON_UNESCAPED_UNICODE),
-        'location_type' => 'global',
-        'location_ref' => '',
-        'updated' => $now,
-        'level' => (int) ($seed_data['level'] ?? 1),
-        'armor_class' => (int) ($seed_data['stats']['ac'] ?? 10),
-        'hp_current' => (int) ($seed_data['stats']['maxHp'] ?? 0),
-        'hp_max' => (int) ($seed_data['stats']['maxHp'] ?? 0),
-        'experience_points' => 0,
-        'position_q' => 0,
-        'position_r' => 0,
-        'position_h3' => '',
-        'last_room_id' => '',
-        'ancestry' => (string) ($seed_data['ancestry'] ?? 'Humanoid'),
-        'class' => (string) ($seed_data['class'] ?? 'Commoner'),
-        'character_data' => json_encode($character_data, JSON_UNESCAPED_UNICODE),
-        'default_character_data' => NULL,
-        'default_locations' => NULL,
-        'portrait' => NULL,
-        'status' => 1,
-        'created' => $now,
-        'changed' => $now,
-        'version' => 1,
-        'lifecycle_state' => $role === 'merchant' ? 'campaign_merchant' : 'campaign_npc',
-      ])
-      ->execute();
-  }
-
-  /**
-   * Mirror the runtime portrait link onto the campaign NPC library row.
-   */
-  protected function syncCampaignPortraitToLibraryNpc(int $campaign_id, int $campaign_character_id, int $library_npc_id): void {
-    if ($campaign_id <= 0 || $campaign_character_id <= 0 || $library_npc_id <= 0) {
-      return;
-    }
-
-    $image_id = $this->database->select('dc_generated_image_links', 'l')
-      ->fields('l', ['image_id'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('table_name', 'dc_campaign_characters')
-      ->condition('object_id', (string) $campaign_character_id)
-      ->condition('slot', 'portrait')
-      ->condition('variant', 'original')
-      ->orderBy('is_primary', 'DESC')
-      ->orderBy('created', 'DESC')
-      ->range(0, 1)
-      ->execute()
-      ->fetchField();
-    if ($image_id === FALSE) {
-      return;
-    }
-
-    $existing_link = $this->database->select('dc_generated_image_links', 'l')
-      ->fields('l', ['image_id'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('table_name', 'dc_campaign_characters')
-      ->condition('object_id', (string) $library_npc_id)
-      ->condition('slot', 'portrait')
-      ->condition('variant', 'original')
-      ->range(0, 1)
-      ->execute()
-      ->fetchField();
-    if ($existing_link !== FALSE) {
-      return;
-    }
-
-    $now = time();
-    $this->database->insert('dc_generated_image_links')
-      ->fields([
-        'image_id' => (int) $image_id,
-        'scope_type' => 'campaign',
-        'campaign_id' => $campaign_id,
-        'table_name' => 'dc_campaign_characters',
-        'object_id' => (string) $library_npc_id,
-        'slot' => 'portrait',
-        'variant' => 'original',
-        'is_primary' => 1,
-        'sort_weight' => 0,
-        'visibility' => 'owner',
-        'created' => $now,
-        'updated' => $now,
-      ])
-      ->execute();
-  }
-
-  /**
    * Resolve the persisted room ID for a campaign-character runtime row.
    */
   protected function resolveRecordRoomId(array $record): string {
@@ -2007,8 +1831,10 @@ class CampaignCharacterRuntimeSyncService {
    */
   protected function ensurePersistentNpcRuntimeIdentity(array $record, int $campaign_id, array $dungeon_payload): array {
     $record = $this->ensurePersistentRuntimeRecordIdentity($record, $campaign_id, 'npc');
-    $state = json_decode((string) ($record['state_data'] ?? '{}'), TRUE);
-    $state = is_array($state) ? $state : [];
+    $state = json_decode((string) ($record['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($state)) {
+      throw new \UnexpectedValueException('campaign_actor_identity_state_invalid:' . (string) ($record['instance_id'] ?? ''));
+    }
 
     $instance_id = trim((string) ($record['instance_id'] ?? ''));
     $content_id = $this->resolvePersistedNpcContentId($record, $state, $dungeon_payload, $campaign_id);
@@ -2044,74 +1870,19 @@ class CampaignCharacterRuntimeSyncService {
    * Resolve a stable NPC content id without relying on display-name matching.
    */
   protected function resolvePersistedNpcContentId(array $record, array $state, array $dungeon_payload, int $campaign_id): string {
-    $candidates = array_values(array_filter(array_map(
-      fn(string $value): string => $this->canonicalizeNpcContentId($value),
-      [
-        (string) ($state['content_id'] ?? ''),
-        (string) ($state['entity_ref']['content_id'] ?? ''),
-        $this->deriveNpcContentIdFromInstanceId((string) ($record['instance_id'] ?? '')),
-        $this->findNpcContentIdInPayload($record, $dungeon_payload),
-      ]
-    ), static fn(string $value): bool => $value !== ''));
-
-    if ($candidates !== []) {
-      return (string) reset($candidates);
+    if (array_key_exists('content_id', $state)) {
+      $content_id = $state['content_id'];
+      if (!is_string($content_id) || $content_id === '' || trim($content_id) !== $content_id) {
+        throw new \UnexpectedValueException('campaign_actor_content_id_invalid:' . $campaign_id . ':' . (int) ($record['id'] ?? 0));
+      }
+      return $content_id;
     }
-
-    return sprintf('campaign_npc_%d_%d', $campaign_id, (int) ($record['id'] ?? 0));
-  }
-
-  /**
-   * Derive a source content id from a persisted NPC instance id when possible.
-   */
-  protected function deriveNpcContentIdFromInstanceId(string $instance_id): string {
-    $instance_id = trim($instance_id);
-    if ($instance_id === '') {
-      return '';
-    }
-    if (str_starts_with($instance_id, 'npc_')) {
-      return substr($instance_id, 4);
-    }
-    if (str_starts_with($instance_id, 'npc-') && preg_match('/^npc-\d+-\d+$/', $instance_id) !== 1) {
-      return substr($instance_id, 4);
-    }
-    return '';
-  }
-
-  /**
-   * Recover an existing payload content id using immutable runtime identifiers.
-   */
-  protected function findNpcContentIdInPayload(array $record, array $dungeon_payload): string {
-    $record_id = (int) ($record['id'] ?? 0);
-    $instance_id = trim((string) ($record['instance_id'] ?? ''));
-    foreach (($dungeon_payload['entities'] ?? []) as $entity) {
-      $entity_record_id = (int) ($entity['state']['metadata']['campaign_character_id'] ?? 0);
-      $entity_instance_id = trim((string) ($entity['instance_id'] ?? $entity['entity_instance_id'] ?? ''));
-      if (($record_id > 0 && $entity_record_id === $record_id) || ($instance_id !== '' && $entity_instance_id === $instance_id)) {
-        return $this->canonicalizeNpcContentId((string) ($entity['entity_ref']['content_id'] ?? ''));
+    foreach ([$state['entity_ref']['content_id'] ?? '', $record['instance_id'] ?? ''] as $candidate) {
+      if (is_string($candidate) && $candidate !== '' && trim($candidate) === $candidate) {
+        return $candidate;
       }
     }
-
-    return '';
-  }
-
-  /**
-   * Canonicalize NPC content IDs to the unprefixed room-template contract.
-   */
-  protected function canonicalizeNpcContentId(string $content_id): string {
-    $normalized = trim($content_id);
-    if ($normalized === '') {
-      return '';
-    }
-
-    if (str_starts_with($normalized, 'npc_') && strlen($normalized) > 4) {
-      return substr($normalized, 4);
-    }
-    if (str_starts_with($normalized, 'npc-') && strlen($normalized) > 4) {
-      return substr($normalized, 4);
-    }
-
-    return $normalized;
+    throw new \UnexpectedValueException('campaign_actor_content_id_missing:' . $campaign_id . ':' . (int) ($record['id'] ?? 0));
   }
 
   /**
@@ -3444,6 +3215,10 @@ class CampaignCharacterRuntimeSyncService {
       'team' => 'ally',
       'runtime_entity_id' => $instance_id,
       'source_character_id' => $owner_source_character_id,
+      '_campaign_identity' => [
+        'explicit_clone' => TRUE,
+        'source_character_id_role' => 'owner',
+      ],
       'stats' => [
         'maxHp' => 1,
         'currentHp' => 1,
@@ -3451,11 +3226,30 @@ class CampaignCharacterRuntimeSyncService {
       ],
     ];
 
-    $insert_id = (int) $this->database->insert('dc_campaign_characters')
-      ->fields([
+    $transaction = $this->database->startTransaction();
+    try {
+      (new CampaignActorIdentityResolver($this->database))->lockCampaign($campaign_id);
+      $matches = $this->database->select('dc_campaign_characters', 'cc')->fields('cc')
+        ->condition('campaign_id', $campaign_id)->condition('instance_id', $instance_id)
+        ->range(0, 2)->forUpdate()->execute()->fetchAll(\PDO::FETCH_ASSOC);
+      if (count($matches) > 1) {
+        throw new \UnexpectedValueException('campaign_actor_instance_ambiguous:' . $instance_id);
+      }
+      if ($matches !== []) {
+        $existing = $matches[0];
+        if (($existing['type'] ?? NULL) !== 'npc' || ($existing['role'] ?? NULL) !== $role
+          || (int) ($existing['source_character_id'] ?? 0) !== $owner_source_character_id) {
+          throw new \DomainException('campaign_follower_identity_conflict:' . $instance_id);
+        }
+        return $existing;
+      }
+      $authority = $this->actorCommands ?? \Drupal::service('dungeoncrawler_content.actor_command_processor');
+      $principal = $this->principal ?? \Drupal::currentUser();
+      if (!$authority instanceof ActorCommandProcessor) {
+        throw new \LogicException('campaign_actor_authority_unavailable');
+      }
+      $receipt = $authority->createPrepared('actor.campaign.follower.create', [
         'campaign_id' => $campaign_id,
-        'character_id' => 0,
-        'uid' => 0,
         'role' => $role,
         'is_active' => 1,
         'joined' => $now,
@@ -3471,8 +3265,6 @@ class CampaignCharacterRuntimeSyncService {
         'class' => $role,
         'character_data' => json_encode($minimal_payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
         'status' => 1,
-        'created' => $now,
-        'changed' => $now,
         'hp_current' => 1,
         'hp_max' => 1,
         'armor_class' => 10,
@@ -3481,24 +3273,25 @@ class CampaignCharacterRuntimeSyncService {
         'position_r' => 0,
         'position_h3' => '',
         'last_room_id' => '',
-        'version' => 0,
         'source_character_id' => $owner_source_character_id,
         'lifecycle_state' => 'campaign_npc',
-      ])
-      ->execute();
-
-    if ($insert_id <= 0) {
-      return [];
+      ], $principal);
+      $insert_id = (int) ($receipt['actor_row_id'] ?? 0);
+      if ($insert_id <= 0) {
+        throw new \UnexpectedValueException('campaign_follower_identity_invalid:' . $instance_id);
+      }
+      $row = $this->database->select('dc_campaign_characters', 'cc')
+        ->fields('cc')->condition('campaign_id', $campaign_id)->condition('id', $insert_id)
+        ->execute()->fetchAssoc();
+      if (!is_array($row)) {
+        throw new \UnexpectedValueException('campaign_follower_identity_missing:' . $instance_id);
+      }
+      return $row;
     }
-
-    $row = $this->database->select('dc_campaign_characters', 'cc')
-      ->fields('cc', ['id', 'source_character_id', 'instance_id', 'name', 'role', 'portrait', 'character_data'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('id', $insert_id)
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
-    return is_array($row) ? $row : [];
+    catch (\Throwable $e) {
+      $transaction->rollBack();
+      throw $e;
+    }
   }
 
   /**

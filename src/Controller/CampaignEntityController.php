@@ -7,6 +7,7 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\Transaction;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\dungeoncrawler_content\Access\CampaignAccessCheck;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
 use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
 use Drupal\dungeoncrawler_content\Service\CampaignRuntimeStateStore;
 use Drupal\dungeoncrawler_content\Service\HazardService;
@@ -40,7 +41,8 @@ class CampaignEntityController extends ControllerBase {
     CampaignRuntimeStateStore $runtime_state_store,
     AccountInterface $current_user,
     NativeHexMovementService $native_movement,
-    RoomStateService $room_state
+    RoomStateService $room_state,
+    private ?ActorCommandProcessor $actorCommands = NULL,
   ) {
     $this->database = $database;
     $this->campaignAccessCheck = $campaign_access_check;
@@ -61,7 +63,8 @@ class CampaignEntityController extends ControllerBase {
       $container->get('dungeoncrawler_content.campaign_runtime_state_store'),
       $container->get('current_user'),
       $container->get('dungeoncrawler_content.native_hex_movement'),
-      $container->get('dungeoncrawler_content.room_state_service')
+      $container->get('dungeoncrawler_content.room_state_service'),
+      $container->get('dungeoncrawler_content.actor_command_processor')
     );
   }
 
@@ -108,7 +111,7 @@ class CampaignEntityController extends ControllerBase {
    * Body: {
    *   "type": "npc|obstacle|trap|hazard|pc",
    *   "instanceId": "unique-instance-id",
-   *   "characterId": 123 (optional, for pc/npc),
+   *   "characterId": 123 (optional, for pc; NPC sources use actor materialization),
    *   "locationType": "room|dungeon|tavern",
    *   "locationRef": "room-id-123",
    *   "stateData": { ... entity-specific state }
@@ -157,12 +160,23 @@ class CampaignEntityController extends ControllerBase {
     }
 
     $instance_id = $data['instanceId'];
+    if ($type === 'npc' && isset($data['characterId'])
+      && (!is_int($data['characterId']) || $data['characterId'] < 0)) {
+      return new JsonResponse(['success' => FALSE, 'error' => 'NPC characterId must be a nonnegative integer.'], 400);
+    }
     $character_id = isset($data['characterId']) ? (int) $data['characterId'] : NULL;
     $location_type = $data['locationType'];
     $location_ref = $data['locationRef'];
     $state_data = $data['stateData'] ?? [];
     if (is_array($state_data) && array_key_exists('storyline_actor_source_hash', $state_data)) {
       return new JsonResponse(['success' => FALSE, 'error' => 'A storyline source binding cannot be supplied when spawning an entity.'], 400);
+    }
+    if ($type === 'npc') {
+      if (!is_string($instance_id) || trim($instance_id) === '' || trim($instance_id) !== $instance_id
+        || !is_string($location_type) || !is_string($location_ref)) {
+        return new JsonResponse(['success' => FALSE, 'error' => 'NPC identity and location must be strings.'], 400);
+      }
+      return $this->spawnNpc($campaign_id, $instance_id, $character_id, $location_type, $location_ref, $state_data);
     }
 
     // Check if instance already exists.
@@ -227,6 +241,85 @@ class CampaignEntityController extends ControllerBase {
         'success' => FALSE,
         'error' => 'Failed to spawn entity: ' . $e->getMessage(),
       ], 500);
+    }
+  }
+
+  private function spawnNpc(int $campaign_id, string $instance_id, ?int $character_id, string $location_type, string $location_ref, mixed $state): JsonResponse {
+    if (!is_array($state)) {
+      return new JsonResponse(['success' => FALSE, 'error' => 'stateData must be an object.'], 400);
+    }
+    if ($character_id !== NULL && $character_id !== 0) {
+      return new JsonResponse(['success' => FALSE, 'error' => 'NPC spawn cannot use characterId; instantiate a canonical source through actor materialization.'], 409);
+    }
+    if (array_key_exists('_campaign_identity', $state) || array_key_exists('source_canonical_actor_version', $state)) {
+      return new JsonResponse(['success' => FALSE, 'error' => 'NPC spawn cannot supply actor identity metadata.'], 400);
+    }
+    $name = $state['name'] ?? NULL;
+    if (!is_string($name) || trim($name) === '') {
+      return new JsonResponse(['success' => FALSE, 'error' => 'NPC stateData.name is required.'], 400);
+    }
+    $transaction = $this->database->startTransaction();
+    try {
+      $hot = $this->extractHotColumnsFromStateData($state, $location_ref);
+      $authority = $this->actorCommands ?? \Drupal::service('dungeoncrawler_content.actor_command_processor');
+      if (!$authority instanceof ActorCommandProcessor) {
+        throw new \LogicException('campaign_npc_actor_authority_unavailable');
+      }
+      $character = $state;
+      $character['name'] = $name;
+      $character['type'] = 'npc';
+      $receipt = $authority->createPrepared('actor.campaign.create', [
+        'campaign_id' => $campaign_id,
+        'instance_id' => $instance_id,
+        'type' => 'npc',
+        'name' => $name,
+        'level' => max(1, (int) ($state['level'] ?? 1)),
+        'lifecycle_state' => 'campaign_npc',
+        'location_type' => $location_type,
+        'location_ref' => $location_ref,
+        'is_active' => 1,
+        'status' => 1,
+        'hp_current' => $hot['hp_current'],
+        'hp_max' => $hot['hp_max'],
+        'armor_class' => $hot['armor_class'],
+        'experience_points' => $hot['experience_points'],
+        'position_q' => $hot['position_q'],
+        'position_r' => $hot['position_r'],
+        'last_room_id' => $hot['last_room_id'],
+        'state_data' => json_encode($state, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+        'character_data' => json_encode($character, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+      ], $this->currentUser);
+      $id = (int) ($receipt['actor_row_id'] ?? 0);
+      if ($id <= 0) {
+        throw new \UnexpectedValueException('campaign_npc_actor_identity_invalid');
+      }
+      return new JsonResponse(['success' => TRUE, 'data' => [
+        'id' => $id,
+        'campaignId' => $campaign_id,
+        'type' => 'npc',
+        'instanceId' => $instance_id,
+        'characterId' => $character_id,
+        'locationType' => $location_type,
+        'locationRef' => $location_ref,
+        'stateData' => $state,
+      ]], 201);
+    }
+    catch (\DomainException $exception) {
+      $transaction->rollBack();
+      $message = $exception->getMessage();
+      if (str_starts_with($message, 'actor_campaign_instance_exists:')) {
+        $message = 'Entity with this instanceId already exists';
+      }
+      return new JsonResponse(['success' => FALSE, 'error' => $message], 409);
+    }
+    catch (\InvalidArgumentException $exception) {
+      $transaction->rollBack();
+      $code = $exception->getCode();
+      return new JsonResponse(['success' => FALSE, 'error' => $exception->getMessage()], $code >= 400 && $code < 500 ? $code : 400);
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
     }
   }
 
@@ -348,6 +441,16 @@ class CampaignEntityController extends ControllerBase {
         'success' => FALSE,
         'error' => 'This actor is an active combatant in an encounter and must move via the combat stride action, not a free room move.',
       ], 409);
+    }
+
+    $current_state = json_decode((string) ($entity['state_data'] ?? '{}'), TRUE);
+    try {
+      \Drupal\dungeoncrawler_content\Service\Actor\CampaignActorIdentityResolver::preserveRuntimeIdentity(
+        is_array($current_state) ? $current_state : [], $new_state_data ?? []
+      );
+    }
+    catch (\DomainException $exception) {
+      return new JsonResponse(['success' => FALSE, 'error' => $exception->getMessage()], 409);
     }
 
     // Update location and hot columns.

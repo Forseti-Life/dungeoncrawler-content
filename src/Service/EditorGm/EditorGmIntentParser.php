@@ -74,7 +74,7 @@ class EditorGmIntentParser {
       ];
     }
     if (
-      in_array($surface_label, ['Storyline Builder', 'District Editor', 'Room Editor', 'Character Creation'], TRUE)
+      in_array($surface_label, ['Storyline Builder', 'Room Editor', 'Character Creation'], TRUE)
       && !isset($context_snapshot['bounded_work_step']) && $this->isStatusOnlyRequest($utterance)
     ) {
       return [
@@ -84,7 +84,7 @@ class EditorGmIntentParser {
       ];
     }
     if (
-      in_array($surface_label, ['Storyline Builder', 'District Editor', 'Room Editor', 'Character Creation'], TRUE)
+      in_array($surface_label, ['Storyline Builder', 'Room Editor', 'Character Creation'], TRUE)
       && !isset($context_snapshot['bounded_work_step']) && $this->isValidationReviewRequest($utterance, $context_snapshot)
     ) {
       return [
@@ -137,11 +137,21 @@ class EditorGmIntentParser {
     }
     if ($surface_label === 'Storyline Builder' && !isset($context_snapshot['bounded_work_step'])
       && $registry->has('plan_storyline_work') && $this->requiresBoundedStorylinePlan($utterance)) {
-      $registry = new EditorGmToolRegistry([$registry->get('plan_storyline_work')], [], NULL);
+      $tools = [$registry->get('plan_storyline_work')];
+      if ($registry->has('list_catalog_definitions')) {
+        $tools[] = $registry->get('list_catalog_definitions');
+      }
+      $registry = new EditorGmToolRegistry($tools, [], NULL);
     }
 
     $execution_options = $this->harnessManagement->selectIntentExecutionProfile($utterance, $surface_label);
     $execution_options['system_prompt'] = $this->systemPrompt($surface_label);
+    if ($surface_label === 'District Editor') {
+      $execution_options['system_prompt'] .= "\n\nInterpret the author's current request using its meaning and the grounded context, not fixed command phrases. For each requested mutation, set authorizes_changes only for an explicit current instruction and quote the exact author words authorizing that specific action in authorization_evidence. Prior conversation and assistant suggestions are not authorization. Questions, hypotheticals, negations, and requests to explain or preview are not authorization. An author may explicitly accept an intentionally empty site's lack of content or reopen that decision using ordinary language; use decide_dungeon_warnings with scope empty_site. Use scope all only when all current warnings are explicitly requested, never when one warning is named. The server supplies current warning IDs and draft revision. Do not select publish unless the author explicitly requests publication.";
+    }
+    if ($surface_label === 'Storyline Builder') {
+      $execution_options['system_prompt'] .= "\n\nWhen the author requests repair of a choice_approach_rewards_invalid finding, select plan_storyline_choice_reward_repair using the saved choice_id and decision_id from the finding. Do not reconstruct the approach or its reward in the function call; the repair tool preserves the saved reward and validates the result.";
+    }
     if ($surface_label === 'Storyline Builder' && isset($context_snapshot['bounded_work_step'])) {
       $execution_options['system_prompt'] = <<<'STEP'
 You are the native draft-operation planner for ONE CHECKPOINTED STORYLINE WORK UNIT.
@@ -169,6 +179,10 @@ playable task, create its objective in the same batch and link it with the
 task's draft reference. A task with goal_text needs an authored approach or
 an explicitly intended open resolution. Narrative-only text belongs in its
 scene, not in an unfinishable task.
+Every choice approach requires visibility (known, discoverable, or secret)
+and a nonempty outcome_label. Discoverable requires reveal_when; known and
+secret must not have it. Link objective_ids to objectives of the source task.
+At least one approach must be known unless open_resolution is enabled.
 For separate endings, explicitly end each branch after its own closing beat.
 Without a terminal choice, a closing task can fall through to the next ending.
 Keep any shared prerequisite outside the approaches; never assign a single
@@ -176,7 +190,8 @@ objective to multiple approaches. Leave approach objectives empty only when
 the GM judges that approach from the authored trigger.
 
 Obey the selected tool's exact operation and collection contracts. Reuse saved
-IDs. For new append rows omit server-generated identity fields, assign internal
+IDs. For new append rows omit server-generated identity fields, except use a
+grounded canonical item_id when binding an existing item. Assign internal
 batch keys, and use {"$draft_ref":"key.task_id"} or the appropriate identity
 field for links inside this batch. Never guess a future generated ID.
 Operation paths are rooted at the draft payload itself. Use /player_hook,
@@ -300,6 +315,12 @@ STEP;
       $properties = [];
       $required = [];
       foreach ($tool['arguments'] as $argument) {
+        if ($tool['name'] === 'decide_dungeon_warnings' && in_array($argument['name'], ['expected_revision', 'warning_ids'], TRUE)) {
+          continue;
+        }
+        if ($tool['name'] === 'decide_storyline_warning' && in_array($argument['name'], ['expected_accepted', 'expected_warning_ids'], TRUE)) {
+          continue;
+        }
         if ($bounded_work_step && $argument['name'] === 'preview_only') {
           continue;
         }
@@ -316,22 +337,24 @@ STEP;
             'items' => ['type' => 'string', 'minLength' => 1],
           ];
         }
-        if ($tool['name'] === 'repair_storyline_item_definitions' && $argument['name'] === 'item_ids') {
-          $properties['item_ids'] += [
-            'minItems' => 1, 'uniqueItems' => TRUE,
-            'items' => ['type' => 'string', 'minLength' => 1],
-          ];
-        }
         if ($argument['required']) {
           $required[] = $argument['name'];
         }
       }
-      $authorization = ($lookup_continuation || $surface_label === 'Definition Editor') ? [
+      if ($tool['name'] === 'decide_dungeon_warnings') {
+        $properties['scope']['enum'] = ['empty_site', 'all'];
+        $properties['decision']['enum'] = ['accept', 'reopen'];
+      }
+      $district_mutation = $surface_label === 'District Editor' && $tool['mutating'];
+      $authorization = ($lookup_continuation || $surface_label === 'Definition Editor' || $district_mutation) ? [
         'authorizes_changes' => [
           'type' => 'boolean',
           'description' => 'True only if the author explicitly requested or selected a change, not for questions, inspection, preview-only requests, or an unresolved choice.',
         ],
       ] : [];
+      if ($district_mutation) {
+        $authorization['authorization_evidence'] = $string('Exact quotation from the current author request explicitly directing this particular change; never quote the prior conversation or a suggestion.');
+      }
       $functions[$tool['name']] = [
         'description' => $tool['summary'],
         'strict' => FALSE,
@@ -346,10 +369,11 @@ STEP;
       $queue_items[] = [
         'type' => 'object',
         'additionalProperties' => FALSE,
-        'required' => ['tool_name', 'reasoning', 'arguments'],
+        'required' => array_merge(['tool_name', 'reasoning', 'arguments'], $district_mutation ? array_keys($authorization) : []),
         'properties' => [
           'tool_name' => ['const' => $tool['name']],
           'reasoning' => $string('Step summary.'),
+          ...($district_mutation ? $authorization : []),
           'arguments' => [
             'type' => 'object',
             'additionalProperties' => FALSE,
@@ -510,10 +534,13 @@ STEP;
         'type' => 'tool_call',
         'tool_name' => $functions[$name]['tool'],
         'reasoning' => $arguments['reasoning'],
-        'arguments' => array_diff_key($arguments, ['reasoning' => TRUE, 'authorizes_changes' => TRUE]),
+        'arguments' => array_diff_key($arguments, ['reasoning' => TRUE, 'authorizes_changes' => TRUE, 'authorization_evidence' => TRUE]),
       ];
       if (array_key_exists('authorizes_changes', $arguments)) {
         $intent['authorizes_changes'] = $arguments['authorizes_changes'];
+      }
+      if (array_key_exists('authorization_evidence', $arguments)) {
+        $intent['authorization_evidence'] = $arguments['authorization_evidence'];
       }
       return $intent;
     }
@@ -696,20 +723,40 @@ STEP;
    */
   private function groundedQuestTemplatePublicationIntent(string $utterance, array $snapshot): ?array {
     $normalized = $this->normalizeGovernanceUtterance($utterance);
-    if (preg_match('/^(?:please |lets |let s )?create (?:the )?(\d+|one|two|three|four|five|six|seven|eight|nine|ten) (?:canonical )?quest templates?(?: one at a time)?$/i', $normalized, $offer) !== 1) {
-      return NULL;
+    $count = NULL;
+    $selected_only = FALSE;
+    if (preg_match('/^(?:please |lets |let s )?create (?:the )?(\d+|one|two|three|four|five|six|seven|eight|nine|ten) (?:canonical )?quest templates?(?: one at a time)?$/i', $normalized, $offer) === 1) {
+      $count = array_search(strtolower($offer[1]), ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'], TRUE);
+      $count = $count === FALSE ? (int) $offer[1] : $count;
     }
-    $count = array_search(strtolower($offer[1]), ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'], TRUE);
-    $count = $count === FALSE ? (int) $offer[1] : $count;
+    else {
+      $packet = (array) ($snapshot['troubleshooting'] ?? []);
+      $warning_directive = preg_match('/\b(?:fix|resolve|repair|correct|address) (?:all |the |this |that |these |those )?(warning|warnings)(?: please)?$/u', $normalized, $warning_match) === 1;
+      $selected_only = $warning_directive && $warning_match[1] === 'warning';
+      preg_match_all('/\[GM - [^\]]+\]:\s*(.*?)(?=\n\[(?:GM|PLAYER|SYSTEM)\b|\z)/isu', (string) ($snapshot['conversation_context'] ?? ''), $turns);
+      $recent_assistant = implode("\n", array_slice($turns[1] ?? [], -2));
+      $contextual_directive = preg_match('/\b(?:fix|resolve|repair|correct|address) them(?: please)?$/u', $normalized) === 1
+        && preg_match('/\bwarnings?\b/iu', $recent_assistant) === 1
+        && preg_match('/\bquest\b/iu', $recent_assistant) === 1
+        && preg_match('/\b(?:creat(?:e|es|ing)|publish(?:es|ing)?)\b/iu', $recent_assistant) === 1;
+      if (($snapshot['storyline_request_mode'] ?? '') !== 'mutation'
+        || (!$warning_directive && !$contextual_directive)
+        || ($packet['finding']['code'] ?? '') !== 'linked_quest_template_missing'
+        || ($packet['object']['current_draft_task'] ?? FALSE) !== TRUE
+        || (int) ($snapshot['validation_summary']['error_count'] ?? 0) !== 0) {
+        return NULL;
+      }
+    }
     $tasks = array_column($snapshot['storyline']['process_flow']['tasks'] ?? [], NULL, 'task_id');
     $missing = [];
     foreach ($snapshot['validation_summary']['warnings'] ?? [] as $warning) {
       if (preg_match("/^Linked quest '([^']+)' is missing from canonical quest templates\\.$/", $warning, $match) === 1
-        && isset($tasks[$match[1]])) {
+        && isset($tasks[$match[1]])
+        && (!$selected_only || $match[1] === ($snapshot['troubleshooting']['object']['id'] ?? ''))) {
         $missing[$match[1]] = $match[1];
       }
     }
-    if ($missing === [] || count($missing) !== $count) {
+    if ($missing === [] || ($count !== NULL && count($missing) !== $count)) {
       return NULL;
     }
     return [
@@ -921,6 +968,9 @@ STEP;
 
     $definition = $registry->get($tool_name)->definition();
     foreach ($definition->arguments as $argument) {
+      if ($tool_name === 'decide_dungeon_warnings' && in_array($argument['name'], ['expected_revision', 'warning_ids'], TRUE)) {
+        continue;
+      }
       if (!empty($argument['required']) && !array_key_exists($argument['name'], $arguments)) {
         throw new \DomainException(sprintf(
           'editor_gm_intent_argument_missing:%s.%s',
@@ -943,7 +993,8 @@ STEP;
       'arguments' => $arguments,
       'reasoning' => trim((string) ($decoded['reasoning'] ?? '')),
       'next_steps' => [],
-    ] + (array_key_exists('authorizes_changes', $decoded) ? ['authorizes_changes' => $decoded['authorizes_changes'] === TRUE] : []);
+    ] + (array_key_exists('authorizes_changes', $decoded) ? ['authorizes_changes' => $decoded['authorizes_changes'] === TRUE] : [])
+      + (array_key_exists('authorization_evidence', $decoded) ? ['authorization_evidence' => $decoded['authorization_evidence']] : []);
   }
 
   /**
@@ -1025,7 +1076,8 @@ Hard rules:
   instance ids, or catalog definition ids. Use only canonical values present
   in the grounded context or values the author stated. For a new Storyline
   draft record, omit server-generated identity fields and let the draft
-  authority allocate them; use internal batch references for linked new rows.
+  authority allocate them, except when binding an existing canonical item:
+  use its exact grounded item_id. Use internal batch references for linked new rows.
   Never replace an existing object's ID merely to rename it.
 - If the request is materially ambiguous, or you would have to guess a
   required creative decision that changes the requested object's identity,
@@ -1209,9 +1261,8 @@ Hard rules:
   requested draft fix, not a status response or another offer; false means
   no saving. Clarify only when the actual scope or creative decision is missing.
 - A canonical_item_definition_invalid finding names an existing canonical
-  item, not a draft asset reference. For an authorized fix of an unsupported
-  /content_id use repair_storyline_item_definitions with only the selected
-  finding IDs. Never recreate the item or edit the draft reference for this.
+  item, not a draft asset reference. Preserve both item_id and content_id;
+  they must match the canonical registry identity.
 - On Storyline Builder, an explicit request or selected option to build full
   character sheets for roster actors must use build_storyline_actor_sheets.
   A whole-roster, role-driven selection supplies every necessary decision.
@@ -1220,6 +1271,23 @@ Hard rules:
   Use expected_revision from the current draft; omit actor_ids for all actors.
   Use inspect_storyline_actor_sheets for sheet status or native catalog lookup.
   This rule takes precedence over generic draft and canonical asset rules.
+- On Storyline Builder, before adding or replacing a reward item or repairing
+  a missing item reference, search the existing item catalog with
+  list_catalog_definitions, family item. Search distinctive terms and useful
+  alternatives when the author's words differ from catalog names; the search
+  is a substring search, not semantic matching. Review the returned definitions
+  and reuse a suitable existing item by its exact definition_id. Do not invent
+  an ID or assume a draft item spec is a canonical item. If no suitable item
+  is found, say so and follow the authorized canonical creation workflow rather
+  than claiming the item already exists. An explicit request for a genuinely
+  new item is not a request to substitute an existing one.
+  Set that exact ID as item_id when appending the item spec. When correcting a mismatched reference, update the corresponding item spec
+  and every affected reward item reference together, preserving quantities,
+  XP, gold, unrelated rewards and the rest of the approach. Reward items must
+  be objects with item_id and an optional quantity, not bare strings. Do not rewrite
+  unrelated uses of the old ID without evidence they refer to the same item.
+  For a checkpointed work plan, search first and include the selected canonical
+  IDs in the relevant work-unit instructions, so later units can reuse them.
 - On Storyline Builder, any other request that asks to add, create, author, revise,
   update, remove, or reconcile draft content must use
   plan_storyline_draft_operations. Put every compatible requested draft change
@@ -1327,6 +1395,10 @@ Hard rules:
   ONE task with goal_text stating the aim, and one branch choice per way
   carrying an approach object. Never model the ways as separate objective
   rows or separate tasks. Objective rows describe measurable steps only.
+  Every approach requires visibility (known, discoverable, or secret) and
+  a nonempty outcome_label. Only discoverable approaches have reveal_when,
+  which is required for them. Link objective_ids to that task's objectives.
+  A goal needs a known approach or explicitly enabled open_resolution.
 - On Storyline Builder, a condition that can redirect or end the story from
   any task (for example "if the clan is lost at any point") is ONE branch
   choice with an empty source_task_id. Never copy it onto each task: the
@@ -1337,6 +1409,11 @@ Hard rules:
   draft relationships when there is one clear match; otherwise leave them
   empty. Validation errors elsewhere in an incomplete draft do not block a
   valid requested partial update.
+- For entry-point quest-giver warnings, edit the authored /entry_actor_id
+  string and, only when authorized, the actor row's role through an object
+  patch such as {"role":"quest_giver"}. The canonical entry name and
+  briefing are derived; do not write generated metadata. An interaction
+  target is not necessarily the quest giver.
 - Do not suggest next steps. The harness states the next step after the
   work has run, from its result.
 - On Storyline Builder, ask at most ONE creative question at a time. It must

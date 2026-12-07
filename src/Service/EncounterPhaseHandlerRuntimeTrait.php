@@ -74,21 +74,25 @@ trait EncounterPhaseHandlerRuntimeTrait {
     $target_id = is_scalar($intent['target'] ?? NULL) ? trim((string) $intent['target']) : NULL;
     $target_id = $target_id !== '' ? $target_id : NULL;
     $params = $intent['params'] ?? [];
-    $treasure = is_string($actor_id)
-      && $this->combatEffectModifier !== NULL
-      ? $this->combatEffectModifier->treasureCompulsion($actor_id)
-      : NULL;
-    if (is_array($treasure)) {
-      $allowed = in_array(
-        strtolower((string) $type),
-        ['stride', 'interact', 'talk'],
-        TRUE
-      );
-      if (!$allowed) {
+    if (is_string($actor_id) && $actor_id !== '') {
+      $mind_control = $this->actionAvailability
+        ->validateMindControlledIntent(
+          $actor_id,
+          (string) $type,
+          $params,
+          [
+            'encounter_id' => (int) (
+              $game_state['encounter_id'] ?? 0
+            ),
+          ]
+        );
+      if (empty($mind_control['valid'])) {
         return [
           'success' => FALSE,
           'result' => [
-            'error' => 'Phantasmal Treasure requires every action focus on the treasure.',
+            'error' => (string) (
+              $mind_control['error'] ?? 'Mind control rejects this action.'
+            ),
           ],
           'mutations' => [],
           'events' => [],
@@ -96,19 +100,46 @@ trait EncounterPhaseHandlerRuntimeTrait {
           'narration' => NULL,
         ];
       }
-      if (isset($treasure['treasure_hex'])
-        && !empty($treasure['treasure_hex'])
-        && is_array($params['to_hex'] ?? NULL)
-        && $params['to_hex'] !== $treasure['treasure_hex']) {
+    }
+    if ($type === 'hold_position') {
+      return $this->routeHoldPositionIntentExecution(
+        (string) $actor_id,
+        $game_state
+      );
+    }
+    if (in_array(
+      $type,
+      ['actor_decision_accept', 'actor_decision_refuse'],
+      TRUE
+    )) {
+      try {
+        $result = $this->encounterActionExecutor->resolveActorDecision(
+          (int) ($game_state['encounter_id'] ?? 0),
+          (string) $actor_id,
+          $type === 'actor_decision_accept' ? 'accept' : 'refuse'
+        );
         return [
-          'success' => FALSE,
           'result' => [
-            'error' => 'Movement must approach the phantasmal treasure.',
+            'actor_decision' => TRUE,
+            'choice' => $type === 'actor_decision_accept'
+              ? 'accept'
+              : 'refuse',
+            'effect_result' => $result,
           ],
-          'mutations' => [],
+          'mutations' => (array) ($result['target_results'] ?? []),
           'events' => [],
-          'phase_transition' => NULL,
-          'narration' => NULL,
+        ];
+      }
+      catch (\InvalidArgumentException | \RuntimeException $exception) {
+        return [
+          'abort_response' => [
+            'success' => FALSE,
+            'result' => ['error' => $exception->getMessage()],
+            'mutations' => [],
+            'events' => [],
+            'phase_transition' => NULL,
+            'narration' => NULL,
+          ],
         ];
       }
     }

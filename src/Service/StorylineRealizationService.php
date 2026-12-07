@@ -6,6 +6,7 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
 use Drupal\dungeoncrawler_content\Service\Actor\CanonicalActorVersionStorage;
+use Drupal\dungeoncrawler_content\Service\Actor\CampaignActorIdentityResolver;
 
 /**
  * Realizes generated storyline assets and NPCs into library and campaign data.
@@ -568,22 +569,9 @@ class StorylineRealizationService {
   /**
    * Finds the campaign actor linked to a canonical actor row, if unique.
    */
-  public function findCampaignActorBySource(int $campaign_id, string $entity_ref): ?array {
-    $source = $this->loadStorylineLibraryActor($entity_ref);
-    if ($source === []) {
-      return NULL;
-    }
-    $rows = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c')
-      ->condition('campaign_id', $campaign_id)
-      ->condition('source_character_id', (int) $source['id'])
-      ->range(0, 2)
-      ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC);
-    if (count($rows) > 1) {
-      throw new \UnexpectedValueException('storyline_actor_source_instance_ambiguous:' . $entity_ref);
-    }
-    return $rows[0] ?? NULL;
+  public function findCampaignActorBySource(int $campaign_id, string $entity_ref, bool $lock = FALSE): ?array {
+    return (new CampaignActorIdentityResolver($this->database))
+      ->findBySource($campaign_id, $entity_ref, $lock);
   }
 
   /**
@@ -602,26 +590,22 @@ class StorylineRealizationService {
     array $storyline,
     array $actor_mappings = [],
     array $room_mappings = [],
-    ?array $pinned_actor_sources = NULL,
     ?AccountInterface $principal = NULL,
   ): array {
     if ($principal !== NULL && !$this->database->inTransaction()) {
       throw new \LogicException('storyline_actor_additions_transaction_required');
     }
-    if ($pinned_actor_sources !== NULL && !$this->database->inTransaction()) {
-      throw new \LogicException('storyline_actor_source_transaction_required');
-    }
     if (!$this->database->inTransaction()) {
       $transaction = $this->database->startTransaction();
       try {
-        return $this->realizeStorylineNpcsInTransaction($campaign_id, $storyline, $actor_mappings, $room_mappings, $pinned_actor_sources, $principal);
+        return $this->realizeStorylineNpcsInTransaction($campaign_id, $storyline, $actor_mappings, $room_mappings, $principal);
       }
       catch (\Throwable $exception) {
         $transaction->rollBack();
         throw $exception;
       }
     }
-    return $this->realizeStorylineNpcsInTransaction($campaign_id, $storyline, $actor_mappings, $room_mappings, $pinned_actor_sources, $principal);
+    return $this->realizeStorylineNpcsInTransaction($campaign_id, $storyline, $actor_mappings, $room_mappings, $principal);
   }
 
   private function realizeStorylineNpcsInTransaction(
@@ -629,9 +613,9 @@ class StorylineRealizationService {
     array $storyline,
     array $actor_mappings,
     array $room_mappings,
-    ?array $pinned_actor_sources,
     ?AccountInterface $principal,
   ): array {
+    (new CampaignActorIdentityResolver($this->database))->lockCampaign($campaign_id);
     $storyline_data = is_array($storyline['storyline_data'] ?? NULL) ? $storyline['storyline_data'] : [];
     $specs = [];
     $direct_refs = [];
@@ -642,8 +626,7 @@ class StorylineRealizationService {
       if ($actor['spec'] !== NULL) {
         $specs[] = $actor['spec'];
       }
-      // Pinned actor inventory composition is not yet available.
-      elseif ($pinned_actor_sources === NULL) {
+      else {
         $direct_refs[$actor['entity_ref']] = TRUE;
         $specs[] = $actor;
       }
@@ -653,28 +636,6 @@ class StorylineRealizationService {
     if ($versioned) {
       foreach ($storyline_data['metadata']['actor_source_captures'] ?? [] as $capture) {
         $versions[$capture['actor_id']] = $capture['version'];
-      }
-    }
-    if ($pinned_actor_sources !== NULL) {
-      if (!$this->database->inTransaction()) {
-        throw new \LogicException('storyline_actor_source_transaction_required');
-      }
-      $expected = [];
-      foreach ($this->describeStorylineAssets($storyline_data)['actors'] as $actor) {
-        $ref = trim((string) ($actor['entity_ref'] ?? ''));
-        if ($ref !== '') {
-          $expected[$ref] = TRUE;
-        }
-      }
-      if (array_diff_key($expected, $pinned_actor_sources) !== [] || array_diff_key($pinned_actor_sources, $expected) !== []) {
-        throw new \UnexpectedValueException('storyline_actor_source_pins_incomplete');
-      }
-      foreach ($pinned_actor_sources as $ref => $pin) {
-        $this->assertStorylineActorSourcePin((string) $ref, $pin);
-        if (($actor_mappings[$ref]['action'] ?? '') === 'map') {
-          throw new \DomainException('storyline_actor_source_mapping_unverified:' . $ref);
-        }
-        $this->assertStorylineActorSourceLineage((string) $ref, $pin['snapshot']['source']['id']);
       }
     }
     $realized = [];
@@ -693,7 +654,6 @@ class StorylineRealizationService {
 
       $entity_ref = (string) $fields['entity_ref'];
       $mapping = is_array($actor_mappings[$entity_ref] ?? NULL) ? $actor_mappings[$entity_ref] : [];
-      $pin = $pinned_actor_sources[$entity_ref] ?? NULL;
       $source_version = $versioned ? ($versions[$entity_ref] ?? NULL) : NULL;
       $library_actor = NULL;
       if (isset($direct_refs[$entity_ref])) {
@@ -719,19 +679,21 @@ class StorylineRealizationService {
         ->condition('campaign_id', $campaign_id)
         ->condition('instance_id', $instance_id)
         ->range(0, 2);
-      if ($pin !== NULL) {
-        $existing_query->forUpdate();
-      }
+      $existing_query->forUpdate();
       $existing_rows = $existing_query->execute()->fetchAll(\PDO::FETCH_ASSOC);
       if (count($existing_rows) > 1) {
         throw new \UnexpectedValueException('storyline_actor_instance_ambiguous:' . $instance_id);
       }
       $existing = $existing_rows[0] ?? [];
       $source_match = FALSE;
-      if ($existing === [] && $mapping === []) {
-        $existing = $this->findCampaignActorBySource($campaign_id, $entity_ref) ?? [];
-        if ($existing !== []) {
-          $instance_id = (string) $existing['instance_id'];
+      if ($mapping === []) {
+        $source_actor = $this->findCampaignActorBySource($campaign_id, $entity_ref, TRUE);
+        if ($source_actor !== NULL) {
+          if ($existing !== [] && (int) $existing['id'] !== (int) $source_actor['id']) {
+            throw new \UnexpectedValueException('storyline_actor_source_instance_ambiguous:' . $entity_ref);
+          }
+          $existing = $source_actor;
+          $instance_id = (string) $source_actor['instance_id'];
           $source_match = TRUE;
         }
       }
@@ -741,12 +703,16 @@ class StorylineRealizationService {
 
       if ($existing !== []) {
         $existing_state = json_decode((string) ($existing['state_data'] ?? '{}'), TRUE);
+        if ($mapping === [] && is_array($existing_state)
+          && ($existing_state['_campaign_identity']['explicit_clone'] ?? FALSE) === TRUE) {
+          throw new \DomainException('storyline_actor_explicit_mapping_required:' . $entity_ref);
+        }
         $existing_content_id = is_array($existing_state)
           ? trim((string) ($existing_state['content_id'] ?? ''))
           : '';
         $mapping_action = trim((string) ($mapping['action'] ?? ''));
         if (!$source_match && $mapping_action === 'map' && $existing_content_id !== $entity_ref) {
-          $source_actor = $this->findCampaignActorBySource($campaign_id, $entity_ref);
+          $source_actor = $this->findCampaignActorBySource($campaign_id, $entity_ref, TRUE);
           $source_match = $source_actor !== NULL && (int) $source_actor['id'] === (int) $existing['id'];
         }
         if ($source_match && $existing_content_id !== '' && $existing_content_id !== $entity_ref) {
@@ -756,19 +722,7 @@ class StorylineRealizationService {
           if ($versioned && ($existing_state['source_canonical_actor_id'] ?? ($source_match ? $entity_ref : $existing_content_id)) !== $entity_ref) {
             throw new \DomainException('storyline_actor_source_conflict:' . $entity_ref);
           }
-          if ($pin === NULL && (new StorylineActorSourceBindingStorage($this->database))
-            ->isBoundOrMarked((int) $existing['id'], $existing['state_data'] ?? NULL)) {
-            throw new \DomainException('storyline_actor_source_reuse_unverified:' . $entity_ref);
-          }
-          if ($pin !== NULL) {
-            $binding = (new StorylineActorSourceBindingStorage($this->database))->find((int) $existing['id']);
-            if ($binding === NULL || $binding['actor_id'] !== $entity_ref || $binding['source_hash'] !== $pin['snapshot_hash']
-              || (is_array($existing_state) && array_key_exists('storyline_actor_source_hash', $existing_state)
-                && $existing_state['storyline_actor_source_hash'] !== $binding['source_hash'])) {
-              throw new \DomainException('storyline_actor_source_reuse_unverified:' . $entity_ref);
-            }
-          }
-          if ($principal !== NULL && $pin === NULL) {
+          if ($principal !== NULL) {
             $details = [];
             $additional_attributes = [];
             if ($library_actor === NULL && $versioned && is_string($source_version) && $source_version !== '') {
@@ -853,9 +807,7 @@ class StorylineRealizationService {
         $library_actor['uid'] = (int) ($local['uid'] ?? 0);
       }
       else {
-        $library_actor ??= $pin === NULL
-          ? $this->loadStorylineLibraryActor($entity_ref)
-          : $pin['snapshot']['source'];
+        $library_actor ??= $this->loadStorylineLibraryActor($entity_ref);
       }
       if (isset($direct_refs[$entity_ref]) && $library_actor === []) {
         throw new \OutOfBoundsException('storyline_actor_source_missing:' . $entity_ref);
@@ -886,9 +838,9 @@ class StorylineRealizationService {
       $upsert_fields = $library_actor === []
         ? $this->buildStorylineNpcActorFields($campaign_id, $instance_id, $fields)
         : $this->buildStorylineNpcFromLibrary($campaign_id, $instance_id, $fields, $library_actor);
-      if ($pin !== NULL) {
+      if (($mapping['action'] ?? '') === 'clone') {
         $state = json_decode((string) $upsert_fields['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
-        $state['storyline_actor_source_hash'] = $pin['snapshot_hash'];
+        $state['_campaign_identity']['explicit_clone'] = TRUE;
         $upsert_fields['state_data'] = json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
       }
       $authority = $this->actorCommands ?? \Drupal::service('dungeoncrawler_content.actor_command_processor');
@@ -902,7 +854,7 @@ class StorylineRealizationService {
       if ($character_id <= 0) {
         throw new \UnexpectedValueException('storyline_actor_identity_invalid:' . $entity_ref);
       }
-      if ($principal !== NULL && $pin === NULL) {
+      if ($principal !== NULL) {
         [$details, $attributes] = $this->collectStorylineContactAdditions($storyline_data, $entity_ref);
         if ($details !== [] || $attributes !== []) {
           $actor_uuid = $this->database->select('dc_campaign_characters', 'c')
@@ -916,27 +868,6 @@ class StorylineRealizationService {
           }
           $authority->addStorylineDetails($campaign_id, $actor_uuid, $details, $principal, $attributes);
         }
-      }
-      if ($pin !== NULL) {
-        $rows = $this->database->select('dc_campaign_characters', 'c')
-          ->fields('c', array_keys($creation_fields))
-          ->condition('id', $character_id)
-          ->range(0, 2)
-          ->execute()
-          ->fetchAll(\PDO::FETCH_ASSOC);
-        if (count($rows) !== 1) {
-          throw new \UnexpectedValueException('storyline_actor_realization_write_invalid:' . $entity_ref);
-        }
-        foreach ($creation_fields as $key => $expected) {
-          $actual = $rows[0][$key] ?? NULL;
-          if (($expected === NULL) !== ($actual === NULL)
-            || ($expected !== NULL && (string) $actual !== (string) $expected)) {
-            throw new \UnexpectedValueException('storyline_actor_realization_write_invalid:' . $entity_ref . ':' . $key);
-          }
-        }
-        (new StorylineActorSourceBindingStorage($this->database))->record(
-          $character_id, $campaign_id, $instance_id, $entity_ref, (int) $library_actor['id'], $pin['snapshot_hash'],
-        );
       }
 
       if ($this->npcSheetGenerationService !== NULL && $library_actor === []) {
@@ -1231,39 +1162,9 @@ class StorylineRealizationService {
     }
   }
 
-  private function assertStorylineActorSourceLineage(string $entity_ref, int $source_id): void {
-    $row = $this->loadStorylineLibraryActor($entity_ref, TRUE, TRUE);
-    if ($row === [] || (int) ($row['id'] ?? 0) !== $source_id) {
-      throw new \UnexpectedValueException('storyline_actor_source_lineage_missing:' . $entity_ref);
-    }
-  }
-
   private function loadStorylineLibraryActor(string $entity_ref, bool $lock = FALSE, bool $npc_only = FALSE): array {
-    $query = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c')
-      ->condition('campaign_id', 0)
-      ->condition('instance_id', $entity_ref)
-      ->range(0, 2);
-    if ($lock) {
-      if (!$this->database->inTransaction()) {
-        throw new \LogicException('storyline_actor_source_transaction_required');
-      }
-      $query->forUpdate();
-    }
-    $rows = $query->execute()->fetchAll(\PDO::FETCH_ASSOC);
-    if (count($rows) > 1) {
-      throw new \UnexpectedValueException('storyline_actor_source_ambiguous:' . $entity_ref);
-    }
-    $actor = $rows[0] ?? [];
-    if ($actor !== [] && ($actor['instance_id'] ?? NULL) !== $entity_ref) {
-      throw new \UnexpectedValueException('storyline_actor_source_identity_mismatch:' . $entity_ref);
-    }
-    if ($actor !== [] && ((!in_array($actor['type'] ?? '', $npc_only ? ['npc'] : ['pc', 'npc'], TRUE))
-      || (int) ($actor['status'] ?? 0) === 2
-      || ($actor['lifecycle_state'] ?? '') === 'archived')) {
-      throw new \RuntimeException(sprintf('Storyline actor %s is not an available canonical %s.', $entity_ref, $npc_only ? 'NPC' : 'actor'));
-    }
-    return $actor;
+    return (new CampaignActorIdentityResolver($this->database))
+      ->loadSource($entity_ref, $lock, $npc_only);
   }
 
   /**
@@ -2034,11 +1935,7 @@ class StorylineRealizationService {
     $entity_ref = (string) $fields['entity_ref'];
     $state = $this->validateStorylineActorSourceData($entity_ref, $library);
     $state['content_id'] = (string) $fields['entity_ref'];
-    $character_data = json_decode((string) ($library['character_data'] ?? '{}'), TRUE);
-    if (is_array($character_data) && !empty($character_data['canonical_actor_version'])) {
-      $state['source_canonical_actor_id'] = $entity_ref;
-      $state['source_canonical_actor_version'] = $character_data['canonical_actor_version'];
-    }
+    $state['source_canonical_actor_id'] = $entity_ref;
     $runtime['state_data'] = json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     $runtime['character_id'] = (int) $library['id'];
     $runtime['source_character_id'] = (int) $library['id'] ?: NULL;
@@ -2047,6 +1944,17 @@ class StorylineRealizationService {
       ? 'campaign_runtime'
       : (($runtime['role'] ?? '') === 'merchant' ? 'campaign_merchant' : 'campaign_npc');
     return $runtime;
+  }
+
+  public function prepareCanonicalCampaignActor(int $campaign_id, string $instance_id, string $actor_id): array {
+    if (!$this->database->inTransaction()) {
+      throw new \LogicException('campaign_actor_identity_transaction_required');
+    }
+    $source = (new CampaignActorIdentityResolver($this->database))->loadSource($actor_id, TRUE, TRUE);
+    if ($source === []) {
+      throw new \OutOfBoundsException('campaign_actor_source_missing:' . $actor_id);
+    }
+    return $this->buildStorylineNpcFromLibrary($campaign_id, $instance_id, ['entity_ref' => $actor_id], $source);
   }
 
   /**

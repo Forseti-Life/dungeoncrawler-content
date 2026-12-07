@@ -12,6 +12,7 @@ use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomBuildService;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ApplyDungeonCommandsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\DescribePublicationReadinessTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\DecideDungeonWarningsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\DelegateRoomEditorTaskTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ExplainDungeonValidationFindingsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\GenerateDungeonLayoutTool;
@@ -55,7 +56,7 @@ use Drupal\dungeoncrawler_content\Service\EditorSuite\EditorSuiteService;
  * is surface-independent.
  *
  * Publication readiness and publish execute through DungeonEditorService and
- * expose the same findings and hard blockers as the browser route.
+ * expose the same validation findings as the browser route.
  */
 final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
 
@@ -108,6 +109,7 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
       new PlanCanonicalDefinitionPatchTool(),
       new ApplyDungeonCommandsTool($uuid),
       new PublishDungeonVersionTool(),
+      new DecideDungeonWarningsTool(),
     ];
     if ($storylines !== NULL) {
       $tools[] = new ListUnattachedDungeonsTool();

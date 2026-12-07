@@ -54,6 +54,7 @@ class ReactionHandler {
   protected ?EffectApplicationService $effectApplication;
   protected ?CombatEffectModifierService $combatEffectModifier;
   protected ?EffectLifecycleService $effectLifecycle;
+  protected ?SpellCatalogService $spellCatalog;
 
   /**
    * Action traits that trigger Attack of Opportunity.
@@ -76,7 +77,8 @@ class ReactionHandler {
     ?ChampionRuntimeService $champion_runtime = NULL,
     ?EffectApplicationService $effect_application = NULL,
     ?CombatEffectModifierService $combat_effect_modifier = NULL,
-    ?EffectLifecycleService $effect_lifecycle = NULL
+    ?EffectLifecycleService $effect_lifecycle = NULL,
+    ?SpellCatalogService $spell_catalog = NULL
   ) {
     $this->database = $database;
     $this->calculator = $calculator;
@@ -89,6 +91,7 @@ class ReactionHandler {
     $this->effectApplication = $effect_application;
     $this->combatEffectModifier = $combat_effect_modifier;
     $this->effectLifecycle = $effect_lifecycle;
+    $this->spellCatalog = $spell_catalog;
   }
 
   // -----------------------------------------------------------------------
@@ -171,6 +174,58 @@ class ReactionHandler {
       }
 
       $entity_ref = $participant_entity_ref;
+      foreach ($this->availableReactionSpells(
+        $entity_ref,
+        $participant,
+        $triggering_participant,
+        $action_type,
+        $action,
+        $encounter
+      ) as $reaction_spell) {
+        $available[] = $reaction_spell;
+      }
+      $spell_save_target = $this->findActionTargetParticipant(
+        $encounter,
+        $action
+      );
+      if (!empty($participant['reaction_available'])
+        && in_array($action_type, ['spell_save', 'saving_throw'], TRUE)
+        && array_intersect(
+          $action_traits,
+          ['auditory', 'visual']
+        ) !== []
+        && is_array($spell_save_target)
+        && $this->participantKnowsFocusSpell(
+          $entity_ref,
+          'counter_performance'
+        )
+        && (
+          (string) ($participant['team'] ?? '')
+            === (string) ($spell_save_target['team'] ?? '')
+          || (int) $pid === (int) ($spell_save_target['id'] ?? 0)
+        )
+        && $this->participantsWithinHexFeet(
+          $participant,
+          $spell_save_target,
+          60
+        )) {
+        $available[] = [
+          'participant_id' => $pid,
+          'participant_entity_id' => (string) (
+            $participant['entity_id']
+            ?? $participant['entity_ref']
+            ?? $pid
+          ),
+          'participant_name' => $participant['name'] ?? 'Unknown',
+          'reaction_type' => 'counter_performance',
+          'trigger_match' => [
+            'ally_saving_throw_against_auditory_or_visual_effect',
+            ],
+          'save_type' => strtolower((string) (
+            $action['save_type'] ?? ''
+          )),
+        ];
+      }
       if (!empty($participant['reaction_available'])
         && $pid === (int) $actor_id
         && in_array($action_type, ['cast_spell', 'spell'], TRUE)
@@ -680,6 +735,103 @@ class ReactionHandler {
       'result' => NULL,
     ]);
 
+    if ($this->spellCatalog !== NULL) {
+      $reaction_spell = $this->spellCatalog->getSpell((string) $reaction_type);
+      $reaction_contract = is_array(
+        $reaction_spell['reaction'] ?? NULL
+      ) ? $reaction_spell['reaction'] : [];
+      if ($reaction_contract !== []) {
+        $reaction_encounter = $this->store->loadEncounter(
+          (int) $encounter_id
+        );
+        $reaction_participant = is_array($reaction_encounter)
+          ? $this->findParticipantInEncounter(
+            $reaction_encounter,
+            (int) $participant_id
+          )
+          : NULL;
+        $target_ref = (string) (
+          $trigger_action['target_entity_id']
+          ?? $trigger_action['target_id']
+          ?? $trigger_action['actor_entity_id']
+          ?? $trigger_action['actor_id']
+          ?? ''
+        );
+        $post_reaction_effects = [[
+          'effect' => 'cast_reaction_spell',
+          'spell_id' => (string) (
+            $reaction_spell['id'] ?? $reaction_type
+          ),
+          'target_entity_ref' => $target_ref,
+          'reaction_parameters' => is_array(
+            $trigger_action['reaction_parameters'] ?? NULL
+          ) ? $trigger_action['reaction_parameters'] : [],
+          'spell_parameters' => array_filter([
+            'range_ft' => is_numeric(
+              $reaction_contract['range_ft'] ?? NULL
+            ) ? (int) $reaction_contract['range_ft'] : NULL,
+            'cast_at_level' => is_numeric(
+              $trigger_action['reaction_parameters']['cast_at_level'] ?? NULL
+            ) ? (int) $trigger_action['reaction_parameters']['cast_at_level']
+              : NULL,
+          ], static fn(mixed $value): bool => $value !== NULL),
+        ]];
+        if (is_array(
+          $reaction_contract['damage_redirect'] ?? NULL
+        )) {
+          $redirect = $reaction_contract['damage_redirect'];
+          $post_reaction_effects[] = [
+            'effect' => 'damage_redirect',
+            'target_entity_ref' => $target_ref,
+            'redirect_to_entity_ref' => (string) (
+              $reaction_participant['entity_id']
+              ?? $reaction_participant['entity_ref']
+              ?? $participant_id
+            ),
+            'amount' => (int) ($redirect['base_amount'] ?? 0),
+            'per_rank_amount' => (int) (
+              $redirect['per_rank_amount'] ?? 0
+            ),
+            'bypass_resistance' => !empty(
+              $redirect['bypass_resistance']
+            ),
+            'damage' => (int) ($trigger_action['damage'] ?? 0),
+            'damage_type' => (string) (
+              $trigger_action['damage_type'] ?? ''
+            ),
+            'spell_id' => (string) (
+              $reaction_spell['id'] ?? $reaction_type
+            ),
+          ];
+        }
+        if (is_array(
+          $reaction_contract['pending_fortune'] ?? NULL
+        )) {
+          $fortune = $reaction_contract['pending_fortune'];
+          $post_reaction_effects[] = [
+            'effect' => 'pending_roll_fortune',
+            'actor_entity_ref' => (string) (
+              $trigger_action['actor_entity_id']
+              ?? $reaction_participant['entity_id']
+              ?? $participant_id
+            ),
+            'check_kind' => !empty(
+              $fortune['check_kind_from_trigger']
+            ) ? strtolower((string) (
+              $trigger_action['type'] ?? ''
+            )) : strtolower((string) (
+              $fortune['check_kind'] ?? 'check'
+            )),
+          ];
+        }
+        return [
+          'type' => (string) $reaction_type,
+          'spell_id' => (string) ($reaction_spell['id'] ?? $reaction_type),
+          'post_reaction_effects' => $post_reaction_effects,
+        ];
+      }
+    }
+
     switch ($reaction_type) {
       case 'dim_the_light':
         return [
@@ -756,6 +908,12 @@ class ReactionHandler {
             'check_kind' => 'recall_knowledge',
           ]],
         ];
+      case 'counter_performance':
+        return $this->processCounterPerformance(
+          (int) $participant_id,
+          $trigger_action,
+          (int) $encounter_id
+        );
       case 'opportune_riposte':
         if (strtolower((string) (
           $trigger_action['choice'] ?? 'strike'
@@ -1305,6 +1463,202 @@ class ReactionHandler {
         }
         return ['error' => "Unknown reaction type: {$reaction_type}"];
     }
+  }
+
+  /**
+   * Resolve ordinary or focus reaction spells from canonical actor spell lists.
+   *
+   * @return array<int, array<string, mixed>>
+   */
+  private function availableReactionSpells(
+    array $entity,
+    array $reactor,
+    ?array $triggering_participant,
+    string $action_type,
+    array $action,
+    array $encounter
+  ): array {
+    if ($this->spellCatalog === NULL
+      || !is_array($triggering_participant)) {
+      return [];
+    }
+    $available = [];
+    foreach ($this->participantSpellIds($entity) as $spell_id) {
+      $spell = $this->spellCatalog->getSpell($spell_id);
+      $reaction = is_array($spell['reaction'] ?? NULL)
+        ? $spell['reaction']
+        : [];
+      $trigger_actions = array_map(
+        'strtolower',
+        array_map('strval', array_filter(
+          array_merge(
+            (array) ($reaction['trigger_actions'] ?? []),
+            [(string) ($reaction['trigger_action'] ?? '')]
+          )
+        ))
+      );
+      if ($reaction === []
+        || !in_array(strtolower($action_type), $trigger_actions, TRUE)) {
+        continue;
+      }
+      $range_ft = is_numeric($reaction['range_ft'] ?? NULL)
+        ? (int) $reaction['range_ft']
+        : 0;
+      $reaction_target = $triggering_participant;
+      $reaction_target_mode = strtolower((string) (
+        $reaction['target'] ?? 'triggering_actor'
+      ));
+      if ($reaction_target_mode === 'damaged_ally') {
+        $reaction_target = $this->findActionTargetParticipant(
+          $encounter,
+          $action
+        );
+      }
+      elseif ($reaction_target_mode === 'self') {
+        $reaction_target = $reactor;
+        if ((int) ($reactor['id'] ?? 0)
+          !== (int) ($action['actor_id'] ?? 0)) {
+          continue;
+        }
+      }
+      if (!is_array($reaction_target)
+        || (!empty($reaction['requires_ally_target'])
+          && (string) (
+            $reaction_target['team'] ?? ''
+          ) !== (string) ($reactor['team'] ?? ''))) {
+        continue;
+      }
+      if ($range_ft > 0
+        && !$this->participantsWithinHexFeet(
+          $reactor,
+          $reaction_target,
+          $range_ft
+        )) {
+        continue;
+      }
+      $immunity_id = strtolower(trim((string) (
+        $reaction['temporary_immunity_definition_id'] ?? ''
+      )));
+      $target_ref = (string) (
+        $reaction_target['entity_id']
+        ?? $reaction_target['id']
+        ?? ''
+      );
+      if ($immunity_id !== ''
+        && $this->combatEffectModifier !== NULL
+        && $this->combatEffectModifier->hasActiveEffect(
+          $target_ref,
+          $immunity_id
+        )) {
+        continue;
+      }
+      $available[] = [
+        'participant_id' => (int) ($reactor['id'] ?? 0),
+        'participant_entity_id' => (string) (
+          $reactor['entity_id']
+          ?? $reactor['entity_ref']
+          ?? $reactor['id']
+          ?? ''
+        ),
+        'participant_name' => (string) (
+          $reactor['name'] ?? 'Unknown'
+        ),
+        'reaction_type' => (string) (
+          $spell['id'] ?? $spell_id
+        ),
+        'trigger_match' => [
+          strtolower((string) (
+            $reaction['trigger_action'] ?? $action_type
+          )),
+        ],
+        'required_parameters' => $this->reactionRequiredParameters(
+          $reaction
+        ),
+      ];
+    }
+    return $available;
+  }
+
+  /**
+   * @return array<int, array<string, string>>
+   */
+  private function reactionRequiredParameters(array $reaction): array {
+    $parameters = [];
+    foreach ((array) (
+      $reaction['resume_outcomes'] ?? []
+    ) as $outcome) {
+      if (!is_array($outcome)) {
+        continue;
+      }
+      $name = trim((string) (
+        $outcome['destination_parameter'] ?? ''
+      ));
+      if ($name !== '') {
+        $parameters[] = [
+          'name' => $name,
+          'type' => 'hex',
+        ];
+      }
+    }
+    return array_values(array_unique(
+      $parameters,
+      SORT_REGULAR
+    ));
+  }
+
+  /**
+   * @return array<int, string>
+   */
+  private function participantSpellIds(array $entity): array {
+    $sources = [
+      $entity['focus_spells'] ?? NULL,
+      $entity['known_spells'] ?? NULL,
+      $entity['prepared_spells'] ?? NULL,
+      $entity['spells']['focus_spells'] ?? NULL,
+      $entity['spells']['known_spells'] ?? NULL,
+      $entity['spells']['prepared_spells'] ?? NULL,
+      $entity['spells']['repertoire'] ?? NULL,
+      $entity['spellcasting']['entries'] ?? NULL,
+    ];
+    $ids = [];
+    $walk = static function (
+      mixed $value,
+      array &$ids
+    ) use (&$walk): void {
+      if (is_string($value) || is_numeric($value)) {
+        $id = trim((string) $value);
+        if ($id !== '') {
+          $ids[] = $id;
+        }
+        return;
+      }
+      if (!is_array($value)) {
+        return;
+      }
+      $direct = $value['spell_id']
+        ?? $value['id']
+        ?? $value['name']
+        ?? NULL;
+      if ($direct !== NULL) {
+        $id = trim((string) $direct);
+        if ($id !== '') {
+          $ids[] = $id;
+        }
+      }
+      foreach ($value as $key => $child) {
+        if (in_array($key, ['id', 'spell_id', 'name'], TRUE)) {
+          continue;
+        }
+        $walk($child, $ids);
+      }
+    };
+    foreach ($sources as $source) {
+      $walk($source, $ids);
+    }
+    return array_values(array_unique(array_filter(
+      $ids,
+      static fn(string $id): bool => trim($id) !== ''
+    )));
   }
 
   private function participantKnowsFocusSpell(
@@ -2183,6 +2537,89 @@ class ReactionHandler {
         && !empty($this->decodeEntityRef($reactor)['rage_state']['come_and_get_me']),
       default => FALSE,
     };
+  }
+
+  private function processCounterPerformance(
+    int $participant_id,
+    array $trigger_action,
+    int $encounter_id
+  ): array {
+    $encounter = $this->store->loadEncounter($encounter_id);
+    if (!is_array($encounter)) {
+      throw new \RuntimeException(
+        'Counter Performance encounter is unavailable.'
+      );
+    }
+    $performer = NULL;
+    $target = $this->findActionTargetParticipant(
+      $encounter,
+      $trigger_action
+    );
+    foreach ((array) ($encounter['participants'] ?? []) as $participant) {
+      if ((int) ($participant['id'] ?? 0) === $participant_id) {
+        $performer = $participant;
+        break;
+      }
+    }
+    if (!is_array($performer) || !is_array($target)) {
+      throw new \RuntimeException(
+        'Counter Performance performer or save target is unavailable.'
+      );
+    }
+    $entity = $this->decodeEntityRef($performer);
+    $performance_bonus = $entity['performance_bonus']
+      ?? $entity['skill_modifiers']['performance']
+      ?? $entity['skills']['performance']['modifier']
+      ?? $entity['skills']['Performance']['modifier']
+      ?? NULL;
+    if (!is_numeric($performance_bonus)) {
+      throw new \RuntimeException(
+        'Counter Performance requires a canonical Performance modifier.'
+      );
+    }
+    $roll = $this->numberGeneration->rollPathfinderDie(
+      20,
+      NULL,
+      'counter_performance'
+    );
+    $total = $roll + (int) $performance_bonus;
+    $target_entity = $this->decodeEntityRef($target);
+    $target_entity['pending_saving_throw_replacement'] = [
+      'source' => 'counter_performance',
+      'save_type' => strtolower((string) (
+        $trigger_action['save_type'] ?? ''
+      )),
+      'spell_id' => (string) ($trigger_action['spell_id'] ?? ''),
+      'roll' => $roll,
+      'total' => $total,
+      'performance_type' => in_array(
+        'auditory',
+        array_map(
+          'strtolower',
+          (array) ($trigger_action['traits'] ?? [])
+        ),
+        TRUE
+      ) ? 'auditory' : 'visual',
+    ];
+    $this->store->updateParticipant(
+      (int) ($target['id'] ?? 0),
+      ['entity_ref' => json_encode(
+        $target_entity,
+        JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+      )]
+    );
+    return [
+      'type' => 'counter_performance',
+      'performance_roll' => $roll,
+      'performance_bonus' => (int) $performance_bonus,
+      'performance_total' => $total,
+      'protected_target_entity_ref' => (string) (
+        $target['entity_id'] ?? $target['id'] ?? ''
+      ),
+      'save_type' => strtolower((string) (
+        $trigger_action['save_type'] ?? ''
+      )),
+    ];
   }
 
   /**

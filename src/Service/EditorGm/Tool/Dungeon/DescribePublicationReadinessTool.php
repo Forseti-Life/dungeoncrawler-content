@@ -16,7 +16,7 @@ final class DescribePublicationReadinessTool implements EditorGmToolInterface {
     return new EditorGmToolDefinition(
       'describe_publication_readiness',
       EditorGmToolDefinition::FAMILY_VALIDATION,
-      'Run publication-profile validation and active-campaign guard checks for the active dungeon draft.',
+      'Run publication-profile validation for the active dungeon draft.',
       FALSE,
       'DungeonEditorService::publicationReadiness()',
     );

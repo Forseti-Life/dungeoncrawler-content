@@ -173,9 +173,11 @@ class CharacterCreationGmService {
         ? ['scope' => 'campaign_instance', 'campaign_id' => $campaign_id]
         : ['scope' => ($record->lifecycle_state ?? '') === 'draft_library' ? 'draft' : 'template']),
       'type' => $type,
-      'base_revision' => (int) ($record->version ?? 0),
       'payload' => $payload,
     ];
+    if ($campaign_id === 0) {
+      $command['base_revision'] = (int) ($record->version ?? 0);
+    }
 
     return $execute
       ? $this->characterManager->executeActorCommand($command)
@@ -262,8 +264,9 @@ class CharacterCreationGmService {
   public function autofillDraft(int $character_id, array $preferences = []): array {
     $draft = $this->getDraft($character_id);
     $plan = $this->planUpdates($character_id, $preferences);
-    if ($plan['blocking_errors'] !== []) {
-      throw new \InvalidArgumentException('Character updates failed validation: ' . implode('; ', array_column($plan['blocking_errors'], 'message')), 422);
+    $blocking_errors = $this->autofillBlockingErrors($plan);
+    if ($blocking_errors !== []) {
+      throw new \InvalidArgumentException('Character updates failed validation: ' . implode('; ', array_column($blocking_errors, 'message')), 422);
     }
     $kept = array_keys($plan['updates']);
     $seed = $character_id . ':' . $draft['revision'];
@@ -283,6 +286,15 @@ class CharacterCreationGmService {
       // (a specialist wizard's school spells); those are taken first.
       $required = array_values(array_intersect($options, $choice['required_from']['options'] ?? []));
       $required = array_slice($required, 0, $choice['required_from']['count'] ?? 0);
+      if ($field === 'trained_skills') {
+        $required = array_values(array_unique([
+          ...$required,
+          ...array_intersect($options, $this->plannedCandidate['trained_skills'] ?? []),
+        ]));
+        if (count($required) > $choice['selection_count']) {
+          throw new \RuntimeException("character_wizard_granted_skills_exceed_selection_count: step {$issue['step']} {$field}");
+        }
+      }
       $value = empty($choice['multiple']) ? $options[0] : array_slice(array_values(array_unique([...$required, ...$options])), 0, $choice['selection_count']);
       // A feat's own sub-choice is stored inside feat_selections.
       $path = explode('][', $field);
@@ -290,8 +302,9 @@ class CharacterCreationGmService {
         ? ['feat_selections' => array_replace($this->plannedCandidate['feat_selections'] ?? [], [$path[1] => [$path[2] => $value] + ($this->plannedCandidate['feat_selections'][$path[1]] ?? [])])]
         : [$field => $value];
       $plan = $this->planUpdates($character_id, $patch + $plan['updates']);
-      if ($plan['blocking_errors'] !== []) {
-        throw new \RuntimeException("character_wizard_offered_option_rejected: step {$issue['step']} {$field} = " . json_encode($value) . ': ' . implode('; ', array_column($plan['blocking_errors'], 'message')));
+      $blocking_errors = $this->autofillBlockingErrors($plan);
+      if ($blocking_errors !== []) {
+        throw new \RuntimeException("character_wizard_offered_option_rejected: step {$issue['step']} {$field} = " . json_encode($value) . ': ' . implode('; ', array_column($blocking_errors, 'message')));
       }
       $chosen[$field] = implode(', ', array_map(static fn(string $id): string => ucfirst(trim(preg_split('/ [-—] /u', (string) $choice['options'][$id])[0])), (array) $value));
     }
@@ -307,6 +320,31 @@ class CharacterCreationGmService {
       . "\n\n" . ($result['validation']['ready'] ? 'Every choice is filled in. You can change any of them.' : 'Your character still needs a name.');
 
     return $result;
+  }
+
+  /**
+   * Allow projected grants to remain incomplete until the skill choice.
+   */
+  private function autofillBlockingErrors(array $plan): array {
+    if (array_key_exists('trained_skills', $plan['updates'])) {
+      return $plan['blocking_errors'];
+    }
+    foreach ($plan['validation']['steps'] as $step) {
+      $choice = $step['choices']['trained_skills'] ?? NULL;
+      if (!is_array($choice) || empty($choice['multiple']) || !isset($choice['selection_count'])) {
+        continue;
+      }
+      $skills = $this->plannedCandidate['trained_skills'] ?? [];
+      if (!is_array($skills) || $skills === [] || count($skills) >= $choice['selection_count']
+        || count(array_unique($skills)) !== count($skills)
+        || array_diff($skills, array_keys($choice['options'] ?? [])) !== []) {
+        return $plan['blocking_errors'];
+      }
+      return array_values(array_filter($plan['blocking_errors'], static fn(array $issue): bool =>
+        $issue['field'] !== 'trained_skills' || $issue['step'] !== $step['number']
+      ));
+    }
+    return $plan['blocking_errors'];
   }
 
   /**
@@ -331,8 +369,7 @@ class CharacterCreationGmService {
    * Save wizard choices through the typed actor command.
    *
    * Executes actor.build.apply_choices: the actor authority owns the command
-   * identity, idempotent receipt, revision and history; this service remains
-   * the owner of the creation rules that decide what the choices mean.
+   * write; this service owns the creation rules that decide what choices mean.
    */
   public function applyDraftUpdates(int $character_id, int $expected_revision, array $updates): array {
     $receipt = $this->actorCommand($character_id, 'actor.build.apply_choices', ['choices' => $updates], TRUE);
@@ -343,16 +380,20 @@ class CharacterCreationGmService {
     }
     $saved = $this->getDraft($character_id);
 
-    return [
+    $result = [
       'draft' => $saved,
-      'inspected_revision' => $expected_revision,
-      'applied_to_revision' => $receipt['applied_from_revision'],
       'applied_fields' => $receipt['applied_fields'],
       'validation' => $this->validateData($saved['payload'], $saved['campaign_id']),
       'next_steps' => $receipt['next_steps'],
       'assistant_response' => $receipt['assistant_response'],
-      'receipt' => ['command_id' => $receipt['command_id'], 'command_type' => $receipt['command_type'], 'new_revision' => $receipt['new_revision']],
+      'receipt' => ['command_id' => $receipt['command_id'], 'command_type' => $receipt['command_type']],
     ];
+    if ($saved['campaign_id'] === 0) {
+      $result['inspected_revision'] = $expected_revision;
+      $result['applied_to_revision'] = $receipt['applied_from_revision'];
+      $result['receipt']['new_revision'] = $receipt['new_revision'];
+    }
+    return $result;
   }
 
   /**

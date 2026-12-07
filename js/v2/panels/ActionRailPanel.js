@@ -1604,6 +1604,13 @@ export class ActionRailPanel {
   buildContractAtomicActionEntries(context) {
     const allowed = new Set([
       'strike',
+      'leap',
+      'release',
+      'stand',
+      'drop_prone',
+      'hold_position',
+      'actor_decision_accept',
+      'actor_decision_refuse',
       'raise_shield',
       'interact',
       'talk',
@@ -2441,6 +2448,9 @@ export class ActionRailPanel {
         .replace(/[_-]+/g, ' ');
       const repeatedItemMove = Boolean(sustained.sustain_repeat);
       const sustainRequired = sustained.sustain_required !== false;
+      const repeatAction = sustained.repeat_action;
+      const dismissible = sustained.sustain_required !== false
+        || (sustained.dismissible ?? !repeatAction);
       const sustainedGmInputs = Array.isArray(sustained.gm_runtime_inputs)
         ? sustained.gm_runtime_inputs
         : [];
@@ -2490,6 +2500,27 @@ export class ActionRailPanel {
         },
         actionLabel: 'Sustain',
       }) : '';
+      const repeatEntry = repeatAction ? this.renderActionRailEntry({
+        execute: 'repeat_aoe_action',
+        title: `${String(repeatAction.label || `Expand ${spellLabel}`)}`,
+        summary: buildActionRailEntrySummary([
+          '1 action',
+          'Once per turn',
+          'Growing area',
+        ]),
+        disabled: this.isActionRailExecutionDisabled(
+          1,
+          context,
+          !this.isServerActionAvailable(context, 'repeat_aoe_action')
+        ),
+        dataset: {
+          spellId,
+          actionCost: '1',
+          targeting: 'none',
+          targetRequired: '0',
+        },
+        actionLabel: String(repeatAction.action_label || 'Expand'),
+      }) : '';
       const level = Number(sustained.cast_rank || 0);
       if (!entriesByLevel.has(level)) {
         entriesByLevel.set(level, []);
@@ -2497,7 +2528,10 @@ export class ActionRailPanel {
       if (sustainEntry) {
         entriesByLevel.get(level).push(sustainEntry);
       }
-      const dismissEntry = this.renderActionRailEntry({
+      if (repeatEntry) {
+        entriesByLevel.get(level).push(repeatEntry);
+      }
+      const dismissEntry = dismissible ? this.renderActionRailEntry({
         execute: 'dismiss_spell',
         title: `Dismiss ${spellLabel}`,
         summary: buildActionRailEntrySummary([
@@ -2511,8 +2545,10 @@ export class ActionRailPanel {
           targetRequired: '0',
         },
         actionLabel: 'Dismiss',
-      });
-      entriesByLevel.get(level).push(dismissEntry);
+      }) : '';
+      if (dismissEntry) {
+        entriesByLevel.get(level).push(dismissEntry);
+      }
     });
 
     const totalEntries = Array.from(entriesByLevel.values()).reduce((sum, group) => sum + group.length, 0);

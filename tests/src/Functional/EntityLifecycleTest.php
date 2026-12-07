@@ -44,7 +44,6 @@ class EntityLifecycleTest extends BrowserTestBase {
     $spawn_payload = [
       'type' => $fixture['type'],
       'instanceId' => 'test-goblin-1',
-      'characterId' => $fixture['characterId'],
       'locationType' => $fixture['locationType'],
       'locationRef' => $fixture['locationRef'],
       'stateData' => $fixture['stateData'],

@@ -35,6 +35,9 @@ use Drupal\dungeoncrawler_content\Service\Actor\ActorDefinitionMirror;
  *                                    ActorDefinitionMirror
  *  - actor (trap, obstacle, party) -> dc_canonical_actors, until those
  *                                    placeables get their own home
+ *
+ * This service owns canonical actor definitions. Published world positions
+ * are spatial data and must be represented by their H3 locations.
  */
 class CanonicalDefinitionService {
 
@@ -438,6 +441,16 @@ class CanonicalDefinitionService {
    */
   public function validateDefinition(string $family, array $payload): array {
     $findings = $this->validator->validate($this->schemaForFamily($family), $payload);
+    if ($family === 'item'
+      && isset($payload['item_id'], $payload['content_id'])
+      && $payload['item_id'] !== $payload['content_id']) {
+      $findings[] = [
+        'code' => 'item_identity_mismatch',
+        'pointer' => '/content_id',
+        'schema_pointer' => '#/properties/content_id',
+        'message' => 'content_id must match item_id.',
+      ];
+    }
     if ($findings === [] && $family === 'obstacle' && isset($payload['footprint'])) {
       if (count($payload['footprint']) > 1
         && (($payload['movable'] ?? NULL) !== FALSE || ($payload['movement']['blocks_movement'] ?? NULL) !== TRUE)) {
@@ -868,45 +881,6 @@ class CanonicalDefinitionService {
   }
 
   /**
-   * Removes only redundant registry IDs from the validated item snapshots.
-   *
-   * @param array<string, string> $expected_hashes
-   *   Canonical item IDs keyed to their validated payload hashes.
-   */
-  public function repairRedundantItemContentIds(array $expected_hashes): array {
-    $transaction = $this->database->startTransaction();
-    $receipts = [];
-    try {
-      ksort($expected_hashes, SORT_STRING);
-      foreach ($expected_hashes as $id => $expected_hash) {
-        $id = (string) $id;
-        $row = $this->database->select('dungeoncrawler_content_registry', 'r')
-          ->fields('r', ['schema_data', 'version'])
-          ->condition('content_type', $this->registryContentType('item'))
-          ->condition('content_id', $id)
-          ->forUpdate()->execute()->fetchAssoc();
-        if (!$row) {
-          throw new \DomainException('Canonical item no longer exists: ' . $id);
-        }
-        $payload = json_decode($row['schema_data'], TRUE, 512, JSON_THROW_ON_ERROR);
-        if (!hash_equals($expected_hash, hash('sha256', serialize($payload)))) {
-          throw new \DomainException('Canonical item changed since validation: ' . $id);
-        }
-        if (($payload['content_id'] ?? NULL) !== $id || ($payload['item_id'] ?? NULL) !== $id) {
-          throw new \DomainException('Canonical item IDs disagree; no field was removed: ' . $id);
-        }
-        unset($payload['content_id']);
-        $receipts[] = $this->saveDefinition('item', $id, $payload, $row['version']);
-      }
-    }
-    catch (\Throwable $exception) {
-      $transaction->rollBack();
-      throw $exception;
-    }
-    return $receipts;
-  }
-
-  /**
    * Whether an actor definition is a creature.
    *
    * A creature is an actor definition whose `state_data.class` is exactly
@@ -1027,6 +1001,9 @@ class CanonicalDefinitionService {
     $definition_id = $create_request ? $payload_id : trim($definition_id);
     if ($definition_id !== $payload_id) {
       throw new \InvalidArgumentException('definition_id_mismatch');
+    }
+    if ($family === 'item') {
+      $payload = CanonicalItemVersionStorage::synchronizeIdentity($definition_id, $payload);
     }
     $name = trim((string) ($payload[$this->nameProperty($family)] ?? ''));
     if ($name === '') {

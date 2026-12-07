@@ -8,7 +8,7 @@ import {
   shouldSubmitEditorGmKey,
 } from './v2/editor/EditorGmChatClient.js?v=20261118-format-5';
 import { StorylineFlowGraph } from './v2/editor/StorylineFlowGraph.js?v=20261117-review-2';
-import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=20261202-district-room-list-3';
+import { renderInlineWarningReview, setInlineWarningAvailability } from './v2/editor/EditorDraftStatusCard.js?v=20261207-district-warning-sidebar-1';
 
 (function (Drupal, once, drupalSettings) {
   'use strict';
@@ -32,7 +32,10 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
       tabs: storylineStatusTabs,
       missing: storylineStatusMissing,
     } = elements;
-    renderWarningReview(elements.warningReview, current);
+    renderInlineWarningReview(elements.warningReview, current, {
+      ...elements.warningOptions(current),
+      onWarningDecision: elements.onWarningDecision,
+    });
     const percent = Number(current.completion_percent || 0);
     if (storylineStatusPercent) {
       storylineStatusPercent.textContent = `${percent}%`;
@@ -62,7 +65,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
     }
     if (storylineStatusCounts) {
       const counts = current.counts || {};
-      storylineStatusCounts.textContent = `${Number(counts.scenes || 0)} scenes · ${Number(counts.conflicts || 0)} conflicts · ${Number(counts.narrative_beats_complete || 0)}/6 beats · ${Number(counts.adventure_requirements_complete || 0)}/4 adventure requirements`;
+      storylineStatusCounts.textContent = `${Number(counts.scenes || 0)} scenes · ${Number(counts.conflicts || 0)} conflicts · ${Number(counts.narrative_beats_complete || 0)}/6 beats authored · ${Number(counts.adventure_requirements_complete || 0)}/4 adventure requirements authored · ${Number(counts.progression_checks_deferred || 0)} checks deferred`;
     }
     if (storylineStatusTabs) {
       const stages = new Map(
@@ -272,6 +275,11 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
         const storylineStatusMissing = document.querySelector('[data-storyline-status-missing]');
         const storylineStatusElements = {
           warningReview: document.querySelector('[data-storyline-status] [data-editor-warning-review]'),
+          warningOptions: (status) => {
+            storylineWarningStatus = status;
+            return warningAvailability();
+          },
+          onWarningDecision: (id, accepted, status) => decideWarning(id, accepted, status),
           percent: storylineStatusPercent,
           progress: storylineStatusProgress,
           validity: storylineStatusValidity,
@@ -331,6 +339,13 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
         let draftTemplateId = '';
         let draftDirty = false;
         let draftCanEdit = false;
+        let storylineLoading = false;
+        let storylineWarningStatus = null;
+        let warningNeedsRefresh = false;
+        let warningQueueActive = false;
+        let warningGeneration = 0;
+        const warningQueue = [];
+        const pendingWarningIds = new Set();
         const dungeonEditorHref = (template, id) => {
           const href = String(template || '').replace('{object_id}', encodeURIComponent(String(id || '')));
           if (!href || !draftId) {
@@ -370,6 +385,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
         // The saved record each row or sub-row was loaded from, so fields the
         // form does not show survive a save.
         const rowSource = new WeakMap();
+        const institutionImageState = new WeakMap();
         let draftIsOwner = false;
         let draftLibrary = new Map();
         let assistantBusy = false;
@@ -401,8 +417,10 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             loadStateEl.dataset.loadState = state;
           }
           const loading = state === 'loading';
+          storylineLoading = loading;
           wizard.setAttribute('aria-busy', String(loading));
           wizard.inert = loading;
+          updateWarningAvailability();
         }
 
         function updateDraftUrl() {
@@ -423,6 +441,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
         function markDraftDirty() {
           draftDirty = true;
           setDraftStatus(draftId ? `Unsaved changes (draft ${draftId.slice(0, 8)}, rev ${draftRevision})` : 'Unsaved changes');
+          updateWarningAvailability();
         }
 
         function setPublishStatus(text, state = 'idle') {
@@ -549,6 +568,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
           wizard.querySelectorAll('[data-gm-assistant-prompt]').forEach((button) => {
             button.disabled = busy;
           });
+          updateWarningAvailability();
         }
 
         function applyWorkActionButtons(progress) {
@@ -601,7 +621,8 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
               item[key] = (row.querySelector(`[data-col-field="${key}"]`)?.value || '').trim();
             });
             return { row, item };
-          }).filter(({ item }) => Object.values(item).some((value) => value !== ''));
+          }).filter(({ item }) => Object.entries(item).some(([key, value]) => value !== ''
+            && !(collection === 'conflict_entries' && key === 'status' && value === 'active')));
         }
 
         function listFromCollection(collection, keys) {
@@ -839,6 +860,8 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
                 generate.disabled = true;
                 generate.textContent = 'Waiting on image provider…';
                 label.textContent = 'Generating institution image…';
+                const imageState = institutionImageState.get(row);
+                const request = ++imageState.request;
                 try {
                   if (!csrfToken) csrfToken = await fetchCsrfToken();
                   const response = await fetch(
@@ -856,10 +879,14 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
                   if (!response.ok) {
                     throw new Error(body?.error?.message || body?.error?.code || `institution_image_${response.status}`);
                   }
-                  const source = rowSource.get(row) || {};
-                  source.preview_url = body.data.preview_url;
-                  source.image_versions = body.data.versions || [];
-                  rowSource.set(row, source);
+                  if (typeof body?.data?.preview_url !== 'string' || !Array.isArray(body?.data?.versions)) {
+                    throw new Error('institution_image_response_invalid');
+                  }
+                  if (institutionImageState.get(row) === imageState && imageState.request === request) {
+                    imageState.previewUrl = body.data.preview_url;
+                    imageState.versions = body.data.versions;
+                    imageState.error = '';
+                  }
                   label.textContent = 'Institution image generated.';
                   generate.textContent = 'Regenerate image';
                   updateCollectionObjectMedia(collection, row, fallbackLabel);
@@ -909,25 +936,32 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             ? (kind === 'dungeon' ? dungeonEditorHref(template, id) : template.replace('{object_id}', encodeURIComponent(id)))
             : '';
           const source = rowSource.get(row) || {};
+          let imageState = institutionImageState.get(row);
+          if (kind === 'institution' && (!imageState || imageState.id !== id)) {
+            imageState = { id, previewUrl: '', versions: [], loaded: false, error: '', request: 0 };
+            institutionImageState.set(row, imageState);
+          }
           const preview = media.querySelector('.gm-storyline-wizard__object-preview');
           const label = preview.querySelector('.gm-storyline-wizard__object-preview-label');
           preview.querySelectorAll('img').forEach((image) => image.remove());
-          if ((kind === 'actor' && source.portrait_url) || (kind === 'institution' && source.preview_url)) {
+          if ((kind === 'actor' && source.portrait_url) || (kind === 'institution' && imageState.previewUrl)) {
             const image = document.createElement('img');
-            image.src = kind === 'actor' ? source.portrait_url : source.preview_url;
+            image.src = kind === 'actor' ? source.portrait_url : imageState.previewUrl;
             image.alt = `${fallbackLabel} ${kind === 'actor' ? 'portrait' : 'image'}`;
             image.className = 'gm-storyline-wizard__object-portrait';
             preview.prepend(image);
             label.textContent = `${fallbackLabel} ${kind === 'actor' ? 'portrait' : 'image'}`;
             media.querySelector('button').textContent = kind === 'actor' ? 'Regenerate portrait' : 'Regenerate image';
           } else {
-            label.textContent = kind === 'actor'
+            label.textContent = kind === 'institution' && imageState.error
+              ? `Institution image history failed: ${imageState.error}`
+              : kind === 'actor'
               ? `Portrait not generated · ${fallbackLabel}`
               : `${kind === 'institution' ? 'Institution' : (kind === 'dungeon' ? 'Dungeon' : 'Room')} preview · ${fallbackLabel}`;
           }
           if (kind === 'institution') {
             const versionSelect = media.querySelector('[data-institution-image-version]');
-            const versions = Array.isArray(source.image_versions) ? source.image_versions : [];
+            const versions = imageState.versions;
             versionSelect.replaceChildren();
             versions.forEach((version) => {
               const option = document.createElement('option');
@@ -936,23 +970,35 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
               versionSelect.appendChild(option);
             });
             versionSelect.hidden = versions.length < 2;
-            if (id && !source.image_versions_loaded) {
-              source.image_versions_loaded = true;
-              rowSource.set(row, source);
+            if (id && !imageState.loaded) {
+              imageState.loaded = true;
+              const request = ++imageState.request;
               const historyUrl = objectImageUrlTemplate
                 .replace('{draft_id}', encodeURIComponent(draftId))
                 .replace('{kind}', 'institution')
                 .replace('{object_id}', encodeURIComponent(id));
               fetch(historyUrl, { credentials: 'same-origin' })
-                .then((response) => response.json().catch(() => ({})))
+                .then(async (response) => {
+                  const body = await response.json();
+                  if (!response.ok) {
+                    throw new Error(body?.error?.message || body?.error?.code || `image_history_${response.status}`);
+                  }
+                  if (typeof body?.data?.preview_url !== 'string' || !Array.isArray(body?.data?.versions)) {
+                    throw new Error('institution_image_history_response_invalid');
+                  }
+                  return body;
+                })
                 .then((body) => {
-                  const latest = rowSource.get(row) || source;
-                  latest.preview_url = body?.data?.preview_url || latest.preview_url || '';
-                  latest.image_versions = body?.data?.versions || [];
-                  rowSource.set(row, latest);
+                  if (institutionImageState.get(row) !== imageState || imageState.request !== request) return;
+                  imageState.previewUrl = body.data.preview_url;
+                  imageState.versions = body.data.versions;
                   updateCollectionObjectMedia(collection, row, fallbackLabel);
                 })
-                .catch(() => {});
+                .catch((error) => {
+                  if (institutionImageState.get(row) !== imageState || imageState.request !== request) return;
+                  imageState.error = error.message;
+                  label.textContent = `Institution image history failed: ${error.message}`;
+                });
             }
           }
           media.querySelectorAll('a').forEach((link) => {
@@ -1111,7 +1157,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             }
             return null;
           };
-          const buildApproach = (choice) => {
+          const buildApproach = (choice, source) => {
             if (!choice.approach_visibility) {
               return {};
             }
@@ -1124,16 +1170,24 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
               // Kept as typed when it does not parse, so validation reports it.
               approach.reveal_when = parseApproachReveal(choice.approach_reveal) || { unparsed: choice.approach_reveal };
             }
-            if (choice.approach_reward_xp !== '' || choice.approach_reward_gold !== '') {
-              approach.rewards = { xp: Number(choice.approach_reward_xp || 0), gold: Number(choice.approach_reward_gold || 0), items: [] };
+            const savedRewards = source?.approach?.rewards;
+            if (choice.approach_reward_xp !== '' || choice.approach_reward_gold !== '' || savedRewards) {
+              const rewards = { ...(savedRewards || {}) };
+              if (choice.approach_reward_xp !== '') rewards.xp = Number(choice.approach_reward_xp);
+              else delete rewards.xp;
+              if (choice.approach_reward_gold !== '') rewards.gold = Number(choice.approach_reward_gold);
+              else delete rewards.gold;
+              if (!Object.hasOwn(rewards, 'items')) rewards.items = [];
+              approach.rewards = rewards;
             }
             return { approach };
           };
-          const choiceDraftRows = listFromCollection('branch_choice_entries', collections.branch_choice_entries);
+          const choiceEntries = entriesFromCollection('branch_choice_entries', collections.branch_choice_entries);
+          const choiceDraftRows = choiceEntries.map(({ item }) => item);
           const decisionIdFor = createIdentifierAllocator(choiceDraftRows.map((choice) => choice.decision_id));
           const choiceIdFor = createIdentifierAllocator(choiceDraftRows.map((choice) => choice.choice_id));
-          const branchChoices = choiceDraftRows
-            .filter((choice) => [
+          const branchChoices = choiceEntries
+            .filter(({ item: choice }) => [
               'decision_id',
               'source_task_id',
               'choice_id',
@@ -1144,7 +1198,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
               'target_task_id',
               'target_scene_id',
             ].some((key) => choice[key] !== ''))
-            .map((choice, index) => ({
+            .map(({ item: choice, row }, index) => ({
             decision_id: choice.decision_id || decisionIdFor(choice.source_task_id || choice.label || `decision-${index + 1}`, `${storylineId}-decision`),
             source_task_id: choice.source_task_id,
             choice_id: choice.choice_id || choiceIdFor(choice.label || choice.trigger_condition || `choice-${index + 1}`, `${storylineId}-choice`),
@@ -1184,7 +1238,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
               ? choice.target_scene_id
               : choice.target_scene_id || primarySceneId,
             terminal: choice.terminal === 'true',
-            ...buildApproach(choice),
+            ...buildApproach(choice, rowSource.get(row)),
           }));
           const conflictDraftRows = listFromCollection('conflict_entries', collections.conflict_entries);
           const conflictIdFor = createIdentifierAllocator(conflictDraftRows.map((conflict) => conflict.conflict_id));
@@ -1242,7 +1296,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             level_range: get('storyline_level_range'),
             tags: parseCommaList(get('storyline_tags')),
             player_hook: get('storyline_player_hook'),
-            entry_actor_id: get('storyline_entry_actor') || actors[0]?.actor_id || '',
+            entry_actor_id: get('storyline_entry_actor'),
             entry_broker_id: get('storyline_entry_broker'),
             entry_introduction_path: get('storyline_entry_introduction_path') || 'direct',
             entry_location_id: get('storyline_entry_location'),
@@ -1272,6 +1326,8 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
                 open_thread_scene_ids: parseCommaList(conflict.open_thread_scene_ids),
               })),
               narrative_architecture: {
+                deferred_checks: Array.from(wizard.querySelectorAll('[data-defer-check]:checked'))
+                  .map((field) => field.getAttribute('data-defer-check')),
                 beats: {
                   inciting_incident: {
                     disruption: get('narrative_inciting_disruption'),
@@ -1617,6 +1673,10 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
           setField('storyline_entry_location', payload.entry_location_id || '');
           setField('storyline_ending', payload.ending || '');
           const architecture = payload?.process_flow?.narrative_architecture || {};
+          const deferredChecks = new Set(architecture.deferred_checks || []);
+          wizard.querySelectorAll('[data-defer-check]').forEach((field) => {
+            field.checked = deferredChecks.has(field.getAttribute('data-defer-check'));
+          });
           setField('narrative_inciting_disruption', architecture?.beats?.inciting_incident?.disruption || '');
           setField('narrative_inciting_stakes', architecture?.beats?.inciting_incident?.stakes || '');
           setField('narrative_threshold_crossing', architecture?.beats?.threshold_of_no_return?.crossing || '');
@@ -1665,6 +1725,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
               prerequisite_mode: task?.prerequisite_mode === 'all' ? 'all' : 'any',
             }))],
             ['branch_choice_entries', branchChoices.map((choice) => ({
+              ...choice,
               decision_id: choice?.decision_id || '',
               source_task_id: choice?.source_task_id || '',
               choice_id: choice?.choice_id || '',
@@ -1686,8 +1747,8 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
                   ? `event:${choice.approach.reveal_when.touchpoint.objective_type}:${choice.approach.reveal_when.touchpoint.ref}`
                   : (choice?.approach?.reveal_when?.unparsed || '')),
               approach_objective_ids: [].concat(choice?.approach?.objective_ids || []).join(', '),
-              approach_reward_xp: choice?.approach?.rewards ? String(choice.approach.rewards.xp) : '',
-              approach_reward_gold: choice?.approach?.rewards ? String(choice.approach.rewards.gold) : '',
+              approach_reward_xp: String(choice?.approach?.rewards?.xp ?? ''),
+              approach_reward_gold: String(choice?.approach?.rewards?.gold ?? ''),
             }))],
             ['branch_actor_effect_entries', branchChoices.flatMap((choice) => (
               Array.isArray(choice?.effects?.actors)
@@ -1768,6 +1829,13 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
               throw new Error(payload?.error?.code || `create_${response.status}`);
             }
             const draft = payload?.data || {};
+            const resumedExisting = draft.resumed_existing === true;
+            if (preserveFields && resumedExisting && draftDirty
+              && !window.confirm('A draft is already in progress. Open it and discard the unsaved changes currently on this page?')) {
+              setDraftStatus('Existing draft not opened; your unsaved changes remain on this page.');
+              setStorylineLoadState('Existing draft not opened.', 'idle');
+              return;
+            }
             draftId = String(draft.draft_id || '');
             draftRevision = Number(draft.revision || 0);
             viewedRevision = null;
@@ -1775,11 +1843,11 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             draftIsOwner = draft.is_owner === true;
             draftLifecycle = String(draft.status || '');
             draftTemplateId = String(draft.published_template_id || draft.source_template_id || '');
-            draftDirty = preserveFields;
+            draftDirty = preserveFields && !resumedExisting;
             applyDraftOwnershipState();
             updateDraftUrl();
             refreshStorylineImagePanel();
-            if (!preserveFields && queryTemplateId !== '') {
+            if (resumedExisting || (!preserveFields && queryTemplateId !== '')) {
               hydrateFromPayload(draft.payload || {});
             }
             refreshPreview();
@@ -1788,6 +1856,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             await refreshRevisionPicker();
             initAssistant();
             setStorylineLoadState('Storyline loaded.', 'ready');
+            return { resumedExisting };
           } catch (error) {
             setDraftStatus(`Draft create failed: ${error.message}`);
             setStorylineLoadState(`Storyline creation failed: ${error.message}`, 'error');
@@ -1892,17 +1961,19 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
 
         async function saveDraft() {
           if (!draftId) {
-            await createDraft(true);
+            const created = await createDraft(true);
             if (!draftId) {
               throw new Error('storyline_draft_create_failed');
+            }
+            if (created?.resumedExisting) {
+              return;
             }
           }
           if (!draftCanEdit) {
             if (viewedRevision !== null && draftLifecycle === 'editing') {
               draftRevision = draftCurrentRevision;
             } else if (draftLifecycle === 'published' && draftTemplateId) {
-              selectedTemplateId = draftTemplateId;
-              await createDraft(false);
+              await createDraft(false, draftTemplateId);
               return;
             } else {
               throw new Error('storyline_draft_not_editable');
@@ -1935,7 +2006,9 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
               if (response.status === 409) {
                 setDraftStatus('Revision conflict. Reload this draft to review the newer saved revision before retrying.');
               }
-              throw new Error(payload?.error?.code || `save_${response.status}`);
+              const error = new Error(payload?.error?.message || payload?.error?.code || `save_${response.status}`);
+              error.findings = payload?.error?.findings;
+              throw error;
             }
             const draft = payload?.data || {};
             draftRevision = Number(draft.revision || draftRevision);
@@ -1979,6 +2052,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             if (assistantBusy) {
               setAssistantBusy(true);
             }
+            updateWarningAvailability();
           }
 
         async function refreshDraftPicker() {
@@ -2116,8 +2190,15 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             }
             return validation;
           } catch (error) {
-            setPublishStatus(`Validation failed: ${error.message}`);
-            renderValidationResult(null);
+            const errors = Array.isArray(error.findings)
+              ? error.findings.map((finding) => `${finding.pointer || '/'}: ${finding.message || finding.code}`)
+              : [];
+            renderValidationResult(errors.length ? {
+              error_count: errors.length,
+              warning_count: 0,
+              stages: [{ stage: 'draft_save', valid: false, error_count: errors.length, errors }],
+            } : null);
+            setPublishStatus(`Validation could not complete: ${error.message}`, 'error');
             renderCurrentState(null, storylineStatusElements);
             return null;
           }
@@ -2132,6 +2213,9 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
           setPublishStatus(`Publishing revision ${draftRevision}: saving, validating, and creating the canonical storyline…`, 'working');
           try {
             const validation = await validateTemplateDraft();
+            if (validation === null) {
+              return;
+            }
             if (!validation?.valid) {
               setPublishStatus(
                 `Publication stopped: validation found ${Number(validation?.error_count || 0)} error(s). Review the details above.`,
@@ -2445,6 +2529,7 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             return;
           }
           try {
+            const generation = warningGeneration;
             setAssistantStatus('Loading assistant context…');
             if (!csrfToken) {
               csrfToken = await fetchCsrfToken();
@@ -2460,7 +2545,9 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             setAssistantStatus(draftCanEdit
               ? ''
               : 'This published snapshot is read-only. Open its working draft to continue editing.');
-            renderCurrentState(payload?.data?.context_snapshot?.current_state, storylineStatusElements);
+            if (generation === warningGeneration && !warningQueueActive) {
+              renderCurrentState(payload?.data?.context_snapshot?.current_state, storylineStatusElements);
+            }
             const activeWork = payload?.data?.context_snapshot?.authoring_workflow?.bounded_work?.active_work;
             if (activeWork) {
               applyWorkActionButtons(activeWork);
@@ -2521,6 +2608,94 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
             throw new Error(String(err));
           }
           return payload;
+        }
+
+        function warningAvailability() {
+          if (warningNeedsRefresh) {
+            return { disabled: true, notice: 'The server may still be processing the decision. Reload the page before trying again.' };
+          }
+          if (storylineLoading || (assistantBusy && !warningQueueActive)) {
+            return { disabled: true, notice: 'Waiting on the storyline editor and server to finish the current operation.' };
+          }
+          if (!draftCanEdit || viewedRevision !== null) {
+            return { disabled: true, notice: 'Open the current editable storyline draft to review warnings.' };
+          }
+          if (draftDirty) {
+            return { disabled: true, notice: 'Save your storyline changes before reviewing warnings.' };
+          }
+          if (storylineWarningStatus?.draft_id !== draftId || storylineWarningStatus?.revision !== draftRevision) {
+            return { disabled: true, notice: 'Waiting on the server to refresh the current warning list.' };
+          }
+          return {
+            disabled: false,
+            notice: warningQueueActive ? 'Waiting on the server to save warning decisions. You can queue other warnings.' : '',
+            pendingWarningIds,
+          };
+        }
+
+        function updateWarningAvailability() {
+          const state = warningAvailability();
+          setInlineWarningAvailability(storylineStatusElements.warningReview, state.disabled, state.notice);
+          const section = storylineStatusElements.warningReview?.parentElement?.nextElementSibling;
+          section?.querySelectorAll('[data-editor-warning-action]').forEach((button) => {
+            if (pendingWarningIds.has(button.dataset.editorWarningId)) button.disabled = true;
+          });
+        }
+
+        async function decideWarning(id, accepted, snapshot) {
+          if (warningAvailability().disabled || snapshot !== storylineWarningStatus || pendingWarningIds.has(id)) return;
+          warningQueue.push({ id, accepted });
+          pendingWarningIds.add(id);
+          if (warningQueueActive) {
+            updateWarningAvailability();
+            return;
+          }
+          warningQueueActive = true;
+          warningGeneration += 1;
+          setAssistantBusy(true);
+          let message = '';
+          try {
+            while (warningQueue.length) {
+              const next = warningQueue[0];
+              const current = storylineWarningStatus;
+              if (current?.draft_id !== draftId || current?.revision !== draftRevision
+                || current.reviewable_warnings?.[next.id]?.accepted !== next.accepted) {
+                throw new Error('The draft or warning changed.');
+              }
+              const payload = await sendAssistantIntent({
+                type: 'tool_call',
+                tool_name: 'decide_storyline_warning',
+                arguments: {
+                  expected_revision: current.revision,
+                  warning_id: next.id,
+                  expected_accepted: next.accepted,
+                  expected_warning_ids: Object.keys(current.reviewable_warnings),
+                  decision: next.accepted ? 'reopen' : 'accept',
+                },
+              });
+              const result = payload?.data?.tool_result;
+              if (result?.warning_id !== next.id || result?.decision !== (next.accepted ? 'reopen' : 'accept') || !result.current_state) {
+                throw new Error('The server did not confirm the warning decision.');
+              }
+              warningQueue.shift();
+              pendingWarningIds.delete(next.id);
+              warningGeneration += 1;
+              renderCurrentState(result.current_state, storylineStatusElements);
+              message = result.assistant_response;
+            }
+          } catch (error) {
+            warningNeedsRefresh = true;
+            const remaining = warningQueue.length;
+            message = `Warning decision failed: ${error.message}. ${remaining} decision(s) could not be confirmed. The server may still be processing; reload before trying again.`;
+            warningQueue.length = 0;
+            pendingWarningIds.clear();
+          } finally {
+            warningQueueActive = false;
+            setAssistantBusy(false);
+          }
+          const notice = storylineStatusElements.warningReview?.parentElement?.nextElementSibling
+            ?.querySelector('[data-editor-warning-notice]');
+          if (notice) notice.textContent = message;
         }
 
         async function refreshSceneReview() {
@@ -3166,12 +3341,23 @@ import { renderWarningReview } from './v2/editor/EditorDraftStatusCard.js?v=2026
           }
         });
         wizard.addEventListener('change', (event) => {
+          if (event.target instanceof Element && event.target.matches('[data-defer-check]')) {
+            markDraftDirty();
+          }
           const row = event.target instanceof Element
             ? event.target.closest('.gm-storyline-wizard__row')
             : null;
           if (row) {
             updateCollectionRowHeadline(row.closest('[data-rows]')?.getAttribute('data-rows'), row);
           }
+        });
+        [['[data-defer-all]', true], ['[data-restore-all]', false]].forEach(([selector, checked]) => {
+          wizard.querySelector(selector)?.addEventListener('click', () => {
+            wizard.querySelectorAll('[data-defer-check]').forEach((field) => {
+              field.checked = checked;
+            });
+            markDraftDirty();
+          });
         });
 
         draftCreateBtn?.addEventListener('click', () => createDraft(true));

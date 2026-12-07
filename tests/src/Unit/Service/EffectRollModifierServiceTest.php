@@ -13,6 +13,26 @@ use Drupal\Tests\UnitTestCase;
  */
 class EffectRollModifierServiceTest extends UnitTestCase {
 
+  public function testRollOptionsCanSupplyStoredD20WithoutRerolling(): void {
+    $numbers = $this->createMock(NumberGenerationService::class);
+    $numbers->expects($this->never())->method('rollPathfinderDie');
+    $service = new EffectRollModifierService(
+      $numbers,
+      new CombatCalculator()
+    );
+
+    $check = $service->resolveCheck(
+      4,
+      20,
+      [],
+      NULL,
+      ['forced_roll' => 17]
+    );
+
+    $this->assertSame(17, $check['natural_roll']);
+    $this->assertSame(21, $check['total']);
+  }
+
   public function testModifiersUseOneTypedStackingPolicy(): void {
     $service = new EffectRollModifierService(
       new NumberGenerationService(),

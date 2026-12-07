@@ -25,7 +25,7 @@ class CharacterStateServiceTest extends UnitTestCase {
   /**
    * Verifies spellcasting can persist Mage Armor as a canonical condition.
    */
-  public function testCastSpellPersistsMageArmorCondition(): void {
+  public function testCastSpellPersistsHeightenedMageArmorCondition(): void {
     $database = $this->createMock(Connection::class);
     $statement = $this->createMock(StatementInterface::class);
     $statement->method('fetchAssoc')->willReturn(FALSE);
@@ -57,7 +57,7 @@ class CharacterStateServiceTest extends UnitTestCase {
         return [
           'resources' => [
             'spellSlots' => [
-              '1' => ['current' => 2, 'max' => 2],
+              '8' => ['current' => 2, 'max' => 2],
             ],
           ],
           'conditions' => [],
@@ -69,12 +69,15 @@ class CharacterStateServiceTest extends UnitTestCase {
       }
     };
 
-    $result = $service->castSpell('4754', 'mage-armor', 1, FALSE, NULL, NULL);
+    $result = $service->castSpell('4754', 'mage-armor', 8, FALSE, NULL, NULL);
 
     $this->assertSame(1, $result['remaining']);
     $this->assertSame('mage_armor', $service->savedState['conditions'][0]['condition_type'] ?? NULL);
     $this->assertSame('Mage Armor', $service->savedState['conditions'][0]['name'] ?? NULL);
     $this->assertSame(1, $service->savedState['conditions'][0]['value'] ?? NULL);
+    $this->assertSame(8, $service->savedState['conditions'][0]['cast_rank'] ?? NULL);
+    $this->assertSame(2, $service->savedState['conditions'][0]['armor_bonus'] ?? NULL);
+    $this->assertSame(2, $service->savedState['conditions'][0]['saving_throw_bonus'] ?? NULL);
   }
 
   /**

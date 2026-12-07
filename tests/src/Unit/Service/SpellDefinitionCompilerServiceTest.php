@@ -8,6 +8,11 @@ use Drupal\dungeoncrawler_content\Service\CombatEffectModifierService;
 use Drupal\dungeoncrawler_content\Service\EffectLifecycleService;
 use Drupal\dungeoncrawler_content\Service\EffectRollModifierService;
 use Drupal\dungeoncrawler_content\Service\EncounterActionExecutor;
+use Drupal\dungeoncrawler_content\Service\CombatEncounterStore;
+use Drupal\dungeoncrawler_content\Service\EffectApplicationService;
+use Drupal\dungeoncrawler_content\Service\EffectTargetAdapterInterface;
+use Drupal\dungeoncrawler_content\Service\EffectTargetAdapterRegistryService;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
 use Drupal\dungeoncrawler_content\Service\SpellDefinitionCompilerService;
 use Drupal\Tests\UnitTestCase;
@@ -17,6 +22,458 @@ use Drupal\Tests\UnitTestCase;
  * @group effect_framework
  */
 class SpellDefinitionCompilerServiceTest extends UnitTestCase {
+
+  public function testBaneRepeatActionGrowsSingleCanonicalAura(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->expects($this->once())
+      ->method('incrementTargetEffectPayloadNumber')
+      ->with(
+        'participant',
+        'caster',
+        'spell-bane-aura',
+        'radius_ft',
+        5.0,
+        NULL
+      )
+      ->willReturn([
+        'value_payload' => [
+          'radius_ft' => 10,
+        ],
+      ]);
+    $lifecycle->method('activeTargetEffectsByPayloadKind')
+      ->willReturnCallback(
+        static function (string $kind): array {
+          if ($kind !== 'modifier_aura') {
+            return [];
+          }
+          return [[
+            'id' => 9,
+            'definition_id' => 'spell-bane-aura',
+            'source_id' => 'caster',
+            'value_payload' => [
+              'kind' => 'modifier_aura',
+              'radius_ft' => 10,
+              'recipient_team' => 'enemy',
+              'requires_save' => TRUE,
+              'save_type' => 'will',
+              'spell_dc' => 15,
+              'on_failure' => [
+                'kind' => 'modifier_effect',
+                'definition_id' => 'spell-bane-penalty',
+                'stats' => ['attack'],
+                'value' => -1,
+                'modifier_type' => 'status',
+              ],
+            ],
+          ]];
+        }
+      );
+    $store = $this->createMock(CombatEncounterStore::class);
+    $store->method('loadEncounter')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+        'team' => 'players',
+        'position_q' => 0,
+        'position_r' => 0,
+      ], [
+        'id' => 2,
+        'entity_id' => 'enemy',
+        'entity_ref' => '{"entity_id":"enemy"}',
+        'team' => 'foes',
+        'position_q' => 1,
+        'position_r' => 0,
+      ]],
+    ]);
+    $store->method('updateParticipant')->willReturn(TRUE);
+    $numbers = $this->createMock(NumberGenerationService::class);
+    $numbers->method('rollPathfinderDie')->with(20)->willReturn(5);
+    $applied = [];
+    $adapter = new class($applied) implements EffectTargetAdapterInterface {
+      private array $applied;
+      public function __construct(array &$applied) {
+        $this->applied =& $applied;
+      }
+      public function scope(): string {
+        return 'participant';
+      }
+      public function capabilities(): array {
+        return ['effect_host', 'conditionable'];
+      }
+      public function applyMutation(
+        array $target,
+        array $mutation,
+        array $context
+      ): array {
+        $this->applied[] = $mutation;
+        return ['kind' => (string) $mutation['kind']];
+      }
+    };
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(
+      SqliteConnection::open($options),
+      $options
+    );
+    $application = new EffectApplicationService(
+      $database,
+      new EffectMutationContractService(),
+      new EffectTargetAdapterRegistryService([$adapter]),
+      new \Drupal\dungeoncrawler_content\Service\CombatResolutionContractService()
+    );
+    $executor = (new \ReflectionClass(EncounterActionExecutor::class))
+      ->newInstanceWithoutConstructor();
+    $modifier = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        $numbers,
+        new CombatCalculator()
+      ),
+      $store
+    );
+    foreach ([
+      'combatEffectModifier' => $modifier,
+      'encounterStore' => $store,
+      'numberGenerationService' => $numbers,
+      'combatCalculator' => new CombatCalculator(),
+      'effectApplication' => $application,
+    ] as $property => $value) {
+      $reflection = new \ReflectionProperty(
+        EncounterActionExecutor::class,
+        $property
+      );
+      $reflection->setValue($executor, $value);
+    }
+
+    $result = $executor->repeatCanonicalAoeAction(
+      9,
+      'caster',
+      [
+        'definition_id' => 'spell-bane-aura',
+        'radius_increment_ft' => 5,
+      ]
+    );
+
+    $this->assertSame(10, $result['radius_ft']);
+    $this->assertSame(['enemy'], $result['checked_targets']);
+    $this->assertSame(
+      'spell-bane-aura',
+      $applied[0]['value_payload']['aura_definition_id']
+    );
+    $this->assertSame(-1, $applied[0]['value_payload']['value']);
+  }
+
+  public function testProtectiveWardRepeatActionCapsAuraAtThirtyFeet(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->expects($this->once())
+      ->method('incrementTargetEffectPayloadNumber')
+      ->with(
+        'participant',
+        'caster',
+        'spell-protective-ward-aura',
+        'radius_ft',
+        5.0,
+        30.0
+      )
+      ->willReturn([
+        'value_payload' => [
+          'radius_ft' => 30,
+        ],
+      ]);
+    $lifecycle->method('activeTargetEffectsByPayloadKind')
+      ->willReturn([]);
+    $store = $this->createMock(CombatEncounterStore::class);
+    $store->method('loadEncounter')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+        'team' => 'players',
+        'position_q' => 0,
+        'position_r' => 0,
+      ]],
+    ]);
+    $executor = (new \ReflectionClass(
+      EncounterActionExecutor::class
+    ))->newInstanceWithoutConstructor();
+    $modifier = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      ),
+      $store
+    );
+    (new \ReflectionProperty(
+      EncounterActionExecutor::class,
+      'combatEffectModifier'
+    ))->setValue($executor, $modifier);
+    (new \ReflectionProperty(
+      EncounterActionExecutor::class,
+      'encounterStore'
+    ))->setValue($executor, $store);
+
+    $result = $executor->repeatCanonicalAoeAction(
+      9,
+      'caster',
+      [
+        'definition_id' => 'spell-protective-ward-aura',
+        'radius_increment_ft' => 5,
+        'maximum_radius_ft' => 30,
+      ]
+    );
+
+    $this->assertSame(30, $result['radius_ft']);
+  }
+
+  public function testCharmRestrictionBlocksStrikeBeforeWeaponResolution(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')
+      ->with('participant', 'target')
+      ->willReturn([[
+        'value_payload' => [
+          'kind' => 'hostile_action_restriction',
+          'against_entity_ref' => 'caster',
+        ],
+      ]]);
+    $store = $this->createMock(CombatEncounterStore::class);
+    $store->method('loadEncounter')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'target',
+        'entity_ref' => '{"entity_id":"target"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ]],
+    ]);
+    $modifier = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      ),
+      $store
+    );
+    $targeting = $this->createMock(
+      \Drupal\dungeoncrawler_content\Service\ActionTargetingService::class
+    );
+    $targeting->method('normalizeTargetRefs')->willReturn(['caster']);
+    $targeting->method('validateTargetSelectionConstraints')
+      ->willReturn(['valid' => TRUE]);
+    $executor = (new \ReflectionClass(EncounterActionExecutor::class))
+      ->newInstanceWithoutConstructor();
+    foreach ([
+      'combatEffectModifier' => $modifier,
+      'encounterStore' => $store,
+      'actionTargetingService' => $targeting,
+      'logger' => new \Psr\Log\NullLogger(),
+    ] as $property => $value) {
+      $reflection = new \ReflectionProperty(
+        EncounterActionExecutor::class,
+        $property
+      );
+      $reflection->setValue($executor, $value);
+    }
+    $state = [];
+    $weapon_called = FALSE;
+
+    $result = $executor->processStrike(
+      9,
+      'target',
+      'caster',
+      [],
+      $state,
+      [],
+      1,
+      static function () use (&$weapon_called): array {
+        $weapon_called = TRUE;
+        return [];
+      }
+    );
+
+    $this->assertFalse($weapon_called);
+    $this->assertStringContainsString('protected', $result['error']);
+  }
+
+  public function testDiabolicEdictResolvesTargetActorChoiceThroughEffects(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'id' => 22,
+      'definition_id' => 'spell-diabolic-edict-decision',
+      'value_payload' => [
+        'kind' => 'actor_decision_request',
+        'task' => 'Secure the northern gate.',
+        'reward' => 'One favor.',
+        'options' => [
+          'accept' => [[
+            'kind' => 'modifier_effect',
+            'definition_id' => 'spell-diabolic-edict-bonus',
+            'duration' => ['type' => 'rounds', 'remaining' => 1],
+            'value_payload' => [
+              'kind' => 'modifier_effect',
+              'stats' => ['attack', 'skill'],
+              'value' => 1,
+              'required_context_traits' => ['diabolic_edict_task'],
+            ],
+          ]],
+          'refuse' => [[
+            'kind' => 'modifier_effect',
+            'definition_id' => 'spell-diabolic-edict-penalty',
+            'duration' => ['type' => 'rounds', 'remaining' => 1],
+            'value_payload' => [
+              'kind' => 'modifier_effect',
+              'stats' => ['attack', 'skill'],
+              'value' => -1,
+            ],
+          ]],
+        ],
+      ],
+    ]]);
+    $lifecycle->expects($this->once())
+      ->method('expireTargetEffectDefinition')
+      ->with(
+        'participant',
+        'target',
+        'spell-diabolic-edict-decision'
+      )
+      ->willReturn(1);
+    $modifier = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+    $store = $this->createMock(CombatEncounterStore::class);
+    $store->method('loadEncounter')->willReturn([
+      'participants' => [[
+        'id' => 2,
+        'entity_id' => 'target',
+      ]],
+    ]);
+    $applied = [];
+    $adapter = new class($applied) implements EffectTargetAdapterInterface {
+      private array $applied;
+      public function __construct(array &$applied) {
+        $this->applied =& $applied;
+      }
+      public function scope(): string {
+        return 'participant';
+      }
+      public function capabilities(): array {
+        return ['effect_host'];
+      }
+      public function applyMutation(
+        array $target,
+        array $mutation,
+        array $context
+      ): array {
+        $this->applied[] = $mutation;
+        return ['kind' => (string) $mutation['kind']];
+      }
+    };
+    $options = ['database' => ':memory:'];
+    $database = new SqliteConnection(
+      SqliteConnection::open($options),
+      $options
+    );
+    $application = new EffectApplicationService(
+      $database,
+      new EffectMutationContractService(),
+      new EffectTargetAdapterRegistryService([$adapter]),
+      new \Drupal\dungeoncrawler_content\Service\CombatResolutionContractService()
+    );
+    $executor = (new \ReflectionClass(EncounterActionExecutor::class))
+      ->newInstanceWithoutConstructor();
+    foreach ([
+      'combatEffectModifier' => $modifier,
+      'encounterStore' => $store,
+      'effectApplication' => $application,
+    ] as $property => $value) {
+      $reflection = new \ReflectionProperty(
+        EncounterActionExecutor::class,
+        $property
+      );
+      $reflection->setValue($executor, $value);
+    }
+
+    $executor->resolveActorDecision(9, 'target', 'accept');
+
+    $this->assertSame(
+      'spell-diabolic-edict-bonus',
+      $applied[0]['definition_id']
+    );
+    $this->assertSame('accept', $applied[0]['metadata']['choice']);
+    $this->assertSame(
+      'Secure the northern gate.',
+      $applied[0]['metadata']['task']
+    );
+  }
+
+  public function testFaerieDustCombinesActionAndRankRadiusGrowth(): void {
+    $executor = (new \ReflectionClass(EncounterActionExecutor::class))
+      ->newInstanceWithoutConstructor();
+    $variant = new \ReflectionMethod(
+      $executor,
+      'materializeSpellCastVariant'
+    );
+    $rank = new \ReflectionMethod(
+      $executor,
+      'materializeSpellAreaForRank'
+    );
+    $spell = [
+      'id' => 'faerie_dust',
+      'rank' => 1,
+      'cast_variants' => [[
+        'id' => 'three_actions',
+        'action_cost' => 3,
+        'area' => '15-foot burst',
+        'area_options' => [
+          'shape' => 'burst',
+          'size_ft' => 15,
+        ],
+      ]],
+      'area_rank_increment_ft' => 5,
+      'area_rank_increment_every' => 3,
+    ];
+
+    $selected = $variant->invoke($executor, $spell, 3);
+    $rank4 = $rank->invoke($executor, $selected, 4);
+    $rank7 = $rank->invoke($executor, $selected, 7);
+
+    $this->assertSame(20, $rank4['area_options']['size_ft']);
+    $this->assertSame(25, $rank7['area_options']['size_ft']);
+  }
+
+  public function testJumpRankThreeMaterializesTouchedTarget(): void {
+    $executor = (new \ReflectionClass(EncounterActionExecutor::class))
+      ->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod(
+      $executor,
+      'materializeSpellTargetForRank'
+    );
+    $spell = [
+      'id' => 'jump',
+      'range' => 'none',
+      'targets' => 'none',
+      'targeting' => 'hex',
+      'target_rank_overrides' => [[
+        'minimum_rank' => 3,
+        'range' => 'touch',
+        'targets' => '1 touched creature',
+        'targeting' => 'entity',
+      ]],
+    ];
+
+    $base = $method->invoke($executor, $spell, 1);
+    $heightened = $method->invoke($executor, $spell, 3);
+
+    $this->assertSame('none', $base['targets']);
+    $this->assertSame('1 touched creature', $heightened['targets']);
+    $this->assertSame('entity', $heightened['targeting']);
+  }
 
   public function testMagicStoneMaterializesActionCountTargetVariant(): void {
     $executor = (new \ReflectionClass(EncounterActionExecutor::class))
@@ -88,6 +545,102 @@ class SpellDefinitionCompilerServiceTest extends UnitTestCase {
       'single',
       $request['targeting']['mode']
     );
+  }
+
+  public function testNegateAromaRankFiveMaterializesRangeAndTenTargets(): void {
+    $compiler = new SpellDefinitionCompilerService(
+      new EffectMutationContractService()
+    );
+    $request = $compiler->compile(
+      [
+        'id' => 'negate_aroma',
+        'range' => 'touch',
+        'range_rank_overrides' => [[
+          'minimum_rank' => 5,
+          'range' => '30 feet',
+        ]],
+        'target_selection_policy' => [
+          'mode' => 'choose_exactly',
+          'minimum' => 1,
+          'maximum' => 1,
+          'rank_overrides' => [[
+            'minimum_rank' => 5,
+            'minimum' => 1,
+            'maximum' => 10,
+          ]],
+        ],
+      ],
+      ['scope' => 'participant', 'id' => 'caster'],
+      array_map(
+        static fn(int $index): array => [
+          'scope' => 'participant',
+          'id' => 'target-' . $index,
+        ],
+        range(1, 10)
+      ),
+      ['cast_rank' => 5]
+    );
+
+    $this->assertSame('30 feet', $request['targeting']['range']);
+    $this->assertSame(10, $request['targeting']['selection_policy']['maximum']);
+  }
+
+  public function testGravitationalPullCastVariantsPreserveDistanceAndTargets(): void {
+    $executor = (new \ReflectionClass(EncounterActionExecutor::class))
+      ->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod(
+      $executor,
+      'materializeSpellCastVariant'
+    );
+    $spell = [
+      'id' => 'gravitational_pull',
+      'cast_variants' => [
+        [
+          'id' => 'one_action',
+          'action_cost' => 1,
+          'target_selection_policy' => [
+            'mode' => 'choose_exactly',
+            'minimum' => 1,
+            'maximum' => 1,
+          ],
+          'mutations' => [[
+            'kind' => 'forced_movement',
+            'distance_ft' => 10,
+          ]],
+        ],
+        [
+          'id' => 'two_actions',
+          'action_cost' => 2,
+          'target_selection_policy' => [
+            'mode' => 'choose_exactly',
+            'minimum' => 1,
+            'maximum' => 1,
+          ],
+          'mutations' => [[
+            'kind' => 'forced_movement',
+            'distance_ft' => 20,
+          ]],
+        ],
+        [
+          'id' => 'three_actions',
+          'action_cost' => 3,
+          'target_selection_policy' => [
+            'mode' => 'choose_up_to',
+            'minimum' => 1,
+            'maximum' => 5,
+          ],
+          'mutations' => [[
+            'kind' => 'forced_movement',
+            'distance_ft' => 10,
+          ]],
+        ],
+      ],
+    ];
+
+    $two = $method->invoke($executor, $spell, 2);
+    $three = $method->invoke($executor, $spell, 3);
+    $this->assertSame(20, $two['mutations'][0]['distance_ft']);
+    $this->assertSame(5, $three['target_selection_policy']['maximum']);
   }
 
   public function testTurnActionReplayMutationRegistersWaitingContract(): void {
@@ -709,6 +1262,37 @@ class SpellDefinitionCompilerServiceTest extends UnitTestCase {
     $this->assertSame('burst', $spell['selected_cast_variant_id']);
     $this->assertSame('2d4', $spell['damage'][0]['formula']);
     $this->assertSame(10, $spell['area_options'][0]['size_ft']);
+  }
+
+  public function testDazzlingFlashMaterializesHeightenedArea(): void {
+    $executor = (new \ReflectionClass(EncounterActionExecutor::class))
+      ->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod(
+      $executor,
+      'materializeSpellAreaForRank'
+    );
+    $method->setAccessible(TRUE);
+
+    $spell = $method->invoke($executor, [
+      'id' => 'dazzling_flash',
+      'area' => '15-foot cone',
+      'area_options' => [[
+        'shape' => 'cone',
+        'size_ft' => 15,
+      ]],
+      'area_rank_overrides' => [[
+        'minimum_rank' => 3,
+        'area' => '30-foot cone',
+        'area_options' => [[
+          'shape' => 'cone',
+          'size_ft' => 30,
+        ]],
+      ]],
+    ], 3);
+
+    $this->assertSame('30-foot cone', $spell['area']);
+    $this->assertSame(30, $spell['area_options'][0]['size_ft']);
+    $this->assertArrayNotHasKey('area_rank_overrides', $spell);
   }
 
   public function testSustainedSpellStoresDefinitionsAndMaximumRounds(): void {

@@ -175,6 +175,33 @@ class StorylineCampaignAttachmentServiceTest extends UnitTestCase {
     $this->assertNotContains('campaign_actor_mapping_invalid', array_column($mapped['findings'], 'code'));
   }
 
+  public function testPreviewRejectsConflictingDefaultAndSourceInstances(): void {
+    [$service, $database, , , , $realization] = $this->createService([
+      'actors' => [['entity_ref' => 'guide', 'runtime_instance_id' => 'npc_guide']],
+    ]);
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 2, 'campaign_id' => 1, 'type' => 'npc', 'instance_id' => 'placed-guide',
+      'state_data' => '{}', 'updated' => 1, 'hp_current' => 5,
+    ])->execute();
+    $realization->method('findCampaignActorBySource')->with(1, 'guide')
+      ->willReturn(['instance_id' => 'placed-guide']);
+    $plan = $service->plan(1, 'story');
+    $this->assertContains('campaign_actor_source_instance_ambiguous', array_column($plan['findings'], 'code'));
+    $this->assertFalse($plan['can_apply']);
+  }
+
+  public function testPreviewRequiresMappingForDefaultExplicitClone(): void {
+    [$service, $database] = $this->createService([
+      'actors' => [['entity_ref' => 'npc_guide', 'runtime_instance_id' => 'npc_guide']],
+    ]);
+    $database->update('dc_campaign_characters')->fields([
+      'state_data' => '{"content_id":"npc_guide","_campaign_identity":{"explicit_clone":true}}',
+    ])->condition('id', 1)->execute();
+    $plan = $service->plan(1, 'story');
+    $this->assertContains('campaign_actor_mapping_required', array_column($plan['findings'], 'code'));
+    $this->assertFalse($plan['can_apply']);
+  }
+
   public function testInvalidStorylineDefinitionBlocksPreview(): void {
     [$service] = $this->createService([], ['valid' => FALSE, 'errors' => ['Invalid objective.']]);
     $plan = $service->plan(1, 'story');

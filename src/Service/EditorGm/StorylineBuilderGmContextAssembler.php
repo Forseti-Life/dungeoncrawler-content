@@ -31,6 +31,15 @@ final class StorylineBuilderGmContextAssembler implements EditorGmContextAssembl
     $validation = $context->validation();
     $status = $context->status();
     $quest_repairs = $this->remediationPlanner->assessLinkedQuestReferenceRepairs($context, $payload);
+    $deferrable = StorylineAuthoringDraftService::deferrableProgressChecks();
+    $optional_open = array_values(array_map(
+      static fn(array $check): string => $check['label'],
+      array_filter(
+        (array) ($status['checklist'] ?? []),
+        static fn(array $check): bool => in_array($check['id'], $deferrable, TRUE)
+          && !$check['complete'] && !$check['deferred'],
+      ),
+    ));
 
     return [
       'tool_id' => StorylineBuilderGmSurface::ID,
@@ -52,7 +61,7 @@ final class StorylineBuilderGmContextAssembler implements EditorGmContextAssembl
         'role_driven_native_choices_are_supported' => TRUE,
         'retries_reuse_linked_sheets' => TRUE,
         'campaign_runtime_mutation' => 'forbidden',
-        'instructions' => 'For an explicit request or selected option to build roster character sheets, execute build_storyline_actor_sheets immediately. Omit actor_ids for the whole roster. Do not ask for classes, draft IDs or confirmation; the tool derives native choices, creates missing drafts and links each actor atomically.',
+        'instructions' => 'For an explicit request or selected option to create a planned roster actor or build its character sheet, execute build_storyline_actor_sheets immediately using the grounded roster actor ID. Omit actor_ids for the whole roster. Do not ask for classes, draft IDs or confirmation; the tool derives native choices, creates missing drafts and links each actor atomically.',
       ],
       'authoring_workflow' => [
         'dependency_site_inspection' => [
@@ -76,7 +85,13 @@ final class StorylineBuilderGmContextAssembler implements EditorGmContextAssembl
           'inspect_warning_tool' => 'inspect_storyline_warnings',
           'warning_decision_tool' => 'decide_storyline_warning',
           'review_url' => $status['warning_review_url'] ?? NULL,
-          'instructions' => 'Refresh status to inspect current child-object findings. For a missing room image, generate only when the author explicitly requests an image, using the linked room ID and current revision. Explain other findings and use their owning editor or draft tools. Never invent social ties for creatures. Inspect warning IDs first; for a chat request to accept or reopen a warning, ask the author to explicitly include its exact ID and decision. Acceptance does not fix a finding or waive errors.',
+          'instructions' => 'Refresh status to inspect current child-object findings. For a missing room image, generate only when the author explicitly requests an image, using the linked room ID and current revision. Explain other findings and use their owning editor or draft tools. Never invent social ties for creatures. The Review warnings link allows the author to accept or reopen individual current warnings. For a chat request to accept or reopen a warning, inspect warning IDs first and ask the author to explicitly include its exact ID and decision. Acceptance does not fix a finding or waive errors and is separate from deferring optional progress checks.',
+        ],
+        'optional_progress_checks' => [
+          'path' => '/process_flow/narrative_architecture/deferred_checks',
+          'allowed_check_ids' => $deferrable,
+          'open_optional_checks' => $optional_open,
+          'instructions' => 'When discussing progression completion, explain that the author can either add missing optional elements or defer those that do not fit a simple story. They can ask the GM to defer specified elements or use Step 2, Defer optional story scaffolding, and save. Deferral excludes checks from the progress denominator without marking content authored; it is reversible and does not waive validation. On an explicit request to defer or restore optional progression elements, use the normal revision-safe draft operations to set this array, preserving other selections. The allowed check IDs cover conflict, branching decision, six beats, and four adventure requirements. An explicit request to defer all optional story scaffolding may select all of them. Never defer scenes, tasks, objectives, errors, or warnings.',
         ],
         'bounded_work' => [
           'plan_tool' => 'plan_storyline_work',

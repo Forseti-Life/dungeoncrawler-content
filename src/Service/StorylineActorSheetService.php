@@ -61,12 +61,6 @@ class StorylineActorSheetService {
         throw new \InvalidArgumentException('storyline_actor_sheet_actor_not_in_roster:' . json_encode($id));
       }
     }
-    // A sheet is never built for a second identity of a library character.
-    foreach ($this->drafts->libraryActorDuplicateFindings($draft['payload']) as $finding) {
-      if (in_array($finding['actor_id'], $ids, TRUE)) {
-        throw new \InvalidArgumentException('storyline_actor_sheet_duplicates_library_actor: ' . $finding['message']);
-      }
-    }
     if (array_diff(array_keys($preferences), $ids) !== []) {
       throw new \InvalidArgumentException('storyline_actor_sheet_preferences_outside_selection');
     }
@@ -75,8 +69,18 @@ class StorylineActorSheetService {
     $pending = [];
     foreach ($ids as $id) {
       $sheet = $this->linkedSheet($roster[$id]);
-      $source_unchanged = ($roster[$id]['character_sheet_spec_hash'] ?? NULL) === $this->specHash($roster[$id]);
-      $fixed = $sheet !== NULL && $source_unchanged ? [] : array_intersect_key($roster[$id], array_flip(self::PREFERENCE_FIELDS));
+      $fixed = $sheet !== NULL ? [] : array_intersect_key($roster[$id], array_flip(self::PREFERENCE_FIELDS));
+      foreach (['class' => 'classes', 'ancestry' => 'ancestries', 'background' => 'backgrounds'] as $field => $catalog) {
+        if (!isset($fixed[$field]) || !is_string($fixed[$field])) {
+          continue;
+        }
+        foreach ($reference[$catalog] as $entry) {
+          if (strcasecmp($fixed[$field], (string) $entry['id']) === 0 || strcasecmp($fixed[$field], (string) $entry['name']) === 0) {
+            $fixed[$field] = $entry['id'];
+            break;
+          }
+        }
+      }
       if (array_key_exists($id, $preferences) && !is_array($preferences[$id])) {
         throw new \InvalidArgumentException('storyline_actor_sheet_preferences_invalid:' . $id);
       }
@@ -120,17 +124,14 @@ class StorylineActorSheetService {
       try {
         $current = $this->drafts->getDraft($draft_id);
         $current_roster = $this->roster($current);
-        if (!isset($current_roster[$id]) || $this->specHash($current_roster[$id]) !== $this->specHash($roster[$id])) {
+        if (!isset($current_roster[$id]) || $this->generationSource($current_roster[$id]) != $this->generationSource($roster[$id])) {
           throw new \RuntimeException('storyline_actor_sheet_actor_changed:' . $id, 409);
         }
         $spec = $current_roster[$id];
         $sheet = $this->linkedSheet($spec);
         $reused = $sheet !== NULL;
         $sheet_ready = $sheet !== NULL && $this->characters->validateData($sheet['payload'], 0)['ready'];
-        $source_unchanged = ($spec['character_sheet_spec_hash'] ?? NULL) === $this->specHash($spec);
-        if ($sheet_ready && ($spec['character_sheet_spec_hash'] ?? NULL) === $this->specHash($spec)
-          && ($spec['character_sheet_revision'] ?? NULL) === $sheet['revision']
-          && empty($preferences[$id]) && $this->characters->validateData($sheet['payload'], 0)['ready']) {
+        if ($sheet_ready && empty($preferences[$id])) {
           $completed[] = $this->sheetSummary($id, $sheet) + ['reused' => TRUE];
           continue;
         }
@@ -138,7 +139,7 @@ class StorylineActorSheetService {
           $sheet = $this->characters->createDraft();
         }
         if (!$reused || !$sheet_ready) {
-          $authored_identity = $source_unchanged ? [] : [
+          $authored_identity = $reused ? [] : [
             'name' => $spec['display_name'],
             'concept' => $spec['role'] . ': ' . ($spec['motivation'] ?? ''),
             'personality' => $spec['attitude'] ?? '',
@@ -154,7 +155,7 @@ class StorylineActorSheetService {
         }
         $spec['character_id'] = $sheet['character_id'];
         $spec['display_name'] = $sheet['payload']['name'];
-        $spec['character_sheet_revision'] = $sheet['revision'];
+        unset($spec['character_sheet_revision'], $spec['character_sheet_spec_hash']);
         foreach (['class', 'ancestry', 'level'] as $field) {
           $spec[$field] = $sheet['payload'][$field];
         }
@@ -162,7 +163,6 @@ class StorylineActorSheetService {
         if (trim((string) ($sheet['payload']['alignment'] ?? '')) !== '') {
           $spec['alignment'] = $sheet['payload']['alignment'];
         }
-        $spec['character_sheet_spec_hash'] = $this->specHash($spec);
         $payload = $current['payload'];
         foreach ($payload['objects']['actors']['generation_specs'] as &$actor) {
           if ($actor['actor_id'] === $id) {
@@ -210,8 +210,9 @@ class StorylineActorSheetService {
     return $roster;
   }
 
-  private function specHash(array $spec): string {
-    return StorylineAuthoringDraftService::actorSpecHash($spec);
+  private function generationSource(array $spec): array {
+    unset($spec['character_id'], $spec['character_sheet_revision'], $spec['character_sheet_spec_hash'], $spec['portrait_url']);
+    return $spec;
   }
 
   private function linkedSheet(array $spec): ?array {
@@ -240,7 +241,6 @@ class StorylineActorSheetService {
       'actor_id' => $id,
       'display_name' => $sheet['payload']['name'],
       'character_id' => $sheet['character_id'],
-      'character_sheet_revision' => $sheet['revision'],
       'sheet_url' => '/characters/' . $sheet['character_id'],
       'class' => $sheet['payload']['class'],
       'ancestry' => $sheet['payload']['ancestry'],

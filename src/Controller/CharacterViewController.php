@@ -1136,8 +1136,7 @@ class CharacterViewController extends ControllerBase {
   /**
    * Shows an actor that so far exists only as a spec in a storyline draft.
    *
-   * Nothing is created: the page states what the draft says about the actor
-   * and that the actor itself has not been generated yet.
+   * Shows the planned details and, for editable drafts, a creation action.
    */
   private function buildStorylineDraftActorPage(string $draft_id, string $actor_id): array {
     try {
@@ -1164,7 +1163,7 @@ class CharacterViewController extends ControllerBase {
     }
     $builder = \Drupal\Core\Url::fromRoute('dungeoncrawler_content.gm_storyline_builder', [], ['query' => ['draft_id' => $draft['draft_id']]]);
 
-    return [
+    $page = [
       '#type' => 'container',
       '#attributes' => ['class' => ['dc-character-sheet', 'dc-planned-actor']],
       '#attached' => ['library' => ['dungeoncrawler_content/character-sheet']],
@@ -1172,11 +1171,19 @@ class CharacterViewController extends ControllerBase {
       'title' => ['#markup' => '<h1>' . \Drupal\Component\Utility\Html::escape((string) ($spec['display_name'] ?? $actor_id)) . '</h1>'],
       'status' => [
         '#markup' => '<p><strong>' . $this->t('Not created yet.') . '</strong> '
-          . $this->t('This actor is planned in a storyline draft and has no character sheet. Sheets are built only on request: in the draft, ask the Storyline GM to build the character sheets for the roster. Publishing the storyline does not create them.') . '</p>',
+          . $this->t('This actor is planned in a storyline draft and has no character sheet. Create the actor here or ask the Storyline GM to build its character sheet. Publishing the storyline does not create it.') . '</p>',
       ],
       'spec' => ['#type' => 'table', '#header' => [$this->t('Planned'), $this->t('Value')], '#rows' => $rows],
       'back' => ['#type' => 'link', '#title' => $this->t('Back to the storyline draft'), '#url' => $builder],
     ];
+    if ($draft['can_edit']) {
+      $page['create_actor'] = \Drupal::formBuilder()->getForm(
+        \Drupal\dungeoncrawler_content\Form\StorylineActorCreateForm::class,
+        (string) $draft['draft_id'],
+        $actor_id,
+      );
+    }
+    return $page;
   }
 
   /**

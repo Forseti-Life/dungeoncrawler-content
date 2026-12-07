@@ -22,7 +22,12 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
       )
       + $this->resolveSharedSkillCheckBonus(
         $actor_id,
-        'athletics'
+        'athletics',
+        [
+          'traits' => !empty(
+            $params['related_to_diabolic_edict']
+          ) ? ['diabolic_edict_task'] : [],
+        ]
       );
     $dc = (int) ($params['reflex_dc'] ?? 15)
       + $this->resolveSharedSkillDcBonus(
@@ -265,7 +270,12 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
       )
       + $this->resolveSharedSkillCheckBonus(
         $actor_id,
-        'athletics'
+        'athletics',
+        [
+          'traits' => !empty(
+            $params['related_to_diabolic_edict']
+          ) ? ['diabolic_edict_task'] : [],
+        ]
       );
     $dc = (int) ($params['reflex_dc'] ?? 15)
       + $this->resolveSharedSkillDcBonus(
@@ -2276,6 +2286,51 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
         ],
       ];
     }
+    if (!empty($params['repeat_aoe_action'])) {
+      $repeat_action = is_array($sustained['repeat_action'] ?? NULL)
+        ? $sustained['repeat_action']
+        : [];
+      if ($repeat_action === []
+        || (is_numeric($sustained['expires_at'] ?? NULL)
+          && (int) $sustained['expires_at'] <= time())
+        || ($current_round <= (int) ($sustained['start_round'] ?? 0))
+        || (int) ($sustained['last_repeat_round'] ?? 0)
+          === $current_round) {
+        return [
+          'abort_response' => [
+            'success' => FALSE,
+            'result' => [
+              'error' => 'Repeat spell area action is unavailable this turn.',
+            ],
+            'mutations' => [],
+            'events' => [],
+            'phase_transition' => NULL,
+            'narration' => NULL,
+          ],
+        ];
+      }
+      $repeat_result = $this->encounterActionExecutor
+        ->repeatCanonicalAoeAction(
+          $encounter_id,
+          (string) $actor_id,
+          $repeat_action
+        );
+      $game_state['spells']['sustained'][$actor_id][$spell_id]
+        ['last_repeat_round'] = $current_round;
+      $game_state['turn']['actions_remaining'] = max(
+        0,
+        ($game_state['turn']['actions_remaining'] ?? 0) - 1
+      );
+      return [
+        'result' => [
+          'repeat_aoe_action' => TRUE,
+          'spell_id' => $spell_id,
+          ...$repeat_result,
+        ],
+        'mutations' => [],
+        'events' => [],
+      ];
+    }
 
     $rounds_sustained = $current_round - (int) ($sustained['start_round'] ?? $current_round);
     $maximum_rounds = $sustained['max_rounds'] ?? NULL;
@@ -3862,6 +3917,9 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
             'subject_observed_cast' => !empty(
               $params['subject_observed_cast']
             ),
+            'traits' => !empty(
+              $params['related_to_diabolic_edict']
+            ) ? ['diabolic_edict_task'] : [],
           ]
         )['value'] ?? 0);
     }

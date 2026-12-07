@@ -109,16 +109,10 @@ final class StorylinePlaceImageController extends ControllerBase {
       : ['objects' => [
         'dungeons' => ['generation_specs' => [[
           'dungeon_id' => $object_id,
+          'name' => (string) ($editor_draft['dungeon']['name'] ?? ''),
+          'theme' => (string) ($editor_draft['dungeon']['theme'] ?? ''),
           'purpose' => (string) ($editor_draft['dungeon']['description'] ?? ''),
-          'chapter_id' => '',
         ]]],
-        'rooms' => ['generation_specs' => array_map(
-          static fn(array $pin): array => [
-            'room_id' => (string) ($pin['room_id'] ?? ''),
-            'dungeon_id' => $object_id,
-          ],
-          (array) ($editor_draft['dungeon']['room_placements'] ?? []),
-        )],
       ]];
     $result = $this->places->generate(
       $kind,

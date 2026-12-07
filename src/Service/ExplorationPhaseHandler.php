@@ -59,6 +59,11 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
   protected const ROOM_ENTRY_NARRATOR_PITCH = -6.0;
   protected const ROOM_ENTRY_NARRATOR_VOLUME_GAIN_DB = 2.0;
   protected const SEARCH_MODE_EXPLICIT = 'explicit';
+
+  /**
+   * How far (ft) a Search reaches from the searcher, stopped by walls.
+   */
+  public const SEARCH_SCOPE_FEET = 30;
   protected const SEARCH_MODE_AUTOMATIC = 'automatic';
   protected const SEARCH_EXPLICIT_BONUS = 1;
   protected const SEARCH_PASSIVE_BONUS = 0;
@@ -2372,7 +2377,7 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
       $degree = $this->calculateDegreeOfSuccess($total, $search_dc, $roll);
       $discoveries = [];
       if (in_array($degree, ['critical_success', 'success'], TRUE)) {
-        $discoveries = $this->revealHiddenEntities($dungeon_data, $degree === 'critical_success');
+        $discoveries = $this->revealHiddenEntities($entity, $dungeon_data, $degree === 'critical_success');
       }
       $result['search_on_move'] = [
         'roll' => $roll,
@@ -2833,7 +2838,7 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
     if ($character_id <= 0) {
       return [];
     }
-    $room_ids = $this->resolveSearchObjectiveRoomIds($campaign_id, $room_id);
+    $room_ids = $this->resolveSearchScopeLocationIds($campaign_id, $actor_id, $dungeon_data);
     $notes = [];
     foreach ($this->questTracker->getCharacterQuestTracking($campaign_id, $character_id) as $quest) {
       if ($quest['status'] !== 'active' || empty($quest['character_id']) || !empty($quest['completed_at'])) {
@@ -2914,7 +2919,7 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
     }
 
     $quest_template_keys = $this->loadSearchQuestTemplateKeys($campaign_id);
-    $quest_target = $this->findNeededSearchCollectibleQuest($campaign_id, $room_id, $character_id);
+    $quest_target = $this->findNeededSearchCollectibleQuest($campaign_id, $character_id, $this->resolveSearchScopeLocationIds($campaign_id, $actor_id, $dungeon_data));
     if (!$quest_target) {
       return (bool) $this->findNextQuestRelatedSearchItem($campaign_id, $room_id, $quest_template_keys);
     }
@@ -2933,7 +2938,7 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
       return NULL;
     }
 
-    $quest_target = $this->findNeededSearchCollectibleQuest($campaign_id, $room_id, $character_id);
+    $quest_target = $this->findNeededSearchCollectibleQuest($campaign_id, $character_id, $this->resolveSearchScopeLocationIds($campaign_id, $actor_id, $dungeon_data));
     if (!$quest_target) {
       return NULL;
     }
@@ -3012,8 +3017,7 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
   /**
    * Find a collect objective in this room that still needs a Search collectible.
    */
-  protected function findNeededSearchCollectibleQuest(int $campaign_id, string $room_id, int $character_id): ?array {
-    $objective_room_ids = $this->resolveSearchObjectiveRoomIds($campaign_id, $room_id);
+  protected function findNeededSearchCollectibleQuest(int $campaign_id, int $character_id, array $objective_room_ids): ?array {
     $quests = $this->database->select('dc_campaign_quests', 'q')
       ->fields('q')
       ->condition('q.campaign_id', $campaign_id)
@@ -3106,6 +3110,32 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
       ->execute()
       ->fetchAssoc();
     return is_array($row) ? $row : NULL;
+  }
+
+  /**
+   * Location ids a Search by this actor reaches.
+   *
+   * The active room's own ids plus every authored location (district surface
+   * group) within SEARCH_SCOPE_FEET of the searcher, not looking through walls.
+   */
+  protected function resolveSearchScopeLocationIds(int $campaign_id, string $actor_id, array $dungeon_data): array {
+    $room = $this->getActiveRoom($dungeon_data);
+    if ($room === NULL) {
+      throw new \RuntimeException(sprintf('Search scope: campaign %d has no active room.', $campaign_id));
+    }
+    $actor = $this->findEntityInDungeon($actor_id, $dungeon_data);
+    if (!is_array($actor)) {
+      throw new \RuntimeException(sprintf('Search scope: actor %s is not in campaign %d.', $actor_id, $campaign_id));
+    }
+    $scope = $this->perceptionService()->perceptionScope($actor, $room, self::SEARCH_SCOPE_FEET);
+    return array_values(array_unique(array_merge(
+      $this->resolveSearchObjectiveRoomIds($campaign_id, (string) $room['room_id']),
+      $scope['location_ids']
+    )));
+  }
+
+  protected function perceptionService(): SensoryPerceptionService {
+    return $this->sensoryPerception ?? new SensoryPerceptionService($this->combatEffectModifier);
   }
 
   /**
@@ -3290,7 +3320,7 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
     }
 
     $quest_template_keys = $this->loadSearchQuestTemplateKeys($campaign_id);
-    $quest_target = $this->findNeededSearchCollectibleQuest($campaign_id, $room_id, $character_id);
+    $quest_target = $this->findNeededSearchCollectibleQuest($campaign_id, $character_id, $this->resolveSearchScopeLocationIds($campaign_id, $actor_id, $dungeon_data));
     if ($quest_target) {
       $item_row = $this->findNextSearchCollectibleItem($campaign_id, $room_id, $quest_target);
       if ($item_row) {
@@ -6168,19 +6198,34 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
   /**
    * Reveals hidden entities based on a successful search.
    */
-  protected function revealHiddenEntities(array &$dungeon_data, bool $reveal_all = FALSE): array {
+  protected function revealHiddenEntities(array $searcher, array &$dungeon_data, bool $reveal_all = FALSE): array {
     $discoveries = [];
     $active_room_id = $dungeon_data['active_room_id'] ?? NULL;
 
     if (empty($dungeon_data['entities'])) {
       return $discoveries;
     }
+    $room = $this->getActiveRoom($dungeon_data);
+    if ($room === NULL) {
+      throw new \RuntimeException('Hidden-entity search requires an active room.');
+    }
+    $in_scope = array_fill_keys(
+      $this->perceptionService()->perceptionScope($searcher, $room, self::SEARCH_SCOPE_FEET)['hex_keys'],
+      TRUE
+    );
 
     foreach ($dungeon_data['entities'] as &$entity) {
       $entity_room = $entity['placement']['room_id'] ?? NULL;
       $is_hidden = $entity['state']['metadata']['hidden'] ?? FALSE;
+      if ($entity_room !== $active_room_id || !$is_hidden) {
+        continue;
+      }
+      $hex = $entity['placement']['hex'] ?? NULL;
+      if (!is_array($hex) || !isset($hex['q'], $hex['r'])) {
+        throw new \UnexpectedValueException(sprintf('Hidden entity %s has no placement hex.', (string) ($entity['instance_id'] ?? $entity['id'] ?? '?')));
+      }
 
-      if ($entity_room === $active_room_id && $is_hidden) {
+      if (isset($in_scope[((int) $hex['q']) . ':' . ((int) $hex['r'])])) {
         $entity['state']['metadata']['hidden'] = FALSE;
         $discoveries[] = [
           'instance_id' => $entity['instance_id'] ?? $entity['id'] ?? NULL,

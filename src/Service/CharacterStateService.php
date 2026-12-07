@@ -82,7 +82,8 @@ class CharacterStateService {
     int $round,
     bool $cantrip,
     ?int $campaign_id = NULL,
-    ?string $instance_id = NULL
+    ?string $instance_id = NULL,
+    int $duration_rounds = 1
   ): array {
     $state = $this->getState(
       $character_id,
@@ -94,7 +95,8 @@ class CharacterStateService {
       $composition_id,
       $round,
       time(),
-      $cantrip
+      $cantrip,
+      $duration_rounds
     );
     $this->saveState($character_id, $state);
     return ['state' => $state];
@@ -265,13 +267,6 @@ class CharacterStateService {
    */
   public function getState(string $character_id, ?int $campaign_id = NULL, ?string $instance_id = NULL): array {
     [$record, $character_id] = $this->resolveCharacterRecord($character_id, $campaign_id, $instance_id);
-    $binding = (int) ($record->campaign_id ?? 0) > 0
-      ? (new StorylineActorSourceBindingStorage($this->database))->find((int) $record->id)
-      : NULL;
-    if ($binding !== NULL) {
-      $this->assertBoundActorScope($binding, $campaign_id, $instance_id, $character_id);
-    }
-
     // Parse library payloads (defaults + overrides).
     $character_data = json_decode((string) ($record->character_data ?? '{}'), TRUE);
     if (!is_array($character_data)) {
@@ -281,7 +276,6 @@ class CharacterStateService {
     if (!is_array($default_data)) {
       $default_data = [];
     }
-    $default_data = $this->resolveRuntimeDefaultCharacterData($record, $default_data, $binding, $character_data);
     $merged_library = $this->mergeCharacterState($default_data, $character_data);
     
     $type = $record->type ?? ($merged_library['type'] ?? 'pc');
@@ -434,7 +428,7 @@ class CharacterStateService {
         'type' => $campaign_row['location_type'] ?? 'global',
         'ref' => $campaign_row['location_ref'] ?? '',
       ];
-      $state['metadata']['version'] = (int) ($campaign_row['updated'] ?? 0);
+      unset($state['metadata']['version']);
       $state['metadata']['updatedAt'] = $campaign_row['updated'] ? date('c', (int) $campaign_row['updated']) : date('c');
     }
 
@@ -653,14 +647,14 @@ class CharacterStateService {
   }
 
   /**
-   * Replace and persist full character state with optional optimistic lock.
+   * Replace and persist full character state.
    *
    * @param string $character_id
    *   Character ID.
    * @param array $state
-   *   Incoming state payload (must contain basicInfo and metadata.version).
+   *   Incoming state payload.
    * @param int|null $expected_version
-   *   When provided, enforces optimistic locking against current version.
+   *   When provided, enforces optimistic locking for library actors.
    *
    * @return array
    *   Fresh state after persistence.
@@ -693,11 +687,6 @@ class CharacterStateService {
 
     if ($campaign_row) {
       $character_id = (string) $campaign_row['id'];
-      $current_version = (int) ($campaign_row['updated'] ?? 0);
-      if ($expected_version !== NULL && $expected_version !== $current_version) {
-        throw new \InvalidArgumentException('Version conflict', 409);
-      }
-
       $state['characterId'] = (string) $character_id;
       $state['campaignId'] = (string) $campaign_row['campaign_id'];
       $state['instanceId'] = $campaign_row['instance_id'];
@@ -953,7 +942,7 @@ class CharacterStateService {
       ];
     }
 
-    $this->applyPersistentSpellState($state, $spell_id);
+    $this->applyPersistentSpellState($state, $spell_id, $level);
     
     // Save updated state
     $this->saveState($character_id, $state, $this->loadCampaignCharacter($campaign_id, $instance_id, (int) $character_id));
@@ -964,12 +953,26 @@ class CharacterStateService {
   /**
    * Apply persistent state changes for spells with ongoing sheet effects.
    */
-  private function applyPersistentSpellState(array &$state, string $spell_id): void {
+  private function applyPersistentSpellState(
+    array &$state,
+    string $spell_id,
+    int $spell_rank
+  ): void {
     if (!$this->isMageArmorSpell($spell_id)) {
       return;
     }
 
-    $mage_armor_effect_instance = $this->upsertPersistentMageArmorEffectInstance($state);
+    $armor_bonus = $spell_rank >= 10 ? 3 : ($spell_rank >= 6 ? 2 : 1);
+    $saving_throw_bonus = $spell_rank >= 10
+      ? 3
+      : ($spell_rank >= 8 ? 2 : ($spell_rank >= 4 ? 1 : 0));
+    $mage_armor_effect_instance =
+      $this->upsertPersistentMageArmorEffectInstance(
+        $state,
+        $armor_bonus,
+        $saving_throw_bonus,
+        $spell_rank
+      );
     $mage_armor_tooltip = $this->resolveConditionTooltipFromEffectDefinition('mage_armor', $mage_armor_effect_instance);
 
     if (!isset($state['conditions']) || !is_array($state['conditions'])) {
@@ -990,6 +993,9 @@ class CharacterStateService {
       $condition['value'] = 1;
       $condition['source'] = 'spell';
       $condition['spell_id'] = 'mage-armor';
+      $condition['cast_rank'] = $spell_rank;
+      $condition['armor_bonus'] = $armor_bonus;
+      $condition['saving_throw_bonus'] = $saving_throw_bonus;
       $condition['duration'] = 'until_next_daily_preparations';
       $condition['appliedAt'] = $condition['appliedAt'] ?? date('c');
       if (is_array($mage_armor_tooltip) && $mage_armor_tooltip !== []) {
@@ -1006,6 +1012,9 @@ class CharacterStateService {
       'value' => 1,
       'source' => 'spell',
       'spell_id' => 'mage-armor',
+      'cast_rank' => $spell_rank,
+      'armor_bonus' => $armor_bonus,
+      'saving_throw_bonus' => $saving_throw_bonus,
       'duration' => 'until_next_daily_preparations',
       'appliedAt' => date('c'),
       'tooltip' => is_array($mage_armor_tooltip) ? $mage_armor_tooltip : NULL,
@@ -1015,7 +1024,12 @@ class CharacterStateService {
   /**
    * Upserts Mage Armor as canonical persistent effect-instance state.
    */
-  private function upsertPersistentMageArmorEffectInstance(array $state): array {
+  private function upsertPersistentMageArmorEffectInstance(
+    array $state,
+    int $armor_bonus,
+    int $saving_throw_bonus,
+    int $spell_rank
+  ): array {
     if (!$this->effectInstanceService instanceof EffectInstanceService || !$this->effectInstanceService->hasStorage()) {
       return [];
     }
@@ -1032,6 +1046,18 @@ class CharacterStateService {
       ? (string) $state['instanceId']
       : NULL;
 
+    $impacts = [[
+      'target' => ImpactContractService::TARGET_AC_OTHER_BONUSES,
+      'operation' => ImpactContractService::OPERATION_ADD,
+      'value' => max(1, $armor_bonus),
+    ]];
+    if ($saving_throw_bonus > 0) {
+      $impacts[] = [
+        'target' => ImpactContractService::TARGET_SAVING_THROWS_ALL,
+        'operation' => ImpactContractService::OPERATION_ADD,
+        'value' => $saving_throw_bonus,
+      ];
+    }
     return $this->effectInstanceService->upsertPersistentActorEffectInstance(
       $character_id,
       $campaign_id,
@@ -1044,6 +1070,8 @@ class CharacterStateService {
       ],
       [
         'label' => 'Mage Armor',
+        'cast_rank' => max(1, $spell_rank),
+        'impacts' => $impacts,
       ],
     );
   }
@@ -1952,11 +1980,9 @@ class CharacterStateService {
       if ($bound_hash !== NULL) {
         $state['storyline_actor_source_hash'] = $bound_hash;
       }
-      foreach (['source_canonical_actor_id', 'source_canonical_actor_version'] as $key) {
-        if (is_array($current_state) && array_key_exists($key, $current_state)) {
-          $state[$key] = $current_state[$key];
-        }
-      }
+      $state = \Drupal\dungeoncrawler_content\Service\Actor\CampaignActorIdentityResolver::preserveRuntimeIdentity(
+        is_array($current_state) ? $current_state : [], $state
+      );
       $current_character = json_decode((string) ($campaign_row['character_data'] ?? '{}'), TRUE);
       $state_has_attributes = is_array($current_state) && array_key_exists('additional_attributes', $current_state);
       $character_has_attributes = is_array($current_character) && array_key_exists('additional_attributes', $current_character);
@@ -2032,7 +2058,7 @@ class CharacterStateService {
 
     if ($campaign_row) {
       // Campaign-scoped runtime record
-      $persisted_state['metadata']['version'] = $now;
+      unset($persisted_state['metadata']['version']);
       $persisted_state['metadata']['updatedAt'] = date('c', $now);
       $persisted_state['characterId'] = (string) $character_id;
       $persisted_state['campaignId'] = (string) $campaign_row['campaign_id'];
@@ -2213,44 +2239,6 @@ class CharacterStateService {
       throw new \UnexpectedValueException('storyline_actor_binding_missing:' . $bound['id']);
     }
     return $bound;
-  }
-
-  /**
-   * Backfill runtime default data from the canonical library row when missing.
-   */
-  public function resolveRuntimeDefaultCharacterData(object $record, array $default_data, ?array $binding, array $character_data): array {
-    $runtime_state = json_decode((string) ($record->state_data ?? ''), TRUE);
-    $runtime_character_id = (int) ($record->id ?? 0);
-    $source_hash = StorylineActorSourceBindingStorage::sourceHash(is_array($runtime_state) ? $runtime_state : [], (string) $runtime_character_id);
-    $bound_hash = $binding['source_hash'] ?? NULL;
-    if ($source_hash !== NULL && $source_hash !== $bound_hash) {
-      throw new \UnexpectedValueException('storyline_actor_source_hash_unverified:' . $runtime_character_id);
-    }
-
-    if ($default_data !== []) {
-      return $default_data;
-    }
-
-    $campaign_id = (int) ($record->campaign_id ?? 0);
-    $source_character_id = (int) ($record->source_character_id ?? 0);
-    if ($campaign_id <= 0 || $source_character_id <= 0 || $source_character_id === $runtime_character_id) {
-      return $default_data;
-    }
-
-    if ($bound_hash !== NULL || !empty($character_data['source_canonical_actor_version'])
-      || (is_array($runtime_state) && !empty($runtime_state['source_canonical_actor_version']))) {
-      return $default_data;
-    }
-
-    $source_default = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['default_character_data'])
-      ->condition('id', $source_character_id)
-      ->range(0, 1)
-      ->execute()
-      ->fetchField();
-
-    $decoded = json_decode((string) $source_default, TRUE);
-    return is_array($decoded) ? $decoded : $default_data;
   }
 
   private function assertBoundActorScope(array $binding, ?int $campaign_id, ?string $instance_id, string $character_id): void {
@@ -2690,7 +2678,7 @@ class CharacterStateService {
     $effect_instances = is_array($effect_projection['instances'] ?? NULL) ? $effect_projection['instances'] : [];
     $effect_instance_adjustments = is_array($effect_projection['adjustments'] ?? NULL)
       ? $effect_projection['adjustments']
-      : ['armor_class' => 0, 'speed' => 0];
+      : ['armor_class' => 0, 'speed' => 0, 'saving_throw' => 0];
     $condition_tooltips = is_array($effect_projection['condition_tooltips'] ?? NULL)
       ? $effect_projection['condition_tooltips']
       : [];
@@ -2698,6 +2686,9 @@ class CharacterStateService {
     $condition_effects['supported_adjustments']['armor_class'] += (int) ($rage_projection['armor_class'] ?? 0);
     $condition_effects['supported_adjustments']['speed'] += (int) ($effect_instance_adjustments['speed'] ?? 0);
     $condition_effects['supported_adjustments']['speed'] += (int) ($rage_projection['speed_bonus'] ?? 0);
+    $condition_effects['supported_adjustments']['saving_throw'] += (int) (
+      $effect_instance_adjustments['saving_throw'] ?? 0
+    );
     $active_effect_store_enabled = $this->activeEffectStore->hasStorage();
     $persisted_active_effects = $this->activeEffectStore->listActiveEffects(
       (string) ($state['characterId'] ?? ''),
@@ -2880,6 +2871,7 @@ class CharacterStateService {
     $supported_adjustments = [
       'armor_class' => 0,
       'speed' => 0,
+      'saving_throw' => 0,
     ];
     $unsupported = [];
 
@@ -3158,6 +3150,26 @@ class CharacterStateService {
 
     $armor_bonus = (int) ($armor['armor_bonus'] ?? 0);
     $armor_dex_cap = array_key_exists('dex_cap', $armor) ? $armor['dex_cap'] : NULL;
+    $has_mage_armor = FALSE;
+    foreach ((array) ($state['conditions'] ?? []) as $condition) {
+      if (!is_array($condition)) {
+        continue;
+      }
+      $condition_id = strtolower(str_replace(
+        [' ', '-'],
+        '_',
+        trim((string) (
+          $condition['condition_type']
+          ?? $condition['id']
+          ?? $condition['name']
+          ?? ''
+        ))
+      ));
+      if ($condition_id === 'mage_armor') {
+        $has_mage_armor = TRUE;
+        break;
+      }
+    }
     $condition_adjustments = is_array($effect_context['sources']['conditions']['supported_adjustments'] ?? NULL)
       ? $effect_context['sources']['conditions']['supported_adjustments']
       : [];
@@ -3173,6 +3185,11 @@ class CharacterStateService {
     $armor_category = strtolower(trim((string) ($armor['category'] ?? 'unarmored')));
     if ($armor_category === '' || !in_array($armor_category, ['light', 'medium', 'heavy'], TRUE)) {
       $armor_category = 'unarmored';
+    }
+    if ($has_mage_armor) {
+      $armor_category = 'unarmored';
+      $armor_bonus = 0;
+      $armor_dex_cap = 5;
     }
     $class_proficiencies = is_array($state['class_proficiencies'] ?? NULL)
       ? $state['class_proficiencies']
@@ -3207,6 +3224,25 @@ class CharacterStateService {
       'proficiencyRank' => $proficiency_rank,
       'breakdown' => $armor_class['breakdown'] ?? [],
     ];
+
+    $saving_throw_adjustment = (int) (
+      $condition_adjustments['saving_throw'] ?? 0
+    );
+    $saving_throw_bases = is_array(
+      $state['defenses']['savingThrowBases'] ?? NULL
+    ) ? $state['defenses']['savingThrowBases'] : [];
+    foreach (['fortitude', 'reflex', 'will'] as $save) {
+      $current = $state['defenses'][$save] ?? 0;
+      $current = is_array($current)
+        ? (int) ($current['total'] ?? $current['value'] ?? 0)
+        : (int) $current;
+      if (!is_numeric($saving_throw_bases[$save] ?? NULL)) {
+        $saving_throw_bases[$save] = $current;
+      }
+      $state['defenses'][$save] = (int) $saving_throw_bases[$save]
+        + $saving_throw_adjustment;
+    }
+    $state['defenses']['savingThrowBases'] = $saving_throw_bases;
 
     $class_dc_rank = strtolower((string) ($class_proficiencies['class_dc'] ?? 'untrained'));
     if (in_array($class_dc_rank, ['untrained', 'trained', 'expert', 'master', 'legendary'], TRUE)) {

@@ -56,6 +56,9 @@ final class ReactionWindowService {
         'label' => (string) ($option['participant_name'] ?? $option['reaction_type'] ?? ''),
         'trigger_match' => (array) ($option['trigger_match'] ?? []),
         'participant_id' => (int) ($option['participant_id'] ?? 0),
+        'required_parameters' => (array) (
+          $option['required_parameters'] ?? []
+        ),
       ];
     }
     if ($eligible_by_actor === []) {
@@ -115,6 +118,9 @@ final class ReactionWindowService {
           'reaction_type' => strtolower(trim((string) ($option['reaction_type'] ?? $option['id']))),
           'label' => trim((string) ($option['label'] ?? $option['name'] ?? $option['id'])),
           'trigger_match' => array_values((array) ($option['trigger_match'] ?? [])),
+          'required_parameters' => array_values((array) (
+            $option['required_parameters'] ?? []
+          )),
           'priority' => (int) ($option['priority'] ?? 0),
         ];
         $participant_id = max($participant_id, (int) ($option['participant_id'] ?? 0));
@@ -209,6 +215,9 @@ final class ReactionWindowService {
     $window['actors'][$actor_id]['decision'] = [
       'type' => $decline ? 'decline' : 'react',
       'choice_id' => $decline ? NULL : $choice_id,
+      'parameters' => is_array($decision['parameters'] ?? NULL)
+        ? $decision['parameters']
+        : [],
       'recorded_at' => gmdate('c'),
     ];
     $window['actors'][$actor_id]['status'] = $decline ? 'declined' : 'reacted';
@@ -271,10 +280,19 @@ final class ReactionWindowService {
       if (!$this->reactionHandler) {
         throw new \RuntimeException('Reaction execution handler is unavailable.');
       }
+      $trigger_action = is_array($window['trigger']['action'] ?? NULL)
+        ? $window['trigger']['action']
+        : [];
+      $reaction_parameters = is_array(
+        $decision['parameters'] ?? NULL
+      ) ? $decision['parameters'] : [];
+      if ($reaction_parameters !== []) {
+        $trigger_action['reaction_parameters'] = $reaction_parameters;
+      }
       $result = $this->reactionHandler->executeReaction(
         (int) ($actor['participant_id'] ?? 0),
         (string) ($decision['choice_id'] ?? ''),
-        is_array($window['trigger']['action'] ?? NULL) ? $window['trigger']['action'] : [],
+        $trigger_action,
         (int) ($window['trigger']['encounter_id'] ?? 0)
       );
     }

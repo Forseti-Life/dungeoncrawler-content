@@ -39,6 +39,5 @@
   "sell_taboo": true,
   "sell_taboo_message": "Selling your clan dagger is a social taboo and shameful act. This violates dwarven cultural norms and dishonors your clan. A GM must explicitly authorize this action.",
   "created_at": "2026-03-22T00:00:00Z",
-  "updated_at": "2026-03-22T00:00:00Z",
-  "item_category": "weapon"
+  "updated_at": "2026-03-22T00:00:00Z"
 }

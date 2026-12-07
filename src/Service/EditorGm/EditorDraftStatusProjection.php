@@ -22,6 +22,7 @@ final class EditorDraftStatusProjection {
    *   Keyed by stage number from 1; the last stage is publication.
    */
   public static function project(string $schema_version, array $draft, array $validation, array $checklist, array $stages, array $counts): array {
+    $applicable = array_filter($checklist, static fn(array $item): bool => empty($item['deferred']));
     $last_stage = array_key_last($stages);
     $current_stage = $last_stage;
     $stage_rows = [];
@@ -49,8 +50,9 @@ final class EditorDraftStatusProjection {
       'status' => (string) $draft['status'],
       'validation_profile' => (string) $validation['profile'],
       'completion_percent' => self::authoringCompletionPercent($stage_rows, $last_stage),
-      'completed_checks' => count(array_filter($checklist, static fn(array $item): bool => $item['complete'])),
-      'total_checks' => count($checklist),
+      'completed_checks' => count(array_filter($applicable, static fn(array $item): bool => $item['complete'])),
+      'total_checks' => count($applicable),
+      'deferred_checks' => count($checklist) - count($applicable),
       'canonical_valid' => $validation['is_valid'],
       'error_count' => $validation['counts']['error'],
       'warning_count' => $validation['counts']['warning'],
@@ -59,7 +61,7 @@ final class EditorDraftStatusProjection {
       'stages' => $stage_rows,
       'missing_content' => array_values(array_map(
         static fn(array $item): string => $item['label'],
-        array_filter($checklist, static fn(array $item): bool => $item['group'] === 'minimum_content' && !$item['complete']),
+        array_filter($applicable, static fn(array $item): bool => $item['group'] === 'minimum_content' && !$item['complete']),
       )),
       'checklist' => $checklist,
     ];
@@ -70,6 +72,9 @@ final class EditorDraftStatusProjection {
   }
 
   public static function stagePercent(array $checks): int {
+    if ($checks === []) {
+      return 100;
+    }
     $percent = (int) round(100 * array_sum($checks) / count($checks));
     return self::completeChecks($checks) === count($checks) ? 100 : min(99, $percent);
   }

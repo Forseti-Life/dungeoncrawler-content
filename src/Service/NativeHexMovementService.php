@@ -72,7 +72,7 @@ class NativeHexMovementService {
       throw new \RuntimeException('Native movement scope has no loaded hexes.');
     }
     $rows = $this->database->select('dc_campaign_rooms', 'r')
-      ->fields('r', ['room_id', 'layout_data'])
+      ->fields('r', ['room_id', 'layout_data', 'contents_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('room_id', $room_ids, 'IN')
       ->orderBy('room_id')
@@ -87,9 +87,13 @@ class NativeHexMovementService {
       if (!is_array($layout) || !is_array($layout['hexes'] ?? NULL)) {
         throw new \RuntimeException(sprintf('Native movement room %s has invalid hex state.', $room_id));
       }
-      $rooms[$room_id] = ['room_id' => $room_id] + $layout;
+      $contents = json_decode((string) ($row['contents_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+      if (!is_array($contents) || (isset($contents['obstacles']) && !is_array($contents['obstacles']))) {
+        throw new \RuntimeException(sprintf('Native movement room %s has invalid obstacle state.', $room_id));
+      }
+      $rooms[$room_id] = ['room_id' => $room_id, 'obstacles' => $contents['obstacles'] ?? []] + $layout;
     }
-    unset($rows, $row, $layout);
+    unset($rows, $row, $layout, $contents);
     if (count($rooms) !== count($room_ids)) {
       throw new \RuntimeException('Native movement scope is missing room hex state.');
     }

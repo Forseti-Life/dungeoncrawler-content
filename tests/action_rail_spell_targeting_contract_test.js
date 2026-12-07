@@ -132,14 +132,36 @@ assert(
 );
 
 assert(
+  panelSource.includes("execute: 'repeat_aoe_action'")
+    && panelSource.includes("'release'")
+    && panelSource.includes("'stand'")
+    && panelSource.includes("'drop_prone'")
+    && panelSource.includes("'hold_position'")
+    && panelSource.includes("'actor_decision_accept'")
+    && panelSource.includes("'actor_decision_refuse'")
+    && encounterSystemSource.includes('executeDirectRelease')
+    && encounterSystemSource.includes('executeDirectStand')
+    && encounterSystemSource.includes('executeDirectDropProne')
+    && encounterSystemSource.includes('executeDirectHoldPosition')
+    && encounterSystemSource.includes('executeDirectLeap')
+    && encounterSystemSource.includes('executeDirectActorDecisionAccept')
+    && encounterSystemSource.includes('executeDirectActorDecisionRefuse'),
+  'actor harness primitives are exposed for controlled and task-decision execution'
+);
+
+assert(
   panelSource.includes("execute: 'sustain_spell'")
     && panelSource.includes('sustained.sustain_repeat')
+    && panelSource.includes("execute: 'repeat_aoe_action'")
     && panelSource.includes("execute: 'dismiss_spell'")
     && encounterSystemSource.includes('async executeDirectSustainSpell(button)')
+    && encounterSystemSource.includes('async executeDirectRepeatAoeAction(button)')
     && encounterSystemSource.includes('async executeDirectDismissSpell(button)')
+    && encounterSystemSource.includes(`'repeat_aoe_action',
+        context.actorRef,`)
     && encounterSystemSource.includes(`'sustain_spell',
         context.actorRef,`),
-  'active spells expose canonical Sustain and Dismiss actions with destination input'
+  'active spells expose canonical Sustain, repeat-area, and Dismiss actions'
 );
 
 assert(

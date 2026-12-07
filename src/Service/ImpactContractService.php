@@ -28,6 +28,7 @@ class ImpactContractService {
   public const TARGET_AC_DEX_MODIFIER = 'defenses.armorClass.dexterityModifier';
   public const TARGET_AC_SHIELD_BONUS = 'defenses.armorClass.shieldBonus';
   public const TARGET_AC_OTHER_BONUSES = 'defenses.armorClass.otherBonuses';
+  public const TARGET_SAVING_THROWS_ALL = 'defenses.savingThrows.all';
   public const TARGET_SPEED_TOTAL = 'movement.speed.total';
   public const TARGET_HP_MAX = 'resources.hitPoints.max';
   public const TARGET_INITIATIVE_BONUS = 'defenses.initiative.featBonus';

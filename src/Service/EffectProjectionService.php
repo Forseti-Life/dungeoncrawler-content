@@ -27,7 +27,11 @@ class EffectProjectionService {
     if (trim($character_id) === '' || !$this->effectInstanceService->hasStorage()) {
       return [
         'instances' => [],
-        'adjustments' => ['armor_class' => 0, 'speed' => 0],
+        'adjustments' => [
+          'armor_class' => 0,
+          'speed' => 0,
+          'saving_throw' => 0,
+        ],
         'condition_tooltips' => [],
       ];
     }
@@ -44,6 +48,7 @@ class EffectProjectionService {
       'adjustments' => [
         'armor_class' => (int) ($adjustments['armor_class'] ?? 0),
         'speed' => (int) ($adjustments['speed'] ?? 0),
+        'saving_throw' => (int) ($adjustments['saving_throw'] ?? 0),
       ],
       'condition_tooltips' => $this->buildConditionTooltipProjection($conditions, $instances),
     ];

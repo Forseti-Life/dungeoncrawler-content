@@ -166,6 +166,7 @@ services:
       - '@dungeoncrawler_content.faction_generation'
       - '@dungeoncrawler_content.name_generator'
       - '@dungeoncrawler_content.campaign_membership'
+      - '@dungeoncrawler_content.actor_command_processor'
 
   dungeoncrawler_content.institution_normalization:
     class: Drupal\dungeoncrawler_content\Service\InstitutionNormalizationService
@@ -283,6 +284,7 @@ services:
       - '@database'
       - '@current_user'
       - '@dungeoncrawler_content.character_state'
+      - '@dungeoncrawler_content.combat_effect_modifier'
 
   dungeoncrawler_content.transient_campaign_item:
     class: Drupal\dungeoncrawler_content\Service\TransientCampaignItemService
@@ -461,6 +463,9 @@ services:
       - '@dungeoncrawler_content.combat_encounter_store'
       - '@dungeoncrawler_content.actor_runtime_state_store'
       - '@dungeoncrawler_content.relationship_manager'
+      - '@dungeoncrawler_content.actor_command_processor'
+      - '@current_user'
+      - '@uuid'
 
   dungeoncrawler_content.cached_actor_placement:
     class: Drupal\dungeoncrawler_content\Service\CachedActorPlacementService
@@ -1073,6 +1078,8 @@ services:
       - '@?dungeoncrawler_content.character_portrait_generator'
       - '@?dungeoncrawler_content.institution_membership'
       - '@?dungeoncrawler_content.institution_disposition_matrix'
+      - '@dungeoncrawler_content.actor_command_processor'
+      - '@current_user'
 
   dungeoncrawler_content.campaign_character_runtime_resolver:
     class: Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService
@@ -1083,6 +1090,8 @@ services:
       - '@dungeoncrawler_content.follower_subsystem'
       - '@datetime.time'
       - '@dungeoncrawler_content.campaign_membership'
+      - '@dungeoncrawler_content.actor_command_processor'
+      - '@current_user'
 
   dungeoncrawler_content.player_agent_runtime_adapter:
     class: Drupal\dungeoncrawler_content\Service\PlayerAgentRuntimeAdapter
@@ -1222,6 +1231,7 @@ services:
       - '@dungeoncrawler_content.effect_application'
       - '@dungeoncrawler_content.combat_effect_modifier'
       - '@dungeoncrawler_content.effect_lifecycle'
+      - '@dungeoncrawler_content.spell_catalog'
 
   dungeoncrawler_content.attack_modifier_resolver:
     class: Drupal\dungeoncrawler_content\Service\AttackModifierResolverService
@@ -1320,6 +1330,13 @@ services:
     arguments:
       - '@dungeoncrawler_content.spell_catalog'
       - '@dungeoncrawler_content.combat_effect_modifier'
+      - '@dungeoncrawler_content.mind_control'
+
+  dungeoncrawler_content.mind_control:
+    class: Drupal\dungeoncrawler_content\Service\MindControlSubsystemService
+    arguments:
+      - '@dungeoncrawler_content.effect_lifecycle'
+      - '@dungeoncrawler_content.combat_encounter_store'
 
   dungeoncrawler_content.actor_decision_contract:
     class: Drupal\dungeoncrawler_content\Service\ActorDecisionContractService
@@ -1391,6 +1408,7 @@ services:
     arguments:
       - '@dungeoncrawler_content.effect_lifecycle'
       - '@dungeoncrawler_content.effect_roll_modifier'
+      - '@dungeoncrawler_content.combat_encounter_store'
 
   dungeoncrawler_content.target_effect_projection:
     class: Drupal\dungeoncrawler_content\Service\TargetEffectProjectionService
@@ -1408,6 +1426,8 @@ services:
       - '@dungeoncrawler_content.summoned_creature'
       - '@dungeoncrawler_content.cached_actor_placement'
       - '@dungeoncrawler_content.inventory_management'
+      - '@dungeoncrawler_content.affliction_manager'
+      - '@dungeoncrawler_content.movement_resolver'
 
   dungeoncrawler_content.actor_effect_target_adapter:
     class: Drupal\dungeoncrawler_content\Service\ActorEffectTargetAdapter
@@ -1505,6 +1525,7 @@ services:
       - '@dungeoncrawler_content.deity_catalog'
       - '@dungeoncrawler_content.combat_effect_modifier'
       - '@dungeoncrawler_content.gm_spell_adjudication'
+      - '@dungeoncrawler_content.combat_encounter_store'
 
   dungeoncrawler_content.gm_spell_adjudication:
     class: Drupal\dungeoncrawler_content\Service\GmSpellAdjudicationService
@@ -2507,12 +2528,17 @@ services:
     tags:
       - {name: event_subscriber}
 
+  dungeoncrawler_content.location_presence:
+    class: Drupal\dungeoncrawler_content\Service\LocationPresenceService
+    arguments:
+      - '@database'
+      - '@dungeoncrawler_content.quest_tracker'
+      - '@dungeoncrawler_content.sensory_perception'
+
   dungeoncrawler_content.exploration_quest_progress_subscriber:
     class: Drupal\dungeoncrawler_content\EventSubscriber\ExplorationQuestProgressSubscriber
     arguments:
-      - '@dungeoncrawler_content.quest_tracker'
-      - '@database'
-      - '@logger.factory'
+      - '@dungeoncrawler_content.location_presence'
     tags:
       - {name: event_subscriber}
 
@@ -2674,6 +2700,7 @@ services:
       - '@dungeoncrawler_content.text_to_speech_integration'
       - '@file_url_generator'
       - '@dungeoncrawler_content.quest_touchpoint'
+      - '@dungeoncrawler_content.location_presence'
 
   dungeoncrawler_content.runtime_state_read_model_assembler:
     class: Drupal\dungeoncrawler_content\Service\RuntimeStateReadModelAssembler
@@ -2762,6 +2789,8 @@ services:
       - '@database'
       - '@dungeoncrawler_content.calculator'
       - '@dungeoncrawler_content.condition_manager'
+      - '@dungeoncrawler_content.unified_state_effect_engine'
+      - '@dungeoncrawler_content.unified_damage_engine'
 
   dungeoncrawler_content.counteract:
     class: Drupal\dungeoncrawler_content\Service\CounteractService

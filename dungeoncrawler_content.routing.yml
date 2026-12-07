@@ -620,6 +620,15 @@ dungeoncrawler_content.dungeon_editor_draft_validate:
     _user_is_logged_in: 'TRUE'
     draft_id: '[0-9a-f-]{36}'
 
+dungeoncrawler_content.dungeon_editor_draft_warning_decision:
+  path: '/api/dungeon-editor/drafts/{draft_id}/warning-decision'
+  defaults:
+    _controller: '\Drupal\dungeoncrawler_content\Controller\DungeonEditorController::warningDecision'
+  methods: [POST]
+  requirements:
+    _user_is_logged_in: 'TRUE'
+    draft_id: '[0-9a-f-]{36}'
+
 dungeoncrawler_content.dungeon_editor_draft_publish_readiness:
   path: '/api/dungeon-editor/drafts/{draft_id}/publish-readiness'
   defaults:

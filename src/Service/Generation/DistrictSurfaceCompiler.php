@@ -5,14 +5,15 @@ declare(strict_types=1);
 namespace Drupal\dungeoncrawler_content\Service\Generation;
 
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
  * Compiles a district's anchored rooms into one canonical district surface.
  *
  * Rooms are editing constructs. At publication every room placement of a
- * district is flattened into level coordinates so campaigns load one surface
- * and never see rooms. Each hex and placed object keeps a group id (the
- * placement that authored it) purely as grouping metadata.
+ * district is flattened into H3 locations so campaigns load one surface and
+ * never see rooms. Each hex and placed object keeps a group id (the placement
+ * that authored it) purely as grouping metadata.
  */
 final class DistrictSurfaceCompiler {
 
@@ -29,7 +30,7 @@ final class DistrictSurfaceCompiler {
    *   Stable runtime id for the compiled surface.
    *
    * @return array<string,mixed>
-   *   Canonical-room-shaped surface payload in level coordinates.
+   *   Published surface payload with H3 locations and level coordinates.
    */
   public static function compile(array $dungeon, array $rooms_by_placement, string $surface_id): array {
     if (($dungeon['kind'] ?? NULL) !== 'district') {
@@ -170,6 +171,21 @@ final class DistrictSurfaceCompiler {
         throw new \UnexpectedValueException('district_surface_group_fully_covered:' . $group_id);
       }
     }
+
+    $district_id = (string) $dungeon['dungeon_id'];
+    $origin = H3SpatialHelper::districtOrigin($dungeon);
+    foreach ($hexes as $key => $hex) {
+      $cell = H3SpatialHelper::projectDungeonLevelCell($district_id, $hex['q'], $hex['r'], 'district', $origin);
+      $hexes[$key]['h3_index_res14'] = $cell['h3_index'];
+      $hexes[$key]['h3_index'] = $cell['h3_index'];
+      $hexes[$key]['lat'] = $cell['latitude'];
+      $hexes[$key]['lng'] = $cell['longitude'];
+    }
+    foreach ($entities as &$entity) {
+      $key = RoomPlacementTransformer::hexKey($entity['anchor_hex']);
+      $entity['anchor_hex']['h3_index_res14'] = $hexes[$key]['h3_index_res14'];
+    }
+    unset($entity);
 
     $base = $ordered[0]['room'];
     return [

@@ -84,14 +84,26 @@ class UnifiedStateEffectEngine {
     $value = isset($mutation['amount'])
       ? (int) $mutation['amount']
       : (int) ($mutation['value'] ?? 0);
-    $this->conditionManager->applyCondition(
-      $participant_id,
-      $condition,
-      $value,
-      $mutation['duration'] ?? NULL,
-      $mutation['source'] ?? ($context['action_id'] ?? 'effect'),
-      $encounter_id
-    );
+    if (!empty($mutation['replace_value'])) {
+      $this->conditionManager->setConditionValueExact(
+        $participant_id,
+        $condition,
+        $value,
+        $mutation['duration'] ?? NULL,
+        $mutation['source'] ?? ($context['action_id'] ?? 'effect'),
+        $encounter_id
+      );
+    }
+    else {
+      $this->conditionManager->applyCondition(
+        $participant_id,
+        $condition,
+        $value,
+        $mutation['duration'] ?? NULL,
+        $mutation['source'] ?? ($context['action_id'] ?? 'effect'),
+        $encounter_id
+      );
+    }
     if ($this->effectInstances !== NULL) {
       $this->effectInstances->upsertTargetEffectInstance(
         $target,

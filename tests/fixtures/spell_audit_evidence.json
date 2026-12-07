@@ -3,6 +3,77 @@
   "phase5_local_total": 51,
   "overall_authority_total": 1981,
   "rows": {
+    "spell-1812": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": "not_applicable", "aoe": "not_applicable", "resource_cost": true, "check_save": "not_applicable", "damage": "not_applicable", "healing": "not_applicable", "conditions": "not_applicable", "heightening": "not_applicable", "lifecycle": true, "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "ScholarlyRecollectionTest::testReactionIsOfferedOnlyForOwnKnowledgeChecks",
+        "ScholarlyRecollectionTest::testReactionCastsAndQueuesFortuneForTriggeringCheck",
+        "ReactionHandlerCounterPerformanceTest::testCounterPerformanceAppliesSavedResult",
+        "ReactionWindowServiceTest::testReactDecisionExecutesCanonicalReactionAndReturnsResumeAfterLastActor"
+      ]
+    },
+    "spell-1832": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": true, "aoe": "not_applicable", "resource_cost": true, "check_save": "not_applicable", "damage": true, "healing": "not_applicable", "conditions": true, "heightening": true, "lifecycle": "not_applicable", "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "ProtectorsSacrificeTest::testReactionOfferedWhenAllyTakesDamageWithinRange",
+        "ProtectorsSacrificeTest::testReactionBuildsCanonicalCastAndDamageRedirect",
+        "ProtectorsSacrificeTest::testRedirectHealsAllyAndDamagesReactorWithoutResistance",
+        "ReactionWindowServiceTest::testReactDecisionExecutesCanonicalReactionAndReturnsResumeAfterLastActor"
+      ]
+    },
+    "spell-1894": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": "not_applicable", "aoe": true, "resource_cost": true, "check_save": "not_applicable", "damage": "not_applicable", "healing": "not_applicable", "conditions": "not_applicable", "heightening": "not_applicable", "lifecycle": true, "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "CombatEffectModifierServiceTest::testProtectiveWardAuraAddsAcOnlyToAlliesInsideRadius",
+        "SpellDefinitionCompilerServiceTest::testProtectiveWardRepeatActionCapsAuraAtThirtyFeet",
+        "CombatEffectModifierServiceTest::testBlessAutomaticAuraOnlyAppliesInsideToAllies",
+        "SpellDefinitionCompilerServiceTest::testBaneRepeatActionGrowsSingleCanonicalAura"
+      ]
+    },
+    "spell-1611": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": "not_applicable", "aoe": "not_applicable", "resource_cost": true, "check_save": "not_applicable", "damage": "not_applicable", "healing": "not_applicable", "conditions": true, "heightening": true, "lifecycle": true, "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "CharacterStateServiceTest::testCastSpellPersistsHeightenedMageArmorCondition",
+        "CharacterStateServiceArmorClassTest::testResolveEffectiveStateAppliesMageArmorFromEffectInstanceProjection",
+        "EffectDefinitionRegistryServiceTest::testMageArmorDefinitionIsRegistered",
+        "EffectProjectionServiceTest::testProjectPersistentActorEffects"
+      ]
+    },
+    "spell-1816": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": true, "aoe": "not_applicable", "resource_cost": true, "check_save": "not_applicable", "damage": "not_applicable", "healing": "not_applicable", "conditions": "not_applicable", "heightening": "not_applicable", "lifecycle": true, "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "MagicVesselExecutionTest::testSlotSpellCastAutomaticallySustainsAndScalesResistance",
+        "MagicVesselExecutionTest::testSpellDamageCarriesCanonicalSpellCategory",
+        "MagicVesselExecutionTest::testSustainedRegistryRetainsSlotCastTrigger",
+        "MagicVesselExecutionTest::testCanonicalContractContainsSaveAndResistanceClauses"
+      ]
+    },
+    "spell-2760": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": true, "aoe": "not_applicable", "resource_cost": true, "check_save": true, "damage": "not_applicable", "healing": "not_applicable", "conditions": "not_applicable", "heightening": "not_applicable", "lifecycle": true, "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "ReactionHandlerLosePathTest::testKnownReactionSpellIsOfferedOnStrideWithinRange",
+        "ReactionHandlerLosePathTest::testReactionSpellUsesSharedPostCastPath",
+        "ReactionHandlerLosePathTest::testReactionSpellOutcomesModifyResumedStride",
+        "MovementResolverServiceTest::testMovementCostTreatsEverySquareAsDifficultForLoseThePath",
+        "ReactionWindowServiceTest::testReactDecisionExecutesCanonicalReactionAndReturnsResumeAfterLastActor"
+      ]
+    },
+    "spell-1769": {
+      "disposition": "supported_executable",
+      "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": "not_applicable", "aoe": "not_applicable", "resource_cost": true, "check_save": true, "damage": "not_applicable", "healing": "not_applicable", "conditions": "not_applicable", "heightening": "not_applicable", "lifecycle": true, "engine_application": true, "progression": true, "ui_result": true},
+      "focused_test_ids": [
+        "LingeringCompositionExecutionTest::testPendingCastDefersFocusSpend",
+        "LingeringCompositionExecutionTest::testPerformanceOutcome",
+        "LingeringCompositionExecutionTest::testOutcomeOverridesEveryMutationDuration",
+        "BardCombatProgressionTest::testLingeringCompositionStoresExtendedAndEndedState"
+      ]
+    },
     "spell-2041": {
       "disposition": "supported_executable",
       "evidence": {"identity": true, "catalog": true, "eligibility": true, "cast_contract": true, "targeting": true, "aoe": true, "resource_cost": true, "check_save": true, "damage": true, "healing": "not_applicable", "conditions": true, "heightening": true, "lifecycle": "not_applicable", "engine_application": true, "progression": true, "ui_result": true},
@@ -2116,6 +2187,786 @@
       "focused_test_ids": [
         "SpellEffectResolverServiceTest::testDrawIreBindsAttackPenaltyExcludingCaster",
         "CombatEffectModifierServiceTest::testExcludedAgainstTargetSuppressesOnlyMatchingAttack",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1836": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": true,
+        "resource_cost": true,
+        "check_save": true,
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": true,
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testDazzlingFlashUsesSaveConditionDurations",
+        "SpellDefinitionCompilerServiceTest::testDazzlingFlashMaterializesHeightenedArea",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1476": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testCreateWaterSpawnsOneDayConsumableWater",
+        "TransientCampaignItemServiceTest::testSpawnReplacesPriorSourceItemAndUseObeysPolicy",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1552": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": true,
+        "resource_cost": true,
+        "check_save": true,
+        "damage": true,
+        "healing": true,
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": "not_applicable",
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testHarmDamagesLivingAndHealsUndeadByTrait",
+        "SpellDefinitionCompilerServiceTest::testHealMaterializesOneOfThreeCastVariants",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-2009": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": true,
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testMudPitCreatesDifficultTerrainOverlay",
+        "AreaResolverServiceCubeTest::testFiveFootCubeSelectsOnlyTheOriginHex",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1603": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": "not_applicable",
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testMindlinkBindsOneTimeTransferWithoutChannelState",
+        "GmSpellAdjudicationServiceTest::testBrainDrainOnlyAddsFailedSaveContext",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1770": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testLoremastersEtudeCreatesOneUseSkillFortune",
+        "CombatEffectModifierServiceTest::testLoremastersEtudeConsumesFortuneOnSkillOnly",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1442": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testAntHaulBuildsEightHourBulkThresholdBonuses",
+        "InventoryManagementServiceTest::testAntHaulBonusesChangeInventoryCapacityAndEncumbrance",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1846": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": true,
+        "damage": true,
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testTouchOfUndeathBuildsDegreeSpecificHealingSuppression",
+        "CombatEffectModifierServiceTest::testTouchOfUndeathHalvesPositiveHealing",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-2047": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": true,
+        "damage": true,
+        "healing": true,
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testLayOnHandsBranchesLivingHealingAndUndeadPenalty",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1824": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": true,
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": true,
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testWakingNightmareWakesAndTerrifiesAnUnconsciousTarget",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1641": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testProtectionBindsAlignmentAndControlBonus",
+        "CombatEffectModifierServiceTest::testProtectionUsesHighestApplicableAlignmentBonus",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-206": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testNegateAromaBuildsScentSuppressionEffect",
+        "SensoryPerceptionServiceTest::testNegateAromaBlocksPassiveScentDetection",
+        "SpellDefinitionCompilerServiceTest::testNegateAromaRankFiveMaterializesRangeAndTenTargets",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1632": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": true,
+        "damage": true,
+        "healing": "not_applicable",
+        "conditions": true,
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testPhantomPainLinksPersistentDamageToSickened",
+        "ConditionManagerLinkedTerminationTest::testRecoveringLinkConditionEndsLinkedPersistentDamage",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1826": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": true,
+        "damage": true,
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testSavorTheStingBuildsLinkedCasterBonusOnFailure",
+        "CombatEffectModifierServiceTest::testSavorTheStingGrantsBonusOnlyWhileTargetHasLinkedPain",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1684": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": true,
+        "damage": true,
+        "healing": "not_applicable",
+        "conditions": true,
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testSpiderStingBuildsResolvedPoisonAffliction",
+        "AfflictionManagerResolvedTest::testResolvedFailureAppliesStageWithoutRerolling",
+        "AfflictionManagerResolvedTest::testAfflictionStageMutationReplacesConditionSeverity",
+        "ParticipantEffectTargetAdapterCommunicationTest::testAppliesResolvedAfflictionThroughParticipantAdapter",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-2723": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": true,
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": true,
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testGravitationalPullUsesTowardSourceForcedMovement",
+        "SpellDefinitionCompilerServiceTest::testGravitationalPullCastVariantsPreserveDistanceAndTargets",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1545": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": true,
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": true,
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testGoblinPoxBuildsDiseaseStageAndSickenedSuccess",
+        "AfflictionManagerResolvedTest::testGoblinPoxStageThreeCreatesConditionFloor",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1447": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": true,
+        "resource_cost": true,
+        "check_save": true,
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testBaneBuildsEnemySaveAttemptAndAreaBoundPenalty",
+        "CombatEffectModifierServiceTest::testBanePenaltyOnlyAppliesInsideEnemyAura",
+        "CombatEffectModifierServiceTest::testBaneResolvesOnlyUntestedEnemyEntrants",
+        "ParticipantEffectTargetAdapterCommunicationTest::testRecordsResolvedAreaSaveAttemptByDefinition",
+        "EffectInstanceServiceTest::testIncrementTargetEffectPayloadNumberGrowsAuraRadius",
+        "ActorActionAvailabilityServiceTest::testBaneRepeatAreaActionStartsOnFollowingTurn",
+        "SpellDefinitionCompilerServiceTest::testBaneRepeatActionGrowsSingleCanonicalAura",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1451": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": true,
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testBlessBuildsAutomaticAllyAttackAura",
+        "CombatEffectModifierServiceTest::testBlessAutomaticAuraOnlyAppliesInsideToAllies",
+        "EffectInstanceServiceTest::testIncrementTargetEffectPayloadNumberGrowsAuraRadius",
+        "ActorActionAvailabilityServiceTest::testBaneRepeatAreaActionStartsOnFollowingTurn",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1463": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": true,
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testCharmAppliesRecentHostilityBonusAndDirectedEffects",
+        "RelationshipAttitudeServiceTest::testCharmFailureUsesFriendlyFloorAndAdvancesFriendly",
+        "CombatEffectModifierServiceTest::testCharmBlocksHostileActionsAgainstItsSource",
+        "EffectInstanceServiceTest::testTargetEffectExpiresFromAdditionalTrigger",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1828": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": true,
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testCharmingTouchUsesTenMinuteDirectedEffects",
+        "RelationshipAttitudeServiceTest::testCharmFailureUsesFriendlyFloorAndAdvancesFriendly",
+        "CombatEffectModifierServiceTest::testCharmBlocksHostileActionsAgainstItsSource",
+        "EffectInstanceServiceTest::testTargetEffectExpiresFromAdditionalTrigger",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1470": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": true,
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "MindControlSubsystemServiceTest::testCommandMapsToExistingActorHarnessActions",
+        "MindControlSubsystemServiceTest::testCompletingCriticalFailureCommandConsumesOneRequiredAction",
+        "MindControlSubsystemServiceTest::testTreasureCompulsionAdaptsToHarnessDirective",
+        "ActorActionAvailabilityServiceTest::testCommandExposesOnlyHarnessPrimitiveAndForcedParameters",
+        "ActorActionAvailabilityServiceTest::testCommandablePrimitivesAreInCanonicalHarnessContract",
+        "SpellEffectResolverServiceTest::testCommandMaterializesSelectedHarnessDirectiveAndActionCount",
+        "SpellEffectResolverServiceTest::testCommandRejectsUnapprovedHarnessCommand",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1762": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": true,
+        "resource_cost": true,
+        "check_save": true,
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "ReactionHandlerCounterPerformanceTest::testEligibleAllyGetsCounterPerformanceForAuditorySave",
+        "ReactionHandlerCounterPerformanceTest::testCounterPerformanceStoresOneUseReplacementRoll",
+        "SpellEffectResolverServiceTest::testCounterPerformanceUsesBetterReplacementTotalOnce",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-2099": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testDiabolicEdictQueuesGmInterpretationAndTargetChoice",
+        "SpellDefinitionCompilerServiceTest::testDiabolicEdictResolvesTargetActorChoiceThroughEffects",
+        "ActorActionAvailabilityServiceTest::testDiabolicEdictExposesAcceptAndRefuseHarnessChoices",
+        "CombatEffectModifierServiceTest::testDiabolicEdictBranchesTaskBonusAndRefusalPenalty",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-525": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testDivinersSightRollsAndStoresOneUseD20AtCast",
+        "CombatEffectModifierServiceTest::testDivinersSightUsesOptionalFixedRollAndConsumesIt",
+        "EffectInstanceServiceTest::testTargetDefinitionReplacementEndsOtherCasterSight",
+        "EffectRollModifierServiceTest::testRollOptionsCanSupplyStoredD20WithoutRerolling",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-2108": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": true,
+        "resource_cost": true,
+        "check_save": true,
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellDefinitionCompilerServiceTest::testFaerieDustCombinesActionAndRankRadiusGrowth",
+        "SpellEffectResolverServiceTest::testFaerieDustBuildsStackedFailurePenalties",
+        "CombatEffectModifierServiceTest::testFaerieDustBlocksReactionsWhileRestrictionActive",
+        "ActorActionAvailabilityServiceTest::testFaerieDustRemovesReactionFromHarnessAvailability",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1808": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": true,
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testHealersBlessingBuildsTargetHealingBonus",
+        "CombatEffectModifierServiceTest::testHealersBlessingAppliesOncePerHealingCast",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1580": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testJumpMaterializesMovementAndHeightenedLeapPolicy",
+        "SpellDefinitionCompilerServiceTest::testJumpRankThreeMaterializesTouchedTarget",
+        "CombatEffectModifierServiceTest::testJumpLeapPolicyExtendsHarnessLeapDistance",
+        "ParticipantEffectTargetAdapterCommunicationTest::testValidatedJumpMovementUsesCanonicalGeometry",
+        "action_rail_spell_targeting_contract_test.js"
+      ]
+    },
+    "spell-1800": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SpellEffectResolverServiceTest::testSoothingWordsBuildsTypedWillBonusesAndCounteract",
+        "CombatEffectModifierServiceTest::testBloodWardAppliesOnlyAgainstSelectedAncestry",
         "action_rail_spell_targeting_contract_test.js"
       ]
     }

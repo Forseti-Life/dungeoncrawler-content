@@ -4,6 +4,7 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountInterface;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
 use Drupal\dungeoncrawler_content\Service\CampaignMembershipService;
 use Drupal\dungeoncrawler_content\Service\FactionGenerationService;
 use Drupal\dungeoncrawler_content\Service\InstitutionMembershipService;
@@ -119,6 +120,7 @@ class NpcServiceTest extends TestCase {
       public function fields($table, $fields) { return $this; }
       public function condition($field, $value, $operator = NULL) { return $this; }
       public function range($start = 0, $length = NULL) { return $this; }
+      public function forUpdate() { return $this; }
       public function execute() { return $this; }
       public function fetchField() { return 7; }
     };
@@ -126,15 +128,12 @@ class NpcServiceTest extends TestCase {
       public function fields($table, $fields) { return $this; }
       public function condition($field, $value, $operator = NULL) { return $this; }
       public function range($start = 0, $length = NULL) { return $this; }
+      public function forUpdate() { return $this; }
       public function execute() { return $this; }
       public function fetchField() { return FALSE; }
     };
-    $insert_query = new class {
-      public function fields(array $fields): self { return $this; }
-      public function execute(): int { return 123; }
-    };
-
     $database = $this->createMock(Connection::class);
+    $database->method('inTransaction')->willReturn(TRUE);
     $database->method('select')->willReturnCallback(static function (string $table, ...$unused) use ($campaign_owner_result, $actor_instance_result) {
       return $table === 'dc_campaign_characters' ? $actor_instance_result : $campaign_owner_result;
     });
@@ -146,7 +145,13 @@ class NpcServiceTest extends TestCase {
           public function rollBack(): void {}
         };
       });
-    $database->method('insert')->with('dc_campaign_characters')->willReturn($insert_query);
+    $actor_commands = $this->createMock(ActorCommandProcessor::class);
+    $actor_commands->expects($this->once())->method('createPrepared')
+      ->with('actor.campaign.create', $this->callback(static fn(array $fields): bool =>
+        $fields['instance_id'] === 'campaign_88_npc_bellkeeper_ruan'
+        && !array_key_exists('uid', $fields)
+      ), $account)
+      ->willReturn(['actor_row_id' => 123]);
 
     $faction_generation = $this->createMock(FactionGenerationService::class);
     $faction_generation->expects($this->once())
@@ -174,6 +179,7 @@ class NpcServiceTest extends TestCase {
       $faction_generation,
       $this->createMock(NameGeneratorService::class),
       $campaign_membership,
+      $actor_commands,
     );
 
     $service->createNpc(88, [
@@ -188,6 +194,74 @@ class NpcServiceTest extends TestCase {
     ]);
 
     $this->assertSame(['transaction', 'generation'], array_slice($order, 0, 2));
+  }
+
+  public function testExplicitNpcIdentityCannotBeSilentlyDuplicated(): void {
+    [$service, $db] = $this->npcMutationFixture();
+    try {
+      $service->createNpc(88, ['name' => 'Bell', 'entity_ref' => 'npc-bell']);
+      $this->fail('An explicit instance identity must not be silently renamed.');
+    }
+    catch (\InvalidArgumentException $exception) {
+      $this->assertSame('NPC instance already exists: npc-bell', $exception->getMessage());
+      $this->assertSame(409, $exception->getCode());
+    }
+    $this->assertSame(1, (int) $db->select('dc_campaign_characters', 'c')
+      ->condition('campaign_id', 88)->countQuery()->execute()->fetchField());
+  }
+
+  public function testCanonicalNpcCannotBeCreatedThroughLegacyNpcWriter(): void {
+    [$service, $db] = $this->npcMutationFixture();
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 42, 'campaign_id' => 0, 'instance_id' => 'bell', 'name' => 'Bell',
+      'type' => 'npc', 'status' => 1,
+    ])->execute();
+    try {
+      $service->createNpc(88, ['name' => 'Bell', 'entity_ref' => 'bell']);
+      $this->fail('Canonical actors must use canonical actor materialization.');
+    }
+    catch (\InvalidArgumentException $exception) {
+      $this->assertSame('Canonical NPCs must be instantiated through the actor authority: bell', $exception->getMessage());
+      $this->assertSame(409, $exception->getCode());
+    }
+    $this->assertSame(1, (int) $db->select('dc_campaign_characters', 'c')
+      ->condition('campaign_id', 88)->countQuery()->execute()->fetchField());
+  }
+
+  public function testGeneratedNpcNamesAllocateDistinctInstanceIds(): void {
+    [$service, $db] = $this->npcMutationFixture();
+    $first = $service->createNpc(88, ['name' => 'New Bell']);
+    $second = $service->createNpc(88, ['name' => 'New Bell']);
+    $this->assertSame('campaign_88_npc_new_bell', $first['entity_ref']);
+    $this->assertSame('campaign_88_npc_new_bell_2', $second['entity_ref']);
+    $this->assertSame(3, (int) $db->select('dc_campaign_characters', 'c')
+      ->condition('campaign_id', 88)->countQuery()->execute()->fetchField());
+  }
+
+  public function testNpcUpdateCannotChangeRuntimeIdentity(): void {
+    [$service, $db] = $this->npcMutationFixture();
+    try {
+      $service->updateNpc(88, 123, ['entity_ref' => 'different']);
+      $this->fail('A runtime actor identity must be immutable.');
+    }
+    catch (\InvalidArgumentException $exception) {
+      $this->assertSame('NPC instance identity cannot be changed', $exception->getMessage());
+      $this->assertSame(409, $exception->getCode());
+    }
+    $this->assertSame('npc-bell', $db->select('dc_campaign_characters', 'c')->fields('c', ['instance_id'])
+      ->condition('id', 123)->execute()->fetchField());
+  }
+
+  public function testNpcUpdatePreservesCanonicalContentIdentity(): void {
+    [$service, $db] = $this->npcMutationFixture();
+    $db->update('dc_campaign_characters')->fields([
+      'state_data' => '{"content_id":"bell","_spawn":{"room_id":"room"}}',
+    ])->condition('id', 123)->execute();
+    $service->updateNpc(88, 123, ['name' => 'Updated Bell']);
+    $state = json_decode($db->select('dc_campaign_characters', 'c')->fields('c', ['state_data'])
+      ->condition('id', 123)->execute()->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertSame('bell', $state['content_id']);
+    $this->assertSame(['room_id' => 'room'], $state['_spawn']);
   }
 
   /**
@@ -293,7 +367,7 @@ class NpcServiceTest extends TestCase {
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaigns} (id INTEGER PRIMARY KEY)');
     $db->query('INSERT INTO {dc_campaigns} (id) VALUES (88)');
-    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, uuid TEXT, campaign_id INTEGER, source_character_id INTEGER, instance_id TEXT, type TEXT, name TEXT, role TEXT, level INTEGER, armor_class INTEGER, hp_current INTEGER, hp_max INTEGER, character_data TEXT, state_data TEXT, lifecycle_state TEXT, changed INTEGER, updated INTEGER, status INTEGER, version INTEGER)');
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, uuid TEXT, campaign_id INTEGER, character_id INTEGER, source_character_id INTEGER, instance_id TEXT, type TEXT, name TEXT, role TEXT, level INTEGER, armor_class INTEGER, hp_current INTEGER, hp_max INTEGER, character_data TEXT, state_data TEXT, lifecycle_state TEXT, changed INTEGER, updated INTEGER, status INTEGER, version INTEGER, uid INTEGER, is_active INTEGER, joined INTEGER, created INTEGER, location_type TEXT, location_ref TEXT, ancestry TEXT, class TEXT, experience_points INTEGER, position_q INTEGER, position_r INTEGER, position_h3 TEXT, last_room_id TEXT)');
     $db->query('CREATE TABLE {dc_actor_history} (campaign_character_id INTEGER, campaign_id INTEGER, session_id INTEGER, actor_type TEXT, actor_instance_id TEXT, change_type TEXT, old_value TEXT, new_value TEXT, trigger TEXT, created INTEGER)');
     require_once dirname(__DIR__, 4) . '/dungeoncrawler_content.install';
     $db->schema()->createTable('dc_storyline_actor_source_bindings', dungeoncrawler_content_schema()['dc_storyline_actor_source_bindings']);
@@ -319,6 +393,15 @@ class NpcServiceTest extends TestCase {
     $account->method('id')->willReturn(7);
     $membership = $this->createMock(CampaignMembershipService::class);
     $membership->method('isMember')->willReturn(TRUE);
+    $actor_commands = $this->createMock(ActorCommandProcessor::class);
+    $actor_commands->method('createPrepared')->willReturnCallback(
+      static function (string $command, array $fields) use ($db): array {
+        if ($command !== 'actor.campaign.create') {
+          throw new \LogicException('Unexpected actor command.');
+        }
+        return ['actor_row_id' => (int) $db->insert('dc_campaign_characters')->fields($fields)->execute()];
+      }
+    );
     return [new NpcService(
       $db,
       $account,
@@ -327,6 +410,7 @@ class NpcServiceTest extends TestCase {
       $this->createMock(FactionGenerationService::class),
       NULL,
       $membership,
+      $actor_commands,
     ), $db];
   }
 

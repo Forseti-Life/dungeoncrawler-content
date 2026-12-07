@@ -3,10 +3,21 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Session\AccountInterface;
+use Drupal\Component\Datetime\TimeInterface;
+use Drupal\Component\Uuid\UuidInterface;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\ActorDocumentConverter;
+use Drupal\dungeoncrawler_content\Service\ActorCatalogService;
 use Drupal\dungeoncrawler_content\Service\ActorRuntimeStateStore;
+use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
+use Drupal\dungeoncrawler_content\Service\CampaignMembershipService;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\CombatEncounterStore;
+use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
 use Drupal\dungeoncrawler_content\Service\RelationshipManagerService;
+use Drupal\dungeoncrawler_content\Service\StateValidationService;
+use Drupal\dungeoncrawler_content\Service\Validation\ActorDocumentValidator;
 use Drupal\dungeoncrawler_content\Service\SummonedCreatureService;
 use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use PHPUnit\Framework\TestCase;
@@ -15,6 +26,50 @@ use PHPUnit\Framework\TestCase;
  * @group dungeoncrawler_content
  */
 final class SummonedCreatureServiceTest extends TestCase {
+
+  #[\PHPUnit\Framework\Attributes\DataProvider('unauthorizedPrincipals')]
+  public function testUnauthorizedSummonCannotBypassActorAuthority(int $uid): void {
+    $database = $this->database();
+    $this->schema($database);
+    $this->seedSourceEncounter($database);
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('definitionPayload')->willReturn([
+      'actor_id' => 'spell_animated_rope',
+      'version' => '1.0.0',
+      'actor_type' => 'npc',
+      'display_name' => 'Animated Rope',
+      'state_data' => ['class' => 'creature'],
+    ]);
+    $principal = $this->createMock(AccountInterface::class);
+    $principal->method('id')->willReturn($uid);
+    $relationships = $this->createMock(RelationshipManagerService::class);
+    $relationships->expects($this->never())->method('upsertRuntimeRelationship');
+    $service = new SummonedCreatureService(
+      $database, $definitions, new CombatEncounterStore($database),
+      new ActorRuntimeStateStore($database), $relationships,
+      $this->actorCommands($database, FALSE), $principal, new \Drupal\Component\Uuid\Php(),
+    );
+    try {
+      $service->spawnFromMutation(
+        ['kind' => 'summon_creature_spawn', 'definition_id' => 'spell_animated_rope'],
+        'caster',
+        ['scope' => 'participant', 'id' => 'caster', 'entity_ref' => 'caster', 'participant_id' => 1],
+        ['campaign_id' => 7, 'encounter_id' => 11, 'room_id' => 'room-a', 'action_id' => 'spell:animate_rope'],
+      );
+      $this->fail('A principal without campaign membership must be rejected by actor authority.');
+    }
+    catch (\InvalidArgumentException $exception) {
+      $this->assertSame('actor_not_found', $exception->getMessage());
+    }
+    $this->assertSame(0, (int) $database->select('dc_campaign_characters', 'c')
+      ->condition('campaign_id', 7)->countQuery()->execute()->fetchField());
+    $this->assertSame(0, (int) $database->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
+    $this->assertSame(1, (int) $database->select('combat_participants', 'p')->countQuery()->execute()->fetchField());
+  }
+
+  public static function unauthorizedPrincipals(): array {
+    return ['anonymous' => [0], 'non-member' => [9]];
+  }
 
   public function testSpawnRefreshAndDismissUseStandardCreatureActorLifecycle(): void {
     $database = $this->database();
@@ -57,6 +112,9 @@ final class SummonedCreatureServiceTest extends TestCase {
       $relationships = $this->createMock(
         RelationshipManagerService::class
       ),
+      $processor = $this->actorCommands($database),
+      $principal = $this->principal(),
+      new \Drupal\Component\Uuid\Php(),
     );
     $mutation = [
       'kind' => 'summon_creature_spawn',
@@ -118,6 +176,23 @@ final class SummonedCreatureServiceTest extends TestCase {
       $target,
       $context
     );
+    $initial = $database->select('dc_campaign_characters', 'c')->fields('c')
+      ->condition('id', $spawned['actor_row_id'])->execute()->fetchAssoc();
+    $forged_state = json_decode($initial['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $forged_state['content_id'] = 'another-creature';
+    $transaction = $database->startTransaction();
+    try {
+      $processor->refreshSummonedActor($initial['uuid'], 0, 7, [
+        'character_data' => $initial['character_data'],
+        'state_data' => json_encode($forged_state, JSON_THROW_ON_ERROR),
+      ], $principal);
+      $this->fail('A summon refresh cannot change source identity.');
+    }
+    catch (\DomainException $exception) {
+      $this->assertSame('campaign_actor_identity_change_forbidden:content_id', $exception->getMessage());
+      $transaction->rollBack();
+    }
+    $this->assertSame(0, (int) $database->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
     $context['is_sustain_spell'] = TRUE;
     $sustained = $service->spawnFromMutation(
       $mutation,
@@ -137,8 +212,12 @@ final class SummonedCreatureServiceTest extends TestCase {
       ->execute()
       ->fetchAssoc();
     $this->assertSame('creature', $actor['class']);
+    $this->assertSame(200, (int) $actor['source_character_id']);
+    $this->assertSame(0, (int) $actor['version']);
     $this->assertSame(4, (int) $actor['position_q']);
     $state = json_decode((string) $actor['state_data'], TRUE);
+    $this->assertTrue($state['_campaign_identity']['explicit_clone']);
+    $this->assertSame(0, (int) $database->select('dc_actor_revisions', 'r')->countQuery()->execute()->fetchField());
     $this->assertSame(
       'caster',
       $state['summon_contract']['source_actor_id']
@@ -185,7 +264,7 @@ final class SummonedCreatureServiceTest extends TestCase {
     $this->assertSame(0, (int) $database->select(
       'dc_campaign_characters',
       'c'
-    )->countQuery()->execute()->fetchField());
+    )->condition('campaign_id', 7)->countQuery()->execute()->fetchField());
     $this->assertSame(1, (int) $database->query(
       'SELECT COUNT(*) FROM {combat_participants} WHERE encounter_id = 11'
     )->fetchField());
@@ -200,9 +279,10 @@ final class SummonedCreatureServiceTest extends TestCase {
   }
 
   private function schema(Connection $database): void {
+    require_once dirname(__DIR__, 4) . '/dungeoncrawler_content.install';
     $database->query(
       'CREATE TABLE {dc_campaign_characters} ('
-      . 'id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INTEGER, '
+      . 'id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT, campaign_id INTEGER, '
       . 'character_id INTEGER, source_character_id INTEGER NULL, '
       . 'name TEXT, level INTEGER, ancestry TEXT, class TEXT, '
       . 'hp_current INTEGER, hp_max INTEGER, armor_class INTEGER, '
@@ -215,6 +295,12 @@ final class SummonedCreatureServiceTest extends TestCase {
       . 'location_ref TEXT, is_active INTEGER, joined INTEGER, '
       . 'created INTEGER, updated INTEGER, changed INTEGER, version INTEGER)'
     );
+    $database->query('CREATE TABLE {dc_campaigns} (id INTEGER PRIMARY KEY)');
+    $database->query('CREATE TABLE {dc_campaign_members} (id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INTEGER, uid INTEGER)');
+    $database->query('CREATE TABLE {dc_storyline_actor_source_bindings} (campaign_character_id INTEGER PRIMARY KEY)');
+    foreach (_dungeoncrawler_content_actor_authority_tables() as $name => $schema) {
+      $database->schema()->createTable($name, $schema);
+    }
     $database->query(
       'CREATE TABLE {combat_encounters} ('
       . 'id INTEGER PRIMARY KEY, campaign_id INTEGER, room_id TEXT, '
@@ -246,6 +332,13 @@ final class SummonedCreatureServiceTest extends TestCase {
   }
 
   private function seedSourceEncounter(Connection $database): void {
+    $database->insert('dc_campaigns')->fields(['id' => 7])->execute();
+    $database->insert('dc_campaign_characters')->fields([
+      'id' => 200, 'uuid' => 'canonical-creature', 'campaign_id' => 0,
+      'instance_id' => 'spell_animated_rope', 'type' => 'npc', 'name' => 'Animated Rope',
+      'status' => 1, 'lifecycle_state' => 'canonical_template', 'uid' => 9,
+      'character_data' => '{"canonical_actor_version":"1.0.0"}', 'state_data' => '{}',
+    ])->execute();
     $database->insert('combat_encounters')->fields([
       'id' => 11,
       'campaign_id' => 7,
@@ -283,6 +376,34 @@ final class SummonedCreatureServiceTest extends TestCase {
       'created' => 1234,
       'updated' => 1234,
     ])->execute();
+  }
+
+  private function principal(): AccountInterface {
+    $principal = $this->createMock(AccountInterface::class);
+    $principal->method('id')->willReturn(9);
+    return $principal;
+  }
+
+  private function actorCommands(Connection $database, bool $authorized = TRUE): ActorCommandProcessor {
+    $catalog = $this->createMock(ActorCatalogService::class);
+    $converter = new ActorDocumentConverter($catalog);
+    $validation = $this->createMock(StateValidationService::class);
+    $validator = new ActorDocumentValidator(new DefinitionSchemaValidator(), $catalog);
+    $validation->method('validateActor')->willReturnCallback($validator->validate(...));
+    $time = $this->createMock(TimeInterface::class);
+    $time->method('getRequestTime')->willReturn(1234);
+    $uuid = $this->createMock(UuidInterface::class);
+    $counter = 0;
+    $uuid->method('generate')->willReturnCallback(static function () use (&$counter): string {
+      return sprintf('00000000-0000-4000-8000-%012d', ++$counter);
+    });
+    if ($authorized) {
+      $database->insert('dc_campaign_members')->fields(['campaign_id' => 7, 'uid' => 9])->execute();
+    }
+    $authorization = new CampaignAuthorizationService($database, new CampaignMembershipService($database, $time));
+    return new ActorCommandProcessor(
+      $database, new DefinitionSchemaValidator(), $converter, $validation, $time, $uuid, $authorization
+    );
   }
 
 }

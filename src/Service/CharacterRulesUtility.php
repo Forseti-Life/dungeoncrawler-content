@@ -8,6 +8,18 @@ namespace Drupal\dungeoncrawler_content\Service;
 final class CharacterRulesUtility {
 
   /**
+   * Returns the key abilities offered by a rogue racket.
+   */
+  public static function rogueKeyAbilityOptions(string $racket): array {
+    return match (strtolower(trim($racket))) {
+      'ruffian' => ['dexterity', 'strength'],
+      'scoundrel' => ['dexterity', 'charisma'],
+      'eldritch-trickster-racket', 'mastermind-racket' => ['dexterity', 'intelligence'],
+      default => ['dexterity'],
+    };
+  }
+
+  /**
    * Resolves an ancestry machine ID (e.g. "half-elf") to canonical name.
    */
   public static function resolveAncestryCanonicalName(string $machine_id): string {

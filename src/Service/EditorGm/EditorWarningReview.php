@@ -25,6 +25,7 @@ final class EditorWarningReview {
       $id = hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR));
       $rows[$id] = [
         'message' => $message,
+        'code' => is_array($finding) ? (string) ($finding['code'] ?? '') : '',
         'accepted' => isset($accepted[$id]),
       ];
     }

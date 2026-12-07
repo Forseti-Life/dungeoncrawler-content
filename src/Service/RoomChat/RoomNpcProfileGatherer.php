@@ -8,6 +8,37 @@ namespace Drupal\dungeoncrawler_content\Service\RoomChat;
 final class RoomNpcProfileGatherer {
 
   /**
+   * Selects a live NPC by runtime identity, or an unambiguous source identity.
+   */
+  public static function findTargetEntity(array $entities, string $reference): array {
+    if ($reference === '') {
+      return [];
+    }
+    $instances = [];
+    $sources = [];
+    foreach ($entities as $entity) {
+      if (!is_array($entity)) {
+        continue;
+      }
+      $instance = $entity['entity_instance_id'] ?? $entity['instance_id'] ?? NULL;
+      $source = is_array($entity['entity_ref'] ?? NULL)
+        ? ($entity['entity_ref']['content_id'] ?? NULL)
+        : ($entity['entity_ref'] ?? NULL);
+      if ($instance === $reference) {
+        $instances[] = $entity;
+      }
+      if ($source === $reference) {
+        $sources[] = $entity;
+      }
+    }
+    $matches = $instances !== [] ? $instances : $sources;
+    if (count($matches) > 1) {
+      throw new \UnexpectedValueException('room_chat_actor_reference_ambiguous:' . $reference);
+    }
+    return $matches[0] ?? [];
+  }
+
+  /**
    * Gather all NPCs in the current room that have psychology profiles.
    *
    * @param callable(string):?array $load_profile
@@ -37,7 +68,7 @@ final class RoomNpcProfileGatherer {
         continue;
       }
 
-      $ref = $entity['entity_ref']['content_id'] ?? '';
+      $ref = $entity['entity_instance_id'] ?? $entity['instance_id'] ?? $entity['entity_ref']['content_id'] ?? '';
       if (!$ref || isset($seen_refs[$ref])) {
         continue;
       }
@@ -50,17 +81,12 @@ final class RoomNpcProfileGatherer {
       $register_npc($result, $seen_refs, $seen_names, $ref, $entity, $profile);
     }
 
-    try {
-      foreach ($load_room_campaign_rows() as $row) {
-        $resolved = $resolve_campaign_npc_profile($row, $seen_refs);
-        if (empty($resolved['entity_ref']) || empty($resolved['profile'])) {
-          continue;
-        }
-        $register_npc($result, $seen_refs, $seen_names, (string) $resolved['entity_ref'], [], $resolved['profile']);
+    foreach ($load_room_campaign_rows() as $row) {
+      $resolved = $resolve_campaign_npc_profile($row, $seen_refs);
+      if (empty($resolved['entity_ref']) || empty($resolved['profile'])) {
+        continue;
       }
-    }
-    catch (\Throwable $e) {
-      // Non-critical; continue with entities already found.
+      $register_npc($result, $seen_refs, $seen_names, (string) $resolved['entity_ref'], [], $resolved['profile']);
     }
 
     return $result;

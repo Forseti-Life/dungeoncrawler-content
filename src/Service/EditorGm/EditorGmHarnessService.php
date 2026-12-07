@@ -2,7 +2,7 @@
 
 namespace Drupal\dungeoncrawler_content\Service\EditorGm;
 
-use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\RepairStorylineItemDefinitionsTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\DecideDungeonWarningsTool;
 use Drupal\ai_conversation\Service\AIApiService;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\dungeoncrawler_content\Service\AgentHarness\AgentHarnessInterface;
@@ -35,7 +35,6 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     'publish_storyline_draft',
     'publish_storyline_quest_templates',
     'record_storyline_quest_source',
-    'repair_storyline_item_definitions',
     'create_canonical_definition',
     'update_canonical_definition',
     'apply_actor_changes',
@@ -247,8 +246,64 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       $scope['storyline_draft_write_intent'] = $snapshot['storyline_draft_write_intent'] = $this->storylineDraftWriteIntent($author_message);
       $scope['storyline_request_mode'] = $snapshot['storyline_request_mode'] = $this->storylineRequestMode($author_message, $scope);
       $dry_run = $dry_run || $scope['storyline_draft_write_intent'] === FALSE;
+      $progress_deferral_request = $scope['storyline_draft_write_intent'] === TRUE
+        && preg_match("/^(?:please |let'?s |(?:can|could|would|will) you (?:please )?)*(?:defer|restore)\\b/u", $this->normalizeStorylineDraftApproval($author_message)) === 1;
       $troubleshooting = is_array($snapshot['troubleshooting'] ?? NULL) ? $snapshot['troubleshooting'] : [];
-      if (!empty($troubleshooting['code_change_required'])
+      $warning_request = preg_match('/\b(?:fix|resolve|repair|correct|address)\s+(?:all\s+|the\s+|these\s+|those\s+)?warnings?\b/iu', $author_message) === 1
+        || (preg_match('/\b(?:fix|resolve|repair|correct|address)\s+them[.!]?\s*$/iu', $author_message) === 1
+          && preg_match('/\bwarnings?\b/iu', (string) ($scope['conversation_context'] ?? '')) === 1);
+      if (($scope['storyline_request_mode'] ?? '') === 'mutation'
+        && $warning_request
+        && ($troubleshooting['resolver'] ?? '') === 'storyline_entry_quest_giver') {
+        $validation = $context->validation();
+        $entry_warnings = [];
+        foreach ((array) ($validation['stages'] ?? []) as $stage) {
+          foreach ((array) ($stage['findings'] ?? []) as $finding) {
+            if (($finding['code'] ?? '') === 'storyline_entry_quest_giver_missing') {
+              $entry_warnings[] = (string) ($finding['message'] ?? '');
+            }
+          }
+        }
+        $warnings = (array) ($validation['warnings'] ?? []);
+        if (preg_match('/\b(?:journal|task|objective)\b/iu', $author_message) === 1
+          && $warnings !== [] && array_diff($warnings, $entry_warnings) === []) {
+          return $this->envelope(
+            $surface,
+            'editor_management_response',
+            $snapshot,
+            [
+              'intent' => 'direct_response',
+              'assistant_response' => 'No journal, task, or objective-flow warnings remain. The remaining warnings concern the storyline entry point: a primary quest giver has not been identified. No draft changes were made.',
+              'next_steps' => [],
+            ],
+            $validation,
+          );
+        }
+        $object = (array) ($troubleshooting['object'] ?? []);
+        $candidates = (array) ($object['quest_giver_candidates'] ?? []);
+        if (($object['entry_actor_id'] ?? '') === '' && count($candidates) === 1) {
+          return $this->executeTool(
+            $surface, $draft_id, $profile, 'plan_storyline_draft_operations',
+            [
+              'expected_revision' => (int) $snapshot['draft']['revision'],
+              'operations' => [['type' => 'set', 'path' => '/entry_actor_id', 'value' => $candidates[0]['actor_id']]],
+            ],
+            $dry_run, 'Link the only authored quest giver to the storyline entry.', $scope, [], $author_message,
+          );
+        }
+        return $this->envelope(
+          $surface,
+          'editor_management_response',
+          $snapshot,
+          [
+            'intent' => 'direct_response',
+            'assistant_response' => 'The remaining entry-point warnings need a primary quest giver, but the draft does not identify one unambiguously. An actor being the target of a conversation does not establish that they give the quest. No draft changes were made.',
+            'next_steps' => [],
+          ],
+          $context->validation(),
+        );
+      }
+      if (!$progress_deferral_request && !empty($troubleshooting['code_change_required'])
         && in_array($scope['storyline_request_mode'], ['mutation', 'approval', 'orphan_approval'], TRUE)) {
         $finding = (array) ($troubleshooting['finding'] ?? []);
         $handoff = (array) ($troubleshooting['coding_handoff'] ?? []);
@@ -275,7 +330,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
           $utterance,
         );
       }
-      if (in_array($scope['storyline_request_mode'], ['mutation', 'approval'], TRUE)
+      if (!$progress_deferral_request && in_array($scope['storyline_request_mode'], ['mutation', 'approval'], TRUE)
         && is_array($troubleshooting['editor_route'] ?? NULL)
         && ($troubleshooting['editor_route']['tool'] ?? '') === 'route_to_editor') {
         return $this->executeTool(
@@ -348,17 +403,6 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         $proposal['arguments'], $dry_run, 'Applied the approved remediation batch.', $scope, [], $utterance,
       );
     }
-    if ($surface->id() === StorylineBuilderGmSurface::ID && $surface->registry()->has('repair_storyline_item_definitions')
-      && ($scope['storyline_draft_write_intent'] ?? NULL) !== FALSE) {
-      $item_ids = $this->resolveCanonicalItemRepair($author_message, $snapshot);
-      if ($item_ids !== []) {
-        return $this->executeTool(
-          $surface, $draft_id, $profile, 'repair_storyline_item_definitions',
-          ['expected_revision' => $snapshot['draft']['revision'], 'item_ids' => $item_ids],
-          $dry_run, 'Remove only the verified duplicate registry IDs from the selected canonical items.', $scope, [], $author_message,
-        );
-      }
-    }
     if (
       $surface->id() === 'definition_editor'
       && $this->isExplicitApplyDirective($author_message)
@@ -387,7 +431,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       );
     }
     if (
-      in_array($surface->id(), [RoomEditorGmSurface::ID, DungeonEditorGmSurface::ID], TRUE)
+      $surface->id() === RoomEditorGmSurface::ID
       && $this->isExplicitApplyDirective($author_message)
       && is_array($scope['pending_editor_execution'] ?? NULL)
     ) {
@@ -510,6 +554,9 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     if ($conversation_context !== '') {
       $snapshot['conversation_context'] = $conversation_context;
     }
+    if ($surface->id() === DungeonEditorGmSurface::ID && is_array($scope['pending_editor_execution'] ?? NULL)) {
+      $snapshot['pending_editor_execution'] = $scope['pending_editor_execution'];
+    }
     $intent = $this->roomCanonicalDefinitionRequest($surface, $author_message, $context)
       ?? $this->intentParser->parse($utterance, $snapshot, $surface->registry(), $surface->label());
 
@@ -616,6 +663,24 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     }
 
     $definition = $surface->registry()->get($intent['tool_name'])->definition();
+    if ($surface->id() === DungeonEditorGmSurface::ID && $definition->mutating) {
+      if (!self::districtMutationAuthorized($intent, $author_message)) {
+        return $this->envelope($surface, 'editor_management_response', $snapshot, [
+          'intent' => 'direct_response',
+          'assistant_response' => 'No change was made because the requested action or its authorization was unclear.',
+          'next_steps' => [],
+        ], $context->validation());
+      }
+      $arguments = (array) $intent['arguments'];
+      if ($definition->name === 'decide_dungeon_warnings') {
+        $arguments = $this->prepareDistrictWarningDecision($surface, $context, $arguments, $author_message);
+        $scope['district_warning_authorized'] = TRUE;
+      }
+      return $this->executeTool(
+        $surface, $draft_id, $profile, $definition->name, $arguments, $dry_run,
+        (string) $intent['reasoning'], $scope, [], $author_message,
+      );
+    }
     $preflight = $this->preflightRoomMutation(
       $surface,
       $definition->name,
@@ -684,36 +749,6 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         array_values((array) ($intent['next_steps'] ?? [])), $author_message,
       );
     }
-    if ($surface->id() === DungeonEditorGmSurface::ID && $definition->name === 'delegate_room_editor_task') {
-      return $this->executeTool(
-        $surface,
-        $draft_id,
-        $profile,
-        $definition->name,
-        $intent['arguments'],
-        $dry_run,
-        $intent['reasoning'],
-        $scope,
-        array_values((array) ($intent['next_steps'] ?? [])),
-        $author_message,
-      );
-    }
-    if ($surface->id() === DungeonEditorGmSurface::ID
-      && !empty($scope['delegated_authorization'])
-      && $definition->mutating) {
-      return $this->executeTool(
-        $surface,
-        $draft_id,
-        $profile,
-        $definition->name,
-        $intent['arguments'],
-        $dry_run,
-        $intent['reasoning'],
-        $scope,
-        array_values((array) ($intent['next_steps'] ?? [])),
-        $author_message,
-      );
-    }
     if ($surface->id() === RoomEditorGmSurface::ID && !empty($scope['delegated_authorization'])) {
       return $this->executeTool(
         $surface,
@@ -729,7 +764,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       );
     }
     if (
-      in_array($surface->id(), [DungeonEditorGmSurface::ID, RoomEditorGmSurface::ID], TRUE)
+      $surface->id() === RoomEditorGmSurface::ID
       && $definition->mutating
       && $this->isDirectEditorMutationDirective($author_message)
     ) {
@@ -757,8 +792,8 @@ class EditorGmHarnessService implements AgentHarnessInterface {
           $snapshot,
           [
             'intent' => 'direct_response',
-            'assistant_response' => 'No changes were made. A mutating tool cannot be selected from read-only or stale assistant text without a current write request or structured pending action.',
-            'next_steps' => $this->harnessManagement->nextStepFromSavedState($snapshot, $surface->label()),
+            'assistant_response' => 'No changes were made. Please repeat the full change you want me to make.',
+            'next_steps' => [],
           ],
           $context->validation(),
         );
@@ -1208,35 +1243,6 @@ class EditorGmHarnessService implements AgentHarnessInterface {
   }
 
   /**
-   * Binds an item repair request to current findings, not to draft references.
-   */
-  private function resolveCanonicalItemRepair(string $utterance, array $snapshot): array {
-    $request = $this->normalizeStorylineDraftApproval($utterance);
-    if ($this->isStorylineDraftApproval($request)) {
-      return [];
-    }
-    if (preg_match('/^(?:please )?(?:fix|repair|resolve) (?:this|that|the) warning$/D', $request) === 1) {
-      $items = RepairStorylineItemDefinitionsTool::repairableFindings($snapshot['validation_summary'] ?? []);
-      $first = $snapshot['current_state']['first_open_warning'] ?? '';
-      return array_keys(array_filter($items, static fn(array $finding): bool =>
-        $finding['message'] === $first
-      ));
-    }
-    if (preg_match("/^(?:please |let'?s |resume the saved work: )*(?:fix|repair|remove|strip|clean up|resolve)\\b[^?]*\\b(?:redundant|duplicate|undefined|unsupported|canonical item definitions?|content_id)\\b/u", $request) !== 1) {
-      return [];
-    }
-    $items = RepairStorylineItemDefinitionsTool::repairableFindings($snapshot['validation_summary'] ?? []);
-    return array_column(array_filter($items, static function (array $finding) use ($request): bool {
-      foreach ([$finding['entity_id'], $finding['entity_label']] as $name) {
-        if ($name !== '' && preg_match('/(?<![\p{L}\p{N}_])' . preg_quote(mb_strtolower($name), '/') . '(?![\p{L}\p{N}_])/u', $request) === 1) {
-          return TRUE;
-        }
-      }
-      return FALSE;
-    }), 'entity_id');
-  }
-
-  /**
    * Resolves an offered navigation warning through the authored room binding.
    */
   private function resolveOfferedStorylineNavigationWarning(
@@ -1488,6 +1494,24 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       if (!$definition->mutating && $definition->family === EditorGmToolDefinition::FAMILY_CONTEXT) {
         $tasks = [$intent];
         continue;
+      }
+      if ($surface->id() === DungeonEditorGmSurface::ID && $definition->mutating) {
+        if (!self::districtMutationAuthorized($intent, $author_message)) {
+          return $this->envelope($surface, 'editor_management_response', $snapshot, [
+            'intent' => 'direct_response',
+            'assistant_response' => 'No change was made because the requested action or its authorization was unclear.',
+            'next_steps' => [],
+          ], $context->validation(), [], [], $tool_calls);
+        }
+        $arguments = (array) $intent['arguments'];
+        if ($name === 'decide_dungeon_warnings') {
+          $arguments = $this->prepareDistrictWarningDecision($surface, $context, $arguments, $author_message);
+          $scope['district_warning_authorized'] = TRUE;
+        }
+        return $this->executeTool(
+          $surface, $draft_id, $profile, $name, $arguments, $dry_run,
+          (string) $intent['reasoning'], $scope, [], $author_message, $tool_calls,
+        );
       }
       if ($surface->id() === StorylineBuilderGmSurface::ID
         && $definition->mutating && !in_array($name, self::STORYLINE_DIRECT_MUTATIONS, TRUE)) {
@@ -1952,7 +1976,21 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     array $scope,
     string $author_message,
   ): bool {
-    if (in_array($surface->id(), [RoomEditorGmSurface::ID, DungeonEditorGmSurface::ID], TRUE)) {
+    if ($surface->id() === DungeonEditorGmSurface::ID) {
+      if (($intent['type'] ?? '') === 'task_queue') {
+        foreach ((array) ($intent['tasks'] ?? []) as $task) {
+          $name = (string) ($task['tool_name'] ?? '');
+          if ($name !== AgentHarnessManagementService::TOOL_SUBMIT_BACKLOG_SUGGESTION
+            && $surface->registry()->get($name)->definition()->mutating
+            && !self::districtMutationAuthorized($task, $author_message)) {
+            return FALSE;
+          }
+        }
+        return TRUE;
+      }
+      return self::districtMutationAuthorized($intent, $author_message);
+    }
+    if ($surface->id() === RoomEditorGmSurface::ID) {
       return $this->isDirectEditorMutationDirective($author_message);
     }
     if ($surface->id() === 'definition_editor') {
@@ -2038,6 +2076,17 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     bool $dry_run = FALSE,
     array $prior_tool_calls = [],
   ): array {
+    if ($surface->id() === DungeonEditorGmSurface::ID) {
+      foreach ($tasks as $task) {
+        $name = (string) ($task['tool_name'] ?? '');
+        if ($name === AgentHarnessManagementService::TOOL_SUBMIT_BACKLOG_SUGGESTION) {
+          continue;
+        }
+        if ($surface->registry()->get($name)->definition()->mutating && !self::districtMutationAuthorized($task, $author_message)) {
+          throw new \DomainException('district_mutation_explicit_authorization_required');
+        }
+      }
+    }
     if ($surface->id() === StorylineBuilderGmSurface::ID) {
       foreach ($tasks as $task) {
         $name = (string) ($task['tool_name'] ?? '');
@@ -2085,6 +2134,12 @@ class EditorGmHarnessService implements AgentHarnessInterface {
 
       $task_tool_name = (string) ($task['tool_name'] ?? '');
       $task_arguments = is_array($task['arguments'] ?? NULL) ? $task['arguments'] : [];
+      $task_scope = $scope;
+      if ($surface->id() === DungeonEditorGmSurface::ID && $task_tool_name === 'decide_dungeon_warnings') {
+        $task_context = $this->createContext($surface, $draft_id, $profile, $scope);
+        $task_arguments = $this->prepareDistrictWarningDecision($surface, $task_context, $task_arguments, $author_message);
+        $task_scope['district_warning_authorized'] = TRUE;
+      }
       if ($surface->id() === CharacterCreationGmSurface::ID && $task_tool_name === 'apply_character_draft_updates') {
         $task_tool_name = 'plan_character_draft_updates';
         $task_arguments = ['updates' => $task_arguments['updates']];
@@ -2104,9 +2159,9 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         $task_arguments,
         $dry_run,
         (string) ($task['reasoning'] ?? $overall_reasoning),
-        $scope,
+        $task_scope,
         $is_last ? $overall_next_steps : array_values((array) ($task['next_steps'] ?? [])),
-        $is_last ? $author_message : '',
+        $is_last || $task_tool_name === 'decide_dungeon_warnings' ? $author_message : '',
         $accumulated_tool_calls,
         apply_character_plan: TRUE,
         require_approval: $surface->id() === RoomEditorGmSurface::ID && empty($scope['delegated_authorization']),
@@ -2655,6 +2710,49 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       && preg_match('/^(?:(?:please|lets|let\x27s)\s+)*' . $verb . '\b.*\b(?:warning|finding)\b/i', trim($message)) === 1;
   }
 
+  private static function districtMutationAuthorized(array $intent, string $message): bool {
+    $evidence = trim((string) ($intent['authorization_evidence'] ?? ''));
+    if (($intent['authorizes_changes'] ?? FALSE) !== TRUE
+      || mb_strlen($evidence) < 3
+      || !str_contains($message, $evidence)
+      || str_contains($message, '?')
+      || preg_match('/\\b(?:if|unless|whether|when|hypothetically|never|not|don\\x27t|dont|except|without)\\b/iu', $message) === 1
+      || preg_match('/^\\s*(?:please\\s+)?(?:explain|describe|discuss|suggest|recommend|preview|show|tell)\\b/iu', $message) === 1) {
+      return FALSE;
+    }
+    $name = (string) ($intent['tool_name'] ?? '');
+    if ($name === 'publish_dungeon_version'
+      && preg_match('/\\b(?:publish(?:ed|ing)?|releas(?:e|ing)|finaliz(?:e|ing)|finalis(?:e|ing))\\b/iu', $evidence) !== 1) {
+      return FALSE;
+    }
+    if ($name === 'decide_dungeon_warnings') {
+      $decision = (string) ($intent['arguments']['decision'] ?? '');
+      $accept = preg_match('/\\b(?:accept(?:ed|ing)?|acknowledg(?:e|ed|ing)|approv(?:e|ed|ing)|allow(?:ed|ing)?|agre(?:e|ed|eing)|defer(?:red|ring)?|waiv(?:e|ed|ing)|dismiss(?:ed|ing)?|exempt(?:ed|ing)?)\\b/iu', $evidence) === 1;
+      $reopen = preg_match('/\\b(?:reopen(?:ed|ing)?|restor(?:e|ed|ing)|reinstate(?:d)?|revers(?:e|ed|ing)|undo|revoke(?:d)?)\\b/iu', $evidence) === 1;
+      return ($decision === 'accept' && $accept && !$reopen)
+        || ($decision === 'reopen' && $reopen && !$accept);
+    }
+    return TRUE;
+  }
+
+  private function prepareDistrictWarningDecision(EditorGmSurfaceInterface $surface, EditorGmToolContext $context, array $arguments, string $message): array {
+    $warning_scope = EditorGmToolContext::requireString($arguments, 'scope');
+    $decision = EditorGmToolContext::requireString($arguments, 'decision');
+    if (!in_array($warning_scope, ['all', 'empty_site'], TRUE) || !in_array($decision, ['accept', 'reopen'], TRUE)) {
+      throw new \InvalidArgumentException('dungeon_warning_decision_invalid');
+    }
+    if ($warning_scope === 'all'
+      && (preg_match('/\\bwarnings\\b/iu', $message) !== 1
+        || preg_match('/\\b(?:empty|content|contents|encounter|encounters)\\b/iu', $message) === 1)) {
+      throw new \DomainException('dungeon_warning_all_scope_unclear');
+    }
+    $tool = $surface->registry()->get('decide_dungeon_warnings');
+    if (!$tool instanceof DecideDungeonWarningsTool) {
+      throw new \LogicException('dungeon_warning_review_tool_invalid');
+    }
+    return $tool->prepare(DungeonEditorGmToolContext::of($context), $warning_scope, $decision);
+  }
+
   private function executeTool(
     EditorGmSurfaceInterface $surface,
     ?string $draft_id,
@@ -2764,6 +2862,9 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     if ($tool_name === 'decide_storyline_warning' && $utterance !== ''
       && !self::isExplicitWarningDecision($utterance, (string) ($arguments['decision'] ?? ''), (string) ($arguments['warning_id'] ?? ''))) {
       throw new \DomainException('storyline_warning_explicit_decision_required');
+    }
+    if ($tool_name === 'decide_dungeon_warnings' && $utterance !== '' && empty($scope['district_warning_authorized'])) {
+      throw new \DomainException('dungeon_warning_explicit_decision_required');
     }
     if ($definition->name === 'plan_storyline_draft_operations' && ($scope['storyline_draft_write_intent'] ?? NULL) !== NULL) {
       $arguments['preview_only'] = !$scope['storyline_draft_write_intent'];
@@ -3056,14 +3157,8 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     if ($definition->name === 'plan_storyline_remediation'
       && ($result['has_changes'] ?? NULL) === FALSE && $utterance !== ''
       && ($scope['storyline_draft_write_intent'] ?? NULL) === TRUE) {
-      $items = RepairStorylineItemDefinitionsTool::repairableFindings($context->validation());
       $result['assistant_response'] = 'No remediation was saved or queued: the planner found no missing assets, linked-quest reference repairs, or draft edits in this plan.';
       $result['next_steps'] = [];
-      if ($items !== []) {
-        $labels = implode(', ', array_column($items, 'entity_label'));
-        $result['assistant_response'] .= ' The flagged items already exist; the unsupported field is in their canonical definitions, not in this draft.';
-        $result['next_steps'] = ["Repair the canonical item definitions for {$labels} by removing the redundant content_id."];
-      }
       return $this->envelope(
         $surface, 'editor_management_response', $snapshot, $result, $context->validation(),
         [], [], $tool_calls,
@@ -3210,11 +3305,10 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         $snapshot['conversation_context'] = $conversation_context;
       }
     }
-    if (empty($scope['delegated_authorization']) && !(
-      $surface->id() === DungeonEditorGmSurface::ID
-      && $definition->mutating
-      && $this->isDirectEditorMutationDirective($utterance)
-    ) && ($utterance !== '' || $definition->name === 'apply_storyline_work')) {
+    if ($definition->name === 'decide_dungeon_warnings') {
+      $result['next_steps'] = [];
+    }
+    elseif (empty($scope['delegated_authorization']) && ($utterance !== '' || $definition->name === 'apply_storyline_work')) {
       $response = $this->synthesizeGroundedResponse(
         $utterance,
         $definition->name,
@@ -3224,14 +3318,6 @@ class EditorGmHarnessService implements AgentHarnessInterface {
       );
       $result['assistant_response'] = $response['answer'];
       $result['next_steps'] = $response['next_steps'];
-    }
-    elseif (
-      $surface->id() === DungeonEditorGmSurface::ID
-      && $definition->mutating
-      && $this->isDirectEditorMutationDirective($utterance)
-    ) {
-      $result['assistant_response'] = sprintf('%s completed.', $definition->name);
-      $result['next_steps'] ??= ['Validate the dungeon.'];
     }
     elseif (!empty($scope['delegated_authorization'])) {
       $result['assistant_response'] = sprintf(
@@ -3281,7 +3367,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     if (isset($snapshot['troubleshooting']) && is_array($snapshot['troubleshooting'])) {
       $packet = $snapshot['troubleshooting'] ?? [];
       $evidence['troubleshooting'] = is_array($packet) ? $packet : [];
-      $evidence['finding_scope'] = 'Resolve or explain only troubleshooting.finding. Do not inventory unrelated warnings.';
+      $evidence['finding_scope'] = 'When discussing a warning, focus on troubleshooting.finding rather than unrelated warnings. Answer other requested topics, including progression, from their own grounded context.';
     }
     $response = $this->synthesizeGroundedResponse(
       $utterance,
@@ -3350,13 +3436,15 @@ class EditorGmHarnessService implements AgentHarnessInterface {
     $text = $this->normalizeStorylineDraftApproval($utterance);
     $polite = "(?:please |let'?s |(?:can|could|would|will) you (?:please )?)*";
     if (preg_match("/^{$polite}(?:preview|propose|suggest|explain|show me)\\b/u", $text) === 1
-      || preg_match("/\\b(?:do not|don't|dont|without)\\s+(?:actually\\s+)?(?:fix|apply|save|edit|change|update|write|publish|execute|modify|remove|strip|record)\\b/u", $text) === 1
+      || preg_match("/\\b(?:do not|don't|dont|without)\\s+(?:actually\\s+)?(?:fix|apply|save|edit|change|update|write|publish|execute|modify|remove|strip|record|create|build|generate|defer|restore)\\b/u", $text) === 1
       || preg_match('/\b(?:dry run|preview only|for review only)\b/u', $text) === 1) {
       return FALSE;
     }
     if ($this->isStorylineDraftApproval($text)
       || preg_match('/\b(?:review and (?:create|publish)|finalize the storyline|publish the (?:storyline|draft))\b/', $text) === 1
-      || preg_match("/^{$polite}(?:fix|resolve|repair|correct|address|apply|save|edit|update|change|add|remove|replace|set|record|link|create|write|implement)\\s+\\S/u", $text) === 1) {
+      || preg_match("/^{$polite}(?:build|generate)\\b.*\\b(?:characters?|actors?|character sheets?|actor sheets?)\\b/u", $text) === 1
+      || preg_match("/^{$polite}(?:defer|restore)\\b.*\\b(?:checks?|requirements?|beats?|conflicts?|decisions?|scaffolding|elements?)\\b/u", $text) === 1
+      || preg_match("/(?:^|[.!?]\\s+){$polite}(?:fix|resolve|repair|correct|address|apply|save|edit|update|change|add|remove|replace|set|record|link|create|write|implement)\\s+\\S/u", $text) === 1) {
       return TRUE;
     }
     return NULL;
@@ -3478,6 +3566,8 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         'bounded_work' => $context_snapshot['authoring_workflow']['bounded_work'] ?? [],
         'next_step_contract' => $context_snapshot['authoring_workflow']['next_step_contract'] ?? [],
         'branching_contract' => $context_snapshot['authoring_workflow']['branching_contract'] ?? [],
+        'optional_progress_checks' => $context_snapshot['authoring_workflow']['optional_progress_checks'] ?? [],
+        'warning_resolution' => $context_snapshot['authoring_workflow']['warning_resolution'] ?? [],
       ],
       'legacy_conversation' => $context_snapshot['legacy_conversation'] ?? [],
       'authority_boundary' => $context_snapshot['authority_boundary'] ?? [],
@@ -3504,7 +3594,7 @@ class EditorGmHarnessService implements AgentHarnessInterface {
         'saved_next_step' => $saved_next_steps[0] ?? '',
         'premise' => $storyline['premise'] ?? '',
         'ending' => $storyline['ending'] ?? '',
-        'focus' => 'Use only troubleshooting for the selected warning and its owning object.',
+        'focus' => 'For a warning, use troubleshooting for the selected finding and its owning object. For progression, use the saved checks and optional-progress workflow.',
       ];
       $selected = $context_snapshot['troubleshooting']['finding']['message'] ?? '';
       $grounding['validation_summary'] = [
@@ -3734,6 +3824,19 @@ Hard rules:
 - Never merely repeat raw output.
 - If evidence is insufficient, say exactly what cannot yet be determined.
 - Distinguish schema validity from narrative completeness.
+- On Storyline Builder, when explaining progression completion and the
+  grounded optional progression checks are open, explain both authoring them
+  and deferring those that do not fit a simpler story. Deferral is reversible,
+  excludes selected checks from progress without authoring them, and does not
+  waive validation or warnings. Do not claim authoring is the only way to
+  raise progression. Refer to the grounded workflow for how to defer.
+- On District Editor, if the grounded warning identifies an empty site,
+  explain that a deliberately empty site can defer the contents check by
+  accepting that warning, and that it can be reopened. An explicit request
+  to accept or reopen it is an action for the GM, not just instructions.
+  Do not suggest filler for an intentionally barren site. This decision
+  neither adds contents nor waives validation errors. If the warning is
+  already deferred, say so instead of describing it as still awaiting review.
 - Preserve human authorship; do not make unstated creative choices.
 - On Storyline Builder, when reporting a warning as the next open issue or
   answering a request to discuss one, propose a concrete resolution in the
@@ -3749,9 +3852,10 @@ Hard rules:
   example, a conflict left open needs a resolving scene or an explicit
   intentional open thread, not objective completion criteria. If evidence
   is insufficient, identify the specific missing fact instead of guessing.
-- When troubleshooting is present, it is the complete scope for the turn.
-  Use only its selected finding, owning object, allowed fields and evidence.
-  Do not inventory unrelated warnings or summarize the rest of the storyline.
+- When discussing a specific warning, use its selected finding, owning object,
+  allowed fields and evidence; do not inventory unrelated warnings.
+  Troubleshooting does not restrict answers about progression or other topics
+  the author asked about.
   Ask at most one precise question when troubleshooting.user_question is
   present. If troubleshooting gives schema-valid suggested_values and the
   author selected them, state that the scoped edit is ready; never suggest a
@@ -3777,9 +3881,13 @@ Hard rules:
   explicitly: description_source=description_snippet is partial, and fallback
   is not a complete rules description. Never fill gaps from model memory or
   outside websites. Informational lookups do not modify the character.
-- On Storyline Builder, an object present in authored_objects.generation_specs
-  is explicit intent to create that canonical id. Do not ask whether to repoint
-  a missing asset when its exact id has an authored generation spec.
+- On Storyline Builder, an item in authored generation specs is draft intent,
+  not proof that the item exists in the canonical library or that the author
+  intended a new item rather than an existing one. A missing exact item ID
+  does not establish that no equivalent item exists. Report catalog matches only
+  when grounded in lookup evidence. Storyline publication captures existing
+  item sources; do not claim it creates missing canonical items. Accepting a
+  warning does not repair the item or create it.
 - Repeated room ids with distinct authored chapter, scene, or narrative roles
   are not duplicates unless validation reports a duplicate contract violation.
 - Internal identifiers and site wiring are system responsibilities. Never

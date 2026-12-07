@@ -121,6 +121,7 @@ trait TestDataBuilderTrait {
       'locationType' => 'room',
       'locationRef' => 'room-1',
       'stateData' => [
+        'name' => 'Test Entity',
         'hp' => 8,
         'maxHp' => 8,
       ],

@@ -39,7 +39,6 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\PreviewStoryli
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\PreviewStorylineNarrativeAnalysisTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\PublishStorylineDraftTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\PublishStorylineQuestTemplatesTool;
-use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\RepairStorylineItemDefinitionsTool;
 use Drupal\dungeoncrawler_content\Service\EditorSuite\EditorSuiteService;
 use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalDefinitionGenerationService;
@@ -56,6 +55,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\RevalidateStor
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\StorylineWarningReviewTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\InspectStorylineSitePinsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\RecordStorylineQuestSourceTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\PlanStorylineChoiceRewardRepairTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\InspectStorylineSharingTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Storyline\InspectStorylineQuestReferencesTool;
 use Drupal\dungeoncrawler_content\Service\ObjectImageService;
@@ -140,6 +140,7 @@ final class StorylineBuilderGmSurface implements EditorGmSurfaceInterface {
       new InspectStorylineQuestReferencesTool($database, $questTemplates, $realization, $questValidator),
       new RecordStorylineQuestSourceTool(),
       new PlanStorylineDraftOperationsTool(),
+      new PlanStorylineChoiceRewardRepairTool(),
       new PlanStorylineSceneRoomRemovalTool(),
       new StorylineWorkTool($work, FALSE),
       $remediationPlanner,
@@ -152,7 +153,6 @@ final class StorylineBuilderGmSurface implements EditorGmSurfaceInterface {
       $remediationExecutor,
       new PublishStorylineDraftTool($remediationPlanner, $remediationExecutor),
       new PublishStorylineQuestTemplatesTool(),
-      new RepairStorylineItemDefinitionsTool(),
       new DefinitionActorTool('inspect_actor'),
       new DefinitionActorTool('plan_actor_changes'),
       new DefinitionActorTool('apply_actor_changes'),

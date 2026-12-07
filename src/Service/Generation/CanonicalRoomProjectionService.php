@@ -9,6 +9,7 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\Query\Merge;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
 use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\Actor\CampaignActorIdentityResolver;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\InventoryManagementService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
@@ -18,6 +19,8 @@ use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
  *
  * This is the single R2 projection path for canonical room -> dc_campaign_rooms;
  * callers must not rebuild campaign layout_data/contents_data locally.
+ * Actor definitions belong to CanonicalDefinitionService. Rooms are authoring
+ * constructs; flattened H3 locations represent their published world positions.
  */
 class CanonicalRoomProjectionService {
 
@@ -187,6 +190,9 @@ class CanonicalRoomProjectionService {
     $layout = is_array($runtime_room['_layout_data'] ?? NULL) ? $runtime_room['_layout_data'] : $this->layoutFromRuntimeRoom($runtime_room);
     $contents = is_array($runtime_room['_contents_data'] ?? NULL) ? $runtime_room['_contents_data'] : $this->contentsFromRuntimeRoom($runtime_room);
     $this->assertCampaignRoomPersistencePayload($runtime_room, $layout, $contents);
+    if (($contents['npcs'] ?? []) !== [] || ($contents['creatures'] ?? []) !== []) {
+      (new CampaignActorIdentityResolver($this->database))->lockCampaign($campaign_id);
+    }
     $existing = $this->database->select('dc_campaign_rooms', 'r')
       ->fields('r', ['layout_data', 'contents_data'])
       ->condition('campaign_id', $campaign_id)
@@ -311,7 +317,8 @@ class CanonicalRoomProjectionService {
       $authority->createPrepared(
         'actor.campaign.instantiate',
         $this->buildPlacedActorFields($campaign_id, $room_id, $layout, $actor),
-        \Drupal::currentUser()
+        \Drupal::currentUser(),
+        TRUE
       );
     }
   }
@@ -358,8 +365,6 @@ class CanonicalRoomProjectionService {
     $state['_spawn'] = [
       'room_id' => $room_id,
       'placement_instance_id' => $placement_id,
-      'definition_version' => (string) ($actor['version'] ?? ''),
-      'definition_hash' => (string) ($actor['definition_snapshot']['payload_hash'] ?? ''),
       'state_defaults' => $actor['state_defaults'] ?? [],
       'overrides' => $actor['overrides'] ?? [],
       'orientation' => $actor['orientation'] ?? 0,
@@ -370,7 +375,6 @@ class CanonicalRoomProjectionService {
     $character['step'] = 8;
     return [
       'campaign_id' => $campaign_id,
-      'instance_id' => 'placed-' . hash('sha256', $room_id . "\0" . $placement_id),
       'type' => 'npc',
       'role' => (string) ($state['role'] ?? 'npc'),
       'name' => $name,
@@ -540,7 +544,7 @@ class CanonicalRoomProjectionService {
       'origin' => ['q' => 0, 'r' => 0],
       'rotation_steps' => 0,
     ];
-    $source_room = $this->withProjectedH3RoomHexes($dungeon_id, $surface, $identity, 'district', H3SpatialHelper::districtOrigin($aggregate));
+    $source_room = $surface;
     $runtime = $this->buildRuntimeRoom([
       'room_id' => $dungeon_id,
       'room_version_id' => $version_id,

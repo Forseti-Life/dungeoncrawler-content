@@ -291,14 +291,14 @@ class CharacterCreationValidationService {
           if ($class_data_for_ka) {
             $selected_class_feat_for_ka = trim((string) $form_state->getValue('class_feat', ''));
             $ka_opts = $class_val_for_ka === 'rogue'
-              ? $this->resolveRogueKeyAbilityOptions($selected_class_feat_for_ka)
+              ? $this->resolveRogueKeyAbilityOptions((string) $form_state->getValue('subclass', ''))
               : $this->abilityScoreTracker->normalizeAbilityOptions($class_data_for_ka['key_ability'] ?? '');
             $selected_key_ability = $this->abilityScoreTracker->normalizeAbilityKey($form_state->getValue('class_key_ability', ''));
             if (count($ka_opts) > 1 && $selected_key_ability === NULL) {
               $form_state->setErrorByName('class_key_ability', $this->t('You must choose a key ability for this class.'));
             }
             elseif ($selected_key_ability !== NULL && !in_array($selected_key_ability, $ka_opts, TRUE)) {
-              $form_state->setErrorByName('class_key_ability', $this->t('That key ability is not allowed for your selected class feat.'));
+              $form_state->setErrorByName('class_key_ability', $this->t('That key ability is not allowed for your selected class or specialization.'));
             }
 
             $preview_character_data = $form_state->characterData();
@@ -1383,6 +1383,26 @@ class CharacterCreationValidationService {
 
     // Class Feat Selection.
     $class_feats = $this->getCreationEligibleClassFeats($selected_class, $character_data);
+    $selected_racket = strtolower((string) $form_state->getValue(
+      'subclass',
+      $character_data['subclass'] ?? ''
+    ));
+    if ($selected_class === 'rogue'
+      && $selected_racket === 'eldritch-trickster-racket') {
+      $this->buildEldritchTricksterSelectionSection(
+        $form['class_dynamic'],
+        $form_state,
+        $character_data
+      );
+    }
+    if ($selected_class === 'rogue'
+      && $selected_racket === 'mastermind-racket') {
+      $this->buildMastermindSelectionSection(
+        $form['class_dynamic'],
+        $form_state,
+        $character_data
+      );
+    }
 
     if (!empty($class_feats)) {
       $form['class_dynamic']['class_feat_section'] = [
@@ -1445,17 +1465,6 @@ class CharacterCreationValidationService {
         $class_feat_disabled_ids[] = 'familiar';
       }
       $this->attachOptionCardSettings($form['class_dynamic'], 'class_feat', $feat_cards, 'single', $class_feat_disabled_ids);
-
-      $selected_racket = strtolower((string) $form_state->getValue(
-        'subclass',
-        $character_data['subclass'] ?? ''
-      ));
-      if ($selected_class === 'rogue' && $selected_racket === 'eldritch-trickster-racket') {
-        $this->buildEldritchTricksterSelectionSection($form['class_dynamic'], $form_state, $character_data);
-      }
-      if ($selected_class === 'rogue' && $selected_racket === 'mastermind-racket') {
-        $this->buildMastermindSelectionSection($form['class_dynamic'], $form_state, $character_data);
-      }
 
       if (($character_data['ancestry_feat'] ?? '') === 'natural-ambition') {
         $this->buildNaturalAmbitionSelectionSection($form, $form_state, $character_data, $selected_class, $class_feats);
@@ -5493,13 +5502,8 @@ class CharacterCreationValidationService {
     ];
   }
 
-  public function resolveRogueKeyAbilityOptions(string $selected_class_feat): array {
-    return match ($selected_class_feat) {
-      'ruffian' => ['dexterity', 'strength'],
-      'scoundrel' => ['dexterity', 'charisma'],
-      'eldritch-trickster-racket', 'mastermind-racket' => ['dexterity', 'intelligence'],
-      default => ['dexterity'],
-    };
+  public function resolveRogueKeyAbilityOptions(string $racket): array {
+    return CharacterRulesUtility::rogueKeyAbilityOptions($racket);
   }
 
   public function getEldritchTricksterDedicationOptions(): array {

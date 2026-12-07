@@ -117,6 +117,10 @@ final class EffectRollModifierService {
     ?int $forced_roll = NULL,
     array $roll_options = []
   ): array {
+    if ($forced_roll === NULL
+      && is_numeric($roll_options['forced_roll'] ?? NULL)) {
+      $forced_roll = (int) $roll_options['forced_roll'];
+    }
     $modifier = $this->applyModifiers($base, $modifiers);
     $dice = $this->resolveD20($roll_options, $forced_roll);
     $roll = (int) $dice['natural_roll'];

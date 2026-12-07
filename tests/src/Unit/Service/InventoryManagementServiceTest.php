@@ -4,7 +4,12 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\InventoryManagementService;
 use Drupal\dungeoncrawler_content\Service\CharacterStateService;
+use Drupal\dungeoncrawler_content\Service\CombatCalculator;
+use Drupal\dungeoncrawler_content\Service\CombatEffectModifierService;
+use Drupal\dungeoncrawler_content\Service\EffectLifecycleService;
+use Drupal\dungeoncrawler_content\Service\EffectRollModifierService;
 use Drupal\dungeoncrawler_content\Service\ItemStateService;
+use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
@@ -20,6 +25,60 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
  * @coversDefaultClass \Drupal\dungeoncrawler_content\Service\InventoryManagementService
  */
 class InventoryManagementServiceTest extends UnitTestCase {
+
+  public function testAntHaulBonusesChangeInventoryCapacityAndEncumbrance(): void {
+    $options = ['database' => ':memory:'];
+    $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $state = $this->createMock(CharacterStateService::class);
+    $state->method('getState')->with('porter')->willReturn([
+      'abilities' => ['strength' => 10],
+    ]);
+    $effects = $this->createMock(EffectLifecycleService::class);
+    $effects->method('activeTargetEffects')->willReturn([[
+      'definition_id' => 'spell-ant-haul-encumbered',
+      'value_payload' => [
+        'kind' => 'modifier_effect',
+        'stats' => ['bulk_encumbered'],
+        'value' => 3,
+        'modifier_type' => 'untyped',
+      ],
+    ], [
+      'definition_id' => 'spell-ant-haul-maximum',
+      'value_payload' => [
+        'kind' => 'modifier_effect',
+        'stats' => ['bulk_maximum'],
+        'value' => 6,
+        'modifier_type' => 'untyped',
+      ],
+    ]]);
+    $modifiers = new CombatEffectModifierService(
+      $effects,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+    $service = new InventoryManagementService(
+      $db,
+      $this->createMock(AccountProxyInterface::class),
+      $state,
+      $modifiers
+    );
+
+    $this->assertSame(16.0, $service->getInventoryCapacity('porter'));
+    $this->assertSame(
+      'unencumbered',
+      $service->getEncumbranceStatus(12, 10, 3, 6)
+    );
+    $this->assertSame(
+      'encumbered',
+      $service->getEncumbranceStatus(13, 10, 3, 6)
+    );
+    $this->assertSame(
+      'immobilized',
+      $service->getEncumbranceStatus(21, 10, 3, 6)
+    );
+  }
 
   private function addCanonicalItems(SqliteConnection $db, array $items): void {
     $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, version TEXT)');

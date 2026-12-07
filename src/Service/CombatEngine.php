@@ -707,6 +707,10 @@ class CombatEngine {
         $turn_target_id,
         'end_of_turn'
       );
+      $this->effectLifecycle->expireSourceEffectsForTrigger(
+        $turn_target_id,
+        'end_of_turn'
+      );
       $this->effectLifecycle->advanceTargetDurations(
         'participant',
         $turn_target_id,

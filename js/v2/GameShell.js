@@ -25,9 +25,9 @@
  * @see systems/EncounterSystem
  */
 import { GameEventBus } from './GameEventBus.js';
-import { HexCanvas } from './canvas/HexCanvas.js?v=20261206-scope-fade-1';
+import { HexCanvas } from './canvas/HexCanvas.js?v=20261206-los-2';
 import { HexTokenRenderer } from './canvas/HexTokenRenderer.js?v=20261206-actor-glide-1';
-import { HexFogOfWar } from './canvas/HexFogOfWar.js';
+import { HexFogOfWar } from './canvas/HexFogOfWar.js?v=20261206-los-2';
 import { HexInputHandler } from './canvas/HexInputHandler.js?v=20261206-explore-controls-1';
 import { EncounterSystem } from './systems/EncounterSystem.js?v=20261205-protect-companion-1';
 import { NavigationSystem } from './systems/NavigationSystem.js?v=20261204-h3-actor-context-1';
@@ -48,7 +48,7 @@ import { normalizeAuthoritativeStateActorRef } from './utils/authoritative-state
 import { GameShellFetchBridge } from './shell/GameShellFetchBridge.js?v=20261008-chat-history-bus-guard-1';
 import { GameShellCampaignSettingsCoordinator } from './shell/GameShellCampaignSettingsCoordinator.js?v=20261115-storyline-filter-1';
 import { GameShellTargetPickController } from './shell/GameShellTargetPickController.js';
-import { GameShellQuestCoordinator } from './shell/GameShellQuestCoordinator.js?v=20261204-h3-item-projection-1';
+import { GameShellQuestCoordinator } from './shell/GameShellQuestCoordinator.js?v=20261206-los-2';
 import { GameShellRoomGenerationCoordinator } from './shell/GameShellRoomGenerationCoordinator.js';
 import { SpriteService } from '../SpriteService.js?v=20260828-v5-map-actor-portraits-1';
 import { GameCoordinator } from '../game-coordinator/GameCoordinator.js?v=20261129-pinned-state-identity-1';
@@ -83,6 +83,7 @@ import {
   _getObstacleMobilityAtHex,
   _getAxialLine,
   _hasLineOfSight,
+  _hexBlocksSight,
   _getHostileTargets,
   _normalizeAuthoritativeNavigationCapability,
   _normalizeHexPayload,
@@ -103,7 +104,7 @@ import {
   _buildRenderableProjectionKey,
   _buildLogicalActorIdentityKey,
   _buildRuntimeBundleQueryForRoom,
-} from './shell/GameShellProjectionHelpers.js?v=20261204-h3-item-projection-1';
+} from './shell/GameShellProjectionHelpers.js?v=20261206-los-2';
 /** Canvas config defaults — matches old hexmap behavior.config */
 const DEFAULT_CANVAS_CONFIG = {
   hexSize: 30,
@@ -1478,7 +1479,12 @@ export class GameShell {
     });
     tokens.init();
 
-    const fog = new HexFogOfWar(hexCanvas, this.bus);
+    const fog = new HexFogOfWar(
+      hexCanvas,
+      this.bus,
+      (fromQ, fromR, toQ, toR) => this.hasLineOfSight(fromQ, fromR, toQ, toR),
+      () => this.findLaunchPlayerEntity(),
+    );
     fog.init();
 
     const input = new HexInputHandler(hexCanvas, this.bus);
@@ -3122,7 +3128,7 @@ export class GameShell {
       fromR,
       toQ,
       toR,
-      (q, r) => this.getObstacleMobilityAtHex(q, r),
+      (q, r) => _hexBlocksSight(this.getActiveRoomData(), q, r),
       this.movementSystem,
     );
   }

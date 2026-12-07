@@ -97,10 +97,11 @@ class NpcSheetGenerationServiceTest extends UnitTestCase {
     );
     $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, source_file TEXT, version TEXT, updated INTEGER, created INTEGER, UNIQUE(content_type, content_id))');
     $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, source_content_id TEXT, updated INTEGER, created INTEGER, UNIQUE(campaign_id, content_type, content_id))');
-    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, instance_id TEXT, name TEXT, level INTEGER, ancestry TEXT, class TEXT, role TEXT, character_data TEXT, state_data TEXT, hp_current INTEGER, hp_max INTEGER, armor_class INTEGER, updated INTEGER, changed INTEGER)');
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, instance_id TEXT, source_character_id INTEGER, name TEXT, level INTEGER, ancestry TEXT, class TEXT, role TEXT, character_data TEXT, state_data TEXT, hp_current INTEGER, hp_max INTEGER, armor_class INTEGER, updated INTEGER, changed INTEGER)');
     $db->query('CREATE TABLE {dc_storyline_actor_source_bindings} (campaign_character_id INTEGER PRIMARY KEY)');
     $db->insert('dc_campaign_characters')->fields([
-      'id' => 1, 'campaign_id' => 4, 'instance_id' => 'guide', 'state_data' => '{}',
+      'id' => 1, 'campaign_id' => 4, 'instance_id' => 'guide', 'character_data' => '{}',
+      'state_data' => '{"content_id":"guide","_campaign_identity":{"explicit_clone":true}}',
     ])->execute();
     $service = new class($db, $this->loggerFactory()) extends NpcSheetGenerationService {
       public function persistForTest(array $sheet): void {
@@ -115,7 +116,45 @@ class NpcSheetGenerationServiceTest extends UnitTestCase {
       ->condition('id', 1)->execute()->fetchAssoc();
     $this->assertSame('Guide', $row['name']);
     $this->assertSame('Guide', json_decode($row['character_data'], TRUE, 512, JSON_THROW_ON_ERROR)['name']);
+    $state = json_decode($row['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $this->assertSame('guide', $state['content_id']);
+    $this->assertTrue($state['_campaign_identity']['explicit_clone']);
 
+    $db->update('dc_campaign_characters')->fields(['source_character_id' => 12])->condition('id', 1)->execute();
+    $sheet['name'] = 'Changed';
+    try {
+      $service->persistForTest($sheet);
+      $this->fail('A generated sheet cannot replace a source-linked actor.');
+    }
+    catch (\DomainException $e) {
+      $this->assertSame('campaign_actor_sheet_replacement_forbidden:guide', $e->getMessage());
+    }
+    $this->assertSame('Guide', $db->select('dungeoncrawler_content_registry', 'r')
+      ->fields('r', ['name'])->condition('content_id', 'guide')->execute()->fetchField());
+    $db->update('dc_campaign_characters')->fields([
+      'source_character_id' => NULL,
+      'state_data' => '{"content_id":"guard","_spawn":{"room_id":"room"}}',
+    ])->condition('id', 1)->execute();
+    try {
+      $service->persistForTest($sheet);
+      $this->fail('A generated sheet cannot replace a placed actor.');
+    }
+    catch (\DomainException $e) {
+      $this->assertSame('campaign_actor_sheet_replacement_forbidden:guide', $e->getMessage());
+    }
+    $this->assertSame('Guide', $db->select('dungeoncrawler_content_registry', 'r')
+      ->fields('r', ['name'])->condition('content_id', 'guide')->execute()->fetchField());
+    $db->update('dc_campaign_characters')->fields([
+      'state_data' => '{"content_id":"guide","_campaign_identity":{"explicit_clone":true}}',
+    ])->condition('id', 1)->execute();
+    $sheet['name'] = 'Guide';
+    $sheet['canonical_actor_id'] = 'generated-source';
+    $sheet['canonical_actor_version'] = '1.0.0';
+    $service->persistForTest($sheet);
+    $row = $db->select('dc_campaign_characters', 'c')->fields('c')
+      ->condition('id', 1)->execute()->fetchAssoc();
+    $this->assertArrayNotHasKey('source_canonical_actor_id', json_decode($row['state_data'], TRUE, 512, JSON_THROW_ON_ERROR));
+    $this->assertArrayNotHasKey('source_canonical_actor_id', json_decode($row['character_data'], TRUE, 512, JSON_THROW_ON_ERROR));
     $db->query('DROP TABLE {dc_campaign_content_registry}');
     $sheet['name'] = 'Changed';
     try {
@@ -127,6 +166,37 @@ class NpcSheetGenerationServiceTest extends UnitTestCase {
     }
     $this->assertSame('Guide', $db->select('dungeoncrawler_content_registry', 'r')
       ->fields('r', ['name'])->condition('content_id', 'guide')->execute()->fetchField());
+  }
+
+  public function testWorkerRejectsSourceLinkedActorBeforeGeneration(): void {
+    $options = ['database' => ':memory:'];
+    $db = new \Drupal\sqlite\Driver\Database\sqlite\Connection(
+      \Drupal\sqlite\Driver\Database\sqlite\Connection::open($options),
+      $options
+    );
+    $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, instance_id TEXT, source_character_id INTEGER, character_data TEXT, state_data TEXT)');
+    $db->query('CREATE TABLE {dc_storyline_actor_source_bindings} (campaign_character_id INTEGER PRIMARY KEY)');
+    $db->query('CREATE TABLE {dc_npc_sheet_generation_jobs} (id INTEGER PRIMARY KEY, campaign_id INTEGER, content_id TEXT, status TEXT, attempts INTEGER, started INTEGER, finished INTEGER, updated INTEGER, error_message TEXT, payload_json TEXT)');
+    $db->insert('dc_campaign_characters')->fields([
+      'id' => 1, 'campaign_id' => 4, 'instance_id' => 'guide', 'source_character_id' => 12,
+      'character_data' => '{}', 'state_data' => '{}',
+    ])->execute();
+    $db->insert('dc_npc_sheet_generation_jobs')->fields([
+      'id' => 1, 'campaign_id' => 4, 'content_id' => 'guide', 'status' => 'pending', 'attempts' => 0,
+      'updated' => 1, 'payload_json' => '{"schema_version":"npc-sheet-canonical-r7","campaign_id":4,"content_id":"guide","seed_data":{"instance_id":"guide"}}',
+    ])->execute();
+    $service = new class($db, $this->loggerFactory()) extends NpcSheetGenerationService {
+      public bool $generated = FALSE;
+      protected function generateNpcSheet(int $campaign_id, string $content_id, array $seed_data): array {
+        $this->generated = TRUE;
+        return [];
+      }
+    };
+    $this->assertSame(['processed' => 1, 'completed' => 0, 'failed' => 1], $service->processPendingJobs());
+    $this->assertFalse($service->generated);
+    $job = $db->select('dc_npc_sheet_generation_jobs', 'j')->fields('j')->condition('id', 1)->execute()->fetchAssoc();
+    $this->assertSame('failed', $job['status']);
+    $this->assertSame('campaign_actor_sheet_replacement_forbidden:guide', $job['error_message']);
   }
 
   /**
@@ -263,13 +333,13 @@ class NpcSheetGenerationServiceTest extends UnitTestCase {
       'attitude' => 'friendly',
     ]);
 
-    $this->assertSame('runtime_generated_canonical_actor', $sheet['source']);
-    $this->assertSame('cistern-warden', $sheet['canonical_actor_id']);
-    $this->assertSame('1.0.0', $sheet['canonical_actor_version']);
+    $this->assertSame('runtime_generated_actor_proposal', $sheet['source']);
+    $this->assertArrayNotHasKey('canonical_actor_id', $sheet);
+    $this->assertArrayNotHasKey('canonical_actor_version', $sheet);
     $this->assertSame(2, $sheet['level']);
-    $this->assertSame(2, $sheet['canonical_actor_payload']['state_data']['level']);
-    $this->assertSame('fixture-model', $sheet['canonical_actor_payload']['metadata']['generated_by']['model']);
-    $this->assertSame('fixture-provider', $sheet['canonical_actor_payload']['metadata']['generated_by']['provider']);
+    $this->assertSame(2, $sheet['generated_actor_payload']['state_data']['level']);
+    $this->assertSame('fixture-model', $sheet['generated_actor_payload']['metadata']['generated_by']['model']);
+    $this->assertSame('fixture-provider', $sheet['generated_actor_payload']['metadata']['generated_by']['provider']);
   }
 
   public function testGenerateNpcSheetHardFailsWhenCanonicalServiceMissing(): void {
@@ -286,16 +356,7 @@ class NpcSheetGenerationServiceTest extends UnitTestCase {
     $definitions->method('nameProperty')->with('actor')->willReturn('display_name');
     $definitions->method('validateDefinition')->willReturn([]);
     $definitions->method('currentVersion')->willReturn(NULL);
-    $definitions->method('saveDefinition')->willReturnCallback(static function (string $family, ?string $id, array $payload): array {
-      return [
-        'family' => $family,
-        'definition_id' => (string) ($payload['actor_id'] ?? ''),
-        'created' => TRUE,
-        'previous_version' => NULL,
-        'version' => (string) ($payload['version'] ?? '1.0.0'),
-        'affected_rooms' => [],
-      ];
-    });
+    $definitions->expects($this->never())->method('saveDefinition');
     return $definitions;
   }
 

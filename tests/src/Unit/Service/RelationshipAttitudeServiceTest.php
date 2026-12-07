@@ -15,6 +15,52 @@ use Drupal\Tests\UnitTestCase;
  */
 class RelationshipAttitudeServiceTest extends UnitTestCase {
 
+  public function testCharmFailureUsesFriendlyFloorAndAdvancesFriendly(): void {
+    $states = $this->createMock(RelationshipAttitudeStateStoreService::class);
+    $states->method('findStrongestDisposition')
+      ->willReturnOnConsecutiveCalls([
+        'attitude' => 'hostile',
+        'score' => -100,
+      ], [
+        'attitude' => 'friendly',
+        'score' => 50,
+      ]);
+    $effects = $this->createMock(EffectLifecycleService::class);
+      $effects->method('activeTargetEffects')->willReturnCallback(
+        static fn(string $scope, string $target): array =>
+          $target !== 'target' ? [] : [[
+            'definition_id' => 'spell-charm-attitude',
+            'value_payload' => [
+              'kind' => 'relationship_attitude_override',
+              'minimum_attitude' => 'friendly',
+              'advance_if_at_or_above' => 'friendly',
+              'advance_step' => 1,
+              'against_entity_ref' => 'caster',
+            ],
+          ]]
+      );
+    $service = new RelationshipAttitudeService(
+      $this->createMock(RelationshipManagerService::class),
+      $this->createMock(RelationshipAttitudeEventStoreService::class),
+      $states,
+      $effects
+    );
+
+    $hostile = $service->resolveEdgeDispositionDetails(
+      'target',
+      'caster',
+      7
+    );
+    $friendly = $service->resolveEdgeDispositionDetails(
+      'target',
+      'caster',
+      7
+    );
+
+    $this->assertSame('friendly', $hostile['attitude']);
+    $this->assertSame('helpful', $friendly['attitude']);
+  }
+
   public function testTemporarySpellImprovesOnlyItsDirectedEdge(): void {
     $states = $this->createMock(RelationshipAttitudeStateStoreService::class);
     $states->method('findStrongestDisposition')

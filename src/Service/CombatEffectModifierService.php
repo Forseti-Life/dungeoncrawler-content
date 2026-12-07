@@ -11,7 +11,8 @@ final class CombatEffectModifierService {
 
   public function __construct(
     private readonly EffectLifecycleService $effects,
-    private readonly EffectRollModifierService $rollModifiers
+    private readonly EffectRollModifierService $rollModifiers,
+    private readonly ?CombatEncounterStore $encounterStore = NULL
   ) {}
 
   /**
@@ -30,10 +31,37 @@ final class CombatEffectModifierService {
   ): array {
     $modifiers = [];
     $matched_instances = [];
-    foreach ($this->effects->activeTargetEffects(
+    $instances = $this->effects->activeTargetEffects(
       'participant',
       $target_entity_ref
-    ) as $instance) {
+    );
+    $instances = array_merge(
+      $instances,
+      $this->activeAutomaticAuraModifiers(
+        $target_entity_ref,
+        $context
+      )
+    );
+    $against_entity_ref = (string) (
+      $context['against_entity_ref'] ?? ''
+    );
+    if ($against_entity_ref !== ''
+      && $against_entity_ref !== $target_entity_ref) {
+      foreach ($this->effects->activeTargetEffects(
+        'participant',
+        $against_entity_ref
+      ) as $instance) {
+        $payload = is_array($instance['value_payload'] ?? NULL)
+          ? $instance['value_payload']
+          : [];
+        if (!empty($payload['grants_modifier_to_source'])
+          && trim((string) ($instance['source_id'] ?? ''))
+            === $target_entity_ref) {
+          $instances[] = $instance;
+        }
+      }
+    }
+    foreach ($instances as $instance) {
       $payload = is_array($instance['value_payload'] ?? NULL)
         ? $instance['value_payload']
         : [];
@@ -74,9 +102,30 @@ final class CombatEffectModifierService {
       if (!$matches_stat) {
         continue;
       }
-      $against_entity_ref = (string) (
-        $context['against_entity_ref'] ?? ''
-      );
+      if (!empty($payload['grants_modifier_to_source'])) {
+        $linked_condition = trim((string) (
+          $payload['linked_condition'] ?? ''
+        ));
+        if ($linked_condition === ''
+          || !$this->hasActiveEffect(
+            $against_entity_ref,
+            $linked_condition
+          )) {
+          continue;
+        }
+      }
+      $aura_definition = trim((string) (
+        $payload['aura_definition_id'] ?? ''
+      ));
+      if ($aura_definition !== ''
+        && !$this->targetIsInsideModifierAura(
+          $target_entity_ref,
+          (string) ($instance['source_id'] ?? ''),
+          $aura_definition,
+          $context
+        )) {
+        continue;
+      }
       if (!empty($payload['negate_when_subject_observed_cast'])
         && $against_entity_ref !== ''
         && $this->subjectObservedSourceCast(
@@ -208,6 +257,155 @@ final class CombatEffectModifierService {
     );
   }
 
+  public function growModifierAura(
+    string $source_actor_id,
+    string $definition_id,
+    float $increment_ft,
+    ?float $maximum_ft = NULL
+  ): array {
+    return $this->effects->incrementTargetEffectPayloadNumber(
+      'participant',
+      $source_actor_id,
+      $definition_id,
+      'radius_ft',
+      $increment_ft,
+      $maximum_ft
+    );
+  }
+
+  public function blocksHostileAction(
+    string $actor_entity_ref,
+    string $target_entity_ref
+  ): bool {
+    foreach ($this->activeTargetPayloads(
+      $actor_entity_ref,
+      'hostile_action_restriction'
+    ) as $payload) {
+      if ((string) ($payload['against_entity_ref'] ?? '')
+        === $target_entity_ref) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  public function blocksReactions(string $target_entity_ref): bool {
+    foreach ($this->effects->activeTargetEffects(
+      'participant',
+      $target_entity_ref
+    ) as $instance) {
+      $payload = is_array($instance['value_payload'] ?? NULL)
+        ? $instance['value_payload']
+        : [];
+      if (strtolower((string) ($payload['kind'] ?? ''))
+          === 'action_restriction'
+        && !empty($payload['blocks_reactions'])) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  public function actorDecisionRequest(
+    string $target_entity_ref
+  ): ?array {
+    $matches = [];
+    foreach ($this->effects->activeTargetEffects(
+      'participant',
+      $target_entity_ref
+    ) as $instance) {
+      $payload = is_array($instance['value_payload'] ?? NULL)
+        ? $instance['value_payload']
+        : [];
+      if (strtolower((string) ($payload['kind'] ?? ''))
+        === 'actor_decision_request') {
+        $matches[] = $instance;
+      }
+    }
+    if (count($matches) > 1) {
+      throw new \RuntimeException(
+        "Actor '{$target_entity_ref}' has multiple decision requests."
+      );
+    }
+    return $matches[0] ?? NULL;
+  }
+
+  /**
+   * @return array<int,array<string,mixed>>
+   */
+  public function actorTaskContexts(string $target_entity_ref): array {
+    $tasks = [];
+    foreach ($this->effects->activeTargetEffects(
+      'participant',
+      $target_entity_ref
+    ) as $instance) {
+      $payload = is_array($instance['value_payload'] ?? NULL)
+        ? $instance['value_payload']
+        : [];
+      $task = trim((string) ($payload['task'] ?? ''));
+      if ($task === '') {
+        continue;
+      }
+      $tasks[] = [
+        'definition_id' => (string) (
+          $instance['definition_id'] ?? ''
+        ),
+        'task' => $task,
+        'reward' => (string) ($payload['reward'] ?? ''),
+        'task_trait' => (string) (
+          $payload['task_trait']
+          ?? (($instance['definition_id'] ?? '') ===
+            'spell-diabolic-edict-bonus'
+            ? 'diabolic_edict_task'
+            : '')
+        ),
+      ];
+    }
+    return $tasks;
+  }
+
+  /**
+   * @return array<int,array<string,mixed>>
+   */
+  public function fixedRollOptions(string $target_entity_ref): array {
+    $options = [];
+    foreach ($this->effects->activeTargetEffects(
+      'participant',
+      $target_entity_ref
+    ) as $instance) {
+      $payload = is_array($instance['value_payload'] ?? NULL)
+        ? $instance['value_payload']
+        : [];
+      if (strtolower((string) ($payload['kind'] ?? ''))
+          !== 'roll_fortune_effect'
+        || !is_numeric($payload['forced_roll'] ?? NULL)
+        || empty($payload['optional_forced_roll'])) {
+        continue;
+      }
+      $options[] = [
+        'definition_id' => (string) (
+          $instance['definition_id'] ?? ''
+        ),
+        'roll' => (int) $payload['forced_roll'],
+        'check_kinds' => array_map(
+          'strval',
+          (array) ($payload['check_kinds'] ?? [])
+        ),
+        'input_key' => 'use_' . preg_replace(
+          '/[^a-z0-9]+/',
+          '_',
+          strtolower((string) (
+            $instance['definition_id'] ?? 'fixed_roll'
+          ))
+        ),
+        'input_label' => 'Use '
+          . (string) ($payload['effect_label'] ?? 'stored roll')
+          . ': ' . (int) $payload['forced_roll'],
+      ];
+    }
+    return $options;
+  }
+
   public function resolveFastHealing(string $target_entity_ref): int {
     $amount = 0;
     foreach ($this->activeTargetPayloads(
@@ -239,47 +437,23 @@ final class CombatEffectModifierService {
   public function inventoryGiftCompulsions(
     string $target_entity_ref
   ): array {
-    return $this->activeTargetPayloads(
+    $payloads = $this->activeTargetPayloads(
       $target_entity_ref,
       'inventory_gift_compulsion'
     );
-  }
-
-  public function consumeOneUseInventoryGiftCompulsion(
-    string $target_entity_ref
-  ): array {
-    $consumed = [];
-    foreach ($this->effects->activeTargetEffects(
-      'participant',
-      $target_entity_ref
-    ) as $instance) {
-      $payload = is_array($instance['value_payload'] ?? NULL)
-        ? $instance['value_payload']
-        : [];
-      $policy = is_array($instance['application_policy'] ?? NULL)
-        ? $instance['application_policy']
-        : [];
-      if (($payload['kind'] ?? '') !== 'inventory_gift_compulsion'
-        || empty($policy['consume_on_use'])
-        || (int) ($instance['id'] ?? 0) <= 0) {
-        continue;
-      }
-
-      $consumed[] = $this->effects->consumeTargetEffect(
-        (int) $instance['id']
-      );
-    }
-    return $consumed;
-  }
-
-  public function treasureCompulsion(
-    string $target_entity_ref
-  ): ?array {
-    $payloads = $this->activeTargetPayloads(
+    foreach ($this->activeTargetPayloads(
       $target_entity_ref,
-      'treasure_focus_compulsion'
-    );
-    return $payloads[0] ?? NULL;
+      'mind_control_action'
+    ) as $payload) {
+      $allowed = array_map(
+        'strtolower',
+        array_map('strval', (array) ($payload['allowed_actions'] ?? []))
+      );
+      if (in_array('gift_item', $allowed, TRUE)) {
+        $payloads[] = $payload;
+      }
+    }
+    return $payloads;
   }
 
   /**
@@ -394,9 +568,16 @@ final class CombatEffectModifierService {
       $grants_misfortune = !empty(
         $payload['grants_misfortune']
       );
+      $forced_roll_requested = is_numeric(
+        $payload['forced_roll'] ?? NULL
+      ) && (
+        empty($payload['optional_forced_roll'])
+        || !empty($options['use_forced_roll'])
+      );
       if (!$cancels_misfortune
         && !$grants_fortune
-        && !$grants_misfortune) {
+        && !$grants_misfortune
+        && !$forced_roll_requested) {
         continue;
       }
       $matches[] = $instance;
@@ -430,9 +611,17 @@ final class CombatEffectModifierService {
       if (!empty($payload['cancels_misfortune'])) {
         $applied_misfortune = FALSE;
       }
+      if (is_numeric($payload['forced_roll'] ?? NULL)
+        && (
+          empty($payload['optional_forced_roll'])
+          || !empty($options['use_forced_roll'])
+        )) {
+        $options['forced_roll'] = (int) $payload['forced_roll'];
+      }
       if (!empty($policy['consume_on_use'])
         || !empty($payload['grants_fortune'])
-        || !empty($instance['consume_on_use'])) {
+        || !empty($instance['consume_on_use'])
+        || array_key_exists('forced_roll', $options)) {
         $consumed[] = [
           'instance_id' => (int) ($instance['id'] ?? 0),
           'definition_id' => (string) (
@@ -654,6 +843,20 @@ final class CombatEffectModifierService {
     ];
   }
 
+  public function resolveLeapDistance(string $target_entity_ref): int {
+    $maximum = 0;
+    foreach ($this->activeTargetPayloads(
+      $target_entity_ref,
+      'leap_policy'
+    ) as $payload) {
+      $maximum = max(
+        $maximum,
+        max(0, (int) ($payload['maximum_distance_ft'] ?? 0))
+      );
+    }
+    return $maximum;
+  }
+
   /**
    * Resolve typed healing bonuses from active source-owned auras.
    *
@@ -664,7 +867,8 @@ final class CombatEffectModifierService {
     string $spell_id,
     int $cast_rank,
     array $target,
-    array $participants
+    array $participants,
+    ?string $healing_cast_key = NULL
   ): int {
     $target_ref = trim((string) (
       $target['entity_id']
@@ -691,6 +895,56 @@ final class CombatEffectModifierService {
       }
     }
     $modifiers = [];
+    foreach ($this->effects->activeTargetEffects(
+      'participant',
+      $target_ref
+    ) as $instance) {
+      $payload = is_array($instance['value_payload'] ?? NULL)
+        ? $instance['value_payload']
+        : [];
+      if (strtolower((string) ($payload['kind'] ?? ''))
+        !== 'healing_bonus') {
+        continue;
+      }
+      if ($healing_cast_key === NULL || $healing_cast_key === '') {
+        throw new \UnexpectedValueException(
+          'Healing bonus requires a canonical healing cast key.'
+        );
+      }
+      $used_keys = array_map(
+        'strval',
+        (array) ($payload['used_healing_cast_keys'] ?? [])
+      );
+      if (in_array($healing_cast_key, $used_keys, TRUE)) {
+        continue;
+      }
+      $qualifying_spells = array_map(
+        'strtolower',
+        array_map('strval', (array) (
+          $payload['qualifying_spells'] ?? []
+        ))
+      );
+      if ($qualifying_spells !== []
+        && !in_array(strtolower($spell_id), $qualifying_spells, TRUE)) {
+        continue;
+      }
+      $modifiers[] = [
+        'source' => (string) (
+          $instance['definition_id'] ?? 'healing-bonus'
+        ),
+        'type' => (string) (
+          $payload['modifier_type'] ?? 'untyped'
+        ),
+        'value' => (int) ($payload['value'] ?? 0)
+          + (int) ($payload['value_per_cast_rank_above_one'] ?? 0)
+            * max(0, $cast_rank - 1),
+      ];
+      $this->effects->recordTargetEffectPayloadUse(
+        (int) ($instance['id'] ?? 0),
+        'used_healing_cast_keys',
+        $healing_cast_key
+      );
+    }
     foreach ($this->effects->activeTargetEffectsByPayloadKind(
       'healing_aura'
     ) as $instance) {
@@ -903,14 +1157,24 @@ final class CombatEffectModifierService {
       'q' => (int) ($target['position_q'] ?? 0),
       'r' => (int) ($target['position_r'] ?? 0),
     ];
-    foreach ($this->effects->activeTargetEffectsByPayloadKind(
-      'save_area_aura'
-    ) as $instance) {
+    $aura_instances = array_merge(
+      $this->effects->activeTargetEffectsByPayloadKind('save_area_aura'),
+      array_values(array_filter(
+        $this->effects->activeTargetEffectsByPayloadKind('modifier_aura'),
+        static fn(array $instance): bool => !empty(
+          (array) ($instance['value_payload'] ?? [])
+            ['requires_save']
+        )
+      ))
+    );
+    foreach ($aura_instances as $instance) {
       $definition_id = trim((string) (
         $instance['definition_id'] ?? ''
       ));
       $effect_id = (string) ($instance['id'] ?? $definition_id);
-      if ($definition_id === '' || !empty($attempts[$effect_id])) {
+      if ($definition_id === ''
+        || !empty($attempts[$effect_id])
+        || !empty($attempts[$definition_id])) {
         continue;
       }
       $payload = is_array($instance['value_payload'] ?? NULL)
@@ -919,6 +1183,13 @@ final class CombatEffectModifierService {
       $source_ref = trim((string) ($instance['source_id'] ?? ''));
       $source = $participant_by_ref[$source_ref] ?? NULL;
       if (!is_array($source) || $source_ref === $target_ref) {
+        continue;
+      }
+      if (!$this->auraRecipientMatches(
+        $source,
+        $target,
+        (string) ($payload['recipient_team'] ?? 'all')
+      )) {
         continue;
       }
       $source_hex = [
@@ -936,6 +1207,135 @@ final class CombatEffectModifierService {
       ];
     }
     return $resolved;
+  }
+
+  private function activeAutomaticAuraModifiers(
+    string $target_entity_ref,
+    array $context
+  ): array {
+    $resolved = [];
+    foreach ($this->effects->activeTargetEffectsByPayloadKind(
+      'modifier_aura'
+    ) as $instance) {
+      $payload = is_array($instance['value_payload'] ?? NULL)
+        ? $instance['value_payload']
+        : [];
+      if (!empty($payload['requires_save'])
+        || !$this->targetIsInsideModifierAura(
+          $target_entity_ref,
+          (string) ($instance['source_id'] ?? ''),
+          (string) ($instance['definition_id'] ?? ''),
+          $context
+        )) {
+        continue;
+      }
+      $resolved[] = array_replace($instance, [
+        'value_payload' => array_replace(
+          $payload,
+          ['kind' => 'modifier_effect']
+        ),
+      ]);
+    }
+    return $resolved;
+  }
+
+  private function targetIsInsideModifierAura(
+    string $target_entity_ref,
+    string $source_entity_ref,
+    string $definition_id,
+    array $context
+  ): bool {
+    if ($source_entity_ref === '' || $definition_id === '') {
+      throw new \UnexpectedValueException(
+        'Modifier aura membership requires source and definition ids.'
+      );
+    }
+    if ($this->encounterStore === NULL
+      || !is_numeric($context['encounter_id'] ?? NULL)) {
+      throw new \RuntimeException(
+        'Modifier aura membership requires encounter context.'
+      );
+    }
+    $encounter = $this->encounterStore->loadEncounter(
+      (int) $context['encounter_id']
+    );
+    if (!is_array($encounter)) {
+      throw new \RuntimeException(
+        'Modifier aura encounter is unavailable.'
+      );
+    }
+    $participants = (array) ($encounter['participants'] ?? []);
+    $by_ref = [];
+    foreach ($participants as $participant) {
+      if (!is_array($participant)) {
+        continue;
+      }
+      $ref = trim((string) (
+        $participant['entity_id']
+        ?? $participant['entity_ref']
+        ?? $participant['id']
+        ?? ''
+      ));
+      if ($ref !== '') {
+        $by_ref[$ref] = $participant;
+      }
+    }
+    $source = $by_ref[$source_entity_ref] ?? NULL;
+    $target = $by_ref[$target_entity_ref] ?? NULL;
+    if (!is_array($source) || !is_array($target)) {
+      throw new \RuntimeException(
+        'Modifier aura source or target participant is unavailable.'
+      );
+    }
+    $aura = NULL;
+    foreach ($this->effects->activeTargetEffectsByPayloadKind(
+      'modifier_aura'
+    ) as $instance) {
+      if (strtolower((string) ($instance['definition_id'] ?? ''))
+          === strtolower($definition_id)
+        && (string) ($instance['source_id'] ?? '') === $source_entity_ref) {
+        $aura = $instance;
+        break;
+      }
+    }
+    if (!is_array($aura)) {
+      return FALSE;
+    }
+    $payload = (array) ($aura['value_payload'] ?? []);
+    if (!$this->auraRecipientMatches(
+      $source,
+      $target,
+      (string) ($payload['recipient_team'] ?? 'all')
+    )) {
+      return FALSE;
+    }
+    $distance = $this->hexDistance(
+      [
+        'q' => (int) ($source['position_q'] ?? 0),
+        'r' => (int) ($source['position_r'] ?? 0),
+      ],
+      [
+        'q' => (int) ($target['position_q'] ?? 0),
+        'r' => (int) ($target['position_r'] ?? 0),
+      ]
+    ) * 5;
+    return $distance <= max(0, (int) ($payload['radius_ft'] ?? 0));
+  }
+
+  private function auraRecipientMatches(
+    array $source,
+    array $target,
+    string $recipient_team
+  ): bool {
+    $source_team = strtolower((string) ($source['team'] ?? ''));
+    $target_team = strtolower((string) ($target['team'] ?? ''));
+    return match (strtolower(trim($recipient_team))) {
+      'ally' => $source_team !== '' && $source_team === $target_team,
+      'enemy' => $source_team === ''
+        ? TRUE
+        : $source_team !== $target_team,
+      default => TRUE,
+    };
   }
 
   public function healingMultiplier(string $target_entity_ref): float {

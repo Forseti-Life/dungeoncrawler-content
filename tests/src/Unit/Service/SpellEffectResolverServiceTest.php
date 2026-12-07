@@ -3,6 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\CombatCalculator;
+use Drupal\dungeoncrawler_content\Service\CombatEncounterStore;
 use Drupal\dungeoncrawler_content\Service\CombatEffectModifierService;
 use Drupal\dungeoncrawler_content\Service\CombatResolutionContractService;
 use Drupal\dungeoncrawler_content\Service\ConditionManager;
@@ -1277,6 +1278,2420 @@ class SpellEffectResolverServiceTest extends TestCase {
     $this->assertSame(
       'caster',
       $mutation['value_payload']['excluded_against_entity_ref']
+    );
+  }
+
+  public function testDazzlingFlashUsesSaveConditionDurations(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'target',
+        'entity_ref' => '{"entity_id":"target"}',
+        'fortitude' => 0,
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $number->method('rollPathfinderDie')->willReturn(1);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+    $result = $service->resolveBatch(
+      9,
+      'caster',
+      ['target'],
+      [
+        'id' => 'dazzling_flash',
+        'save_type' => 'fortitude',
+        'mutations' => [[
+          'kind' => 'condition_apply',
+          'condition' => 'blinded',
+          'value' => 1,
+          'degree' => 'critical_failure',
+          'duration' => ['type' => 'rounds', 'remaining' => 1],
+        ], [
+          'kind' => 'condition_apply',
+          'condition' => 'dazzled',
+          'value' => 1,
+          'degree' => 'critical_failure',
+          'duration' => ['type' => 'fixed_seconds', 'seconds' => 3600],
+        ]],
+      ],
+      1,
+      15,
+      0,
+      2
+    );
+
+    $conditions = $result['target_results'][0]['mutations'];
+    $this->assertSame(
+      ['blinded', 'dazzled'],
+      array_column($conditions, 'condition')
+    );
+    $this->assertSame(1, $conditions[0]['duration']['remaining']);
+    $this->assertSame(3600, $conditions[1]['duration']['seconds']);
+  }
+
+  public function testCreateWaterSpawnsOneDayConsumableWater(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+
+    $result = $service->resolveBatch(
+      9,
+      'caster',
+      [],
+      [
+        'id' => 'create_water',
+        'mutations' => [[
+          'kind' => 'transient_item_spawn',
+          'application_policy' => [
+            'apply_to_source' => TRUE,
+            'replace_source_definition' => TRUE,
+          ],
+          'duration' => [
+            'type' => 'fixed_seconds',
+            'seconds' => 86400,
+          ],
+          'value_payload' => [
+            'source_definition' => 'spell:create_water',
+            'max_uses' => 1,
+            'consume_on_use' => TRUE,
+            'item' => [
+              'id' => 'created_water',
+              'name' => 'Conjured Water',
+              'liquid_volume_gallons' => 2,
+            ],
+          ],
+        ]],
+      ],
+      1,
+      15,
+      0,
+      2
+    );
+
+    $mutation = $result['target_results'][0]['mutations'][0];
+    $this->assertSame('transient_item_spawn', $mutation['kind']);
+    $this->assertSame(86400, $mutation['duration']['seconds']);
+    $this->assertSame(
+      2,
+      $mutation['value_payload']['item']['liquid_volume_gallons']
+    );
+    $this->assertTrue($mutation['value_payload']['consume_on_use']);
+  }
+
+  public function testHarmDamagesLivingAndHealsUndeadByTrait(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'living',
+        'entity_ref' => '{"entity_id":"living","traits":["living"]}',
+        'fortitude' => 0,
+      ], [
+        'id' => 3,
+        'entity_id' => 'undead',
+        'entity_ref' => '{"entity_id":"undead","traits":["undead"]}',
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $number->method('rollPathfinderDie')->willReturn(1);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+    $spell = [
+      'id' => 'harm',
+      'rank' => 1,
+      'healing_target_policy' => 'undead',
+      'healing' => ['formula' => '1d8'],
+      'healing_flat_bonus_per_rank' => 0,
+      'damage' => [[
+        'formula' => '1d8',
+        'type' => 'negative',
+        'required_target_traits' => ['living'],
+      ]],
+      'target_trait_save_types' => [[
+        'required_traits' => ['living'],
+        'save_type' => 'basic_fortitude',
+      ]],
+      'heightened_scaling' => [[
+        'type' => 'step',
+        'step' => 1,
+        'text' => 'The amount of healing or damage increases by 1d8.',
+      ]],
+    ];
+
+    $living = $service->resolveBatch(
+      9, 'caster', ['living'], $spell, 2, 15, 0, 1
+    );
+    $undead = $service->resolveBatch(
+      9, 'caster', ['undead'], $spell, 2, 15, 0, 1
+    );
+
+    $this->assertSame(
+      'critical_failure',
+      $living['target_results'][0]['degree']
+    );
+    $this->assertSame(4, $living['damage']);
+    $this->assertSame(0, $living['healing']);
+    $this->assertSame(0, $undead['damage']);
+    $this->assertSame(2, $undead['healing']);
+  }
+
+  public function testMudPitCreatesDifficultTerrainOverlay(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+
+    $result = $service->resolveBatch(
+      9,
+      'caster',
+      [[
+        'scope' => 'hex',
+        'id' => '3:1',
+      ]],
+      [
+        'id' => 'mud_pit',
+        'mutations' => [[
+          'kind' => 'terrain_overlay',
+          'target_scopes' => ['hex'],
+          'definition_id' => 'spell-mud-pit',
+          'duration' => [
+            'type' => 'fixed_seconds',
+            'seconds' => 60,
+          ],
+          'value_payload' => [
+            'kind' => 'terrain_overlay',
+            'overlay' => 'mud',
+            'difficult_terrain' => TRUE,
+          ],
+        ]],
+      ],
+      1,
+      15,
+      0,
+      3
+    );
+
+    $mutation = $result['target_results'][0]['mutations'][0];
+    $this->assertSame('terrain_overlay', $mutation['kind']);
+    $this->assertSame('mud', $mutation['value_payload']['overlay']);
+    $this->assertTrue(
+      $mutation['value_payload']['difficult_terrain']
+    );
+    $this->assertSame(60, $mutation['duration']['seconds']);
+  }
+
+  public function testMindlinkBindsOneTimeTransferWithoutChannelState(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'target',
+        'entity_ref' => '{"entity_id":"target"}',
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+
+    $result = $service->resolveBatch(
+      9,
+      'caster',
+      ['target'],
+      [
+        'id' => 'mindlink',
+        'runtime_inputs' => [[
+          'key' => 'mindlink_message',
+          'required' => TRUE,
+        ]],
+        'mutations' => [[
+          'kind' => 'gm_adjudication',
+          'target_scopes' => ['participant'],
+          'value_payload' => [
+            'adjudication_type' => 'mindlink_transfer',
+            'runtime_inputs' => [[
+              'key' => 'mindlink_message',
+              'required' => TRUE,
+            ]],
+          ],
+        ]],
+      ],
+      1,
+      15,
+      0,
+      2,
+      NULL,
+      NULL,
+      ['mindlink_message' => 'The west stair is trapped.']
+    );
+
+    $mutation = $result['target_results'][0]['mutations'][0];
+    $this->assertSame('gm_adjudication', $mutation['kind']);
+    $this->assertSame(
+      'mindlink_transfer',
+      $mutation['value_payload']['adjudication_type']
+    );
+    $this->assertArrayNotHasKey('channel_state', $mutation);
+  }
+
+  public function testLoremastersEtudeCreatesOneUseSkillFortune(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'bard',
+        'entity_ref' => '{"entity_id":"bard"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'ally',
+        'entity_ref' => '{"entity_id":"ally"}',
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+
+    $result = $service->resolveBatch(
+      9,
+      'bard',
+      ['ally'],
+      [
+        'id' => 'loremasters_etude',
+        'mutations' => [[
+          'kind' => 'effect_instance_upsert',
+          'definition_id' => 'spell-loremasters-etude',
+          'application_policy' => ['consume_on_use' => TRUE],
+          'value_payload' => [
+            'kind' => 'roll_fortune_effect',
+            'grants_fortune' => TRUE,
+            'check_kinds' => ['skill'],
+            'uses' => 1,
+          ],
+        ]],
+      ],
+      1,
+      15,
+      0,
+      0
+    );
+
+    $mutation = $result['target_results'][0]['mutations'][0];
+    $this->assertSame(
+      ['skill'],
+      $mutation['value_payload']['check_kinds']
+    );
+    $this->assertTrue(
+      $mutation['application_policy']['consume_on_use']
+    );
+    $this->assertSame(1, $mutation['value_payload']['uses']);
+  }
+
+  public function testSoothingWordsBuildsTypedWillBonusesAndCounteract(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'cleric',
+        'entity_ref' => '{"entity_id":"cleric"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'ally',
+        'entity_ref' => '{"entity_id":"ally"}',
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+
+    $result = $service->resolveBatch(
+      9,
+      'cleric',
+      ['ally'],
+      [
+        'id' => 'soothing_words',
+        'rank' => 1,
+        'mutations' => [[
+          'kind' => 'modifier_effect',
+          'definition_id' => 'spell-soothing-words-will',
+          'value_payload' => [
+            'kind' => 'modifier_effect',
+            'stats' => ['will_save'],
+            'value' => 1,
+            'modifier_type' => 'status',
+          ],
+          'rank_overrides' => [[
+            'minimum_rank' => 5,
+            'value_payload' => ['value' => 2],
+          ]],
+        ], [
+          'kind' => 'modifier_effect',
+          'definition_id' => 'spell-soothing-words-emotion',
+          'value_payload' => [
+            'kind' => 'modifier_effect',
+            'stats' => ['will_save'],
+            'value' => 2,
+            'modifier_type' => 'status',
+            'required_context_traits' => ['emotion'],
+          ],
+          'rank_overrides' => [[
+            'minimum_rank' => 5,
+            'value_payload' => ['value' => 3],
+          ]],
+        ], [
+          'kind' => 'gm_adjudication',
+          'value_payload' => [
+            'adjudication_type' => 'soothing_words_counteract',
+          ],
+        ]],
+      ],
+      5,
+      20,
+      0,
+      1
+    );
+
+    $mutations = $result['target_results'][0]['mutations'];
+    $this->assertSame(2, $mutations[0]['value_payload']['value']);
+    $this->assertSame(3, $mutations[1]['value_payload']['value']);
+    $this->assertSame(
+      ['emotion'],
+      $mutations[1]['value_payload']['required_context_traits']
+    );
+    $this->assertSame('gm_adjudication', $mutations[2]['kind']);
+  }
+
+  public function testAntHaulBuildsEightHourBulkThresholdBonuses(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'porter',
+        'entity_ref' => '{"entity_id":"porter"}',
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+
+    $result = $service->resolveBatch(
+      9,
+      'caster',
+      ['porter'],
+      [
+        'id' => 'ant_haul',
+        'rank' => 1,
+        'mutations' => [[
+          'kind' => 'modifier_effect',
+          'target_scopes' => ['participant'],
+          'definition_id' => 'spell-ant-haul-encumbered',
+          'duration' => [
+            'type' => 'fixed_seconds',
+            'seconds' => 28800,
+          ],
+          'value_payload' => [
+            'kind' => 'modifier_effect',
+            'stats' => ['bulk_encumbered'],
+            'value' => 3,
+            'modifier_type' => 'untyped',
+          ],
+        ], [
+          'kind' => 'modifier_effect',
+          'target_scopes' => ['participant'],
+          'definition_id' => 'spell-ant-haul-maximum',
+          'duration' => [
+            'type' => 'fixed_seconds',
+            'seconds' => 28800,
+          ],
+          'value_payload' => [
+            'kind' => 'modifier_effect',
+            'stats' => ['bulk_maximum'],
+            'value' => 6,
+            'modifier_type' => 'untyped',
+          ],
+        ]],
+      ],
+      1,
+      20,
+      0,
+      1
+    );
+
+    $mutations = $result['target_results'][0]['mutations'];
+    $this->assertCount(2, $mutations);
+    $this->assertSame(['bulk_encumbered'], $mutations[0]['value_payload']['stats']);
+    $this->assertSame(3, $mutations[0]['value_payload']['value']);
+    $this->assertSame(28800, $mutations[0]['duration']['seconds']);
+    $this->assertSame(['bulk_maximum'], $mutations[1]['value_payload']['stats']);
+    $this->assertSame(6, $mutations[1]['value_payload']['value']);
+    $this->assertSame(28800, $mutations[1]['duration']['seconds']);
+  }
+
+  public function testTouchOfUndeathBuildsDegreeSpecificHealingSuppression(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'cleric',
+        'entity_ref' => '{"entity_id":"cleric"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'living-target',
+        'entity_ref' => '{"entity_id":"living-target"}',
+        'fortitude' => 0,
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $number->method('rollPathfinderDie')
+      ->willReturnOnConsecutiveCalls(6, 1);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+    $spell = [
+      'id' => 'touch_of_undeath',
+      'rank' => 1,
+      'save_type' => 'fortitude',
+      'mutations' => [[
+        'kind' => 'modifier_effect',
+        'degree' => 'failure',
+        'definition_id' => 'spell-touch-of-undeath-healing',
+        'duration' => ['type' => 'rounds', 'remaining' => 1],
+        'value_payload' => [
+          'kind' => 'healing_multiplier',
+          'multiplier' => 0.5,
+          'healing_traits' => ['positive'],
+        ],
+      ], [
+        'kind' => 'modifier_effect',
+        'degree' => 'critical_failure',
+        'definition_id' => 'spell-touch-of-undeath-healing',
+        'duration' => ['type' => 'fixed_seconds', 'seconds' => 60],
+        'value_payload' => [
+          'kind' => 'healing_multiplier',
+          'multiplier' => 0.5,
+          'healing_traits' => ['positive'],
+        ],
+      ]],
+    ];
+
+    $failure = $service->resolveBatch(
+      9,
+      'cleric',
+      ['living-target'],
+      $spell,
+      1,
+      15,
+      0,
+      1
+    );
+    $critical = $service->resolveBatch(
+      9,
+      'cleric',
+      ['living-target'],
+      $spell,
+      1,
+      15,
+      0,
+      1
+    );
+
+    $failure_mutations =
+      $failure['target_results'][0]['mutations'];
+    $critical_mutations =
+      $critical['target_results'][0]['mutations'];
+    $this->assertCount(1, $failure_mutations);
+    $this->assertSame(
+      1,
+      $failure_mutations[0]['duration']['remaining']
+    );
+    $this->assertSame(
+      0.5,
+      $failure_mutations[0]['value_payload']['multiplier']
+    );
+    $this->assertCount(1, $critical_mutations);
+    $this->assertSame(
+      60,
+      $critical_mutations[0]['duration']['seconds']
+    );
+  }
+
+  public function testLayOnHandsBranchesLivingHealingAndUndeadPenalty(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'champion',
+        'entity_ref' => '{"entity_id":"champion","traits":["living"]}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'ally',
+        'entity_ref' => '{"entity_id":"ally","traits":["living"]}',
+      ], [
+        'id' => 3,
+        'entity_id' => 'undead',
+        'entity_ref' => '{"entity_id":"undead","traits":["undead"]}',
+        'fortitude' => 0,
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $number->method('rollPathfinderDie')
+      ->willReturnCallback(
+        static fn(int $sides): int => $sides === 20 ? 1 : 3
+      );
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+    $spell = [
+      'id' => 'lay_on_hands',
+      'rank' => 1,
+      'healing' => ['formula' => '6'],
+      'target_trait_save_types' => [[
+        'required_traits' => ['undead'],
+        'save_type' => 'basic_fortitude',
+      ]],
+      'damage' => [[
+        'formula' => '1d6',
+        'type' => 'positive',
+        'required_target_traits' => ['undead'],
+      ]],
+      'heightened_scaling' => [[
+        'type' => 'step',
+        'step' => 1,
+        'text' => 'The amount of healing increases by 6, and the damage increases by 1d6.',
+      ]],
+      'mutations' => [[
+        'kind' => 'modifier_effect',
+        'target_roles' => ['ally'],
+        'branch_target_traits' => ['living'],
+        'definition_id' => 'spell-lay-on-hands-ac',
+        'duration' => ['type' => 'rounds', 'remaining' => 1],
+        'value_payload' => [
+          'kind' => 'modifier_effect',
+          'stats' => ['ac'],
+          'value' => 2,
+          'modifier_type' => 'status',
+        ],
+      ], [
+        'kind' => 'modifier_effect',
+        'degree' => 'critical_failure',
+        'branch_target_traits' => ['undead'],
+        'definition_id' => 'spell-lay-on-hands-ac',
+        'duration' => ['type' => 'rounds', 'remaining' => 1],
+        'value_payload' => [
+          'kind' => 'modifier_effect',
+          'stats' => ['ac'],
+          'value' => -2,
+          'modifier_type' => 'status',
+        ],
+      ]],
+    ];
+
+    $living = $service->resolveBatch(
+      9,
+      'champion',
+      [['scope' => 'participant', 'id' => 'ally', 'target_role' => 'ally']],
+      $spell,
+      2,
+      15,
+      0,
+      1
+    );
+    $undead = $service->resolveBatch(
+      9,
+      'champion',
+      ['undead'],
+      $spell,
+      1,
+      15,
+      0,
+      1
+    );
+
+    $this->assertSame(12, $living['healing']);
+    $living_ac = array_values(array_filter(
+      $living['target_results'][0]['mutations'],
+      static fn(array $mutation): bool =>
+        ($mutation['definition_id'] ?? '') === 'spell-lay-on-hands-ac'
+    ));
+    $undead_ac = array_values(array_filter(
+      $undead['target_results'][0]['mutations'],
+      static fn(array $mutation): bool =>
+        ($mutation['definition_id'] ?? '') === 'spell-lay-on-hands-ac'
+    ));
+    $this->assertCount(1, $living_ac);
+    $this->assertSame(
+      2,
+      $living_ac[0]['value_payload']['value']
+    );
+    $this->assertSame(6, $undead['damage']);
+    $this->assertCount(1, $undead_ac);
+    $this->assertSame(
+      -2,
+      $undead_ac[0]['value_payload']['value']
+    );
+  }
+
+  public function testWakingNightmareWakesAndTerrifiesAnUnconsciousTarget(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'cleric',
+        'entity_ref' => '{"entity_id":"cleric"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'sleeper',
+        'entity_ref' => '{"entity_id":"sleeper"}',
+        'will' => 0,
+      ]],
+    ]);
+    $conditions = $this->createMock(ConditionManager::class);
+    $conditions->method('hasCondition')
+      ->willReturnCallback(
+        static fn(int $participant, string $condition, int $encounter): bool =>
+          $participant === 2 && $condition === 'unconscious' && $encounter === 9
+      );
+    $number = $this->createMock(NumberGenerationService::class);
+    $number->method('rollPathfinderDie')->willReturn(1);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $conditions,
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+
+    $result = $service->resolveBatch(
+      9,
+      'cleric',
+      ['sleeper'],
+      [
+        'id' => 'waking_nightmare',
+        'rank' => 1,
+        'save_type' => 'will',
+        'mutations' => [[
+          'kind' => 'condition_remove',
+          'condition' => 'unconscious',
+          'branch_target_traits' => ['unconscious'],
+        ], [
+          'kind' => 'condition_apply',
+          'condition' => 'frightened',
+          'value' => 3,
+          'degree' => 'critical_failure',
+          'duration' => ['type' => 'turn_end', 'remaining' => 1],
+        ], [
+          'kind' => 'condition_apply',
+          'condition' => 'fleeing',
+          'value' => 1,
+          'degree' => 'critical_failure',
+          'branch_target_traits' => ['unconscious'],
+          'duration' => ['type' => 'rounds', 'remaining' => 1],
+        ]],
+        'conditions_caused' => ['fleeing', 'frightened'],
+      ],
+      1,
+      15,
+      0,
+      2
+    );
+
+    $mutations = $result['target_results'][0]['mutations'];
+    $this->assertSame('critical_failure', $result['target_results'][0]['degree']);
+    $this->assertSame(
+      ['condition_remove', 'condition_apply', 'condition_apply'],
+      array_column($mutations, 'kind')
+    );
+    $this->assertSame('unconscious', $mutations[0]['condition']);
+    $this->assertSame('frightened', $mutations[1]['condition']);
+    $this->assertSame(3, $mutations[1]['value']);
+    $this->assertSame('fleeing', $mutations[2]['condition']);
+  }
+
+  public function testProtectionBindsAlignmentAndControlBonus(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'warded',
+        'entity_ref' => '{"entity_id":"warded"}',
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+
+    $result = $service->resolveBatch(
+      9,
+      'caster',
+      ['warded'],
+      [
+        'id' => 'protection',
+        'rank' => 1,
+        'runtime_trait_maps' => [
+          'protected_alignment' => [
+            'chaotic' => 'lawful',
+            'evil' => 'good',
+            'good' => 'evil',
+            'lawful' => 'chaotic',
+          ],
+        ],
+        'mutations' => [[
+          'kind' => 'modifier_effect',
+          'definition_id' => 'spell-protection-alignment',
+          'duration' => ['type' => 'fixed_seconds', 'seconds' => 60],
+          'value_payload' => [
+            'kind' => 'modifier_effect',
+            'stats' => ['armor_class', 'saving_throw'],
+            'value' => 1,
+            'modifier_type' => 'status',
+            'runtime_bindings' => [
+              'required_context_traits' => 'protected_alignment',
+            ],
+            'runtime_input_options' => [
+              'protected_alignment' => ['chaotic', 'evil', 'good', 'lawful'],
+            ],
+          ],
+        ], [
+          'kind' => 'modifier_effect',
+          'definition_id' => 'spell-protection-alignment-suppression',
+          'duration' => ['type' => 'fixed_seconds', 'seconds' => 60],
+          'value_payload' => [
+            'kind' => 'modifier_effect',
+            'stats' => ['armor_class', 'saving_throw'],
+            'value' => 3,
+            'modifier_type' => 'status',
+            'required_context_traits_any' => ['control', 'summoned'],
+            'runtime_bindings' => [
+              'required_context_traits' => 'protected_alignment',
+            ],
+            'runtime_input_options' => [
+              'protected_alignment' => ['chaotic', 'evil', 'good', 'lawful'],
+            ],
+          ],
+        ]],
+      ],
+      1,
+      15,
+      0,
+      2,
+      NULL,
+      NULL,
+      ['protected_alignment' => 'evil']
+    );
+
+    $this->assertSame(['good'], $result['spell_traits']);
+    $mutations = $result['target_results'][0]['mutations'];
+    $this->assertSame('evil', $mutations[0]['value_payload']['required_context_traits']);
+    $this->assertSame('evil', $mutations[1]['value_payload']['required_context_traits']);
+    $this->assertSame(1, $mutations[0]['value_payload']['value']);
+    $this->assertSame(3, $mutations[1]['value_payload']['value']);
+    $this->assertSame(
+      ['control', 'summoned'],
+      $mutations[1]['value_payload']['required_context_traits_any']
+    );
+  }
+
+  public function testNegateAromaBuildsScentSuppressionEffect(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'target',
+        'entity_ref' => '{"entity_id":"target"}',
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+
+    $result = $service->resolveBatch(
+      9,
+      'caster',
+      ['target'],
+      [
+        'id' => 'negate_aroma',
+        'rank' => 1,
+        'mutations' => [[
+          'kind' => 'effect_instance_upsert',
+          'definition_id' => 'spell-negate-aroma',
+          'duration' => ['type' => 'fixed_seconds', 'seconds' => 3600],
+          'value_payload' => [
+            'kind' => 'sensory_emission_suppression',
+            'senses' => ['scent'],
+            'suppresses_special_abilities' => TRUE,
+          ],
+        ]],
+      ],
+      1,
+      15,
+      0,
+      2
+    );
+
+    $mutation = $result['target_results'][0]['mutations'][0];
+    $this->assertSame(3600, $mutation['duration']['seconds']);
+    $this->assertSame(
+      ['scent'],
+      $mutation['value_payload']['senses']
+    );
+    $this->assertTrue(
+      $mutation['value_payload']['suppresses_special_abilities']
+    );
+  }
+
+  public function testPhantomPainLinksPersistentDamageToSickened(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'target',
+        'entity_ref' => '{"entity_id":"target"}',
+        'will' => 0,
+      ]],
+    ]);
+    $d20_rolls = [6, 15];
+    $number = $this->createMock(NumberGenerationService::class);
+    $number->method('rollPathfinderDie')
+      ->willReturnCallback(
+        static function (int $sides) use (&$d20_rolls): int {
+          if ($sides === 20) {
+            return array_shift($d20_rolls);
+          }
+          return 2;
+        }
+      );
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+    $spell = [
+      'id' => 'phantom_pain',
+      'rank' => 1,
+      'duration' => '1 minute',
+      'save_type' => 'will',
+      'damage' => [[
+        'formula' => '2d4',
+        'type' => 'mental',
+      ], [
+        'formula' => '1d4',
+        'type' => 'mental',
+        'persistent' => TRUE,
+        'degrees' => ['failure', 'critical_failure'],
+        'condition_link_group' => 'spell-phantom-pain',
+        'heightened_scaling' => [[
+          'type' => 'step',
+          'step' => 1,
+          'text' => 'The persistent mental damage increases by 1d4.',
+        ]],
+      ]],
+      'effects' => [
+        'outcomes' => [
+          'Success' => 'The target takes full initial damage but no persistent damage.',
+          'Failure' => 'The target takes full initial and persistent damage.',
+          'Critical Failure' => 'As failure.',
+        ],
+      ],
+      'mutations' => [[
+        'kind' => 'condition_apply',
+        'degree' => 'failure',
+        'condition' => 'sickened',
+        'value' => 1,
+        'duration' => ['type' => 'fixed_seconds', 'seconds' => 60],
+        'source' => [
+          'action_id' => 'spell:phantom_pain',
+          'condition_link_group' => 'spell-phantom-pain',
+          'ends_linked_conditions' => ['persistent_damage_mental'],
+        ],
+      ]],
+    ];
+
+    $failure = $service->resolveBatch(
+      9,
+      'caster',
+      ['target'],
+      $spell,
+      1,
+      15,
+      0,
+      2
+    )['target_results'][0];
+    $success = $service->resolveBatch(
+      9,
+      'caster',
+      ['target'],
+      $spell,
+      1,
+      15,
+      0,
+      2
+    )['target_results'][0];
+
+    $persistent = array_values(array_filter(
+      $failure['mutations'],
+      static fn(array $mutation): bool =>
+        ($mutation['kind'] ?? '') === 'persistent_damage'
+    ));
+    $sickened = array_values(array_filter(
+      $failure['mutations'],
+      static fn(array $mutation): bool =>
+        ($mutation['condition'] ?? '') === 'sickened'
+    ));
+    $success_persistent = array_filter(
+      $success['mutations'],
+      static fn(array $mutation): bool =>
+        ($mutation['kind'] ?? '') === 'persistent_damage'
+    );
+
+    $this->assertSame(4, $failure['damage']);
+    $this->assertCount(1, $persistent);
+    $this->assertSame(2, $persistent[0]['amount']);
+    $this->assertSame(
+      'spell-phantom-pain',
+      $persistent[0]['source']['condition_link_group']
+    );
+    $this->assertCount(1, $sickened);
+    $this->assertSame(
+      ['persistent_damage_mental'],
+      $sickened[0]['source']['ends_linked_conditions']
+    );
+    $this->assertCount(0, $success_persistent);
+  }
+
+  public function testSavorTheStingBuildsLinkedCasterBonusOnFailure(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'cleric',
+        'entity_ref' => '{"entity_id":"cleric"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'target',
+        'entity_ref' => '{"entity_id":"target"}',
+        'will' => 0,
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $number->method('rollPathfinderDie')
+      ->willReturnCallback(
+        static fn(int $sides): int => $sides === 20 ? 1 : 2
+      );
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+
+    $result = $service->resolveBatch(
+      9,
+      'cleric',
+      ['target'],
+      [
+        'id' => 'savor_the_sting',
+        'rank' => 1,
+        'save_type' => 'will',
+        'damage' => [[
+          'formula' => '1d4',
+          'type' => 'mental',
+        ], [
+          'formula' => '1d4',
+          'type' => 'mental',
+          'persistent' => TRUE,
+          'degrees' => ['failure', 'critical_failure'],
+        ]],
+        'effects' => ['outcomes' => [
+          'Success' => 'The target takes half damage and no persistent damage.',
+          'Failure' => 'The target takes full initial and persistent damage.',
+          'Critical Failure' => 'The target takes double initial and persistent damage.',
+        ]],
+        'mutations' => [[
+          'kind' => 'modifier_effect',
+          'degree' => 'critical_failure',
+          'definition_id' => 'spell-savor-the-sting',
+          'value_payload' => [
+            'kind' => 'modifier_effect',
+            'stats' => ['attack', 'skill'],
+            'value' => 1,
+            'modifier_type' => 'status',
+            'grants_modifier_to_source' => TRUE,
+            'linked_condition' => 'persistent_damage_mental',
+          ],
+        ]],
+      ],
+      1,
+      15,
+      0,
+      1
+    );
+
+    $mutations = $result['target_results'][0]['mutations'];
+    $boost = array_values(array_filter(
+      $mutations,
+      static fn(array $mutation): bool =>
+        ($mutation['definition_id'] ?? '') === 'spell-savor-the-sting'
+    ));
+    $this->assertSame(4, $result['damage']);
+    $this->assertCount(1, $boost);
+    $this->assertTrue(
+      $boost[0]['value_payload']['grants_modifier_to_source']
+    );
+    $this->assertSame(
+      'persistent_damage_mental',
+      $boost[0]['value_payload']['linked_condition']
+    );
+  }
+
+  public function testSpiderStingBuildsResolvedPoisonAffliction(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'target',
+        'entity_ref' => '{"entity_id":"target"}',
+        'fortitude' => 0,
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $number->method('rollPathfinderDie')
+      ->willReturnCallback(
+        static fn(int $sides): int => $sides === 20 ? 10 : 2
+      );
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+    $affliction = [
+      'name' => 'Spider Venom',
+      'type' => 'poison',
+      'save_type' => 'Fortitude',
+      'max_duration' => 4,
+      'max_stage' => 2,
+      'stage_by_degree' => [
+        'failure' => 1,
+        'critical_failure' => 2,
+      ],
+      'stages' => [
+        ['effects' => 'enfeebled 1', 'damage' => [[
+          'formula' => '1d4',
+          'type' => 'poison',
+        ]]],
+        ['effects' => 'enfeebled 2', 'damage' => [[
+          'formula' => '1d4',
+          'type' => 'poison',
+        ]]],
+      ],
+      'runtime_bindings' => ['save_dc' => 'spell_dc'],
+    ];
+
+    $result = $service->resolveBatch(
+      9,
+      'caster',
+      ['target'],
+      [
+        'id' => 'spider_sting',
+        'rank' => 1,
+        'save_type' => 'fortitude',
+        'damage' => [[
+          'formula' => '1d4',
+          'type' => 'piercing',
+        ], [
+          'formula' => '1d4',
+          'type' => 'poison',
+          'degrees' => ['success'],
+        ]],
+        'effects' => ['outcomes' => [
+          'Critical Success' => 'The target is unaffected.',
+          'Success' => 'The target takes 1d4 poison damage.',
+          'Failure' => 'The target is afflicted with spider venom at stage 1.',
+          'Critical Failure' => 'The target is afflicted with spider venom at stage 2.',
+        ]],
+        'mutations' => [[
+          'kind' => 'affliction_apply',
+          'degree' => 'failure',
+          'value_payload' => $affliction,
+        ]],
+      ],
+      1,
+      17,
+      0,
+      2,
+      NULL,
+      NULL,
+      ['spell_dc' => 17]
+    );
+
+    $afflictions = array_values(array_filter(
+      $result['target_results'][0]['mutations'],
+      static fn(array $mutation): bool =>
+        ($mutation['kind'] ?? '') === 'affliction_apply'
+    ));
+    $this->assertSame(2, $result['damage']);
+    $this->assertCount(1, $afflictions);
+    $this->assertSame(17, $afflictions[0]['value_payload']['save_dc']);
+    $this->assertSame(
+      1,
+      $afflictions[0]['value_payload']['stage_by_degree']['failure']
+    );
+  }
+
+  public function testGravitationalPullUsesTowardSourceForcedMovement(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+        'position_q' => 0,
+        'position_r' => 0,
+      ], [
+        'id' => 2,
+        'entity_id' => 'target',
+        'entity_ref' => '{"entity_id":"target"}',
+        'fortitude' => 0,
+        'position_q' => 3,
+        'position_r' => 0,
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $number->method('rollPathfinderDie')->willReturn(8);
+    $movement = $this->createMock(MovementResolverService::class);
+    $movement->expects($this->once())
+      ->method('computeForcedMovement')
+      ->with(
+        ['q' => 3, 'r' => 0],
+        ['q' => 0, 'r' => 0],
+        10,
+        $this->isType('array')
+      )
+      ->willReturn([
+        'actual_feet' => 10,
+        'final_hex' => ['q' => 1, 'r' => 0],
+        'is_forced' => TRUE,
+      ]);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator()),
+      NULL,
+      NULL,
+      $movement
+    );
+
+    $result = $service->resolveBatch(
+      9,
+      'caster',
+      ['target'],
+      [
+        'id' => 'gravitational_pull',
+        'rank' => 1,
+        'save_type' => 'fortitude',
+        'mutations' => [[
+          'kind' => 'forced_movement',
+          'degree' => 'failure',
+          'distance_ft' => 10,
+          'direction' => 'toward_source',
+        ]],
+      ],
+      1,
+      15,
+      0,
+      1,
+      NULL,
+      NULL,
+      ['dungeon_data' => [
+        'active_room_id' => 'room',
+        'rooms' => [['room_id' => 'room', 'hexes' => [
+          ['q' => 0, 'r' => 0],
+          ['q' => 1, 'r' => 0],
+          ['q' => 2, 'r' => 0],
+          ['q' => 3, 'r' => 0],
+        ]]],
+      ]]
+    );
+
+    $mutation = $result['target_results'][0]['mutations'][0];
+    $this->assertSame('forced_movement', $mutation['kind']);
+    $this->assertSame(
+      ['q' => 1, 'r' => 0],
+      $mutation['to']
+    );
+    $this->assertSame(10, $mutation['actual_distance_ft']);
+  }
+
+  public function testGoblinPoxBuildsDiseaseStageAndSickenedSuccess(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'target',
+        'entity_ref' => '{"entity_id":"target"}',
+        'fortitude' => 0,
+      ]],
+    ]);
+    $rolls = [10];
+    $number = $this->createMock(NumberGenerationService::class);
+    $number->method('rollPathfinderDie')
+      ->willReturnCallback(
+        static function (int $sides) use (&$rolls): int {
+          return $sides === 20 ? array_shift($rolls) : 1;
+        }
+      );
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+    $affliction = [
+      'name' => 'Goblin Pox',
+      'type' => 'disease',
+      'save_type' => 'Fortitude',
+      'max_stage' => 3,
+      'stage_by_degree' => [
+        'failure' => 1,
+        'critical_failure' => 2,
+      ],
+      'stages' => [
+        ['effects' => 'sickened 1'],
+        ['effects' => 'sickened 1, slowed 1'],
+        [
+          'effects' => 'sickened 1',
+          'effect_mutations' => [[
+            'kind' => 'effect_instance_upsert',
+            'definition_id' => 'spell-goblin-pox-sickened-floor',
+            'value_payload' => [
+              'kind' => 'condition_floor',
+              'condition' => 'sickened',
+              'minimum' => 1,
+            ],
+          ]],
+        ],
+      ],
+      'runtime_bindings' => ['save_dc' => 'spell_dc'],
+    ];
+
+    $failure = $service->resolveBatch(
+      9,
+      'caster',
+      ['target'],
+      [
+        'id' => 'goblin_pox',
+        'rank' => 1,
+        'save_type' => 'fortitude',
+        'mutations' => [[
+          'kind' => 'affliction_apply',
+          'degree' => 'failure',
+          'value_payload' => $affliction,
+        ]],
+      ],
+      1,
+      17,
+      0,
+      2,
+      NULL,
+      NULL,
+      ['spell_dc' => 17]
+    )['target_results'][0];
+
+    $this->assertSame('failure', $failure['degree']);
+    $this->assertCount(1, $failure['mutations']);
+    $this->assertSame(
+      'disease',
+      $failure['mutations'][0]['value_payload']['type']
+    );
+    $this->assertSame(
+      'spell-goblin-pox-sickened-floor',
+      $failure['mutations'][0]['value_payload']['stages'][2]
+        ['effect_mutations'][0]['definition_id']
+    );
+  }
+
+  public function testBaneBuildsEnemySaveAttemptAndAreaBoundPenalty(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+        'team' => 'players',
+      ], [
+        'id' => 2,
+        'entity_id' => 'enemy',
+        'entity_ref' => '{"entity_id":"enemy"}',
+        'team' => 'foes',
+        'will' => 0,
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $number->method('rollPathfinderDie')
+      ->willReturnCallback(
+        static fn(int $sides): int => $sides === 20 ? 8 : 1
+      );
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+
+    $result = $service->resolveBatch(
+      9,
+      'caster',
+      ['enemy'],
+      [
+        'id' => 'bane',
+        'rank' => 1,
+        'save_type' => 'will',
+        'mutations' => [[
+          'kind' => 'effect_instance_upsert',
+          'definition_id' => 'spell-bane-aura',
+          'application_policy' => ['apply_to_source' => TRUE],
+          'duration' => ['type' => 'fixed_seconds', 'seconds' => 60],
+          'value_payload' => [
+            'kind' => 'modifier_aura',
+            'radius_ft' => 5,
+            'recipient_team' => 'enemy',
+            'requires_save' => TRUE,
+            'save_type' => 'will',
+            'runtime_bindings' => ['spell_dc' => 'spell_dc'],
+          ],
+        ], [
+          'kind' => 'area_save_attempt',
+          'recipient_team' => 'enemy',
+          'value_payload' => [
+            'aura_definition_id' => 'spell-bane-aura',
+          ],
+        ], [
+          'kind' => 'modifier_effect',
+          'degree' => 'failure',
+          'recipient_team' => 'enemy',
+          'definition_id' => 'spell-bane-penalty',
+          'duration' => ['type' => 'fixed_seconds', 'seconds' => 60],
+          'value_payload' => [
+            'kind' => 'modifier_effect',
+            'stats' => ['attack'],
+            'value' => -1,
+            'modifier_type' => 'status',
+            'aura_definition_id' => 'spell-bane-aura',
+          ],
+        ]],
+      ],
+      1,
+      15,
+      0,
+      2,
+      NULL,
+      NULL,
+      ['spell_dc' => 15]
+    );
+
+    $enemy = $result['target_results'][0];
+    $this->assertSame('failure', $enemy['degree']);
+    $this->assertSame(
+      ['area_save_attempt', 'modifier_effect'],
+      array_column($enemy['mutations'], 'kind')
+    );
+    $this->assertSame(
+      'failure',
+      $enemy['mutations'][0]['resolved_degree']
+    );
+    $this->assertSame(
+      'spell-bane-aura',
+      $enemy['mutations'][1]['value_payload']['aura_definition_id']
+    );
+    $source = $result['target_results'][1];
+    $this->assertSame(
+      'spell-bane-aura',
+      $source['mutations'][0]['definition_id']
+    );
+    $this->assertSame(
+      15,
+      $source['mutations'][0]['value_payload']['spell_dc']
+    );
+  }
+
+  public function testBlessBuildsAutomaticAllyAttackAura(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+        'team' => 'players',
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+
+    $result = $service->resolveBatch(
+      9,
+      'caster',
+      [],
+      [
+        'id' => 'bless',
+        'rank' => 1,
+        'targets' => 'self',
+        'mutations' => [[
+          'kind' => 'effect_instance_upsert',
+          'application_policy' => [
+            'apply_to_source' => TRUE,
+            'replace_source_definition' => TRUE,
+          ],
+          'definition_id' => 'spell-bless-aura',
+          'duration' => ['type' => 'fixed_seconds', 'seconds' => 60],
+          'value_payload' => [
+            'kind' => 'modifier_aura',
+            'radius_ft' => 5,
+            'recipient_team' => 'ally',
+            'requires_save' => FALSE,
+            'stats' => ['attack'],
+            'value' => 1,
+            'modifier_type' => 'status',
+          ],
+        ]],
+      ],
+      1,
+      15,
+      0,
+      2
+    );
+
+    $mutation = $result['target_results'][0]['mutations'][0];
+    $this->assertSame('spell-bless-aura', $mutation['definition_id']);
+    $this->assertSame('modifier_aura', $mutation['value_payload']['kind']);
+    $this->assertSame('ally', $mutation['value_payload']['recipient_team']);
+    $this->assertSame(1, $mutation['value_payload']['value']);
+    $this->assertSame(60, $mutation['duration']['seconds']);
+  }
+
+  public function testCharmAppliesRecentHostilityBonusAndDirectedEffects(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+        'team' => 'players',
+      ], [
+        'id' => 2,
+        'entity_id' => 'target',
+        'entity_ref' => '{"entity_id":"target"}',
+        'team' => 'foes',
+        'will' => 0,
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $number->method('rollPathfinderDie')->willReturn(11);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+    $spell = [
+      'id' => 'charm',
+      'rank' => 1,
+      'save_type' => 'will',
+      'save_context_modifiers' => [[
+        'stat' => 'will_save',
+        'runtime_input' => 'recently_hostile',
+        'when_true' => TRUE,
+        'value' => 4,
+      ]],
+      'mutations' => [[
+        'kind' => 'effect_instance_upsert',
+        'degree' => 'failure',
+        'definition_id' => 'spell-charm-attitude',
+        'duration' => ['type' => 'fixed_seconds', 'seconds' => 3600],
+        'rank_overrides' => [[
+          'minimum_rank' => 4,
+          'duration' => [
+            'type' => 'until_trigger',
+            'trigger' => 'next_daily_preparations',
+          ],
+        ]],
+        'value_payload' => [
+          'kind' => 'relationship_attitude_override',
+          'minimum_attitude' => 'friendly',
+          'advance_if_at_or_above' => 'friendly',
+          'advance_step' => 1,
+          'against_source_actor' => TRUE,
+        ],
+      ], [
+        'kind' => 'effect_instance_upsert',
+        'degree' => 'failure',
+        'definition_id' => 'spell-charm-hostile-action',
+        'duration' => ['type' => 'fixed_seconds', 'seconds' => 3600],
+        'value_payload' => [
+          'kind' => 'hostile_action_restriction',
+          'against_source_actor' => TRUE,
+        ],
+      ]],
+    ];
+
+    $hostile = $service->resolveBatch(
+      9,
+      'caster',
+      ['target'],
+      $spell,
+      4,
+      15,
+      0,
+      2,
+      NULL,
+      NULL,
+      ['recently_hostile' => TRUE]
+    )['target_results'][0];
+    $ordinary = $service->resolveBatch(
+      9,
+      'caster',
+      ['target'],
+      $spell,
+      4,
+      15,
+      0,
+      2,
+      NULL,
+      NULL,
+      ['recently_hostile' => FALSE]
+    )['target_results'][0];
+
+    $this->assertSame('success', $hostile['degree']);
+    $this->assertSame(15, $hostile['total']);
+    $this->assertSame('failure', $ordinary['degree']);
+    $this->assertCount(2, $ordinary['mutations']);
+    $this->assertSame(
+      'caster',
+      $ordinary['mutations'][0]['value_payload']['against_entity_ref']
+    );
+    $this->assertSame(
+      'next_daily_preparations',
+      $ordinary['mutations'][0]['duration']['trigger']
+    );
+  }
+
+  public function testCharmingTouchUsesTenMinuteDirectedEffects(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'cleric',
+        'entity_ref' => '{"entity_id":"cleric"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'target',
+        'entity_ref' => '{"entity_id":"target"}',
+        'will' => 0,
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $number->method('rollPathfinderDie')->willReturn(8);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+
+    $result = $service->resolveBatch(
+      9,
+      'cleric',
+      ['target'],
+      [
+        'id' => 'charming_touch',
+        'rank' => 1,
+        'save_type' => 'will',
+        'mutations' => [[
+          'kind' => 'effect_instance_upsert',
+          'degree' => 'failure',
+          'definition_id' => 'spell-charming-touch-attitude',
+          'duration' => [
+            'type' => 'fixed_seconds',
+            'seconds' => 600,
+            'triggers' => ['hostile_action'],
+          ],
+          'value_payload' => [
+            'kind' => 'relationship_attitude_override',
+            'minimum_attitude' => 'friendly',
+            'against_source_actor' => TRUE,
+          ],
+        ], [
+          'kind' => 'effect_instance_upsert',
+          'degree' => 'failure',
+          'definition_id' => 'spell-charming-touch-hostile-action',
+          'duration' => [
+            'type' => 'fixed_seconds',
+            'seconds' => 600,
+            'triggers' => ['hostile_action'],
+          ],
+          'value_payload' => [
+            'kind' => 'hostile_action_restriction',
+            'against_source_actor' => TRUE,
+          ],
+        ]],
+      ],
+      1,
+      15,
+      0,
+      1
+    );
+
+    $mutations = $result['target_results'][0]['mutations'];
+    $this->assertSame('failure', $result['target_results'][0]['degree']);
+    $this->assertCount(2, $mutations);
+    $this->assertSame(600, $mutations[0]['duration']['seconds']);
+    $this->assertSame(
+      ['hostile_action'],
+      $mutations[0]['duration']['triggers']
+    );
+    $this->assertSame(
+      'cleric',
+      $mutations[1]['value_payload']['against_entity_ref']
+    );
+  }
+
+  public function testCommandMaterializesSelectedHarnessDirectiveAndActionCount(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'target',
+        'entity_ref' => '{"entity_id":"target"}',
+        'will' => 0,
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $number->method('rollPathfinderDie')->willReturn(1);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+    $mutation = [
+      'kind' => 'effect_instance_upsert',
+      'degree' => 'critical_failure',
+      'definition_id' => 'spell-command',
+      'duration' => ['type' => 'turns', 'remaining' => 1],
+      'value_payload' => [
+        'kind' => 'mind_control_action',
+        'required_actions' => 3,
+        'remaining_actions' => 3,
+        'blocks_delay' => TRUE,
+        'blocks_reactions' => TRUE,
+        'runtime_bindings' => ['command' => 'command'],
+        'runtime_input_options' => [
+          'command' => [
+            'approach',
+            'flee',
+            'release',
+            'drop_prone',
+            'stand',
+          ],
+        ],
+      ],
+    ];
+
+    $result = $service->resolveBatch(
+      9,
+      'caster',
+      ['target'],
+      [
+        'id' => 'command',
+        'rank' => 1,
+        'save_type' => 'will',
+        'mutations' => [$mutation],
+      ],
+      1,
+      15,
+      0,
+      2,
+      NULL,
+      NULL,
+      ['command' => 'flee']
+    );
+
+    $directed = $result['target_results'][0]['mutations'][0];
+    $this->assertSame('critical_failure', $result['target_results'][0]['degree']);
+    $this->assertSame('mind_control_action', $directed['value_payload']['kind']);
+    $this->assertSame('flee', $directed['value_payload']['command']);
+    $this->assertSame(3, $directed['value_payload']['remaining_actions']);
+    $this->assertSame(1, $directed['duration']['remaining']);
+  }
+
+  public function testCommandRejectsUnapprovedHarnessCommand(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'target',
+        'entity_ref' => '{"entity_id":"target"}',
+        'will' => 0,
+      ]],
+    ]);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $this->createMock(NumberGenerationService::class),
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService(
+        $this->createMock(NumberGenerationService::class),
+        new CombatCalculator()
+      )
+    );
+
+    $this->expectExceptionMessage(
+      "Spell 'command' runtime input 'command' must be one of:"
+    );
+    $service->resolveBatch(
+      9,
+      'caster',
+      ['target'],
+      [
+        'id' => 'command',
+        'rank' => 1,
+        'save_type' => 'will',
+        'mutations' => [[
+          'kind' => 'effect_instance_upsert',
+          'definition_id' => 'spell-command',
+          'value_payload' => [
+            'kind' => 'mind_control_action',
+            'runtime_bindings' => ['command' => 'command'],
+            'runtime_input_options' => [
+              'command' => ['approach', 'flee'],
+            ],
+          ],
+        ]],
+      ],
+      1,
+      15,
+      0,
+      2,
+      NULL,
+      NULL,
+      ['command' => 'attack']
+    );
+  }
+
+  public function testCounterPerformanceUsesBetterReplacementTotalOnce(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'target',
+        'will' => 0,
+        'entity_ref' => json_encode([
+          'entity_id' => 'target',
+          'pending_saving_throw_replacement' => [
+            'source' => 'counter_performance',
+            'save_type' => 'will',
+            'spell_id' => 'sonic_burst',
+            'roll' => 13,
+            'total' => 18,
+          ],
+        ]),
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $number->method('rollPathfinderDie')->willReturn(3);
+    $store = $this->createMock(CombatEncounterStore::class);
+    $store->expects($this->once())
+      ->method('updateParticipant')
+      ->with(
+        2,
+        $this->callback(
+          static fn(array $fields): bool =>
+            !isset(
+              $fields['entity_ref']
+                ['pending_saving_throw_replacement']
+            )
+        )
+      );
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator()),
+      NULL,
+      NULL,
+      NULL,
+      NULL,
+      NULL,
+      NULL,
+      $store
+    );
+
+    $result = $service->resolveBatch(
+      9,
+      'caster',
+      ['target'],
+      [
+        'id' => 'sonic_burst',
+        'rank' => 1,
+        'save_type' => 'will',
+        'mutations' => [[
+          'kind' => 'condition_apply',
+          'degree' => 'failure',
+          'condition' => 'stunned',
+          'value' => 1,
+        ]],
+      ],
+      1,
+      15,
+      0,
+      2
+    );
+
+    $target = $result['target_results'][0];
+    $this->assertSame(18, $target['total']);
+    $this->assertSame('success', $target['degree']);
+    $this->assertSame(
+      18,
+      $target['roll_policy']['save_replacement']['replacement_total']
+    );
+    $this->assertCount(0, $target['mutations']);
+  }
+
+  public function testDiabolicEdictQueuesGmInterpretationAndTargetChoice(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'target',
+        'entity_ref' => '{"entity_id":"target"}',
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+    $request = [
+      'kind' => 'effect_instance_upsert',
+      'definition_id' => 'spell-diabolic-edict-decision',
+      'duration' => ['type' => 'rounds', 'remaining' => 1],
+      'value_payload' => [
+        'kind' => 'actor_decision_request',
+        'runtime_bindings' => [
+          'task' => 'edict_task',
+          'reward' => 'edict_reward',
+        ],
+        'options' => [
+          'accept' => [[
+            'kind' => 'modifier_effect',
+            'value_payload' => [
+              'value' => 1,
+              'required_context_traits' => ['diabolic_edict_task'],
+            ],
+          ]],
+          'refuse' => [[
+            'kind' => 'modifier_effect',
+            'value_payload' => ['value' => -1],
+          ]],
+        ],
+      ],
+    ];
+
+    $result = $service->resolveBatch(
+      9,
+      'caster',
+      ['target'],
+      [
+        'id' => 'diabolic_edict',
+        'rank' => 1,
+        'mutations' => [
+          [
+            'kind' => 'gm_adjudication',
+            'value_payload' => [
+              'adjudication_type' => 'diabolic_edict_task',
+              'gm_prompt' => 'Interpret the task.',
+            ],
+          ],
+          $request,
+        ],
+      ],
+      1,
+      15,
+      0,
+      1,
+      NULL,
+      NULL,
+      [
+        'edict_task' => 'Secure the gate.',
+        'edict_reward' => 'One favor.',
+      ]
+    );
+
+    $mutations = $result['target_results'][0]['mutations'];
+    $this->assertSame('gm_adjudication', $mutations[0]['kind']);
+    $this->assertSame(
+      'actor_decision_request',
+      $mutations[1]['value_payload']['kind']
+    );
+    $this->assertSame(
+      'Secure the gate.',
+      $mutations[1]['value_payload']['task']
+    );
+    $this->assertSame(
+      1,
+      $mutations[1]['value_payload']['options']['accept'][0]
+        ['value_payload']['value']
+    );
+  }
+
+  public function testDivinersSightRollsAndStoresOneUseD20AtCast(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'target',
+        'entity_ref' => '{"entity_id":"target"}',
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $number->method('rollPathfinderDie')
+      ->with(20, NULL, 'foresight')
+      ->willReturn(17);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+
+    $result = $service->resolveBatch(
+      9,
+      'caster',
+      ['target'],
+      [
+        'id' => 'diviners_sight',
+        'rank' => 1,
+        'mutations' => [[
+          'kind' => 'effect_instance_upsert',
+          'definition_id' => 'spell-diviners-sight',
+          'duration' => [
+            'type' => 'until_trigger',
+            'trigger' => 'end_of_turn',
+            'trigger_owner' => 'source',
+          ],
+          'application_policy' => [
+            'consume_on_use' => TRUE,
+            'replace_source_definition' => TRUE,
+            'replace_target_definition' => TRUE,
+          ],
+          'value_payload' => [
+            'kind' => 'roll_fortune_effect',
+            'roll_d20_on_cast' => TRUE,
+            'optional_forced_roll' => TRUE,
+            'check_kinds' => ['saving_throw', 'skill'],
+            'uses' => 1,
+          ],
+        ], [
+          'kind' => 'gm_adjudication',
+          'value_payload' => [
+            'adjudication_type' => 'diviners_sight_secret',
+          ],
+        ]],
+      ],
+      1,
+      15,
+      0,
+      1
+    );
+
+    $mutation = $result['target_results'][0]['mutations'][0];
+    $this->assertSame(17, $mutation['value_payload']['forced_roll']);
+    $this->assertArrayNotHasKey(
+      'roll_d20_on_cast',
+      $mutation['value_payload']
+    );
+    $this->assertTrue(
+      $mutation['application_policy']['replace_target_definition']
+    );
+    $this->assertSame(
+      'diviners_sight_secret',
+      $result['target_results'][0]['mutations'][1]
+        ['value_payload']['adjudication_type']
+    );
+  }
+
+  public function testFaerieDustBuildsStackedFailurePenalties(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'target',
+        'entity_ref' => '{"entity_id":"target"}',
+        'will' => 0,
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $number->method('rollPathfinderDie')->willReturn(1);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+    $mutations = [[
+      'kind' => 'modifier_effect',
+      'degree' => 'critical_failure',
+      'definition_id' => 'spell-faerie-dust-penalty',
+      'duration' => ['type' => 'rounds', 'remaining' => 1],
+      'value_payload' => [
+        'kind' => 'modifier_effect',
+        'stats' => ['perception', 'will_save'],
+        'value' => -2,
+        'modifier_type' => 'status',
+      ],
+    ], [
+      'kind' => 'modifier_effect',
+      'degree' => 'critical_failure',
+      'definition_id' => 'spell-faerie-dust-lingering',
+      'duration' => ['type' => 'fixed_seconds', 'seconds' => 60],
+      'value_payload' => [
+        'kind' => 'modifier_effect',
+        'stats' => ['perception', 'will_save'],
+        'value' => -1,
+        'modifier_type' => 'status',
+      ],
+    ], [
+      'kind' => 'effect_instance_upsert',
+      'degree' => 'critical_failure',
+      'definition_id' => 'spell-faerie-dust-reactions',
+      'duration' => ['type' => 'rounds', 'remaining' => 1],
+      'value_payload' => [
+        'kind' => 'action_restriction',
+        'blocks_reactions' => TRUE,
+      ],
+    ]];
+
+    $result = $service->resolveBatch(
+      9,
+      'caster',
+      ['target'],
+      [
+        'id' => 'faerie_dust',
+        'rank' => 1,
+        'save_type' => 'will',
+        'mutations' => $mutations,
+      ],
+      1,
+      15,
+      0,
+      3
+    );
+
+    $target = $result['target_results'][0];
+    $this->assertSame('critical_failure', $target['degree']);
+    $this->assertCount(3, $target['mutations']);
+    $this->assertSame(
+      -2,
+      $target['mutations'][0]['value_payload']['value']
+    );
+    $this->assertSame(
+      60,
+      $target['mutations'][1]['duration']['seconds']
+    );
+    $this->assertTrue(
+      $target['mutations'][2]['value_payload']['blocks_reactions']
+    );
+  }
+
+  public function testHealersBlessingBuildsTargetHealingBonus(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'cleric',
+        'entity_ref' => '{"entity_id":"cleric"}',
+      ], [
+        'id' => 2,
+        'entity_id' => 'target',
+        'entity_ref' => '{"entity_id":"target"}',
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+
+    $result = $service->resolveBatch(
+      9,
+      'cleric',
+      ['target'],
+      [
+        'id' => 'healers_blessing',
+        'rank' => 1,
+        'mutations' => [[
+          'kind' => 'effect_instance_upsert',
+          'definition_id' => 'spell-healers-blessing',
+          'duration' => [
+            'type' => 'fixed_seconds',
+            'seconds' => 60,
+          ],
+          'value_payload' => [
+            'kind' => 'healing_bonus',
+            'value' => 2,
+            'value_per_cast_rank_above_one' => 2,
+            'modifier_type' => 'status',
+            'used_healing_cast_keys' => [],
+          ],
+        ]],
+      ],
+      4,
+      15,
+      0,
+      1
+    );
+
+    $mutation = $result['target_results'][0]['mutations'][0];
+    $this->assertSame(2, $mutation['value_payload']['value']);
+    $this->assertSame(
+      2,
+      $mutation['value_payload']['value_per_cast_rank_above_one']
+    );
+    $this->assertSame([], $mutation['value_payload']['used_healing_cast_keys']);
+  }
+
+  public function testJumpMaterializesMovementAndHeightenedLeapPolicy(): void {
+    $encounters = $this->createMock(EncounterStateService::class);
+    $encounters->method('getState')->willReturn([
+      'participants' => [[
+        'id' => 1,
+        'entity_id' => 'caster',
+        'entity_ref' => '{"entity_id":"caster"}',
+      ]],
+    ]);
+    $number = $this->createMock(NumberGenerationService::class);
+    $service = new SpellEffectResolverService(
+      $encounters,
+      $number,
+      $this->createMock(ConditionManager::class),
+      new CombatResolutionContractService(),
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+    $spell = [
+      'id' => 'jump',
+      'rank' => 1,
+      'mutations' => [[
+        'kind' => 'movement',
+        'maximum_cast_rank' => 2,
+        'max_distance_ft' => 30,
+        'movement_type' => 'leap',
+        'application_policy' => ['apply_to_source' => TRUE],
+      ], [
+        'kind' => 'effect_instance_upsert',
+        'minimum_cast_rank' => 3,
+        'definition_id' => 'spell-jump-leap',
+        'duration' => ['type' => 'fixed_seconds', 'seconds' => 60],
+        'value_payload' => [
+          'kind' => 'leap_policy',
+          'maximum_distance_ft' => 30,
+        ],
+      ]],
+    ];
+
+    $base = $service->resolveBatch(
+      9,
+      'caster',
+      [],
+      $spell,
+      1,
+      15,
+      0,
+      1,
+      NULL,
+      NULL,
+      ['destination_hex' => ['q' => 5, 'r' => 0]]
+    );
+    $heightened = $service->resolveBatch(
+      9,
+      'caster',
+      ['caster'],
+      $spell,
+      3,
+      15,
+      0,
+      1
+    );
+
+    $this->assertSame(
+      ['q' => 5, 'r' => 0],
+      $base['target_results'][0]['mutations'][0]['to']
+    );
+    $this->assertSame(
+      30,
+      $base['target_results'][0]['mutations'][0]['max_distance_ft']
+    );
+    $this->assertSame(
+      'leap_policy',
+      $heightened['target_results'][0]['mutations'][0]
+        ['value_payload']['kind']
     );
   }
 

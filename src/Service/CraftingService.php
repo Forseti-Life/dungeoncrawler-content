@@ -63,13 +63,16 @@ class CraftingService {
       $failures[] = 'requires_downtime: Crafting requires downtime mode; cannot craft during encounter or exploration.';
     }
 
-    $item_level  = (int) ($item['level'] ?? 0);
+    $item_level  = $this->supportedCraftingLevel($item['level'] ?? NULL);
     $item_rarity = strtolower($item['rarity'] ?? 'common');
     $item_id     = $item['id'] ?? '';
 
     // AC-001: Character level must be ≥ item level.
     $char_level = (int) ($character_state['basicInfo']['level'] ?? 0);
-    if (!CharacterManager::canCraftItem($item_level, $char_level)) {
+    if ($item_level === NULL) {
+      $failures[] = "item_level: Item '{$item_id}' needs a supported crafting level (0–20).";
+    }
+    elseif (!CharacterManager::canCraftItem($item_level, $char_level)) {
       $failures[] = "item_level: Character level {$char_level} is too low to craft a level-{$item_level} item (requires level {$item_level}).";
     }
 
@@ -299,6 +302,17 @@ class CraftingService {
   // ---------------------------------------------------------------------------
 
   /**
+   * Resolve a level supported by the crafting income table.
+   */
+  private function supportedCraftingLevel(mixed $level): ?int {
+    if (!is_int($level) && !(is_string($level) && preg_match('/^-?\d+$/D', $level))) {
+      return NULL;
+    }
+    $level = (int) $level;
+    return array_key_exists($level, CharacterManager::CRAFTING_DAILY_INCOME_TABLE) ? $level : NULL;
+  }
+
+  /**
    * Advance one crafting day for an in-progress success project.
    *
    * Each additional day beyond the 4-day minimum reduces remaining_cost by the
@@ -323,7 +337,10 @@ class CraftingService {
     }
 
     $item         = $project['item'];
-    $item_level   = (int) ($item['level'] ?? 0);
+    $item_level   = $this->supportedCraftingLevel($item['level'] ?? NULL);
+    if ($item_level === NULL) {
+      throw new \DomainException('crafting_item_level_unsupported:' . (string) ($item['id'] ?? 'unknown'));
+    }
     $remaining_cp = (int) $project['remaining_cp'];
     $daily_rate   = CharacterManager::craftingDailyRate($item_level, 'success');
 

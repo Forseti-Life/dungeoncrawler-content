@@ -106,6 +106,9 @@ class StorylineManagementController extends ControllerBase {
           'narrative_completeness' => is_array($completeness) ? (int) $completeness['narrative'] : NULL,
           'structure_object_completeness' => is_array($completeness) ? (int) $completeness['structure_object'] : NULL,
           'overall_completeness' => is_array($completeness) ? (int) $completeness['overall'] : NULL,
+          'view_url' => Url::fromRoute('dungeoncrawler_content.storyline_explorer', [], [
+            'query' => ['template_id' => $template_id],
+          ])->toString(),
           'edit_url' => Url::fromRoute('dungeoncrawler_content.gm_storyline_builder', [], [
             'query' => $latest_draft !== NULL
               ? ['draft_id' => (string) $latest_draft['draft_id']]
@@ -118,7 +121,8 @@ class StorylineManagementController extends ControllerBase {
               'query' => ['destination' => $storylines_destination],
             ])->toString()
             : '',
-          'action_label' => $latest_draft !== NULL ? 'Continue Draft' : 'Create Draft',
+          'action_label' => 'View Published',
+          'draft_action_label' => $can_edit_storylines ? ($latest_draft !== NULL ? 'Continue Draft' : 'Create Draft') : '',
           'history_url' => $can_edit_storylines && $history_draft_id !== ''
             ? Url::fromRoute('dungeoncrawler_content.gm_storyline_builder', [], [
               'query' => ['draft_id' => $history_draft_id],
@@ -438,7 +442,13 @@ class StorylineManagementController extends ControllerBase {
     try {
       $result = $this->drafts->unarchiveDraft($draft_id);
       $title = (string) ($result['draft']['payload']['title'] ?? $draft_id);
-      if ($result['status'] === 'not_archived') {
+      if ($result['status'] === 'existing_draft') {
+        $this->messenger()->addStatus($this->t('Opened the draft already in progress. The other draft remains archived.'));
+        return $this->redirect('dungeoncrawler_content.gm_storyline_builder', [], [
+          'query' => ['draft_id' => (string) $result['draft']['draft_id']],
+        ]);
+      }
+      elseif ($result['status'] === 'not_archived') {
         $this->messenger()->addStatus($this->t('Draft %title is not archived.', ['%title' => $title]));
       }
       else {
@@ -451,7 +461,6 @@ class StorylineManagementController extends ControllerBase {
     catch (\UnexpectedValueException) {
       throw new AccessDeniedHttpException();
     }
-
     return $this->redirectToDestinationOrRoute('dungeoncrawler_content.storylines_archived');
   }
 

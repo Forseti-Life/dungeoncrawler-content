@@ -104,6 +104,8 @@ class AttackModifierResolverService {
             $target['entity_id'] ?? $target['id'] ?? ''
           ),
           'weapon_type' => $weapon_type,
+          'encounter_id' => $encounter_id,
+          'traits' => (array) ($weapon['traits'] ?? []),
         ]
       );
       $attack_bonus_adjustment += (int) $active['value'];

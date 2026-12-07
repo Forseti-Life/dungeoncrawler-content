@@ -4,6 +4,9 @@ namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Session\AccountInterface;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\Actor\CampaignActorIdentityResolver;
 
 /**
  * Normalizes campaign character runtime resolution onto one authoritative contract.
@@ -33,6 +36,8 @@ class CampaignCharacterRuntimeResolverService {
     protected readonly FollowerSubsystemService $followerSubsystem,
     protected readonly TimeInterface $time,
     protected readonly CampaignMembershipService $campaignMembership,
+    protected readonly ?ActorCommandProcessor $actorCommands = NULL,
+    protected readonly ?AccountInterface $principal = NULL,
   ) {}
 
   /**
@@ -582,6 +587,9 @@ class CampaignCharacterRuntimeResolverService {
     if (is_array($owner_character_data['som_state']['eidolon']['actor_record'] ?? NULL)) {
       $records['eidolon'] = $owner_character_data['som_state']['eidolon']['actor_record'];
     }
+    if ($records === []) {
+      return [];
+    }
 
     foreach ($records as $record) {
       if (!is_array($record)) {
@@ -622,18 +630,9 @@ class CampaignCharacterRuntimeResolverService {
    * @return array<int,array<string,mixed>>
    */
   protected function loadSourceFollowerRowsForClone(int $source_campaign_id, array $signals, int $owner_character_id): array {
-    $instance_candidates = $signals['instance_ids'];
-    foreach ($signals['content_ids'] as $content_id) {
-      $instance_candidates[] = $content_id;
-      if (!str_starts_with($content_id, 'npc_')) {
-        $instance_candidates[] = 'npc_' . $content_id;
-      }
-    }
-    $instance_candidates = array_values(array_unique(array_filter(array_map('strval', $instance_candidates))));
-    $display_names = array_values(array_unique(array_filter(array_map('strval', $signals['display_names']))));
-
-    if ($instance_candidates === [] && $display_names === []) {
-      return [];
+    $instance_candidates = array_values(array_unique(array_filter(array_map('strval', $signals['instance_ids']))));
+    if ($instance_candidates === [] || $owner_character_id <= 0) {
+      throw new \UnexpectedValueException('campaign_follower_instance_required:' . $owner_character_id);
     }
 
     $query = $this->database->select('dc_campaign_characters', 'cc')
@@ -641,21 +640,14 @@ class CampaignCharacterRuntimeResolverService {
       ->condition('campaign_id', $source_campaign_id)
       ->condition('type', 'npc');
 
-    $match = $query->orConditionGroup();
-    if ($instance_candidates !== []) {
-      $match->condition('instance_id', $instance_candidates, 'IN');
-    }
-    if ($display_names !== []) {
-      $match->condition('name', $display_names, 'IN');
-    }
-    $query->condition($match);
+    $query->condition('instance_id', $instance_candidates, 'IN');
     $query->condition('role', self::FOLLOWER_RUNTIME_ROLES, 'IN');
     // Only the owner's own followers: another player's may share a name.
     $query->condition('source_character_id', $owner_character_id);
     $query->orderBy('updated', 'DESC');
     $query->orderBy('id', 'DESC');
 
-    return $query->execute()->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+    return $this->requireExactFollowerInstances($query->execute()->fetchAll(\PDO::FETCH_ASSOC) ?: [], $instance_candidates);
   }
 
   /**
@@ -664,6 +656,9 @@ class CampaignCharacterRuntimeResolverService {
   protected function upsertFollowerCloneRow(int $target_campaign_id, array $source_row, int $owner_character_id, int $now): int {
     if (!$this->database->inTransaction()) {
       throw new \LogicException('storyline_follower_clone_transaction_required');
+    }
+    if ($target_campaign_id > 0) {
+      (new CampaignActorIdentityResolver($this->database))->lockCampaign($target_campaign_id);
     }
     $source_id = (int) ($source_row['id'] ?? 0);
     $current_source = $this->database->select('dc_campaign_characters', 'cc')
@@ -677,7 +672,7 @@ class CampaignCharacterRuntimeResolverService {
     $this->assertFollowerCloneUnbound($current_source);
 
     $matches = $this->database->select('dc_campaign_characters', 'cc')
-      ->fields('cc', ['id', 'instance_id', 'state_data'])
+      ->fields('cc')
       ->condition('campaign_id', $target_campaign_id)
       // Two players may each bring a follower with the same name and role;
       // the instance id is what tells them apart.
@@ -697,10 +692,29 @@ class CampaignCharacterRuntimeResolverService {
       $this->assertFollowerCloneUnbound($existing);
     }
 
-    $fields = $source_row;
-    // The uuid identifies one actor row; a clone is a new actor and takes its
-    // own (the column default on insert, its existing one on update).
-    unset($fields['id'], $fields['uuid'], $fields['campaign_id'], $fields['created'], $fields['changed'], $fields['updated']);
+    if ($owner_character_id <= 0 || (int) ($source_row['source_character_id'] ?? 0) !== $owner_character_id) {
+      throw new \DomainException('campaign_follower_source_owner_conflict:' . (string) $source_row['instance_id']);
+    }
+    if (is_array($existing) && (int) $existing['id'] === $source_id) {
+      return $source_id;
+    }
+    if (is_array($existing) && ((int) ($existing['source_character_id'] ?? 0) !== $owner_character_id
+      || ($existing['type'] ?? NULL) !== 'npc' || ($existing['role'] ?? NULL) !== ($source_row['role'] ?? NULL))) {
+      throw new \DomainException('campaign_follower_identity_conflict:' . (string) $source_row['instance_id']);
+    }
+    $state = json_decode((string) ($source_row['state_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+    $character = json_decode((string) ($source_row['character_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($state) || !is_array($character) || isset($state['_spawn'])
+      || isset($state['source_canonical_actor_id']) || isset($character['source_canonical_actor_id'])) {
+      throw new \DomainException('campaign_follower_source_identity_unsupported:' . (string) $source_row['instance_id']);
+    }
+    $marker = ['explicit_clone' => TRUE, 'source_character_id_role' => 'owner'];
+    if (isset($state['_campaign_identity']) && $state['_campaign_identity'] !== $marker) {
+      throw new \DomainException('campaign_follower_source_identity_conflict:' . (string) $source_row['instance_id']);
+    }
+    $state['_campaign_identity'] = $marker;
+    $fields = array_intersect_key($source_row, array_flip(ActorCommandProcessor::PREPARED_CREATES['actor.campaign.follower.create']));
+    $fields['state_data'] = json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     // Followers cloned into another campaign must not carry over stale room/hex
     // placement from the source campaign. They will be placed adjacent to owner.
     if ($target_campaign_id > 0) {
@@ -710,28 +724,27 @@ class CampaignCharacterRuntimeResolverService {
       $fields['last_room_id'] = '';
       $fields['location_ref'] = '';
     }
-    if ($owner_character_id > 0) {
-      $fields['source_character_id'] = $owner_character_id;
-    }
-    $fields['changed'] = $now;
+    $fields['source_character_id'] = $owner_character_id;
+    $fields['campaign_id'] = $target_campaign_id;
     $fields['updated'] = $now;
-
-    if (is_array($existing)) {
-      $target_row_id = (int) $existing['id'];
-      $this->database->update('dc_campaign_characters')
-        ->fields($fields)
-        ->condition('id', $target_row_id)
-        ->condition('campaign_id', $target_campaign_id)
-        ->execute();
-      return $target_row_id;
+    $authority = $this->actorCommands ?? \Drupal::service('dungeoncrawler_content.actor_command_processor');
+    $principal = $this->principal ?? \Drupal::currentUser();
+    if (!$authority instanceof ActorCommandProcessor) {
+      throw new \LogicException('campaign_actor_authority_unavailable');
     }
-
-    return (int) $this->database->insert('dc_campaign_characters')
-      ->fields($fields + [
-        'campaign_id' => $target_campaign_id,
-        'created' => $now,
-      ])
-      ->execute();
+    if (is_array($existing)) {
+      $refresh = $fields;
+      unset($refresh['campaign_id'], $refresh['instance_id'], $refresh['source_character_id'], $refresh['type']);
+      $authority->refreshFollowerActor((string) $existing['uuid'], (int) $existing['version'], $target_campaign_id, $refresh, $principal);
+      return (int) $existing['id'];
+    }
+    $command = $target_campaign_id === 0 ? 'actor.library.follower.create' : 'actor.campaign.follower.create';
+    $receipt = $authority->createPrepared($command, $fields, $principal);
+    $id = (int) ($receipt['actor_row_id'] ?? 0);
+    if ($id <= 0) {
+      throw new \UnexpectedValueException('campaign_follower_identity_invalid:' . (string) $source_row['instance_id']);
+    }
+    return $id;
   }
 
   private function assertFollowerCloneUnbound(array $row): void {
@@ -818,7 +831,7 @@ class CampaignCharacterRuntimeResolverService {
   }
 
   /**
-   * Keep one best source follower row per role+name clone identity.
+   * Keep one source follower row per exact runtime instance.
    *
    * @param array<int,array<string,mixed>> $rows
    *   Candidate source follower rows.
@@ -832,37 +845,17 @@ class CampaignCharacterRuntimeResolverService {
       if (!is_array($row)) {
         continue;
       }
-      $role = strtolower(trim((string) ($row['role'] ?? '')));
-      $name = strtolower(trim((string) ($row['name'] ?? '')));
-      if ($role === '' || $name === '') {
-        continue;
+      $key = (string) ($row['instance_id'] ?? '');
+      if ($key === '' || trim($key) !== $key) {
+        throw new \UnexpectedValueException('campaign_follower_instance_invalid');
       }
-      $key = $role . '|' . $name;
-      if (!isset($best[$key]) || $this->isFollowerCloneRowBetter($source_campaign_id, $row, $best[$key])) {
-        $best[$key] = $row;
+      if (isset($best[$key])) {
+        throw new \UnexpectedValueException('campaign_follower_instance_ambiguous:' . $key);
       }
+      $best[$key] = $row;
     }
 
     return array_values($best);
-  }
-
-  /**
-   * Compare two follower source rows and decide if candidate should win.
-   */
-  protected function isFollowerCloneRowBetter(int $source_campaign_id, array $candidate, array $current): bool {
-    $candidate_score = $this->scoreFollowerCloneSourceRow($source_campaign_id, $candidate);
-    $current_score = $this->scoreFollowerCloneSourceRow($source_campaign_id, $current);
-    if ($candidate_score !== $current_score) {
-      return $candidate_score > $current_score;
-    }
-
-    $candidate_updated = (int) ($candidate['updated'] ?? 0);
-    $current_updated = (int) ($current['updated'] ?? 0);
-    if ($candidate_updated !== $current_updated) {
-      return $candidate_updated > $current_updated;
-    }
-
-    return (int) ($candidate['id'] ?? 0) > (int) ($current['id'] ?? 0);
   }
 
   /**
@@ -1283,7 +1276,7 @@ class CampaignCharacterRuntimeResolverService {
     if (!is_array($runtime_record) || (int) ($runtime_record['id'] ?? 0) !== (int) ($runtime_row['id'] ?? 0)) {
       throw new \RuntimeException('Campaign runtime character failed to materialize: ' . ($runtime_row['id'] ?? 0));
     }
-    $this->ensureCanonicalLibraryFollowerDataset($library_character_id);
+    $this->ensureCanonicalLibraryFollowerDataset($library_character_id, $campaign_id);
     return $runtime_record;
   }
 
@@ -1293,10 +1286,13 @@ class CampaignCharacterRuntimeResolverService {
    * @return array<int,array{source_row_id:int,target_row_id:int}>
    *   Source-to-target clone mapping for follower rows.
    */
-  public function ensureCanonicalLibraryFollowerDataset(int $library_character_id): array {
+  public function ensureCanonicalLibraryFollowerDataset(int $library_character_id, ?int $source_campaign_id = NULL): array {
+    if ($source_campaign_id !== NULL && $source_campaign_id <= 0) {
+      throw new \InvalidArgumentException('campaign_follower_source_scope_invalid');
+    }
     $transaction = $this->database->startTransaction();
     try {
-      return $this->writeCanonicalLibraryFollowerDataset($library_character_id);
+      return $this->writeCanonicalLibraryFollowerDataset($library_character_id, $source_campaign_id);
     }
     catch (\Throwable $e) {
       $transaction->rollBack();
@@ -1304,7 +1300,7 @@ class CampaignCharacterRuntimeResolverService {
     }
   }
 
-  private function writeCanonicalLibraryFollowerDataset(int $library_character_id): array {
+  private function writeCanonicalLibraryFollowerDataset(int $library_character_id, ?int $source_campaign_id): array {
     if ($library_character_id <= 0) {
       return [];
     }
@@ -1352,7 +1348,7 @@ class CampaignCharacterRuntimeResolverService {
       return [];
     }
 
-    $source_follower_rows = $this->selectBestFollowerRowsAcrossCampaigns($source_follower_rows);
+    $source_follower_rows = $this->selectBestFollowerRowsAcrossCampaigns($source_follower_rows, $source_campaign_id);
     if ($source_follower_rows === []) {
       return [];
     }
@@ -1394,41 +1390,34 @@ class CampaignCharacterRuntimeResolverService {
    *   Candidate follower rows across campaigns (including library).
    */
   protected function loadSourceFollowerRowsForCanonicalLibraryClone(array $signals, int $owner_character_id): array {
-    $instance_candidates = $signals['instance_ids'];
-    foreach ($signals['content_ids'] as $content_id) {
-      $instance_candidates[] = $content_id;
-      if (!str_starts_with($content_id, 'npc_')) {
-        $instance_candidates[] = 'npc_' . $content_id;
-      }
+    $instance_candidates = array_values(array_unique(array_filter(array_map('strval', $signals['instance_ids']))));
+    if ($owner_character_id <= 0 || $instance_candidates === []) {
+      throw new \UnexpectedValueException('campaign_follower_instance_required:' . $owner_character_id);
     }
-    $instance_candidates = array_values(array_unique(array_filter(array_map('strval', $instance_candidates))));
-    $display_names = array_values(array_unique(array_filter(array_map('strval', $signals['display_names']))));
 
     $query = $this->database->select('dc_campaign_characters', 'cc')
       ->fields('cc')
       ->condition('type', 'npc')
-      ->condition('role', self::FOLLOWER_RUNTIME_ROLES, 'IN');
-
-    $match = $query->orConditionGroup();
-    if ($owner_character_id > 0) {
-      $match->condition('source_character_id', $owner_character_id);
-    }
-    if ($instance_candidates !== []) {
-      $match->condition('instance_id', $instance_candidates, 'IN');
-    }
-    if ($display_names !== []) {
-      $match->condition('name', $display_names, 'IN');
-    }
-
-    $query->condition($match)
+      ->condition('role', self::FOLLOWER_RUNTIME_ROLES, 'IN')
+      ->condition('source_character_id', $owner_character_id)
+      ->condition('instance_id', $instance_candidates, 'IN')
       ->orderBy('updated', 'DESC')
       ->orderBy('id', 'DESC');
 
-    return $query->execute()->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+    return $this->requireExactFollowerInstances($query->execute()->fetchAll(\PDO::FETCH_ASSOC) ?: [], $instance_candidates);
+  }
+
+  private function requireExactFollowerInstances(array $rows, array $instance_ids): array {
+    foreach ($rows as $row) {
+      if (!in_array($row['instance_id'] ?? NULL, $instance_ids, TRUE)) {
+        throw new \UnexpectedValueException('campaign_follower_instance_identity_mismatch:' . (string) ($row['instance_id'] ?? ''));
+      }
+    }
+    return $rows;
   }
 
   /**
-   * Keep one best source follower row per role+name across campaigns.
+   * Select the explicitly scoped follower, or the library row if present.
    *
    * @param array<int,array<string,mixed>> $rows
    *   Candidate follower rows.
@@ -1436,90 +1425,38 @@ class CampaignCharacterRuntimeResolverService {
    * @return array<int,array<string,mixed>>
    *   Reduced best-row set for cloning.
    */
-  protected function selectBestFollowerRowsAcrossCampaigns(array $rows): array {
-    $best = [];
+  protected function selectBestFollowerRowsAcrossCampaigns(array $rows, ?int $source_campaign_id = NULL): array {
+    $candidates = [];
     foreach ($rows as $row) {
       if (!is_array($row)) {
-        continue;
+        throw new \UnexpectedValueException('campaign_follower_source_invalid');
       }
-      $role = strtolower(trim((string) ($row['role'] ?? '')));
-      $name = strtolower(trim((string) ($row['name'] ?? '')));
-      if ($role === '' || $name === '') {
-        continue;
+      $key = (string) ($row['instance_id'] ?? '');
+      if ($key === '' || trim($key) !== $key) {
+        throw new \UnexpectedValueException('campaign_follower_instance_invalid');
       }
-      $key = $role . '|' . $name;
-      if (!isset($best[$key]) || $this->isFollowerCloneRowBetterAcrossCampaigns($row, $best[$key])) {
-        $best[$key] = $row;
+      $scope = (int) ($row['campaign_id'] ?? -1);
+      if ($scope < 0 || isset($candidates[$key][$scope])) {
+        throw new \UnexpectedValueException('campaign_follower_source_ambiguous:' . $key);
       }
+      $candidates[$key][$scope] = $row;
     }
-
-    return array_values($best);
-  }
-
-  /**
-   * Compare two follower source rows across campaigns and choose better source.
-   */
-  protected function isFollowerCloneRowBetterAcrossCampaigns(array $candidate, array $current): bool {
-    $candidate_score = $this->scoreFollowerCloneSourceRowAcrossCampaigns($candidate);
-    $current_score = $this->scoreFollowerCloneSourceRowAcrossCampaigns($current);
-    if ($candidate_score !== $current_score) {
-      return $candidate_score > $current_score;
-    }
-
-    $candidate_updated = (int) ($candidate['updated'] ?? 0);
-    $current_updated = (int) ($current['updated'] ?? 0);
-    if ($candidate_updated !== $current_updated) {
-      return $candidate_updated > $current_updated;
-    }
-
-    return (int) ($candidate['id'] ?? 0) > (int) ($current['id'] ?? 0);
-  }
-
-  /**
-   * Score follower clone source row using the row's own campaign scope.
-   */
-  protected function scoreFollowerCloneSourceRowAcrossCampaigns(array $row): int {
-    $source_campaign_id = (int) ($row['campaign_id'] ?? 0);
-    if ($source_campaign_id > 0) {
-      return $this->scoreFollowerCloneSourceRow($source_campaign_id, $row);
-    }
-
-    $score = 0;
-    if (trim((string) ($row['portrait'] ?? '')) !== '') {
-      $score += 16;
-    }
-    if ((int) ($row['source_character_id'] ?? 0) > 0) {
-      $score += 1;
-    }
-
-    $row_id = (int) ($row['id'] ?? 0);
-    if ($row_id > 0) {
-      $link_exists = (bool) $this->database->select('dc_generated_image_links', 'l')
-        ->fields('l', ['id'])
-        ->condition('l.table_name', 'dc_campaign_characters')
-        ->condition('l.object_id', (string) $row_id)
-        ->condition('l.slot', 'portrait')
-        ->condition('l.campaign_id', 0)
-        ->range(0, 1)
-        ->execute()
-        ->fetchField();
-      if (!$link_exists) {
-        $link_exists = (bool) $this->database->select('dc_generated_image_links', 'l')
-          ->fields('l', ['id'])
-          ->condition('l.table_name', 'dc_campaign_characters')
-          ->condition('l.object_id', (string) $row_id)
-          ->condition('l.slot', 'portrait')
-          ->range(0, 1)
-          ->isNull('campaign_id')
-          ->execute()
-          ->fetchField();
+    $selected = [];
+    foreach ($candidates as $key => $scopes) {
+      if ($source_campaign_id !== NULL && isset($scopes[$source_campaign_id])) {
+        $selected[] = $scopes[$source_campaign_id];
       }
-      if ($link_exists) {
-        $score += 8;
+      elseif (isset($scopes[0])) {
+        $selected[] = $scopes[0];
+      }
+      elseif ($source_campaign_id === NULL && count($scopes) === 1) {
+        $selected[] = reset($scopes);
+      }
+      else {
+        throw new \UnexpectedValueException('campaign_follower_source_ambiguous:' . $key);
       }
     }
-
-    return $score;
+    return $selected;
   }
 
   /**

@@ -6245,7 +6245,14 @@
                             "replace_source_definition": true
                         },
                         "value_payload": {
-                            "kind": "inventory_gift_compulsion",
+                            "kind": "mind_control_action",
+                            "allowed_actions": [
+                                "gift_item"
+                            ],
+                            "required_actions": 1,
+                            "remaining_actions": 1,
+                            "blocks_delay": true,
+                            "blocks_reactions": true,
                             "repeat_each_turn": false,
                             "action_id": "gift_item",
                             "allows_stunned_instead": true,
@@ -6268,7 +6275,14 @@
                             "replace_source_definition": true
                         },
                         "value_payload": {
-                            "kind": "inventory_gift_compulsion",
+                            "kind": "mind_control_action",
+                            "allowed_actions": [
+                                "gift_item"
+                            ],
+                            "required_actions": 1,
+                            "remaining_actions": 1,
+                            "blocks_delay": true,
+                            "blocks_reactions": true,
                             "repeat_each_turn": true,
                             "action_id": "gift_item",
                             "allows_stunned_instead": true,
@@ -7249,10 +7263,19 @@
                             "seconds": 60
                         },
                         "value_payload": {
-                            "kind": "treasure_focus_compulsion",
+                            "kind": "mind_control_action",
+                            "allowed_actions": [
+                                "stride",
+                                "interact",
+                                "talk"
+                            ],
+                            "required_actions": 0,
+                            "remaining_actions": 0,
+                            "blocks_delay": true,
+                            "blocks_reactions": true,
                             "requires_all_actions_on_treasure": true,
                             "runtime_bindings": {
-                                "treasure_hex": "treasure_hex"
+                                "required_target_hex": "treasure_hex"
                             }
                         }
                     }

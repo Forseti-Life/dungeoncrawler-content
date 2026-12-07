@@ -20,6 +20,8 @@ final class ParticipantEffectTargetAdapter implements EffectTargetAdapterInterfa
     private readonly ?SummonedCreatureService $summonedCreatures = NULL,
     private readonly ?CachedActorPlacementService $cachedActors = NULL,
     private readonly ?InventoryManagementService $inventory = NULL,
+    private readonly ?AfflictionManager $afflictions = NULL,
+    private readonly ?MovementResolverService $movement = NULL,
   ) {}
 
   public function scope(): string {
@@ -61,6 +63,75 @@ final class ParticipantEffectTargetAdapter implements EffectTargetAdapterInterfa
     }
     $context['target'] = $target;
     $kind = (string) $mutation['kind'];
+    if ($kind === 'area_save_attempt') {
+      $payload = is_array($mutation['value_payload'] ?? NULL)
+        ? $mutation['value_payload']
+        : [];
+      $definition_id = trim((string) (
+        $payload['aura_definition_id'] ?? ''
+      ));
+      $degree = trim((string) ($mutation['resolved_degree'] ?? ''));
+      if ($definition_id === '' || $degree === '') {
+        throw new \InvalidArgumentException(
+          'Area save attempt requires an aura definition and resolved degree.'
+        );
+      }
+      $encounter = $this->store->loadEncounter($encounter_id);
+      $participant = is_array($encounter)
+        ? array_values(array_filter(
+          (array) ($encounter['participants'] ?? []),
+          static fn(array $row): bool =>
+            (int) ($row['id'] ?? 0) === $participant_id
+        ))[0] ?? NULL
+        : NULL;
+      if (!is_array($participant)) {
+        throw new \RuntimeException(
+          'Area save target participant is unavailable.'
+        );
+      }
+      $entity = json_decode(
+        (string) ($participant['entity_ref'] ?? '{}'),
+        TRUE
+      );
+      $entity = is_array($entity) ? $entity : [];
+      $entity['area_save_attempts'] = is_array(
+        $entity['area_save_attempts'] ?? NULL
+      ) ? $entity['area_save_attempts'] : [];
+      $entity['area_save_attempts'][$definition_id] = [
+        'degree' => $degree,
+      ];
+      $this->store->updateParticipant(
+        $participant_id,
+        ['entity_ref' => $entity]
+      );
+      return [
+        'kind' => $kind,
+        'definition_id' => $definition_id,
+        'degree' => $degree,
+      ];
+    }
+    if ($kind === 'affliction_apply') {
+      if ($this->afflictions === NULL) {
+        throw new \RuntimeException(
+          'Affliction mutations require AfflictionManager.'
+        );
+      }
+      $payload = is_array($mutation['value_payload'] ?? NULL)
+        ? $mutation['value_payload']
+        : [];
+      $payload['target_entity_ref'] = trim((string) (
+        $target['entity_ref'] ?? $target['entity_id'] ?? $target['id'] ?? ''
+      ));
+      return [
+        'kind' => $kind,
+        'result' => $this->afflictions->applyResolvedAffliction(
+          $participant_id,
+          $payload,
+          $encounter_id,
+          (string) ($mutation['degree'] ?? 'automatic')
+        ),
+      ];
+    }
     if ($kind === 'inspect'
       && strtolower((string) ($mutation['inspection_type'] ?? ''))
         === 'poison') {
@@ -287,6 +358,26 @@ final class ParticipantEffectTargetAdapter implements EffectTargetAdapterInterfa
           ?? ''
         );
       }
+      if (str_starts_with(
+        strtolower((string) ($damage_source['action_id'] ?? '')),
+        'spell:'
+      )
+        && !in_array(
+          'spell',
+          array_map(
+            'strtolower',
+            array_map(
+              'strval',
+              (array) ($damage_source['damage_categories'] ?? [])
+            )
+          ),
+          TRUE
+        )) {
+        $damage_source['damage_categories'] = array_values(array_merge(
+          (array) ($damage_source['damage_categories'] ?? []),
+          ['spell']
+        ));
+      }
       foreach ((array) ($mutation['components'] ?? []) as $component) {
         $amount = (int) ($component['amount'] ?? 0);
         if ($amount === 0) {
@@ -298,11 +389,16 @@ final class ParticipantEffectTargetAdapter implements EffectTargetAdapterInterfa
           (string) ($component['damage_type'] ?? 'physical'),
           array_replace(
             $damage_source,
-            ['damage_categories' => (array) (
-              $component['damage_categories']
-              ?? $component['categories']
-              ?? []
-            )]
+            ['damage_categories' => array_values(array_unique(
+              array_merge(
+                (array) ($damage_source['damage_categories'] ?? []),
+                (array) (
+                  $component['damage_categories']
+                  ?? $component['categories']
+                  ?? []
+                )
+              )
+            ))]
           ),
           $encounter_id,
           !empty($mutation['is_nonlethal']),
@@ -395,6 +491,54 @@ final class ParticipantEffectTargetAdapter implements EffectTargetAdapterInterfa
         throw new \InvalidArgumentException(
           "{$kind} mutation requires to.q and to.r."
         );
+      }
+      if ($this->movement !== NULL
+        && is_numeric($mutation['max_distance_ft'] ?? NULL)) {
+        $encounter = $this->store->loadEncounter($encounter_id);
+        $participant = NULL;
+        foreach ((array) ($encounter['participants'] ?? []) as $candidate) {
+          if (is_array($candidate)
+            && (int) ($candidate['id'] ?? 0) === $participant_id) {
+            $participant = $candidate;
+            break;
+          }
+        }
+        if (!is_array($participant)) {
+          throw new \RuntimeException(
+            "Movement target participant {$participant_id} is unavailable."
+          );
+        }
+        $dungeon = is_array(
+          $context['runtime_context']['dungeon_data'] ?? NULL
+        ) ? $context['runtime_context']['dungeon_data'] : [];
+        if ($dungeon === []) {
+          throw new \InvalidArgumentException(
+            'Validated movement requires dungeon geometry.'
+          );
+        }
+        $scope = $this->movement->buildMovementScope($dungeon);
+        $scope['participant'] = $participant;
+        if (!$this->movement->isPassable($position, $scope)) {
+          throw new \InvalidArgumentException(
+            'Movement destination is outside the active room or impassable.'
+          );
+        }
+        $cost = $this->movement->calculateMovementCost(
+          [
+            'q' => (int) ($participant['position_q'] ?? 0),
+            'r' => (int) ($participant['position_r'] ?? 0),
+          ],
+          $position,
+          $scope,
+          0,
+          (string) ($mutation['movement_type'] ?? 'land')
+        );
+        if ((int) ($cost['cost'] ?? 0)
+          > (int) $mutation['max_distance_ft']) {
+          throw new \InvalidArgumentException(
+            'Movement destination exceeds the declared range.'
+          );
+        }
       }
       $this->store->updateParticipant($participant_id, [
         'position_q' => (int) $position['q'],

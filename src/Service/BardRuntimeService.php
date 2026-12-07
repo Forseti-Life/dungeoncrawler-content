@@ -123,7 +123,8 @@ final class BardRuntimeService {
     string $composition,
     int $round,
     int $now,
-    bool $cantrip = FALSE
+    bool $cantrip = FALSE,
+    int $duration_rounds = 1
   ): array {
     $character_data = $this->initialize($character_data);
     if ((int) $character_data['bard_state']['composition_cast_round']
@@ -132,11 +133,14 @@ final class BardRuntimeService {
         'Only one composition may be cast per turn.'
       );
     }
-    $character_data['bard_state']['active_composition'] = [
-      'id' => strtolower(trim($composition)),
-      'started_at' => $now,
-      'round' => $round,
-    ];
+    $character_data['bard_state']['active_composition'] = $duration_rounds <= 0
+      ? NULL
+      : [
+        'id' => strtolower(trim($composition)),
+        'started_at' => $now,
+        'round' => $round,
+        'duration_rounds' => $duration_rounds,
+      ];
     $character_data['bard_state']['composition_cast_round'] = $round;
     return $character_data;
   }

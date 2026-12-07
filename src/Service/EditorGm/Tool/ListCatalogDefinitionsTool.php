@@ -17,7 +17,7 @@ final class ListCatalogDefinitionsTool implements EditorGmToolInterface {
     return new EditorGmToolDefinition(
       'list_catalog_definitions',
       EditorGmToolDefinition::FAMILY_CONTEXT,
-      'Search and page the normalized placeable object catalog.',
+      'Search and page the normalized placeable object catalog, including existing items for storyline rewards. Search matches substrings of names and IDs; use distinctive terms and alternatives.',
       FALSE,
       'RoomEditorService::catalog()',
       [

@@ -124,6 +124,55 @@ class EffectLifecycleService {
     );
   }
 
+  public function incrementTargetEffectPayloadNumber(
+    string $scope,
+    string $target_id,
+    string $definition_id,
+    string $payload_key,
+    float $increment,
+    ?float $maximum = NULL
+  ): array {
+    return $this->effectInstanceService
+      ->incrementTargetEffectPayloadNumber(
+        $scope,
+        $target_id,
+        $definition_id,
+        $payload_key,
+        $increment,
+        $maximum
+      );
+  }
+
+  public function setTargetEffectPayloadNumber(
+    string $scope,
+    string $target_id,
+    string $definition_id,
+    string $payload_key,
+    float $value
+  ): array {
+    return $this->effectInstanceService
+      ->setTargetEffectPayloadNumber(
+        $scope,
+        $target_id,
+        $definition_id,
+        $payload_key,
+        $value
+      );
+  }
+
+  public function recordTargetEffectPayloadUse(
+    int $instance_id,
+    string $payload_key,
+    string $value
+  ): array {
+    return $this->effectInstanceService
+      ->appendTargetEffectPayloadListValue(
+        $instance_id,
+        $payload_key,
+        $value
+      );
+  }
+
   public function hasActiveTargetEffectDefinition(
     string $scope,
     string $target_id,

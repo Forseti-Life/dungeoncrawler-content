@@ -769,11 +769,11 @@ class CharacterCreationStepForm extends FormBase {
       '@path' => (string) $this->getRequest()->getPathInfo(),
     ]);
 
-    // Concurrent-edit protection: reject if another session saved since form load.
+    // Library drafts retain their authoring revision check.
     $submitted_version = (int) $form_state->getValue('character_version', 0);
     if ($character_id) {
       $current_record = $this->characterManager->loadCharacter((int) $character_id);
-      if ($current_record && (int) $current_record->version !== $submitted_version) {
+      if ($current_record && (int) $current_record->campaign_id === 0 && (int) $current_record->version !== $submitted_version) {
         $this->messenger()->addError($this->t('This character is being edited in another browser session. Please reload and try again.'));
         $query = ['character_id' => $character_id];
         if ($campaign_id) {
@@ -1124,6 +1124,7 @@ class CharacterCreationStepForm extends FormBase {
 
       $selected_class_feat = trim((string) ($character_data['class_feat'] ?? ''));
       $selected_bonus_feat = trim((string) ($character_data['feat_selections']['natural-ambition']['bonus_class_feat'] ?? ''));
+      $selected_racket = $selected_class === 'rogue' ? strtolower(trim((string) ($character_data['subclass'] ?? ''))) : '';
       if ($selected_class_feat !== 'monster-hunter' && $selected_bonus_feat !== 'monster-hunter') {
         unset($character_data['feat_selections']['monster-hunter']);
       }
@@ -1158,7 +1159,7 @@ class CharacterCreationStepForm extends FormBase {
         $character_data['feat_selections']['staff-nexus'] = $selection;
       }
 
-      if ($selected_class_feat !== 'eldritch-trickster-racket' && $selected_bonus_feat !== 'eldritch-trickster-racket') {
+      if ($selected_racket !== 'eldritch-trickster-racket' && $selected_class_feat !== 'eldritch-trickster-racket' && $selected_bonus_feat !== 'eldritch-trickster-racket') {
         unset($character_data['feat_selections']['eldritch-trickster-racket']);
       }
       else {
@@ -1173,7 +1174,7 @@ class CharacterCreationStepForm extends FormBase {
         $character_data['feat_selections']['eldritch-trickster-racket'] = $selection;
       }
 
-      if ($selected_class_feat !== 'mastermind-racket' && $selected_bonus_feat !== 'mastermind-racket') {
+      if ($selected_racket !== 'mastermind-racket' && $selected_class_feat !== 'mastermind-racket' && $selected_bonus_feat !== 'mastermind-racket') {
         unset($character_data['feat_selections']['mastermind-racket']);
       }
       else {
@@ -1317,14 +1318,16 @@ class CharacterCreationStepForm extends FormBase {
           'max' => (int) $focus['maximum'],
         ];
       }
-      if (strtolower((string) ($character_data['class'] ?? '')) === 'ranger') {
+      if (strtolower((string) ($character_data['class'] ?? '')) === 'ranger'
+        && trim((string) ($character_data['subclass'] ?? '')) !== '') {
         $ranger_runtime = new RangerRuntimeService();
         $character_data = $ranger_runtime->selectEdge(
           $character_data,
           (string) ($character_data['subclass'] ?? '')
         );
       }
-      if (strtolower((string) ($character_data['class'] ?? '')) === 'rogue') {
+      if (strtolower((string) ($character_data['class'] ?? '')) === 'rogue'
+        && trim((string) ($character_data['subclass'] ?? '')) !== '') {
         $rogue_runtime = new RogueRuntimeService();
         $racket_id = (string) ($character_data['subclass'] ?? '');
         $character_data = $rogue_runtime->selectRacket(
@@ -1366,6 +1369,7 @@ class CharacterCreationStepForm extends FormBase {
             $character_data['feat_selections']['mastermind-racket']['selected_skill'] ?? ''
           ));
           if ($knowledge_skill !== '') {
+            $knowledge_skill = ucfirst(strtolower($knowledge_skill));
             $character_data['trained_skills'] = array_values(array_unique(array_merge(
               (array) ($character_data['trained_skills'] ?? []),
               [$knowledge_skill]
@@ -1938,8 +1942,7 @@ class CharacterCreationStepForm extends FormBase {
         if (!$existing_record) {
           throw new \RuntimeException('revision_conflict', 409);
         }
-        // The creation rules prepare the stored values; the actor authority
-        // commits them: lock, revision check, contract validation, history.
+        // The creation rules prepare values; the actor authority commits them.
         $this->characterManager->commitPreparedActorWrite(
           (string) $existing_record->uuid,
           $next_version - 1,

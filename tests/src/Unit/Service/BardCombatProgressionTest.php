@@ -93,6 +93,33 @@ class BardCombatProgressionTest extends UnitTestCase {
     );
   }
 
+  public function testLingeringCompositionStoresExtendedAndEndedState(): void {
+    $runtime = new BardRuntimeService();
+    $state = $runtime->castComposition(
+      [],
+      'inspire-courage',
+      2,
+      200,
+      TRUE,
+      3
+    );
+    $this->assertSame(
+      3,
+      $state['bard_state']['active_composition']['duration_rounds']
+    );
+
+    $state = $runtime->castComposition(
+      $state,
+      'inspire-defense',
+      3,
+      260,
+      TRUE,
+      0
+    );
+    $this->assertNull($state['bard_state']['active_composition']);
+    $this->assertSame(3, $state['bard_state']['composition_cast_round']);
+  }
+
   public function testBardProgressionExposesMuseCastingAndMilestones(): void {
     $registry = new CharacterProgressionRegistry();
     $level2 = $registry->buildLevelPlan(

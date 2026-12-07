@@ -25,8 +25,19 @@ final class ObjectImageService {
    */
   public function versions(string $type, string $object_id): array {
     [$table_name, $linked_object_id, $slot, $variant] = $this->target($type, $object_id);
+    // A storyline's cover belongs to the storyline, not one draft: covers are
+    // stored on the draft they were generated for and read across every draft
+    // of the same storyline, newest first.
+    $object_ids = $type === 'storyline' ? $this->storylineLineageDraftIds($linked_object_id) : [$linked_object_id];
+    $rows = [];
+    foreach ($object_ids as $lineage_id) {
+      array_push($rows, ...$this->repository->loadImagesForObject($table_name, $lineage_id, NULL, $slot, $variant));
+    }
+    if (count($object_ids) > 1) {
+      usort($rows, static fn(array $a, array $b): int => ((int) ($b['created'] ?? 0)) <=> ((int) ($a['created'] ?? 0)));
+    }
     $versions = [];
-    foreach ($this->repository->loadImagesForObject($table_name, $linked_object_id, NULL, $slot, $variant) as $row) {
+    foreach ($rows as $row) {
       $url = trim((string) ($this->repository->resolveClientUrl($row) ?? ''));
       if ($url === '') {
         continue;
@@ -47,6 +58,26 @@ final class ObjectImageService {
       ];
     }
     return $versions;
+  }
+
+  /**
+   * @return array<int, string>
+   *   Draft IDs sharing the given draft's storyline, the draft itself first.
+   */
+  private function storylineLineageDraftIds(string $draft_id): array {
+    $database = \Drupal::database();
+    $template_id = (string) $database->query(
+      'SELECT COALESCE(published_template_id, source_template_id) FROM {dungeoncrawler_content_storyline_authoring_drafts} WHERE draft_id = :d',
+      [':d' => $draft_id]
+    )->fetchField();
+    if ($template_id === '') {
+      return [$draft_id];
+    }
+    $ids = $database->query(
+      'SELECT draft_id FROM {dungeoncrawler_content_storyline_authoring_drafts} WHERE published_template_id = :t OR source_template_id = :t',
+      [':t' => $template_id]
+    )->fetchCol();
+    return array_values(array_unique(array_merge([$draft_id], $ids)));
   }
 
   public function generate(string $type, string $object_id, string $prompt, int $owner_uid): array {

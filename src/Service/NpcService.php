@@ -4,6 +4,7 @@ namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountInterface;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
 
 /**
  * Campaign NPC CRUD, social mechanics, and AI-prompt context.
@@ -75,6 +76,7 @@ class NpcService {
     protected readonly FactionGenerationService $factionGeneration,
     protected readonly ?NameGeneratorService $nameGenerator = NULL,
     protected readonly ?CampaignMembershipService $campaignMembership = NULL,
+    protected readonly ?ActorCommandProcessor $actorCommands = NULL,
   ) {}
 
   // ── CRUD ───────────────────────────────────────────────────────────────────
@@ -124,12 +126,11 @@ class NpcService {
     }
 
     $now = time();
-    $entity_ref = trim((string) ($data['entity_ref'] ?? ''));
+    $requested_ref = trim((string) ($data['entity_ref'] ?? ''));
+    $entity_ref = $requested_ref;
     if ($entity_ref === '') {
       $entity_ref = $this->buildNpcEntityRef($campaign_id, $name);
     }
-    $entity_ref = $this->allocateUniqueNpcInstanceId($campaign_id, $entity_ref);
-
     $npc_payload = [
       'name' => $name,
       'role' => $role,
@@ -156,10 +157,23 @@ class NpcService {
 
     $transaction = $this->database->startTransaction();
     try {
+      $identity = new \Drupal\dungeoncrawler_content\Service\Actor\CampaignActorIdentityResolver($this->database);
+      $identity->lockCampaign($campaign_id);
+      if ($requested_ref !== '') {
+        if ($this->actorInstanceExists($campaign_id, $requested_ref, 0, TRUE)) {
+          throw new \InvalidArgumentException('NPC instance already exists: ' . $requested_ref, 409);
+        }
+        if ($identity->loadSource($requested_ref, TRUE) !== []) {
+          throw new \InvalidArgumentException('Canonical NPCs must be instantiated through the actor authority: ' . $requested_ref, 409);
+        }
+      }
+      else {
+        $entity_ref = $this->allocateUniqueNpcInstanceId($campaign_id, $entity_ref, 0, TRUE);
+        $npc_payload['entity_ref'] = $entity_ref;
+      }
       $this->resolveNpcFactionCreateRequests($campaign_id, $data);
 
-      $actor_fields = $this->buildActorFieldsFromNpc($campaign_id, $npc_payload, $now);
-      $npc_id = (int) $this->database->insert('dc_campaign_characters')->fields($actor_fields)->execute();
+      $npc_id = $this->createCampaignNpcActor($campaign_id, $npc_payload, $now);
       $npc_payload['id'] = $npc_id;
 
       $this->institutionMembership->syncCampaignNpcMemberships($campaign_id, $entity_ref, $data);
@@ -339,6 +353,9 @@ class NpcService {
     if (isset($update['attitude']) && !in_array($update['attitude'], self::VALID_ATTITUDES, TRUE)) {
       throw new \InvalidArgumentException('Invalid attitude', 400);
     }
+    if (array_key_exists('entity_ref', $update) && $update['entity_ref'] !== $existing['entity_ref']) {
+      throw new \InvalidArgumentException('NPC instance identity cannot be changed', 409);
+    }
 
     if (!empty($update)) {
       if ((new StorylineActorSourceBindingStorage($this->database))->isBoundOrMarked($npc_id, $existing_actor['state_data'] ?? NULL, TRUE)) {
@@ -346,18 +363,6 @@ class NpcService {
       }
       $now = time();
       $merged = array_merge($existing, $update);
-      $merged['entity_ref'] = $this->allocateUniqueNpcInstanceId(
-        $campaign_id,
-        trim((string) ($merged['entity_ref'] ?? '')),
-        $npc_id
-      );
-      if ($merged['entity_ref'] === '') {
-        $merged['entity_ref'] = $this->allocateUniqueNpcInstanceId(
-          $campaign_id,
-          $this->buildNpcEntityRef($campaign_id, (string) ($merged['name'] ?? 'npc')),
-          $npc_id
-        );
-      }
       $fields = $this->buildActorFieldsFromNpc($campaign_id, $merged, $now, $existing_actor);
       $this->database->update('dc_campaign_characters')
         ->fields($fields)
@@ -686,8 +691,6 @@ class NpcService {
     if ($entity_ref === '') {
       $entity_ref = $this->buildNpcEntityRef(0, $name);
     }
-    $entity_ref = $this->allocateUniqueNpcInstanceId(0, $entity_ref);
-
     $npc_payload = [
       'name' => $name,
       'role' => $role,
@@ -711,9 +714,27 @@ class NpcService {
       'created' => $now,
       'updated' => $now,
     ];
-    $fields = $this->buildActorFieldsFromNpc(0, $npc_payload, $now);
-    $id = $this->database->insert('dc_campaign_characters')->fields($fields)->execute();
-    return $this->getById((int) $id);
+    $transaction = $this->database->startTransaction();
+    try {
+      $npc_payload['entity_ref'] = $this->allocateUniqueNpcInstanceId(0, $entity_ref, 0, TRUE);
+      $fields = $this->buildActorFieldsFromNpc(0, $npc_payload, $now);
+      $fields = array_intersect_key($fields, array_flip(ActorCommandProcessor::PREPARED_CREATES['actor.library.gallery.create']));
+      $authority = $this->actorCommands ?? \Drupal::service('dungeoncrawler_content.actor_command_processor');
+      if (!$authority instanceof ActorCommandProcessor) {
+        throw new \LogicException('campaign_npc_actor_authority_unavailable');
+      }
+      $receipt = $authority->createPrepared('actor.library.gallery.create', $fields, $this->currentUser);
+      $id = (int) ($receipt['actor_row_id'] ?? 0);
+      $result = $id > 0 ? $this->getById($id) : NULL;
+      if ($result === NULL) {
+        throw new \UnexpectedValueException('gallery_npc_actor_identity_invalid');
+      }
+      return $result;
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
   }
 
   /**
@@ -820,10 +841,6 @@ class NpcService {
     }
 
     $now = time();
-    $entity_ref = $this->allocateUniqueNpcInstanceId(
-      $campaign_id,
-      trim((string) ($template['entity_ref'] ?? $this->buildNpcEntityRef($campaign_id, (string) ($template['name'] ?? 'npc'))))
-    );
     $npc_payload = [
       'name' => (string) ($template['name'] ?? ''),
       'role' => (string) ($template['role'] ?? 'neutral'),
@@ -837,7 +854,7 @@ class NpcService {
       'will_save' => (int) ($template['will_save'] ?? 0),
       'lore_notes' => (string) ($template['lore_notes'] ?? ''),
       'dialogue_notes' => (string) ($template['dialogue_notes'] ?? ''),
-      'entity_ref' => $entity_ref,
+      'entity_ref' => '',
       'npc_archetype' => (string) ($template['npc_archetype'] ?? ''),
       'alignment' => (string) ($template['alignment'] ?? 'N'),
       'is_gallery_entry' => 0,
@@ -847,10 +864,44 @@ class NpcService {
       'created' => $now,
       'updated' => $now,
     ];
-    $fields = $this->buildActorFieldsFromNpc($campaign_id, $npc_payload, $now);
+    $transaction = $this->database->startTransaction();
+    try {
+      (new \Drupal\dungeoncrawler_content\Service\Actor\CampaignActorIdentityResolver($this->database))->lockCampaign($campaign_id);
+      $npc_payload['entity_ref'] = $this->allocateUniqueNpcInstanceId(
+        $campaign_id, sprintf('campaign_%d_gallery_%d', $campaign_id, $gallery_npc_id), 0, TRUE
+      );
+      $id = $this->createCampaignNpcActor($campaign_id, $npc_payload, $now, TRUE);
+      $result = $this->getById($id);
+      if ($result === NULL) {
+        throw new \UnexpectedValueException('campaign_npc_actor_identity_invalid');
+      }
+      return $result;
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+  }
 
-    $id = $this->database->insert('dc_campaign_characters')->fields($fields)->execute();
-    return $this->getById((int) $id);
+  private function createCampaignNpcActor(int $campaign_id, array $npc, int $now, bool $explicit_clone = FALSE): int {
+    $fields = $this->buildActorFieldsFromNpc($campaign_id, $npc, $now);
+    unset($fields['uid'], $fields['character_id'], $fields['source_character_id'],
+      $fields['version'], $fields['created'], $fields['changed']);
+    if ($explicit_clone) {
+      $state = json_decode($fields['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+      $state['_campaign_identity']['explicit_clone'] = TRUE;
+      $fields['state_data'] = json_encode($state, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    }
+    $authority = $this->actorCommands ?? \Drupal::service('dungeoncrawler_content.actor_command_processor');
+    if (!$authority instanceof ActorCommandProcessor) {
+      throw new \LogicException('campaign_npc_actor_authority_unavailable');
+    }
+    $receipt = $authority->createPrepared('actor.campaign.create', $fields, $this->currentUser);
+    $id = (int) ($receipt['actor_row_id'] ?? 0);
+    if ($id <= 0) {
+      throw new \UnexpectedValueException('campaign_npc_actor_identity_invalid');
+    }
+    return $id;
   }
 
   /**
@@ -1035,7 +1086,7 @@ class NpcService {
   /**
    * Ensure campaign-scoped actor instance id uniqueness.
    */
-  private function allocateUniqueNpcInstanceId(int $campaign_id, string $instance_id, int $ignore_actor_id = 0): string {
+  private function allocateUniqueNpcInstanceId(int $campaign_id, string $instance_id, int $ignore_actor_id = 0, bool $lock = FALSE): string {
     $base = trim($instance_id);
     if ($base === '') {
       $base = sprintf('campaign_%d_npc_%d', $campaign_id, time());
@@ -1043,7 +1094,7 @@ class NpcService {
 
     $candidate = $base;
     $suffix = 2;
-    while ($this->actorInstanceExists($campaign_id, $candidate, $ignore_actor_id)) {
+    while ($this->actorInstanceExists($campaign_id, $candidate, $ignore_actor_id, $lock)) {
       $candidate = sprintf('%s_%d', $base, $suffix);
       $suffix++;
       if ($suffix > 500) {
@@ -1060,7 +1111,7 @@ class NpcService {
   /**
    * Check whether a campaign actor instance id already exists.
    */
-  private function actorInstanceExists(int $campaign_id, string $instance_id, int $ignore_actor_id = 0): bool {
+  private function actorInstanceExists(int $campaign_id, string $instance_id, int $ignore_actor_id = 0, bool $lock = FALSE): bool {
     $query = $this->database->select('dc_campaign_characters', 'c')
       ->fields('c', ['id'])
       ->condition('campaign_id', $campaign_id)
@@ -1068,6 +1119,9 @@ class NpcService {
       ->range(0, 1);
     if ($ignore_actor_id > 0) {
       $query->condition('id', $ignore_actor_id, '<>');
+    }
+    if ($lock) {
+      $query->forUpdate();
     }
     $found = $query->execute()->fetchField();
     return $found !== FALSE;
@@ -1213,7 +1267,9 @@ class NpcService {
     $profile['elite_weak_template'] = $npc['elite_weak_template'] ?? NULL;
     $state_data['npc_profile'] = $profile;
 
-    $state_data['content_id'] = (string) ($npc['entity_ref'] ?? '');
+    if (!array_key_exists('content_id', $state_data)) {
+      $state_data['content_id'] = (string) ($npc['entity_ref'] ?? '');
+    }
     $state_data['role'] = (string) ($npc['role'] ?? 'neutral');
     $state_data['description'] = (string) ($npc['dialogue_notes'] ?? '');
     $state_data['backstory'] = (string) ($npc['lore_notes'] ?? '');

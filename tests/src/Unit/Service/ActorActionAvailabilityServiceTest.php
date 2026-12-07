@@ -9,6 +9,7 @@ use Drupal\dungeoncrawler_content\Service\EffectLifecycleService;
 use Drupal\dungeoncrawler_content\Service\EffectRollModifierService;
 use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
 use Drupal\dungeoncrawler_content\Service\SpellCatalogService;
+use Drupal\dungeoncrawler_content\Service\MindControlSubsystemService;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -18,6 +19,153 @@ use Drupal\Tests\UnitTestCase;
  * @group service
  */
 class ActorActionAvailabilityServiceTest extends UnitTestCase {
+
+  public function testCommandExposesOnlyHarnessPrimitiveAndForcedParameters(): void {
+    $mind = $this->createMock(MindControlSubsystemService::class);
+    $mind->method('activeDirective')->with('target')->willReturn([
+      'definition_id' => 'spell-command',
+      'command' => 'approach',
+      'allowed_actions' => ['stride'],
+      'required_actions' => 1,
+      'remaining_actions' => 1,
+      'forced_parameters' => [
+        'movement_relation' => 'toward_source',
+        'movement_target_ref' => 'caster',
+      ],
+      'blocks_delay' => TRUE,
+      'blocks_reactions' => TRUE,
+    ]);
+    $service = new ActorActionAvailabilityService(
+      NULL,
+      NULL,
+      $mind
+    );
+
+    $availability = $service->resolveEncounterAvailability([
+      'turn' => [
+        'entity' => 'target',
+        'actions_remaining' => 3,
+        'reaction_available' => TRUE,
+      ],
+    ], [], 'target');
+
+    $this->assertSame(
+      ['stride'],
+      $availability['available_actions']
+    );
+    $stride = array_values(array_filter(
+      $availability['action_contract']['actions'],
+      static fn(array $action): bool =>
+        ($action['id'] ?? '') === 'stride'
+    ))[0];
+    $this->assertSame(
+      'toward_source',
+      $stride['forced_parameters']['movement_relation']
+    );
+    $this->assertTrue($stride['available']);
+  }
+
+  public function testCommandablePrimitivesAreInCanonicalHarnessContract(): void {
+    $service = new ActorActionAvailabilityService();
+    $availability = $service->resolveEncounterAvailability([
+      'turn' => [
+        'entity' => 'actor',
+        'actions_remaining' => 1,
+      ],
+    ], [], 'actor');
+
+    foreach (['release', 'stand', 'drop_prone', 'hold_position'] as $id) {
+      $this->assertContains($id, $availability['available_actions']);
+      $this->assertNotNull(
+        array_values(array_filter(
+          $availability['action_contract']['actions'],
+          static fn(array $action): bool =>
+            ($action['id'] ?? '') === $id
+        ))[0] ?? NULL
+      );
+    }
+  }
+
+  public function testDiabolicEdictExposesAcceptAndRefuseHarnessChoices(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'definition_id' => 'spell-diabolic-edict-decision',
+      'value_payload' => [
+        'kind' => 'actor_decision_request',
+        'task' => 'Secure the northern gate.',
+        'reward' => 'A favor from the caster.',
+      ],
+    ]]);
+    $effects = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+    $service = new ActorActionAvailabilityService(
+      NULL,
+      $effects
+    );
+
+    $availability = $service->resolveEncounterAvailability([
+      'turn' => [
+        'entity' => 'target',
+        'actions_remaining' => 3,
+      ],
+    ], [], 'target');
+
+    $this->assertContains(
+      'actor_decision_accept',
+      $availability['available_actions']
+    );
+    $this->assertContains(
+      'actor_decision_refuse',
+      $availability['available_actions']
+    );
+  }
+
+  public function testFaerieDustRemovesReactionFromHarnessAvailability(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'value_payload' => [
+        'kind' => 'action_restriction',
+        'blocks_reactions' => TRUE,
+      ],
+    ]]);
+    $effects = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+    $service = new ActorActionAvailabilityService(NULL, $effects);
+
+    $availability = $service->resolveEncounterAvailability([
+      'turn' => [
+        'entity' => 'target',
+        'actions_remaining' => 2,
+        'reaction_available' => TRUE,
+      ],
+      'reaction_window' => [
+        'status' => 'open',
+        'window_id' => 'window',
+        'actors' => [
+          'target' => [
+            'status' => 'pending',
+            'options' => [['id' => 'shield_block']],
+          ],
+        ],
+      ],
+    ], [], 'target');
+
+    $this->assertNotContains(
+      'reaction',
+      $availability['available_actions']
+    );
+    $this->assertNotNull($availability['availability_envelope']);
+  }
 
   public function testSustainedSpellAddsSustainActionForActiveCaster(): void {
     $service = new ActorActionAvailabilityService();
@@ -79,6 +227,50 @@ class ActorActionAvailabilityServiceTest extends UnitTestCase {
       'dismiss_spell',
       $availability['available_actions']
     );
+  }
+
+  public function testBaneRepeatAreaActionStartsOnFollowingTurn(): void {
+    $service = new ActorActionAvailabilityService();
+    $state = [
+      'round' => 2,
+      'turn' => [
+        'entity' => 'pc-1',
+        'actions_remaining' => 2,
+      ],
+      'spells' => [
+        'sustained' => [
+          'pc-1' => [
+            'bane' => [
+              'start_round' => 1,
+              'sustain_required' => FALSE,
+              'dismissible' => FALSE,
+              'repeat_action' => [
+                'action' => 'expand_aoe',
+                'radius_increment_ft' => 5,
+              ],
+              'expires_at' => time() + 60,
+            ],
+          ],
+        ],
+      ],
+    ];
+
+    $available = $service->resolveEncounterAvailability(
+      $state,
+      [],
+      'pc-1'
+    )['available_actions'];
+    $this->assertContains('repeat_aoe_action', $available);
+    $this->assertNotContains('sustain_spell', $available);
+    $this->assertNotContains('dismiss_spell', $available);
+
+    $state['round'] = 1;
+    $same_round = $service->resolveEncounterAvailability(
+      $state,
+      [],
+      'pc-1'
+    )['available_actions'];
+    $this->assertNotContains('repeat_aoe_action', $same_round);
   }
 
   public function testAllegroRestrictedPoolKeepsStepAndStrideAvailable(): void {

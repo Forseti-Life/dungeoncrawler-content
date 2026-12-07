@@ -10,8 +10,23 @@
     "command_id",
     "target",
     "type",
-    "base_revision",
     "payload"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "target": {
+            "properties": {
+              "scope": {"enum": ["draft", "template"]}
+            },
+            "required": ["scope"]
+          }
+        },
+        "required": ["target"]
+      },
+      "then": {"required": ["base_revision"]}
+    }
   ],
   "properties": {
     "contract_version": {

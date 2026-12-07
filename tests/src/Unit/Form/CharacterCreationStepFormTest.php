@@ -39,6 +39,51 @@ use Drupal\Tests\UnitTestCase;
  */
 class CharacterCreationStepFormTest extends UnitTestCase {
 
+  public function testMastermindSkillChoiceIsOfferedWithoutClassFeatOptions(): void {
+    $feat_library = $this->createMock(FeatLibraryService::class);
+    $feat_library->method('getClassFeats')->willReturn([]);
+    $this->buildFormObject(
+      $this->createMock(CharacterManager::class),
+      $feat_library
+    );
+    $rules = \Drupal::service(
+      'dungeoncrawler_content.character_creation_validation'
+    );
+    $input = (new CharacterCreationInput([
+      'class' => 'rogue',
+      'subclass' => 'mastermind-racket',
+    ]))->set('step', 4);
+    $form = [];
+
+    $rules->buildStep4Fields($form, $input, $input->characterData(), []);
+
+    $choice = $form['class_dynamic']['feat_selections']
+      ['mastermind-racket']['selected_skill'];
+    $this->assertSame('select', $choice['#type']);
+    $this->assertSame(
+      ['arcana', 'nature', 'occultism', 'religion'],
+      array_keys($choice['#options'])
+    );
+    $choices = [];
+    $cards = [];
+    $extract_choices = new \ReflectionMethod(
+      $rules,
+      'validateFieldDefinitions'
+    );
+    $extract_choices->invokeArgs(
+      $rules,
+      [$form, $input, [], FALSE, &$choices, &$cards]
+    );
+    $this->assertSame(
+      ['arcana', 'nature', 'occultism', 'religion'],
+      array_keys(
+        $choices[
+          'feat_selections][mastermind-racket][selected_skill'
+        ]['options']
+      )
+    );
+  }
+
   /**
    * @dataProvider equipmentWrites
    */

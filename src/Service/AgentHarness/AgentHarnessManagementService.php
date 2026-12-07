@@ -81,6 +81,7 @@ class AgentHarnessManagementService {
     'preview_storyline_narrative_analysis',
     'check_storyline_creation_readiness',
     'plan_storyline_draft_operations',
+    'plan_storyline_choice_reward_repair',
     'plan_storyline_scene_room_removal',
     'plan_storyline_work',
     'apply_storyline_work',
@@ -90,7 +91,6 @@ class AgentHarnessManagementService {
     'publish_storyline_draft',
     'publish_storyline_quest_templates',
     'record_storyline_quest_source',
-    'repair_storyline_item_definitions',
     'generate_canonical_definition',
     'create_canonical_definition',
     'update_canonical_definition',
@@ -384,6 +384,7 @@ class AgentHarnessManagementService {
       $tool_name === 'governing_harness_context' => 'Now looking up current editor context…',
       $tool_name === 'clarification' => 'Now evaluating request options…',
       $tool_name === 'route_to_editor' => 'Now looking up target editor route…',
+      $tool_name === 'decide_dungeon_warnings' => 'Now recording the requested warning decision…',
       $tool_name === 'query_campaign_database' => 'Now looking up campaign database records…',
       $tool_name === 'inspect_storyline_branches' => 'Now looking up storyline branch state…',
       $tool_name === 'resolve_storyline_branch' => 'Now resolving storyline branch decision…',
@@ -924,33 +925,21 @@ class AgentHarnessManagementService {
     if ($tool_name === 'publish_storyline_quest_templates') {
       $records = $tool_result['quest_records'];
       $created = count(array_filter(array_column($records, 'created')));
+      $remaining = (int) ($context_snapshot['validation_summary']['warning_count'] ?? 0);
       return [
         'answer' => sprintf(
-          "Quest templates\nCreated %d of %d requested templates. Any that already existed were left unchanged. The storyline draft was not changed or published.",
+          "Quest templates\nCreated %d of %d requested templates. Any that already existed were left unchanged. The storyline draft was not changed or published. %d validation warning(s) remain.",
           $created,
           count($records),
+          $remaining,
         ),
-        'next_steps' => $this->nextStepFromSavedState($context_snapshot, self::SURFACE_STORYLINE),
+        'next_steps' => $remaining > 0 ? ['Review the remaining validation warnings.'] : [],
       ];
     }
     if ($tool_name === 'record_storyline_quest_source') {
       return [
         'answer' => 'Recorded the exact quest source. This did not publish the quest or storyline, establish provenance, or create a dependency.',
         'next_steps' => [],
-      ];
-    }
-    if ($tool_name === 'repair_storyline_item_definitions') {
-      $resolved = (array) ($tool_result['already_resolved'] ?? []);
-      $items = array_filter((array) $tool_result['items']);
-      $answer = $items === []
-        ? 'Canonical item definitions already repaired'
-        : "Canonical item definitions updated\nRemoved the redundant registry ID from " . implode(', ', $items) . '.';
-      if ($resolved !== []) {
-        $answer .= ' Already valid: ' . implode(', ', $resolved) . '.';
-      }
-      return [
-        'answer' => $answer . ' The storyline draft was not changed.',
-        'next_steps' => $this->nextStepFromSavedState($context_snapshot, self::SURFACE_STORYLINE),
       ];
     }
 
@@ -1263,20 +1252,6 @@ class AgentHarnessManagementService {
     $state['warning_count'] = $validation['warning_count'] ?? $state['warning_count'] ?? count($validation['warnings'] ?? []);
     $next_steps = $guidance['recommend']($state);
     $next = trim((string) ($next_steps[0] ?? ''));
-    if ($next === 'Have the GM build the character sheets for the roster.') {
-      // A sheet cannot be built for a second identity of a library actor,
-      // so that finding comes before the build.
-      foreach ((array) ($validation['stages'] ?? []) as $stage) {
-        foreach ((array) ($stage['findings'] ?? []) as $finding) {
-          if (is_array($finding) && ($finding['code'] ?? '') === 'actor_duplicates_library_actor') {
-            return [sprintf(
-              'Validation finding: %s Options: ask the GM to use the existing library actor, or rename this actor.',
-              (string) $finding['message'],
-            )];
-          }
-        }
-      }
-    }
     if ($next === 'Have the GM address the next validation finding.') {
       foreach (self::ERROR_ROUTE_STEPS as $route => $step) {
         $found = $this->firstValidationFinding($validation, 'error', $route);
@@ -1314,9 +1289,6 @@ class AgentHarnessManagementService {
     $message = $this->describeFinding($selected, $snapshot);
     $finding = $selected['finding'] ?? [];
     if (($finding['code'] ?? '') === 'canonical_item_definition_invalid') {
-      if ($finding['definition_pointer'] === '/content_id' && $finding['schema_error_code'] === 'additional_property') {
-        return sprintf('Repair the canonical item definition for "%s" by removing its redundant content_id. The storyline reference stays unchanged.', $finding['entity_label']);
-      }
       return sprintf('Review the canonical item definition for "%s": %s', $finding['entity_label'], $message);
     }
     if (($selected['finding']['code'] ?? '') === 'DCV_NARRATIVE_CONFLICT_ARC_MISSING') {

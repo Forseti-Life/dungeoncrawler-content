@@ -136,18 +136,16 @@ class RoomChatServiceNpcResolutionTest extends UnitTestCase {
   /**
    * @covers ::resolveCampaignCharacterNpcProfile
    */
-  public function testResolveCampaignCharacterNpcProfileHandlesNpcPrefixedInstanceIds(): void {
+  public function testResolveCampaignCharacterNpcProfileUsesExactInstanceId(): void {
     $profile = [
       'display_name' => 'Marta the Scholar',
       'attitude' => 'indifferent',
     ];
 
-    $this->psychologyService->expects($this->exactly(2))
+    $this->psychologyService->expects($this->once())
       ->method('loadProfile')
-      ->willReturnMap([
-        [17, 'npc_scholar_npc', NULL],
-        [17, 'scholar_npc', $profile],
-      ]);
+      ->with(17, 'npc_scholar_npc')
+      ->willReturn($profile);
 
     $resolved = $this->roomChatService->publicResolveCampaignCharacterNpcProfile(17, (object) [
       'instance_id' => 'npc_scholar_npc',
@@ -155,7 +153,7 @@ class RoomChatServiceNpcResolutionTest extends UnitTestCase {
       'role' => 'npc',
     ]);
 
-    $this->assertSame('scholar_npc', $resolved['entity_ref']);
+    $this->assertSame('npc_scholar_npc', $resolved['entity_ref']);
     $this->assertSame($profile, $resolved['profile']);
   }
 

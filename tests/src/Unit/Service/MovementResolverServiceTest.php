@@ -757,6 +757,22 @@ class MovementResolverServiceTest extends UnitTestCase {
     $this->assertSame(10, $result['cost'], 'Difficult terrain adds +5ft to the 5ft base cost.');
   }
 
+  public function testMovementCostTreatsEverySquareAsDifficultForLoseThePath(): void {
+    $dungeon = $this->dungeonWithHexes([
+      $this->hex(0, 0),
+      $this->hex(1, 0, 'stone_floor'),
+    ]);
+    $dungeon['all_squares_difficult_terrain'] = TRUE;
+    $result = $this->resolver->calculateMovementCost(
+      ['q' => 0, 'r' => 0],
+      ['q' => 1, 'r' => 0],
+      $dungeon
+    );
+
+    $this->assertSame('difficult', $result['terrain_type']);
+    $this->assertSame(10, $result['cost']);
+  }
+
   public function testAgileFeetEffectAddsSpeedAndIgnoresDifficultTerrain(): void {
     $lifecycle = $this->createMock(EffectLifecycleService::class);
     $lifecycle->method('activeTargetEffects')->willReturn([[

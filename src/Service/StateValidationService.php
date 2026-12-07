@@ -3968,6 +3968,9 @@ class StateValidationService {
       'rarity',
       'traits',
       'description',
+      'quest_association',
+      'storyline_id',
+      'room_id',
       'price',
       'bulk',
       'hands',
@@ -4030,6 +4033,20 @@ class StateValidationService {
       $errors[] = "Field 'name' is too long (maximum 200 characters)";
     }
 
+    foreach (['quest_association', 'storyline_id', 'room_id'] as $field) {
+      if (array_key_exists($field, $item) && !is_string($item[$field])) {
+        $errors[] = "Field '{$field}' has invalid type. Expected string, got " . $this->resolveJsonType($item[$field]);
+      }
+    }
+    foreach (['ancestry_granted', 'sell_taboo'] as $field) {
+      if (array_key_exists($field, $item) && !is_bool($item[$field])) {
+        $errors[] = "Field '{$field}' has invalid type. Expected boolean, got " . $this->resolveJsonType($item[$field]);
+      }
+    }
+    if (array_key_exists('sell_taboo_message', $item) && !is_string($item['sell_taboo_message'])) {
+      $errors[] = "Field 'sell_taboo_message' has invalid type. Expected string, got " . $this->resolveJsonType($item['sell_taboo_message']);
+    }
+
     $item_type = strtolower(trim((string) ($item['item_type'] ?? $item['type'] ?? '')));
     $allowed_item_types = [
       'weapon',
@@ -4047,6 +4064,10 @@ class StateValidationService {
       'adventuring_gear',
       'relic',
       'artifact',
+      'magic_item',
+      'collectible_item',
+      'quest_item',
+      'vehicle',
     ];
     if ($item_type === '') {
       $errors[] = 'Missing required field: item_type';
@@ -4064,8 +4085,9 @@ class StateValidationService {
     )) {
       $errors[] = "Field 'level' has invalid type. Expected integer, got " . $this->resolveJsonType($item['level']);
     }
-    elseif ((int) $item['level'] < 0) {
-      $errors[] = "Field 'level' is below minimum value 0";
+    elseif ((int) $item['level'] < ($item_type === 'vehicle' ? -1 : 0)) {
+      $minimum = $item_type === 'vehicle' ? -1 : 0;
+      $errors[] = "Field 'level' is below minimum value {$minimum}";
     }
     elseif ((int) $item['level'] > 25) {
       $errors[] = "Field 'level' is above maximum value 25";
@@ -4133,7 +4155,7 @@ class StateValidationService {
 
     if (array_key_exists('hands', $item)) {
       if ($item['hands'] === NULL) {
-        // Canonical template/library records may use null to represent 0 hands.
+        // Null leaves the required number of hands unspecified.
       }
       elseif (is_int($item['hands'])) {
         if (!in_array($item['hands'], [0, 1, 2], TRUE)) {

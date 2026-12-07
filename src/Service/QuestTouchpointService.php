@@ -547,7 +547,7 @@ class QuestTouchpointService {
           if ($objective_type !== 'interact'
             || $this->normalizeToken((string) ($objective['item'] ?? '')) !== $item_ref
             || $item_ref === ''
-            || ($objective['location_id'] ?? NULL) !== ($touchpoint['room_id'] ?? NULL)) {
+            || !in_array((string) ($objective['location_id'] ?? ''), (array) ($touchpoint['location_ids'] ?? []), TRUE)) {
             continue;
           }
         }

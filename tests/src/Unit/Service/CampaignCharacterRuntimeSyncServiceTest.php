@@ -48,30 +48,50 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     $spawn = [
       'room_id' => 'room',
       'placement_instance_id' => 'placement',
-      'definition_version' => '1.0.0',
-      'definition_hash' => str_repeat('a', 64),
     ];
-    $sync->generate(['_spawn' => $spawn]);
-
-    $spawn['definition_hash'] = 'invalid';
-    $this->expectException(\UnexpectedValueException::class);
-    $this->expectExceptionMessage('campaign_room_actor_spawn_provenance_invalid:placed-actor');
     $sync->generate(['_spawn' => $spawn]);
   }
 
   public function testRuntimeOnlyNpcStillEntersGeneration(): void {
+    $database = $this->createMock(Connection::class);
+    $database->expects($this->never())->method('insert');
     $generation = $this->createMock(NpcSheetGenerationService::class);
     $generation->expects($this->once())->method('enqueueNpcSheetGeneration')
-      ->with(9, 'actor', $this->isType('array'));
-    $sync = new class($this->createMock(Connection::class), $this->createMock(FollowerSubsystemService::class), $generation) extends CampaignCharacterRuntimeSyncService {
+      ->with(9, 'runtime-actor', $this->callback(static fn(array $seed): bool =>
+        $seed['instance_id'] === 'runtime-actor' && $seed['content_id'] === 'actor'
+      ));
+    $sync = new class($database, $this->createMock(FollowerSubsystemService::class), $generation) extends CampaignCharacterRuntimeSyncService {
       public function generate(): void {
-        $this->ensureRuntimeNpcGenerationPipeline(9, ['instance_id' => 'actor', 'name' => 'Actor'], [], 'actor');
-      }
-      protected function ensureCampaignNpcLibraryRecord(int $campaign_id, string $content_id, array $seed_data): ?int {
-        return NULL;
+        $this->ensureRuntimeNpcGenerationPipeline(9, ['instance_id' => 'runtime-actor', 'name' => 'Actor'], [], 'actor');
       }
     };
     $sync->generate();
+  }
+
+  public function testSourceLinkedNpcDoesNotGenerateAnotherSheet(): void {
+    $generation = $this->createMock(NpcSheetGenerationService::class);
+    $generation->expects($this->never())->method('enqueueNpcSheetGeneration');
+    $sync = new class($this->createMock(Connection::class), $this->createMock(FollowerSubsystemService::class), $generation) extends CampaignCharacterRuntimeSyncService {
+      public function generate(): void {
+        $this->ensureRuntimeNpcGenerationPipeline(9, [
+          'instance_id' => 'actor', 'name' => 'Actor', 'source_character_id' => 42,
+        ], [], 'actor');
+      }
+    };
+    $sync->generate();
+  }
+
+  public function testRuntimeContentIdentityIsExactAndInvalidValuesFail(): void {
+    $sync = new class($this->createMock(Connection::class), $this->createMock(FollowerSubsystemService::class)) extends CampaignCharacterRuntimeSyncService {
+      public function contentId(array $state): string {
+        return $this->resolvePersistedNpcContentId(['id' => 3, 'instance_id' => 'npc_guide'], $state, [], 9);
+      }
+    };
+    $this->assertSame('npc_guide', $sync->contentId(['content_id' => 'npc_guide']));
+    $this->assertSame('guide', $sync->contentId(['content_id' => 'guide']));
+    $this->assertSame('npc_guide', $sync->contentId([]));
+    $this->expectExceptionMessage('campaign_actor_content_id_invalid:9:3');
+    $sync->contentId(['content_id' => '']);
   }
 
   public function testPublishedNpcPlacementsWithSameDefinitionKeepTheirIdentities(): void {
@@ -86,7 +106,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
         'position_h3' => 'cell-' . $id, 'character_data' => '{}',
         'state_data' => json_encode([
           'content_id' => 'guard', 'hidden' => $id === 'a', 'detected' => FALSE,
-          '_spawn' => ['definition_hash' => str_repeat('a', 64), 'orientation' => 3],
+          '_spawn' => ['room_id' => 'room', 'placement_instance_id' => $id, 'orientation' => 3],
         ]),
       ])->execute();
     }
@@ -135,6 +155,15 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     self::assertSame(3, $by_id['a']['placement']['facing']);
     self::assertFalse(RoomStateService::shouldShowEntity($by_id['a']));
     self::assertTrue(RoomStateService::shouldShowEntity($by_id['b']));
+
+    $database->update('dc_campaign_characters')->fields([
+      'state_data' => '{"content_id":"guard"}',
+    ])->condition('campaign_id', 9)->execute();
+    $result = $sync->syncNpc(['active_room_id' => 'room', 'entities' => $entities]);
+    $by_id = array_column($result['entities'], NULL, 'instance_id');
+    self::assertCount(2, $by_id);
+    self::assertSame(1, $by_id['a']['state']['metadata']['campaign_character_id']);
+    self::assertSame(2, $by_id['b']['state']['metadata']['campaign_character_id']);
   }
 
   public function testNativeReadDoesNotRelocateNpc(): void {
@@ -995,7 +1024,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
   /**
    * @covers ::syncActiveRoomNpcEntities
    */
-  public function testSyncActiveRoomNpcEntitiesMatchesByNameWhenContentIdDiffers(): void {
+  public function testSyncActiveRoomNpcEntitiesDoesNotMatchByName(): void {
     $database = $this->createMock(Connection::class);
     $follower_subsystem = $this->createMock(FollowerSubsystemService::class);
     $follower_subsystem->method('resolveRuntimeFollowerProfiles')->willReturn([]);
@@ -1084,13 +1113,10 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
 
     $result = $service->syncNpcEntities($payload, 69, 'room-tavern');
 
-    $this->assertCount(1, $result['entities']);
-    $this->assertSame('npc_scholar_npc', $result['entities'][0]['instance_id']);
-    $this->assertSame('npc_scholar_npc', $result['entities'][0]['entity_instance_id']);
-    $this->assertSame('scholar_npc', $result['entities'][0]['entity_ref']['content_id']);
-    $this->assertSame(259, $result['entities'][0]['state']['metadata']['character_id']);
-    $this->assertSame(259, $result['entities'][0]['state']['metadata']['campaign_character_id']);
-    $this->assertSame('npc_scholar_npc', $result['entities'][0]['state']['metadata']['runtime_entity_id']);
+    $this->assertCount(2, $result['entities']);
+    $this->assertSame('npc_wrong_marta', $result['entities'][0]['instance_id']);
+    $this->assertSame('npc_scholar_npc', $result['entities'][1]['instance_id']);
+    $this->assertSame(259, $result['entities'][1]['state']['metadata']['campaign_character_id']);
   }
 
   /**
@@ -1376,8 +1402,8 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
       'entities' => [
         [
           'entity_type' => 'npc',
-          'instance_id' => 'old-marta',
-          'entity_instance_id' => 'old-marta',
+          'instance_id' => 'npc_scholar_npc',
+          'entity_instance_id' => 'npc_scholar_npc',
           'entity_ref' => [
             'content_type' => 'npc',
             'content_id' => 'scholar_npc',
@@ -1410,7 +1436,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
   /**
    * @covers ::syncActiveRoomNpcEntities
    */
-  public function testSyncActiveRoomNpcEntitiesCanonicalizesPrefixedContentIdWithoutDuplication(): void {
+  public function testSyncActiveRoomNpcEntitiesPreservesExactPrefixedContentId(): void {
     $database = $this->createMock(Connection::class);
     $follower_subsystem = $this->createMock(FollowerSubsystemService::class);
     $follower_subsystem->method('resolveRuntimeFollowerProfiles')->willReturn([]);
@@ -1454,7 +1480,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
     $update = new class() {
       public array $fields = [];
       public function fields(array $fields): self {
-        $this->fields = $fields;
+        $this->fields = array_replace($this->fields, $fields);
         return $this;
       }
       public function condition(string $field, mixed $value, ?string $operator = NULL): self {
@@ -1479,8 +1505,8 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
       'entities' => [
         [
           'entity_type' => 'npc',
-          'instance_id' => 'npc-tavern_keeper',
-          'entity_instance_id' => 'npc-tavern_keeper',
+          'instance_id' => 'npc_tavern_keeper',
+          'entity_instance_id' => 'npc_tavern_keeper',
           'entity_ref' => [
             'content_type' => 'npc',
             'content_id' => 'tavern_keeper',
@@ -1503,11 +1529,11 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
 
     $this->assertCount(1, $result['entities']);
     $this->assertSame('npc_tavern_keeper', $result['entities'][0]['instance_id']);
-    $this->assertSame('tavern_keeper', $result['entities'][0]['entity_ref']['content_id']);
+    $this->assertSame('npc_tavern_keeper', $result['entities'][0]['entity_ref']['content_id']);
     $this->assertSame(398, $result['entities'][0]['state']['metadata']['campaign_character_id']);
     $this->assertArrayHasKey('state_data', $update->fields);
     $state_data = json_decode((string) $update->fields['state_data'], TRUE);
-    $this->assertSame('tavern_keeper', $state_data['content_id'] ?? NULL);
+    $this->assertSame('npc_tavern_keeper', $state_data['content_id'] ?? NULL);
   }
 
   /**
@@ -1601,7 +1627,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
   /**
    * @covers ::syncActiveRoomNpcEntities
    */
-  public function testSyncActiveRoomNpcEntitiesSeedsLibraryAndPortraitGeneration(): void {
+  public function testSyncActiveRoomNpcEntitiesSeedsRuntimeSheetAndPortraitGeneration(): void {
     $database = $this->createMock(Connection::class);
     $follower_subsystem = $this->createMock(FollowerSubsystemService::class);
     $follower_subsystem->method('resolveRuntimeFollowerProfiles')->willReturn([]);
@@ -1702,9 +1728,10 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
 
     $npc_sheet_generation->expects($this->once())
       ->method('enqueueNpcSheetGeneration')
-      ->with(85, 'bousterous', $this->callback(static function (array $seed): bool {
+      ->with(85, 'npc_bousterous', $this->callback(static function (array $seed): bool {
         return ($seed['name'] ?? '') === 'Bousterous'
-          && ($seed['role'] ?? '') === 'merchant';
+          && ($seed['role'] ?? '') === 'merchant'
+          && ($seed['instance_id'] ?? '') === 'npc_bousterous';
       }));
 
     $portrait_generator->expects($this->once())
@@ -1742,7 +1769,7 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
   /**
    * @covers ::syncActiveRoomNpcEntities
    */
-  public function testSyncActiveRoomNpcEntitiesEnrichesFamiliarPortraitPayloadWithSpeciesData(): void {
+  public function testSyncActiveRoomFamiliarDoesNotCreateAnotherActorOrGenerateNpcSheet(): void {
     $database = $this->createMock(Connection::class);
     $follower_subsystem = $this->createMock(FollowerSubsystemService::class);
     $follower_subsystem->method('resolveRuntimeFollowerProfiles')->willReturn([]);
@@ -1829,44 +1856,9 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
         return 1;
       }
     });
-    $database->method('insert')->willReturnCallback(function (string $table) {
-      return new class($table) {
-        public function __construct(private readonly string $table) {}
-        public function fields(array $fields): self {
-          return $this;
-        }
-        public function execute(): int {
-          return $this->table === 'dc_campaign_characters' ? 802 : 1;
-        }
-      };
-    });
-
-    $npc_sheet_generation->expects($this->once())
-      ->method('enqueueNpcSheetGeneration')
-      ->with(294, 'familiar_weasel', $this->callback(static function (array $seed): bool {
-        return ($seed['role'] ?? '') === 'familiar'
-          && ($seed['familiar_type'] ?? '') === 'weasel'
-          && ($seed['familiar_species_name'] ?? '') === 'Weasel';
-      }));
-
-    $portrait_generator->expects($this->once())
-      ->method('generatePortrait')
-      ->with(
-        $this->callback(static function (array $payload): bool {
-          return ($payload['name'] ?? '') === 'Mimi'
-            && ($payload['role'] ?? '') === 'familiar'
-            && ($payload['class'] ?? '') === 'familiar'
-            && ($payload['ancestry'] ?? '') === 'Weasel'
-            && ($payload['familiar_type'] ?? '') === 'weasel'
-            && ($payload['familiar_species_name'] ?? '') === 'Weasel'
-            && str_contains((string) ($payload['description'] ?? ''), 'weasel familiar ally')
-            && !empty($payload['portrait_generate']);
-        }),
-        931,
-        0,
-        294,
-        ['generate' => TRUE]
-      );
+    $database->expects($this->never())->method('insert');
+    $npc_sheet_generation->expects($this->never())->method('enqueueNpcSheetGeneration');
+    $portrait_generator->expects($this->never())->method('generatePortrait');
 
     $payload = [
       'active_room_id' => 'room-entry',
@@ -1880,7 +1872,9 @@ class CampaignCharacterRuntimeSyncServiceTest extends UnitTestCase {
       'entities' => [],
     ];
 
-    $service->syncNpcEntities($payload, 294, 'room-entry');
+    $result = $service->syncNpcEntities($payload, 294, 'room-entry');
+    $this->assertCount(1, $result['entities']);
+    $this->assertSame('npc_familiar_weasel', $result['entities'][0]['instance_id']);
   }
 
   /**

@@ -476,23 +476,19 @@ the quest giver or hook.
 ### Character sheets
 
 Every roster actor needs a complete character sheet. Sheets are built on
-request ("build the character sheets for the roster"), by the single tool
-`build_storyline_actor_sheets`. It creates a character for each actor,
+request from the actor page or the Storyline GM, using the same native sheet
+builder (`build_storyline_actor_sheets` for the GM). It creates a character for each actor,
 derives class, ancestry and background from the authored role, and records
 the link on the actor row. This is the only way a storyline actor is
 created; remediation refuses an actor (`storyline_remediation_actor_not_supported`).
 
 Validation reports one blocking finding per actor in the stage
-`actor_character_sheets`: `actor_sheet_missing` when no sheet is linked,
-`actor_sheet_outdated` when the actor was edited after its sheet was built.
+`actor_character_sheets`: `actor_sheet_missing` when no sheet is linked.
 Stage 4 is not complete, and the draft cannot be published, while any
 remain. The next step names it.
 
-An actor whose name matches a character already in the library under a
-different ID is reported as `actor_duplicates_library_actor`, whether or
-not its sheet is built, and the sheet build refuses it: the storyline must use the existing actor's
-ID, or the actor must be renamed. Character names may contain letters,
-spaces, hyphens and apostrophes.
+Actor identity is determined by its canonical ID, not its display name.
+Character names may contain letters, spaces, hyphens and apostrophes.
 
 Changing a roster actor's `actor_id` or `contact_id` is an identity change,
 and the save applies it everywhere: every scene, choice, objective,

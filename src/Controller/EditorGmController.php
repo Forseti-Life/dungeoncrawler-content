@@ -374,7 +374,7 @@ class EditorGmController extends ControllerBase {
       str_starts_with($code, 'definition_snapshot_source_invalid:') => 500,
       $exception instanceof \UnexpectedValueException => 403,
       $exception instanceof \RuntimeException && in_array($exception->getCode(), [403, 409, 422], TRUE) => $exception->getCode(),
-      in_array($code, ['revision_conflict', 'idempotency_conflict', 'base_version_conflict', 'connector_identity_conflict', 'publication_blocked_by_active_campaign', 'definition_version_conflict'], TRUE) => 409,
+      in_array($code, ['revision_conflict', 'idempotency_conflict', 'base_version_conflict', 'connector_identity_conflict', 'definition_version_conflict'], TRUE) => 409,
       $exception instanceof DefinitionValidationException,
       $exception instanceof \DomainException => 422,
       default => 500,
@@ -444,6 +444,15 @@ class EditorGmController extends ControllerBase {
     }
     elseif ($exception instanceof DungeonEditorFindingsInterface) {
       $error['findings'] = $exception->getFindings();
+      if ($code === 'storyline_draft_schema_invalid') {
+        $first = $error['findings'][0] ?? [];
+        $pointer = (string) ($first['pointer'] ?? '');
+        $this->getLogger('dungeoncrawler_content')->warning('Storyline draft operation failed schema validation at @pointer: @finding', [
+          '@pointer' => $pointer === '' ? '/' : $pointer,
+          '@finding' => (string) ($first['message'] ?? 'Unknown schema finding'),
+        ]);
+        $error['message'] = 'The proposed draft change was invalid' . ($pointer !== '' ? ' at ' . $pointer : '') . '. No changes were saved';
+      }
     }
     return new JsonResponse(['error' => $error], $status);
   }

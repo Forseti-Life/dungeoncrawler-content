@@ -189,7 +189,48 @@ class ContentRegistry {
       $record['schema_data'],
       $content_type
     );
-    if ($content_type === 'spell') {
+    if ($content_type === 'item') {
+      $payload = $record['schema_data'];
+      if (($payload['content_id'] ?? NULL) !== $record['content_id']
+        || ($payload['item_id'] ?? NULL) !== $record['content_id']) {
+        $logger->error('Canonical item identity mismatch in @source for @id.', [
+          '@source' => $source_label,
+          '@id' => $record['content_id'],
+        ]);
+        return FALSE;
+      }
+      $definitions = \Drupal::service('dungeoncrawler_content.canonical_definitions');
+      $findings = $definitions->validateDefinition('item', $payload);
+      if ($findings !== []) {
+        $logger->error('Canonical item validation failed for @source: @errors', [
+          '@source' => $source_label,
+          '@errors' => implode(', ', array_column($findings, 'message')),
+        ]);
+        return FALSE;
+      }
+      $record['schema_data'] = $payload;
+      $current_version = $definitions->currentVersion('item', $record['content_id']);
+      if ($current_version !== NULL
+        && preg_match('/^\d+\.\d+\.\d+$/D', $current_version)
+        && preg_match('/^\d+\.\d+\.\d+$/D', $record['version'])
+        && version_compare($record['version'], $current_version, '<')) {
+        if ($definitions->definitionPayload('item', $record['content_id']) !== $payload) {
+          $logger->error('Item import from @source is older than canonical version @version for @id.', [
+            '@source' => $source_label,
+            '@version' => $current_version,
+            '@id' => $record['content_id'],
+          ]);
+          return FALSE;
+        }
+        $logger->notice('Item @id from @source already matches newer canonical version @version.', [
+          '@source' => $source_label,
+          '@version' => $current_version,
+          '@id' => $record['content_id'],
+        ]);
+        return TRUE;
+      }
+    }
+    elseif ($content_type === 'spell') {
       $canonical_validation = $this->stateValidationService->validateSpellDefinition($record['schema_data']);
       if (empty($canonical_validation['valid'])) {
         $logger->error('Canonical spell validation failed for @source: @errors', [
@@ -356,7 +397,10 @@ class ContentRegistry {
       return NULL;
     }
 
-    if ($record_type === 'spell') {
+    if ($record_type === 'item') {
+      $schema_data = CanonicalItemVersionStorage::synchronizeIdentity((string) $content_id, $schema_data);
+    }
+    elseif ($record_type === 'spell') {
       $content_id = $this->normalizeSpellContentId((string) $content_id);
       $schema_data['id'] = $content_id;
       $schema_data[$id_field] = $content_id;
@@ -656,8 +700,8 @@ class ContentRegistry {
   protected function validateItem(array $data): array {
     $errors = [];
     
-    if (!isset($data['item_category'])) {
-      $errors[] = 'Item must have item_category';
+    if (!isset($data['item_type'])) {
+      $errors[] = 'Item must have item_type';
     }
     
     if (!isset($data['level']) || !is_numeric($data['level'])) {

@@ -418,10 +418,27 @@ class RelationshipAttitudeService {
     }
     $index = array_search($base_attitude, self::ATTITUDES, TRUE);
     $current_index = is_int($index) ? $index : 2;
-    $step = (int) ($payload['attitude_step'] ?? 0);
+    $next_index = $current_index;
+    $minimum = trim((string) ($payload['minimum_attitude'] ?? ''));
+    $minimum_index = array_search($minimum, self::ATTITUDES, TRUE);
+    if (is_int($minimum_index)) {
+      $next_index = max($next_index, $minimum_index);
+      $advance_at = trim((string) (
+        $payload['advance_if_at_or_above'] ?? ''
+      ));
+      $advance_index = array_search($advance_at, self::ATTITUDES, TRUE);
+      if (is_int($advance_index) && $current_index >= $advance_index) {
+        $next_index += max(0, (int) (
+          $payload['advance_step'] ?? 0
+        ));
+      }
+    }
+    else {
+      $next_index += (int) ($payload['attitude_step'] ?? 0);
+    }
     $next_index = max(
       0,
-      min(count(self::ATTITUDES) - 1, $current_index + $step)
+      min(count(self::ATTITUDES) - 1, $next_index)
     );
     $attitude = self::ATTITUDES[$next_index];
     $details['attitude_before_temporary_effect'] = $base_attitude;

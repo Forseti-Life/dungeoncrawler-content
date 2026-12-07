@@ -2,7 +2,7 @@
   "schema_version": "1.0.0",
   "item_id": "buckler",
   "name": "Buckler",
-  "item_type": "armor",
+  "item_type": "shield",
   "level": 0,
   "rarity": "common",
   "traits": [],
@@ -12,17 +12,18 @@
   "hands": "1",
   "armor_stats": {
     "category": "shield",
-    "group": "shield",
-    "ac_bonus": 1,
+    "armor_group": "shield",
     "dex_cap": null,
     "check_penalty": 0,
-    "speed_penalty": 0,
-    "strength": null,
+    "strength": null
+  },
+  "shield_stats": {
+    "ac_bonus": 1,
     "hardness": 3,
     "hp": 6,
-    "bt": 3
+    "bt": 3,
+    "speed_penalty": 0
   },
   "created_at": "2026-03-01T00:00:00Z",
-  "updated_at": "2026-03-01T00:00:00Z",
-  "item_category": "armor"
+  "updated_at": "2026-03-01T00:00:00Z"
 }

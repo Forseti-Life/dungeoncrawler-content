@@ -565,11 +565,7 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
    */
 
   protected function resolveCampaignCharacterNpcProfile(int $campaign_id, object $row, array $seen_refs = []): array {
-    $candidates = array_values(array_filter([
-      $row->instance_id ?: NULL,
-      !empty($row->instance_id) ? preg_replace('/^npc_/', '', (string) $row->instance_id) : NULL,
-      strtolower(str_replace(' ', '_', $row->name)),
-    ]));
+    $candidates = array_values(array_filter([$row->instance_id ?: NULL]));
 
     $ref = '';
     $profile = NULL;
@@ -604,7 +600,7 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
   }
 
   /**
-   * Register an NPC in the gathered room set, deduplicating by ref and name.
+   * Register an NPC in the gathered room set by runtime identity.
    */
 
   protected function registerGatheredRoomNpc(
@@ -619,22 +615,12 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
       return;
     }
 
-    $display_name = trim((string) ($profile['display_name'] ?? ''));
-    $display_key = $display_name !== '' ? strtolower($display_name) : '';
-    if ($display_key !== '' && isset($seen_names[$display_key])) {
-      $seen_refs[$entity_ref] = TRUE;
-      return;
-    }
-
     $result[] = [
       'entity_ref' => $entity_ref,
       'entity' => $entity,
       'profile' => $profile,
     ];
     $seen_refs[$entity_ref] = TRUE;
-    if ($display_key !== '') {
-      $seen_names[$display_key] = TRUE;
-    }
   }
 
   /**

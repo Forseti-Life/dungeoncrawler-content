@@ -421,6 +421,12 @@ class MovementResolverService {
           $terrain_cost = $hex_distance * 5;
         }
       }
+      if (!empty($dungeon_data['all_squares_difficult_terrain'])) {
+        $terrain_cost = max($terrain_cost, $hex_distance * 5);
+        if ($terrain_cost === $hex_distance * 5) {
+          $terrain_type = 'difficult';
+        }
+      }
     }
     if ($terrain_cost > 0 && is_array($participant = $dungeon_data['participant'] ?? NULL)) {
       $entity = json_decode((string) ($participant['entity_ref'] ?? '{}'), TRUE);
@@ -1237,7 +1243,7 @@ class MovementResolverService {
 
     $room = $this->resolveMovementRoom($payload, $active_room_id);
     $room_hexes = $this->resolveRoomHexes($payload, $active_room_id);
-    $blocked_hexes = PlacementRules::fixedObstacleOccupancy((array) ($room['obstacles'] ?? []));
+    $blocked_hexes = PlacementRules::movementBlockedHexes((array) ($room['obstacles'] ?? []));
     $hexes = [];
     if (is_array($payload['hexes'] ?? NULL)) {
       $hexes = $payload['hexes'];

@@ -104,6 +104,7 @@ class DungeonEditorController extends ControllerBase {
                 'command' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_draft_command'),
                 'simulate' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_draft_simulate'),
                 'validate' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_draft_validate'),
+                'warningDecision' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_draft_warning_decision'),
                 'publishReadiness' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_draft_publish_readiness'),
                 'publish' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_draft_publish'),
                 'placeImage' => $this->draftUrl('dungeoncrawler_content.dungeon_editor_place_image'),
@@ -533,7 +534,35 @@ class DungeonEditorController extends ControllerBase {
       if (!is_string($profile)) {
         throw new \InvalidArgumentException('validation_profile_invalid');
       }
+
       return new JsonResponse(['data' => $this->dungeonEditor->validateDraft($draft_id, $profile)]);
+    }
+    catch (\Throwable $exception) {
+      return $this->errorResponse($exception);
+    }
+  }
+
+  /**
+   * Accepts or reopens one current warning, without waiving errors.
+   */
+  public function warningDecision(string $draft_id, Request $request): JsonResponse {
+    if ($csrf = $this->validateCsrf($request)) {
+      return $csrf;
+    }
+    try {
+      $body = $this->decodeBody($request);
+      if (!is_int($body['expected_revision'] ?? NULL)
+        || !is_array($body['warning_ids'] ?? NULL)
+        || !is_string($body['warning_id'] ?? NULL)
+        || !is_bool($body['expected_accepted'] ?? NULL)
+        || !is_string($body['decision'] ?? NULL)) {
+        throw new \InvalidArgumentException('dungeon_warning_decision_invalid');
+      }
+      $result = $this->dungeonEditor->decideWarnings(
+        $draft_id, $body['expected_revision'], $body['warning_ids'], 'all',
+        $body['decision'], $body['warning_id'], $body['expected_accepted'],
+      );
+      return new JsonResponse(['data' => $result]);
     }
     catch (\Throwable $exception) {
       return $this->errorResponse($exception);
@@ -646,7 +675,7 @@ class DungeonEditorController extends ControllerBase {
       $exception instanceof \UnexpectedValueException => 403,
       in_array($code, [
         'revision_conflict', 'idempotency_conflict', 'base_version_conflict',
-        'connector_identity_conflict', 'publication_blocked_by_active_campaign',
+        'connector_identity_conflict',
         'dungeon_draft_creation_in_progress', 'published_dungeon_version_changed',
       ], TRUE) => 409,
       $exception instanceof \DomainException => 422,

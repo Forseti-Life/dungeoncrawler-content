@@ -49,12 +49,7 @@ final class StorylineBuilderGmToolContext extends EditorGmToolContext {
 
   public function status(): array {
     if ($this->status === NULL) {
-      $snapshot = $this->drafts->latestDraftStatus(
-        $this->draftId,
-        (int) ($this->draft()['revision'] ?? -1),
-      );
-      $this->status = $snapshot
-        ?? $this->drafts->summarizeDraftState($this->draft(), $this->validation());
+      $this->status = $this->drafts->summarizeDraftState($this->draft(), $this->validation());
     }
     return $this->status;
   }

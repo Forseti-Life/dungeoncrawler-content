@@ -111,6 +111,7 @@ class MapVisualStateProjector {
 
       $room_hexes = (is_array($room['hexes'] ?? NULL) ? $room['hexes'] : []);
       $building_hexes = PlacementRules::fixedObstacleOccupancy((array) ($room['obstacles'] ?? []));
+      $obstacle_hex_objects = $this->buildObstacleHexObjects((array) ($room['obstacles'] ?? []), $room_id, $native_hex_ids);
 
       $authored_entry_q = NULL;
       $authored_entry_r = NULL;
@@ -215,7 +216,10 @@ class MapVisualStateProjector {
         $is_discovered = $room_state['explored'] || $is_visible || $room_id === $active_room_id;
 
         $authored_objects = $this->normalizeHexObjects($hex, $room_id, $hex_q, $hex_r, $hex_id);
-        $derived_objects = $entity_hex_objects[$room_id]["{$hex_q}:{$hex_r}"] ?? [];
+        $derived_objects = array_merge(
+          $entity_hex_objects[$room_id]["{$hex_q}:{$hex_r}"] ?? [],
+          $obstacle_hex_objects["{$hex_q}:{$hex_r}"] ?? [],
+        );
 
         $hex_index["{$hex_q}:{$hex_r}"] = [
           'hex_id' => $hex_id,
@@ -1323,6 +1327,60 @@ class MapVisualStateProjector {
       ];
     }
 
+    return $index;
+  }
+
+  /**
+   * Project placed room obstacles (walls, furniture) onto every hex they cover.
+   *
+   * @return array<string, array<int, array<string, mixed>>>
+   *   Hex objects keyed by "q:r".
+   */
+  protected function buildObstacleHexObjects(array $obstacles, string $room_id, array $native_hex_ids): array {
+    $index = [];
+    foreach ($obstacles as $obstacle) {
+      if (!is_array($obstacle)) {
+        throw new \DomainException(sprintf('Room %s has a malformed obstacle.', $room_id));
+      }
+      $covered = PlacementRules::runtimeObstacleHexes($obstacle);
+      $definition = $covered['definition'];
+      $instance_id = trim((string) ($obstacle['instance_id'] ?? ''));
+      $object_id = trim((string) ($obstacle['content_id'] ?? $definition['object_id'] ?? ''));
+      if ($instance_id === '' || $object_id === '') {
+        throw new \DomainException(sprintf('Room %s has an obstacle without instance or content id.', $room_id));
+      }
+      $visual = is_array($definition['visual'] ?? NULL) ? $definition['visual'] : [];
+      $passable = (bool) ($definition['movement']['passable'] ?? !$definition['movement']['blocks_movement']);
+      $blocks_sight = PlacementRules::blocksSight($definition);
+      foreach ($covered['hexes'] as $hex) {
+        $q = (int) $hex['q'];
+        $r = (int) $hex['r'];
+        $index["{$q}:{$r}"][] = [
+          'object_id' => $object_id,
+          'object_instance_id' => $instance_id,
+          'label' => (string) ($definition['label'] ?? $object_id),
+          'category' => (string) ($definition['category'] ?? 'obstacle'),
+          'description' => (string) ($definition['description'] ?? ''),
+          'placement' => [
+            'room_id' => $room_id,
+            'hex_id' => $this->resolveVisualHexId($native_hex_ids, $room_id, $q, $r),
+            'q' => $q,
+            'r' => $r,
+          ],
+          'orientation' => $this->facingToOrientationToken((int) ($obstacle['orientation'] ?? 0)),
+          'passable' => $passable,
+          'blocks_movement' => $definition['movement']['blocks_movement'],
+          'blocks_sight' => $blocks_sight,
+          'movable' => $definition['movable'],
+          'collectible' => FALSE,
+          'visual' => [
+            'sprite_id' => (string) ($visual['sprite_id'] ?? $object_id),
+            'size' => (string) ($visual['size'] ?? 'medium'),
+            'color' => isset($visual['color']) ? (string) $visual['color'] : NULL,
+          ],
+        ];
+      }
+    }
     return $index;
   }
 

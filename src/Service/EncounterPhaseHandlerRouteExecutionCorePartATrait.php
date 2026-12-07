@@ -634,6 +634,9 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         [
           'choice_id' => $params['choice_id'] ?? $params['reaction_id'] ?? NULL,
           'decline' => !empty($params['decline']),
+          'parameters' => is_array($params['reaction_parameters'] ?? NULL)
+            ? $params['reaction_parameters']
+            : [],
         ]
       );
       if (($actor_decision['decision']['type'] ?? '') === 'decline') {
@@ -714,6 +717,13 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       $resumed_action = NULL;
       if (($game_state['reaction_window']['status'] ?? '') === 'closed') {
         $resume = $game_state['reaction_window']['trigger']['resume'] ?? NULL;
+        if (is_array($resume)) {
+          $resume = $this->applyReactionSpellResumeOutcomes(
+            $resume,
+            $post_reaction_effects,
+            is_array($dungeon_data) ? $dungeon_data : []
+          );
+        }
         if (!empty($window_reaction_result['reflected']) && is_array($resume)) {
           $resume['params'] = is_array($resume['params'] ?? NULL) ? $resume['params'] : [];
           $resume['params']['reflected_spell_attack'] = TRUE;
@@ -835,6 +845,112 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
   /**
    * Decide whether reaction outcomes permit the original action to continue.
    */
+  protected function applyReactionSpellResumeOutcomes(
+    array $resume,
+    array $post_reaction_effects,
+    array $dungeon_data = []
+  ): array {
+    foreach ($post_reaction_effects as $result) {
+      if (!is_array($result)
+        || empty($result['effect_contract']['reaction'])) {
+        continue;
+      }
+      if (empty($result['cast'])) {
+        throw new \RuntimeException(
+          (string) (
+            $result['error']
+            ?? 'Reaction spell casting failed.'
+          )
+        );
+      }
+      $reaction = (array) $result['effect_contract']['reaction'];
+      $resume_outcomes = is_array(
+        $reaction['resume_outcomes'] ?? NULL
+      ) ? $reaction['resume_outcomes'] : [];
+      foreach ((array) ($result['target_results'] ?? []) as $target_result) {
+        $degree = strtolower((string) (
+          $target_result['degree'] ?? ''
+        ));
+        $outcome = is_array($resume_outcomes[$degree] ?? NULL)
+          ? $resume_outcomes[$degree]
+          : [];
+        if ($outcome === []) {
+          continue;
+        }
+        $resume['params'] = is_array($resume['params'] ?? NULL)
+          ? $resume['params']
+          : [];
+        if (!empty($outcome['all_squares_difficult_terrain'])) {
+          $resume['params']['all_squares_difficult_terrain'] = TRUE;
+        }
+        $destination_parameter = trim((string) (
+          $outcome['destination_parameter'] ?? ''
+        ));
+        if ($destination_parameter !== '') {
+          $reaction_parameters = is_array(
+            $result['reaction_parameters'] ?? NULL
+          ) ? $result['reaction_parameters'] : [];
+          $destination = $reaction_parameters[
+            $destination_parameter
+          ] ?? NULL;
+          if (!is_array($destination)
+            || !is_numeric($destination['q'] ?? NULL)
+            || !is_numeric($destination['r'] ?? NULL)) {
+            throw new \RuntimeException(
+              "Reaction spell outcome '{$degree}' requires "
+              . "reaction_parameters.{$destination_parameter}."
+            );
+          }
+          if ($this->reactionDestinationIsHazardous(
+            (int) $destination['q'],
+            (int) $destination['r'],
+            $dungeon_data
+          )) {
+            throw new \RuntimeException(
+              'Reaction spell destination cannot be hazardous.'
+            );
+          }
+          $resume['params']['to_hex'] = [
+            'q' => (int) $destination['q'],
+            'r' => (int) $destination['r'],
+          ];
+        }
+      }
+    }
+    return $resume;
+  }
+
+  private function reactionDestinationIsHazardous(
+    int $q,
+    int $r,
+    array $dungeon_data
+  ): bool {
+    $hexes = is_array($dungeon_data['hexes'] ?? NULL)
+      ? $dungeon_data['hexes']
+      : (is_array($dungeon_data['rooms'][$dungeon_data['active_room_id'] ?? '']['hexes'] ?? NULL)
+        ? $dungeon_data['rooms'][$dungeon_data['active_room_id'] ?? '']['hexes']
+        : []);
+    foreach ($hexes as $hex) {
+      if (!is_array($hex)
+        || (int) ($hex['q'] ?? -999) !== $q
+        || (int) ($hex['r'] ?? -999) !== $r) {
+        continue;
+      }
+      $terrain = strtolower((string) (
+        $hex['terrain_type']
+        ?? $hex['terrain']
+        ?? ''
+      ));
+      return !empty($hex['hazardous'])
+        || !empty($hex['is_hazardous'])
+        || in_array($terrain, ['hazard', 'hazardous', 'lava', 'void'], TRUE);
+    }
+    return FALSE;
+  }
+
+  /**
+   * Decide whether reaction outcomes permit the original action to continue.
+   */
   protected function shouldResumeReactionTrigger(array $window): bool {
     $trigger_type = strtolower((string) ($window['trigger']['action']['type'] ?? ''));
     foreach ((array) ($window['actors'] ?? []) as $actor) {
@@ -896,6 +1012,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     array &$game_state
   ): array {
     $results = [];
+    $reaction_spell_cast = NULL;
     foreach ((array) ($reaction_result['post_reaction_effects'] ?? []) as $effect) {
       if (strtolower((string) ($effect['effect'] ?? ''))
         === 'pending_roll_fortune') {
@@ -926,7 +1043,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
           : (is_array($trigger['action']['dungeon_data'] ?? NULL)
             ? $trigger['action']['dungeon_data']
             : []);
-        $results[] = $this->processCastSpell(
+        $reaction_spell_result = $this->processCastSpell(
           (int) (
             $trigger['encounter_id']
             ?? $game_state['encounter_id']
@@ -943,13 +1060,108 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
             'selected_targets' => [(string) (
               $effect['target_entity_ref'] ?? ''
             )],
-          ],
+          ] + (is_array($effect['spell_parameters'] ?? NULL)
+            ? $effect['spell_parameters']
+            : []),
           $game_state,
           $dungeon_data,
           (int) (
             $trigger['campaign_id'] ?? $game_state['campaign_id'] ?? 0
           )
         );
+        if (is_array($reaction_spell_result)) {
+          $reaction_spell_result['reaction_parameters'] = is_array(
+            $effect['reaction_parameters'] ?? NULL
+          ) ? $effect['reaction_parameters'] : [];
+        }
+        $reaction_spell_cast = $reaction_spell_result;
+        $results[] = $reaction_spell_result;
+        continue;
+      }
+      if (strtolower((string) ($effect['effect'] ?? ''))
+        === 'damage_redirect') {
+        if (!is_array($reaction_spell_cast)
+          || empty($reaction_spell_cast['cast'])) {
+          throw new \RuntimeException(
+            'Damage redirect requires a successfully cast reaction spell.'
+          );
+        }
+        $trigger = is_array($params['_reaction_trigger'] ?? NULL)
+          ? $params['_reaction_trigger']
+          : [];
+        $encounter_id = (int) (
+          $trigger['encounter_id']
+          ?? $game_state['encounter_id']
+          ?? 0
+        );
+        $encounter = $encounter_id > 0
+          ? $this->encounterStore->loadEncounter($encounter_id)
+          : NULL;
+        $target = is_array($encounter)
+          ? $this->findEncounterParticipantByEntityId(
+            $encounter,
+            (string) ($effect['target_entity_ref'] ?? '')
+          )
+          : NULL;
+        $reactor = is_array($encounter)
+          ? $this->findEncounterParticipantByEntityId(
+            $encounter,
+            (string) ($effect['redirect_to_entity_ref'] ?? '')
+          )
+          : NULL;
+        if (!is_array($target) || !is_array($reactor)) {
+          throw new \RuntimeException(
+            'Damage redirect reaction target or reactor is unavailable.'
+          );
+        }
+        $cast_rank = max(
+          1,
+          (int) (
+            $reaction_spell_cast['cast_at_level']
+            ?? $reaction_spell_cast['spell_level']
+            ?? 1
+          )
+        );
+        $redirect_amount = min(
+          (int) ($effect['damage'] ?? 0),
+          max(
+            0,
+            (int) ($effect['amount'] ?? 0)
+            + (max(0, $cast_rank - 1)
+              * (int) ($effect['per_rank_amount'] ?? 0))
+          )
+        );
+        if ($redirect_amount <= 0) {
+          $results[] = [
+            'effect' => 'damage_redirect',
+            'redirected_damage' => 0,
+          ];
+          continue;
+        }
+        $results[] = [
+          'effect' => 'damage_redirect',
+          'ally_healing' => $this->hpManager->applyHealing(
+            (int) ($target['id'] ?? 0),
+            $redirect_amount,
+            ['action_id' => 'spell:'
+              . (string) ($effect['spell_id'] ?? 'reaction')],
+            $encounter_id
+          ),
+          'reactor_damage' => $this->hpManager->applyDamage(
+            (int) ($reactor['id'] ?? 0),
+            $redirect_amount,
+            (string) ($effect['damage_type'] ?? ''),
+            [
+              'action_id' => 'spell:'
+                . (string) ($effect['spell_id'] ?? 'reaction'),
+              'actor_id' => (string) ($effect['redirect_to_entity_ref'] ?? ''),
+              'bypass_all_resistance' => !empty(
+                $effect['bypass_resistance']
+              ),
+            ],
+            $encounter_id
+          ),
+        ];
         continue;
       }
       if (strtolower((string) ($effect['effect'] ?? ''))
@@ -1779,6 +1991,9 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       ]
     );
     $game_state['turn']['actions_remaining'] = max(0, ($game_state['turn']['actions_remaining'] ?? 0) - 1);
+    $this->actionAvailability->completeMindControlledAction(
+      (string) $actor_id
+    );
     return [
       'result' => [
         'execution_request' => $execution_request,
@@ -1850,6 +2065,9 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       ]
     );
     $game_state['turn']['actions_remaining'] = max(0, ($game_state['turn']['actions_remaining'] ?? 0) - 1);
+    $this->actionAvailability->completeMindControlledAction(
+      (string) $actor_id
+    );
     return [
       'result' => [
         'execution_request' => $execution_request,
@@ -1869,6 +2087,41 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     ];
   }
 
+  protected function routeHoldPositionIntentExecution(
+    string $actor_id,
+    array &$game_state
+  ): array {
+    if (!TurnActionPoolService::spend(
+      $game_state['turn'],
+      'hold_position',
+      1
+    )) {
+      return [
+        'abort_response' => [
+          'success' => FALSE,
+          'result' => ['error' => 'Hold Position requires one action.'],
+          'mutations' => [],
+          'events' => [],
+          'phase_transition' => NULL,
+          'narration' => NULL,
+        ],
+      ];
+    }
+    $this->actionAvailability->completeMindControlledAction($actor_id);
+    return [
+      'result' => ['held_position' => TRUE, 'action_cost' => 1],
+      'mutations' => [],
+      'events' => [
+        GameEventLogger::buildEvent(
+          'hold_position',
+          'encounter',
+          $actor_id,
+          ['round' => $game_state['round'] ?? NULL]
+        ),
+      ],
+    ];
+  }
+
   /**
    * Router seam: execute step intent block with legacy side effects.
    */
@@ -1880,6 +2133,10 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     array &$dungeon_data,
     int $campaign_id
   ): array {
+    if (empty($params['to_hex'])
+      && is_array($params['target_hex'] ?? NULL)) {
+      $params['to_hex'] = $params['target_hex'];
+    }
     if (empty($params['to_hex'])) {
       return [
         'abort_response' => [
@@ -2167,6 +2424,10 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     array &$dungeon_data,
     int $campaign_id
   ): array {
+    if (empty($params['to_hex'])
+      && is_array($params['target_hex'] ?? NULL)) {
+      $params['to_hex'] = $params['target_hex'];
+    }
     if (empty($params['to_hex'])) {
       return [
         'abort_response' => [
@@ -2183,6 +2444,19 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     $participant = $encounter ? $this->findEncounterParticipantByEntityId($encounter, $actor_id) : NULL;
     $leap_speed = (int) ($participant['speed'] ?? 25);
     $max_leap_ft = $leap_speed >= 30 ? 15 : 10;
+    if ($this->combatEffectModifier !== NULL) {
+      $max_leap_ft = max(
+        $max_leap_ft,
+        $this->combatEffectModifier->resolveLeapDistance(
+          (string) $actor_id
+        )
+      );
+    }
+    $max_leap_ft = max(
+      $max_leap_ft,
+      (int) ($params['max_leap_ft'] ?? 0)
+    );
+    $params['max_distance_ft_override'] = $max_leap_ft;
 
     $move_result = $this->processStride($encounter_id, $actor_id, $params, $game_state, $dungeon_data, $campaign_id);
     if (!empty($move_result['error'])) {
@@ -3677,6 +3951,9 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         'subject_observed_cast' => !empty(
           $params['subject_observed_cast']
         ),
+        'traits' => !empty(
+          $params['related_to_diabolic_edict']
+        ) ? ['diabolic_edict_task'] : [],
       ]
     );
     $d20 = $this->numberGenerationService->rollPathfinderDie(20);
@@ -4136,6 +4413,17 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       [],
       $result
     );
+    $this->actionAvailability->completeMindControlledAction(
+      (string) $actor_id
+    );
+    $forced_cost = max(0, (int) ($params['action_cost'] ?? 0));
+    if ($forced_cost > 0) {
+      $game_state['turn']['actions_remaining'] = max(
+        0,
+        (int) ($game_state['turn']['actions_remaining'] ?? 0)
+          - $forced_cost
+      );
+    }
 
     return [
       'result' => array_merge($result, [
@@ -4467,11 +4755,8 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         $campaign_id
       );
     }
-    if ($this->combatEffectModifier !== NULL) {
-      $result['consumed_compulsions'] =
-        $this->combatEffectModifier
-          ->consumeOneUseInventoryGiftCompulsion($actor_id);
-    }
+    $result['mind_control'] = $this->actionAvailability
+      ->completeMindControlledAction($actor_id);
     $game_state['turn']['actions_remaining'] = max(
       0,
       (int) ($game_state['turn']['actions_remaining'] ?? 0) - 1
@@ -4955,7 +5240,12 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       )
       + $this->resolveSharedSkillCheckBonus(
         $actor_id,
-        'athletics'
+        'athletics',
+        [
+          'traits' => !empty(
+            $params['related_to_diabolic_edict']
+          ) ? ['diabolic_edict_task'] : [],
+        ]
       );
     $dc = (int) ($params['fortitude_dc'] ?? 15)
       + $this->resolveSharedSkillDcBonus(

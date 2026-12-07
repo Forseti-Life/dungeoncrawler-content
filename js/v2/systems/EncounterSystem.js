@@ -520,6 +520,10 @@ export class EncounterSystem {
     await this.executeDirectMovementAction('stride', button);
   }
 
+  async executeDirectLeap(button) {
+    await this.executeDirectMovementAction('leap', button);
+  }
+
   async executeDirectStep(button) {
     await this.executeDirectMovementAction('step', button);
   }
@@ -1416,6 +1420,133 @@ export class EncounterSystem {
       }
       coordinator.applyAuthoritativeUpdate?.(result);
       this._appendChatLine('System', `Sustained ${spellId.replace(/[_-]+/g, ' ')}.`, 'system');
+      this._refreshActionRail();
+    } finally {
+      this._endActionRailRequest(button);
+    }
+  }
+
+  async executeDirectRelease(button) {
+    await this._executeCanonicalSimpleAction(
+      button,
+      'release',
+      'Released the held item.'
+    );
+  }
+
+  async executeDirectStand(button) {
+    await this._executeCanonicalSimpleAction(
+      button,
+      'stand',
+      'Stood up.'
+    );
+  }
+
+  async executeDirectDropProne(button) {
+    await this._executeCanonicalSimpleAction(
+      button,
+      'drop_prone',
+      'Dropped prone.'
+    );
+  }
+
+  async executeDirectHoldPosition(button) {
+    await this._executeCanonicalSimpleAction(
+      button,
+      'hold_position',
+      'Held position.'
+    );
+  }
+
+  async executeDirectActorDecisionAccept(button) {
+    await this._executeCanonicalSimpleAction(
+      button,
+      'actor_decision_accept',
+      'Accepted the offered task.'
+    );
+  }
+
+  async executeDirectActorDecisionRefuse(button) {
+    await this._executeCanonicalSimpleAction(
+      button,
+      'actor_decision_refuse',
+      'Refused the offered task.'
+    );
+  }
+
+  async _executeCanonicalSimpleAction(button, actionType, successText) {
+    if (this._isActionRailRequestInFlight(button)) return;
+    const context = this._getActionRailContext();
+    const coordinator = context.coordinator;
+    if (!coordinator || !context.actorRef) {
+      this._appendChatLine(
+        'System',
+        'This action requires an active encounter actor.',
+        'system'
+      );
+      return;
+    }
+    this._beginActionRailRequest(button);
+    try {
+      const result = await this._sendCoordinatorActionWithResync(
+        coordinator,
+        actionType,
+        context.actorRef,
+        {
+          action_cost: Number(button?.dataset?.actionCost || 1),
+          item_id: String(button?.dataset?.itemId || '').trim() || undefined,
+        }
+      );
+      if (!result?.success) {
+        this._appendChatLine(
+          'System',
+          result?.error || result?.result?.error || `Unable to ${actionType.replaceAll('_', ' ')}.`,
+          'system'
+        );
+        return;
+      }
+      coordinator.applyAuthoritativeUpdate?.(result);
+      this._appendChatLine('System', successText, 'system');
+      this._refreshActionRail();
+    } finally {
+      this._endActionRailRequest(button);
+    }
+  }
+
+  async executeDirectRepeatAoeAction(button) {
+    if (this._isActionRailRequestInFlight(button)) return;
+    const context = this._getActionRailContext();
+    const coordinator = context.coordinator;
+    const spellId = String(button?.closest?.('[data-spell-id]')?.dataset?.spellId || '').trim();
+    if (!coordinator || !context.actorRef || !spellId) {
+      this._appendChatLine('System', 'The active area spell is unavailable.', 'system');
+      return;
+    }
+    this._beginActionRailRequest(button);
+    try {
+      const result = await this._sendCoordinatorActionWithResync(
+        coordinator,
+        'repeat_aoe_action',
+        context.actorRef,
+        {
+          spell_id: spellId,
+          action_cost: 1,
+        }
+      );
+      if (!result?.success) {
+        this._appendChatLine(
+          'System',
+          result?.error || result?.result?.error || 'Unable to repeat that spell action.',
+          'system'
+        );
+        return;
+      }
+      coordinator.applyAuthoritativeUpdate?.(result);
+      this._appendChatLine(
+        'System',
+        `Expanded ${spellId.replace(/[_-]+/g, ' ')}.`,
+        'system'
+      );
       this._refreshActionRail();
     } finally {
       this._endActionRailRequest(button);

@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Session\AccountInterface;
+use Drupal\Component\Uuid\UuidInterface;
+use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\Actor\CampaignActorIdentityResolver;
 
 /**
  * Materializes and removes spell-owned standard creature actors.
@@ -17,6 +21,9 @@ final class SummonedCreatureService {
     private readonly CombatEncounterStore $encounters,
     private readonly ActorRuntimeStateStore $actorRuntime,
     private readonly RelationshipManagerService $relationships,
+    private readonly ActorCommandProcessor $actorCommands,
+    private readonly AccountInterface $principal,
+    private readonly UuidInterface $uuid,
   ) {}
 
   /**
@@ -59,6 +66,7 @@ final class SummonedCreatureService {
         'summon_definition_not_creature:' . $definition_id
       );
     }
+    unset($state['canonical_actor_version'], $state['source_canonical_actor_version']);
 
     $encounter = $this->encounters->loadEncounter($encounter_id);
     if (!is_array($encounter)
@@ -88,12 +96,7 @@ final class SummonedCreatureService {
         'summon_room_not_found:' . $encounter_id
       );
     }
-    $instance_id = $this->instanceId(
-      $campaign_id,
-      $encounter_id,
-      $source_actor_id,
-      $definition_id
-    );
+    $instance_id = '';
     $now = (int) ($context['now'] ?? time());
     $payload = is_array($mutation['value_payload'] ?? NULL)
       ? $mutation['value_payload']
@@ -139,9 +142,6 @@ final class SummonedCreatureService {
         ?? ''
       ))),
       'canonical_actor_definition_id' => $definition_id,
-      'canonical_actor_version' => (string) (
-        $definition['version'] ?? ''
-      ),
       'created_at' => $now,
       'spell_dc' => $spell_dc,
       'spell_attack_modifier' => $spell_attack_modifier,
@@ -184,13 +184,12 @@ final class SummonedCreatureService {
     $character_data['type'] = 'npc';
     $character_data['step'] = 8;
     $character_data['source_canonical_actor_id'] = $definition_id;
-    $character_data['source_canonical_actor_version'] = (string) (
-      $definition['version'] ?? ''
-    );
     $character_data['summon_contract'] = $summon_contract;
 
     $state_data = $state;
     $state_data['content_id'] = $definition_id;
+    $state_data['source_canonical_actor_id'] = $definition_id;
+    $state_data['_campaign_identity'] = ['explicit_clone' => TRUE];
     $state_data['runtime_entity_id'] = $instance_id;
     $state_data['owner_character_id'] = $source_actor_id;
     $state_data['team'] = (string) (
@@ -276,31 +275,53 @@ final class SummonedCreatureService {
 
     $transaction = $this->database->startTransaction();
     try {
-      $existing = $this->database->select(
+      $identity = new CampaignActorIdentityResolver($this->database);
+      $identity->lockCampaign($campaign_id);
+      $canonical = $identity->loadSource($definition_id, TRUE, TRUE);
+      if ($canonical === []) {
+        throw new \OutOfBoundsException('summon_actor_source_missing:' . $definition_id);
+      }
+      $locked_encounter = $this->encounters->loadEncounter($encounter_id);
+      if (!is_array($locked_encounter) || (int) ($locked_encounter['campaign_id'] ?? 0) !== $campaign_id) {
+        throw new \RuntimeException('summon_encounter_not_found:' . $encounter_id);
+      }
+      $instance_id = $this->existingSummonInstance($locked_encounter, $source_actor_id, $definition_id)
+        ?? 'summon-' . $this->uuid->generate();
+      $state_data['runtime_entity_id'] = $instance_id;
+      $row['instance_id'] = $instance_id;
+      $row['state_data'] = json_encode($state_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+      $existing_rows = $this->database->select(
         'dc_campaign_characters',
         'c'
       )
-        ->fields('c', ['id'])
+        ->fields('c', ['id', 'uuid', 'version', 'source_character_id'])
         ->condition('campaign_id', $campaign_id)
         ->condition('instance_id', $instance_id)
         ->forUpdate()
         ->execute()
-        ->fetchAssoc();
-      if (is_array($existing)) {
+        ->fetchAll(\PDO::FETCH_ASSOC);
+      if (count($existing_rows) > 1) {
+        throw new \UnexpectedValueException('campaign_actor_instance_ambiguous:' . $instance_id);
+      }
+      $existing = $existing_rows[0] ?? NULL;
+      if ($existing !== NULL) {
+        if ((int) $existing['source_character_id'] !== (int) $canonical['id']) {
+          throw new \DomainException('summon_actor_source_conflict:' . $instance_id);
+        }
         $actor_row_id = (int) $existing['id'];
-        $this->database->update('dc_campaign_characters')
-          ->fields($row)
-          ->condition('id', $actor_row_id)
-          ->execute();
+        $refresh = $row;
+        unset($refresh['campaign_id'], $refresh['instance_id'], $refresh['character_id'], $refresh['source_character_id'], $refresh['uid'], $refresh['type'], $refresh['default_character_data'], $refresh['default_locations'], $refresh['portrait'], $refresh['changed']);
+        $this->actorCommands->refreshSummonedActor((string) $existing['uuid'], (int) $existing['version'], $campaign_id, $refresh, $this->principal);
       }
       else {
-        $actor_row_id = (int) $this->database
-          ->insert('dc_campaign_characters')
-          ->fields($row + [
-            'created' => $now,
-            'version' => 1,
-          ])
-          ->execute();
+        $row['source_character_id'] = (int) $canonical['id'];
+        $fields = $row;
+        unset($fields['character_id'], $fields['uid'], $fields['changed']);
+        $receipt = $this->actorCommands->createPrepared('actor.campaign.instantiate', $fields, $this->principal);
+        $actor_row_id = (int) ($receipt['actor_row_id'] ?? 0);
+        if ($actor_row_id <= 0) {
+          throw new \UnexpectedValueException('summon_actor_identity_invalid:' . $instance_id);
+        }
       }
 
       $runtime_entity = [
@@ -383,12 +404,7 @@ final class SummonedCreatureService {
           'is_defeated' => 0,
         ]
       );
-      $relationship_id = $this->relationshipId(
-        $campaign_id,
-        $source_actor_id,
-        $instance_id,
-        (string) $summon_contract['relationship']['relationship_type']
-      );
+      $relationship_id = $this->relationshipId($instance_id);
       $this->relationships->upsertRuntimeRelationship(
         $campaign_id,
         [
@@ -423,7 +439,6 @@ final class SummonedCreatureService {
     return [
       'kind' => 'summon_creature_spawn',
       'definition_id' => $definition_id,
-      'definition_version' => (string) ($definition['version'] ?? ''),
       'actor_row_id' => $actor_row_id,
       'participant_id' => $participant_id,
       'actor_instance_id' => $instance_id,
@@ -487,14 +502,7 @@ final class SummonedCreatureService {
         ?? ''
       ));
       $instance_ids[] = $instance_id;
-      $relationship_ids[] = $this->relationshipId(
-        $campaign_id,
-        $source_actor_id,
-        $instance_id,
-        (string) (
-          $contract['relationship']['relationship_type'] ?? 'follower'
-        )
-      );
+      $relationship_ids[] = $this->relationshipId($instance_id);
     }
     $participant_ids = array_values(array_filter($participant_ids));
     $instance_ids = array_values(array_unique(array_filter($instance_ids)));
@@ -582,35 +590,36 @@ final class SummonedCreatureService {
     return NULL;
   }
 
-  private function instanceId(
-    int $campaign_id,
-    int $encounter_id,
-    string $source_actor_id,
-    string $definition_id
-  ): string {
-    $slug = preg_replace('/[^a-z0-9]+/', '-', $definition_id);
-    $slug = trim((string) $slug, '-');
-    $digest = substr(hash('sha256', implode("\0", [
-      (string) $campaign_id,
-      (string) $encounter_id,
-      strtolower($source_actor_id),
-      $definition_id,
-    ])), 0, 16);
-    return 'summon-' . substr($slug, 0, 40) . '-' . $digest;
+  private function existingSummonInstance(array $encounter, string $source_actor_id, string $definition_id): ?string {
+    $matches = [];
+    foreach ((array) ($encounter['participants'] ?? []) as $participant) {
+      if (!is_array($participant)) {
+        continue;
+      }
+      $entity = json_decode((string) ($participant['entity_ref'] ?? '{}'), TRUE);
+      if (!is_array($entity)) {
+        continue;
+      }
+      $contract = $entity['state']['metadata']['summon_contract'] ?? NULL;
+      if (!is_array($contract)
+        || strtolower((string) ($contract['source_actor_id'] ?? '')) !== strtolower($source_actor_id)
+        || ($contract['canonical_actor_definition_id'] ?? NULL) !== $definition_id) {
+        continue;
+      }
+      $instance_id = (string) ($entity['instance_id'] ?? $participant['entity_id'] ?? '');
+      if ($instance_id === '') {
+        throw new \UnexpectedValueException('summon_actor_identity_invalid:' . $definition_id);
+      }
+      $matches[] = $instance_id;
+    }
+    if (count($matches) > 1) {
+      throw new \UnexpectedValueException('summon_actor_identity_ambiguous:' . $definition_id);
+    }
+    return $matches[0] ?? NULL;
   }
 
-  private function relationshipId(
-    int $campaign_id,
-    string $source_actor_id,
-    string $instance_id,
-    string $relationship_type
-  ): string {
-    return 'summon-' . substr(hash('sha256', implode("\0", [
-      (string) $campaign_id,
-      strtolower(trim($source_actor_id)),
-      strtolower(trim($relationship_type)),
-      strtolower(trim($instance_id)),
-    ])), 0, 32);
+  private function relationshipId(string $instance_id): string {
+    return 'summon-rel-' . $instance_id;
   }
 
 }

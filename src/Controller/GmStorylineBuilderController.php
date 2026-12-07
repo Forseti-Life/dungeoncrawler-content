@@ -1162,7 +1162,7 @@ HTML;
           <label>Level range <input type="text" class="form-text" data-field="storyline_level_range" placeholder="1-4"></label>
           <label>Tags <input type="text" class="form-text" data-field="storyline_tags" placeholder="mystery, urban, political"></label>
           <label>Player hook <textarea class="form-textarea" rows="2" data-field="storyline_player_hook" placeholder="What players know and why they engage."></textarea></label>
-          <label>Entry actor <input type="text" class="form-text" data-field="storyline_entry_actor" placeholder="Canonical actor ID"></label>
+          <label>Entry quest giver (optional) <input type="text" class="form-text" data-field="storyline_entry_actor" placeholder="Canonical actor ID"></label>
           <label>Introduction path <select class="form-select" data-field="storyline_entry_introduction_path"><option value="direct">Direct</option><option value="brokered">Brokered</option></select></label>
           <label>Entry broker <input type="text" class="form-text" data-field="storyline_entry_broker" placeholder="Canonical broker actor ID; leave blank for direct"></label>
           <label>Entry location <input type="text" class="form-text" data-field="storyline_entry_location" placeholder="Canonical location ID"></label>
@@ -1174,9 +1174,29 @@ HTML;
           <p>Define the adventure narrative architecture, then map it into runtime scenes, conflicts, tasks, objectives, and relationship changes.</p>
           <div class="gm-storyline-wizard__tools"><strong>Canonical output:</strong> narrative beats, adventure requirements, chapters, scenes, quest dependencies, completion criteria, and conflicts.</div>
           <div class="gm-storyline-wizard__link-chips">{$editor_suite}</div>
+          <details class="gm-storyline-wizard__collection">
+            <summary>Defer optional story scaffolding</summary>
+            <p>For a straightforward story, defer any elements you do not need yet. Deferred checks are excluded from progress, not marked complete. Restore them at any time. Scenes, tasks, objectives, validation errors and warnings are unaffected. Save the draft to apply changes.</p>
+            <button type="button" class="btn btn-secondary btn-sm" data-defer-all>Defer all optional elements</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-restore-all>Restore all optional elements</button>
+            <div class="gm-storyline-wizard__fields">
+              <label><input type="checkbox" data-defer-check="content_conflicts"> Defer conflict</label>
+              <label><input type="checkbox" data-defer-check="content_decisions"> Defer branching decision</label>
+              <label><input type="checkbox" data-defer-check="narrative_beat_inciting_incident"> Defer inciting incident</label>
+              <label><input type="checkbox" data-defer-check="narrative_beat_threshold_of_no_return"> Defer threshold of no return</label>
+              <label><input type="checkbox" data-defer-check="narrative_beat_progressive_complications"> Defer progressive complications</label>
+              <label><input type="checkbox" data-defer-check="narrative_beat_crisis"> Defer all-hope-is-lost crisis</label>
+              <label><input type="checkbox" data-defer-check="narrative_beat_climax"> Defer climax</label>
+              <label><input type="checkbox" data-defer-check="narrative_beat_denouement"> Defer denouement</label>
+              <label><input type="checkbox" data-defer-check="adventure_requirement_physical_quest"> Defer physical quest</label>
+              <label><input type="checkbox" data-defer-check="adventure_requirement_antagonistic_force"> Defer antagonistic force</label>
+              <label><input type="checkbox" data-defer-check="adventure_requirement_mentor_guide"> Defer mentor or guide</label>
+              <label><input type="checkbox" data-defer-check="adventure_requirement_boon_macguffin"> Defer boon or MacGuffin</label>
+            </div>
+          </details>
           <details class="gm-storyline-wizard__collection gm-storyline-wizard__narrative-section" open>
-            <summary>Narrative architecture · six required beats</summary>
-            <p>All six beats are required. Describe both parts of each beat; the scene and object records below remain the canonical implementation of those beats.</p>
+            <summary>Narrative architecture · six beats</summary>
+            <p>Describe both parts of each applicable beat, or defer it above. The scene and object records below remain the canonical implementation of those beats.</p>
             <div class="gm-storyline-wizard__fields">
               <label>Inciting incident: disruption <textarea class="form-textarea" rows="3" data-field="narrative_inciting_disruption" placeholder="What shatters the characters' status quo?"></textarea></label>
               <label>Inciting incident: stakes <textarea class="form-textarea" rows="3" data-field="narrative_inciting_stakes" placeholder="Why must the characters answer the call?"></textarea></label>

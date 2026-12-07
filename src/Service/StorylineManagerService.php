@@ -957,6 +957,11 @@ class StorylineManagerService {
     $stages['cross_references'] = [
       'valid' => $cross_reference_errors === [],
       'errors' => $cross_reference_errors,
+      'warnings' => array_values(array_map(
+        static fn(array $finding): string => $finding['message'],
+        array_filter($cross_reference_findings, static fn(array $finding): bool => ($finding['severity'] ?? '') === 'warning'
+          && !in_array($finding['message'], $cross_reference_errors, TRUE))
+      )),
       'findings' => $cross_reference_findings,
     ];
 
@@ -1545,7 +1550,16 @@ class StorylineManagerService {
           );
         }
       }
-      if (!isset($scene_ids[$introduced_scene_id])) {
+      if ($introduced_scene_id === '') {
+        $findings[] = $this->buildNarrativeFinding(
+          'warning',
+          'DCV_NARRATIVE_CONFLICT_INTRODUCTION_MISSING',
+          "Conflict '{$conflict_id}' has no introduction scene.",
+          'metadata.storyline_analysis.conflicts.' . $conflict_index . '.introduced_scene_id',
+          $conflict_id
+        );
+      }
+      elseif (!isset($scene_ids[$introduced_scene_id])) {
         $findings[] = $this->buildNarrativeFinding(
           'error',
           'DCV_NARRATIVE_CONFLICT_INTRODUCTION_UNKNOWN',
@@ -3251,7 +3265,6 @@ class StorylineManagerService {
             $storyline,
             (array) ($storyline_data['metadata']['campaign_attachment']['actor_mappings'] ?? []),
             $room_mappings,
-            NULL,
             \Drupal::currentUser()
           )
         );
@@ -4940,7 +4953,6 @@ class StorylineManagerService {
     $first_scene_id = trim((string) ($first_scene['scene_id'] ?? ''));
 
     $primary_contact = $this->resolvePrimaryQuestGiverContact($contacts);
-    $primary_relationship = is_array($primary_contact['relationship_state'] ?? NULL) ? $primary_contact['relationship_state'] : [];
 
     $primary_quest_giver_id = trim((string) (
       $entry_point['primary_quest_giver_id']
@@ -4948,12 +4960,25 @@ class StorylineManagerService {
       ?? $definition['primary_quest_giver_id']
       ?? ''
     ));
+    if ($primary_quest_giver_id !== '') {
+      $primary_contact = [];
+      foreach ($contacts as $contact) {
+        if (is_array($contact) && ($contact['entity_id'] ?? '') === $primary_quest_giver_id) {
+          $primary_contact = $contact;
+          break;
+        }
+      }
+    }
+    $primary_relationship = is_array($primary_contact['relationship_state'] ?? NULL) ? $primary_contact['relationship_state'] : [];
     $primary_quest_giver_name = trim((string) (
       $entry_point['primary_quest_giver_name']
       ?? $primary_contact['display_name']
       ?? $definition['primary_quest_giver_name']
       ?? ''
     ));
+    if ($primary_quest_giver_name === '' && $primary_quest_giver_id !== '') {
+      $primary_quest_giver_name = trim((string) ($primary_contact['display_name'] ?? ''));
+    }
     $primary_chapter_id = trim((string) (
       $entry_point['primary_chapter_id']
       ?? $primary_relationship['chapter_id']
@@ -5000,6 +5025,9 @@ class StorylineManagerService {
         ? "{$primary_quest_giver_name} briefs the party on the storyline details."
         : ($has_quests ? 'The primary quest giver briefs the party on the storyline details.' : ''))
     ));
+    if ($detail_summary === '' && $primary_quest_giver_id !== '' && $primary_quest_giver_name !== '' && $has_quests) {
+      $detail_summary = "{$primary_quest_giver_name} briefs the party on the storyline details.";
+    }
 
     return [
       'primary_quest_giver_id' => $primary_quest_giver_id,
@@ -6064,7 +6092,15 @@ class StorylineManagerService {
       try {
         $node_goal = QuestGoalContract::fromStorylineNode($node);
         foreach ($node_goal !== NULL ? QuestGoalContract::validate($node_goal, NULL) : [] as $goal_error) {
-          $errors[] = "Questline node '{$quest_id}': {$goal_error}";
+          $message = "Questline node '{$quest_id}': {$goal_error}";
+          $errors[] = $message;
+          $findings[] = [
+            'severity' => 'error',
+            'code' => 'storyline_quest_goal_invalid',
+            'message' => $message,
+            'task_id' => $quest_id,
+            'goal_error' => $goal_error,
+          ];
         }
       }
       catch (\DomainException $e) {
@@ -6580,7 +6616,9 @@ class StorylineManagerService {
           'conflict' => $conflict_ids,
           'chapter' => $chapter_ids,
           'storyline' => array_values(array_filter([
-            trim((string) ($storyline_data['template_id'] ?? '')),
+            trim((string) (($storyline_data['schema_version'] ?? '') === self::STORYLINE_RUNTIME_SCHEMA_VERSION
+              ? ($storyline_data['metadata']['template_id'] ?? '')
+              : ($storyline_data['template_id'] ?? ''))),
             'storyline',
           ])),
           default => [],
@@ -8119,8 +8157,10 @@ class StorylineManagerService {
    */
   protected function validateStorylineCrossReferences(array $definition, array &$findings = []): array {
     $errors = [];
-    $report = static function (string $code, string $message, array $subject) use (&$errors, &$findings): void {
-      $errors[] = $message;
+    $report = static function (string $code, string $message, array $subject, bool $blocking = TRUE) use (&$errors, &$findings): void {
+      if ($blocking) {
+        $errors[] = $message;
+      }
       $findings[] = ['severity' => 'warning', 'code' => $code, 'message' => $message] + $subject;
     };
     $storyline_template_id = trim((string) ($definition['template_id'] ?? ''));
@@ -8342,6 +8382,7 @@ class StorylineManagerService {
         $storyline_template_id,
         $definition['linked_quests'] ?? [],
         $source_storyline_template_id,
+        $findings,
       )
     );
 
@@ -8379,10 +8420,18 @@ class StorylineManagerService {
       $detail_summary = trim((string) ($entry_point['detail_summary'] ?? ''));
 
       if ($has_quests && $primary_quest_giver_id === '') {
-        $errors[] = 'Storyline entry_point.primary_quest_giver_id is required.';
+        $report('storyline_entry_quest_giver_missing', 'The storyline has no primary quest giver.', [
+          'entity_type' => 'storyline_entry_point',
+          'entity_id' => 'entry_point',
+          'field' => 'primary_quest_giver_id',
+        ], FALSE);
       }
-      if ($has_quests && $primary_quest_giver_name === '') {
-        $errors[] = 'Storyline entry_point.primary_quest_giver_name is required.';
+      if ($has_quests && $primary_quest_giver_id !== '' && $primary_quest_giver_name === '') {
+        $report('storyline_entry_quest_giver_missing', 'The primary quest giver has no name.', [
+          'entity_type' => 'storyline_entry_point',
+          'entity_id' => 'entry_point',
+          'field' => 'primary_quest_giver_name',
+        ], FALSE);
       }
       if ($primary_dungeon_id === '') {
         $errors[] = 'Storyline entry_point.primary_dungeon_id is required and must reference a storyline or canonical dungeon anchor.';
@@ -8396,8 +8445,12 @@ class StorylineManagerService {
       if ($primary_location_id === '') {
         $errors[] = 'Storyline entry_point.primary_location_id is required and must reference a storyline or canonical room/location anchor.';
       }
-      if ($has_quests && $detail_summary === '') {
-        $errors[] = 'Storyline entry_point.detail_summary is required.';
+      if ($has_quests && $primary_quest_giver_id !== '' && $detail_summary === '') {
+        $report('storyline_entry_quest_giver_missing', 'The primary quest giver has no briefing summary.', [
+          'entity_type' => 'storyline_entry_point',
+          'entity_id' => 'entry_point',
+          'field' => 'detail_summary',
+        ], FALSE);
       }
       if (!in_array($introduction_path, ['direct', 'brokered'], TRUE)) {
         $errors[] = "Storyline entry_point.introduction_path must be 'direct' or 'brokered'.";
@@ -8661,6 +8714,7 @@ class StorylineManagerService {
     string $storyline_template_id,
     array $linked_quests,
     string $source_storyline_template_id = '',
+    array &$findings = [],
   ): array {
     $storyline_template_id = trim($storyline_template_id);
     if ($storyline_template_id === '') {
@@ -8724,7 +8778,14 @@ class StorylineManagerService {
     foreach (array_keys($quest_template_ids) as $quest_template_id) {
       $row = $row_map[$quest_template_id] ?? NULL;
       if (!is_array($row)) {
-        $errors[] = "Linked quest '{$quest_template_id}' is missing from canonical quest templates.";
+        $message = "Linked quest '{$quest_template_id}' is missing from canonical quest templates.";
+        $errors[] = $message;
+        $findings[] = [
+          'severity' => 'warning',
+          'code' => 'linked_quest_template_missing',
+          'message' => $message,
+          'quest_id' => $quest_template_id,
+        ];
         continue;
       }
 

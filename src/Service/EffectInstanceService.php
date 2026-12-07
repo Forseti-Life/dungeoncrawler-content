@@ -286,6 +286,20 @@ class EffectInstanceService {
       }
       $replace_query->execute();
     }
+    if (!empty($application_policy['replace_target_definition'])) {
+      $replace_query = $this->database->update(
+        'dc_effect_instances'
+      )->fields([
+        'is_active' => 0,
+        'expired' => $now,
+        'updated' => $now,
+      ])
+        ->condition('definition_id', $definition_id)
+        ->condition('target_scope_type', $scope)
+        ->condition('target_scope_id', $target_id)
+        ->condition('is_active', 1);
+      $replace_query->execute();
+    }
     $existing = $this->database->select('dc_effect_instances', 'ei')
       ->fields('ei', ['id'])
       ->condition('scope_key', $scope_key)
@@ -363,6 +377,163 @@ class EffectInstanceService {
   }
 
   /**
+   * Increment one numeric field in an active target-effect payload.
+   *
+   * @return array<string,mixed>
+   */
+  public function incrementTargetEffectPayloadNumber(
+    string $scope,
+    string $target_id,
+    string $definition_id,
+    string $payload_key,
+    float $increment,
+    ?float $maximum = NULL
+  ): array {
+    $effects = array_values(array_filter(
+      $this->listActiveTargetEffectInstances($scope, $target_id),
+      static fn(array $instance): bool =>
+        strtolower((string) ($instance['definition_id'] ?? ''))
+          === strtolower(trim($definition_id))
+    ));
+    if (count($effects) !== 1) {
+      throw new \RuntimeException(sprintf(
+        "Target %s:%s must have exactly one active '%s' effect.",
+        $scope,
+        $target_id,
+        $definition_id
+      ));
+    }
+    $effect = $effects[0];
+    $payload = is_array($effect['value_payload'] ?? NULL)
+      ? $effect['value_payload']
+      : [];
+    if (!is_numeric($payload[$payload_key] ?? NULL)) {
+      throw new \UnexpectedValueException(
+        "Effect '{$definition_id}' payload '{$payload_key}' is not numeric."
+      );
+    }
+    $new_value = (float) $payload[$payload_key] + $increment;
+    if ($maximum !== NULL) {
+      $new_value = min($new_value, $maximum);
+    }
+    $payload[$payload_key] = fmod($new_value, 1.0) === 0.0
+      ? (int) $new_value
+      : $new_value;
+    $this->database->update('dc_effect_instances')
+      ->fields([
+        'value_payload_json' => json_encode(
+          $payload,
+          JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+            | JSON_THROW_ON_ERROR
+        ),
+        'updated' => time(),
+      ])
+      ->condition('id', (int) ($effect['id'] ?? 0))
+      ->execute();
+    $updated = $this->loadEffectInstanceById(
+      (int) ($effect['id'] ?? 0)
+    );
+    if (!is_array($updated)) {
+      throw new \RuntimeException(
+        "Active effect '{$definition_id}' could not be reloaded."
+      );
+    }
+    return $updated;
+  }
+
+  public function setTargetEffectPayloadNumber(
+    string $scope,
+    string $target_id,
+    string $definition_id,
+    string $payload_key,
+    float $value
+  ): array {
+    $effects = array_values(array_filter(
+      $this->listActiveTargetEffectInstances($scope, $target_id),
+      static fn(array $instance): bool =>
+        strtolower((string) ($instance['definition_id'] ?? ''))
+          === strtolower(trim($definition_id))
+    ));
+    if (count($effects) !== 1) {
+      throw new \RuntimeException(sprintf(
+        "Target %s:%s must have exactly one active '%s' effect.",
+        $scope,
+        $target_id,
+        $definition_id
+      ));
+    }
+    $effect = $effects[0];
+    $payload = is_array($effect['value_payload'] ?? NULL)
+      ? $effect['value_payload']
+      : [];
+    $payload[$payload_key] = fmod($value, 1.0) === 0.0
+      ? (int) $value
+      : $value;
+    $this->database->update('dc_effect_instances')
+      ->fields([
+        'value_payload_json' => json_encode(
+          $payload,
+          JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+            | JSON_THROW_ON_ERROR
+        ),
+        'updated' => time(),
+      ])
+      ->condition('id', (int) ($effect['id'] ?? 0))
+      ->execute();
+    $updated = $this->loadEffectInstanceById(
+      (int) ($effect['id'] ?? 0)
+    );
+    if (!is_array($updated)) {
+      throw new \RuntimeException(
+        "Active effect '{$definition_id}' could not be reloaded."
+      );
+    }
+    return $updated;
+  }
+
+  public function appendTargetEffectPayloadListValue(
+    int $instance_id,
+    string $payload_key,
+    string $value
+  ): array {
+    $effect = $this->loadEffectInstanceById($instance_id);
+    if (!is_array($effect)) {
+      throw new \RuntimeException(
+        "Active effect instance {$instance_id} is unavailable."
+      );
+    }
+    $payload = is_array($effect['value_payload'] ?? NULL)
+      ? $effect['value_payload']
+      : [];
+    $values = array_values(array_unique(array_map(
+      'strval',
+      (array) ($payload[$payload_key] ?? [])
+    )));
+    if (!in_array($value, $values, TRUE)) {
+      $values[] = $value;
+    }
+    $payload[$payload_key] = $values;
+    $this->database->update('dc_effect_instances')
+      ->fields([
+        'value_payload_json' => json_encode(
+          $payload,
+          JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+            | JSON_THROW_ON_ERROR
+        ),
+        'updated' => time(),
+      ])
+      ->condition('id', $instance_id)
+      ->execute();
+    $updated = $this->loadEffectInstanceById($instance_id);
+    if (!is_array($updated)) {
+      throw new \RuntimeException(
+        "Active effect instance {$instance_id} could not be reloaded."
+      );
+    }
+    return $updated;
+  }
+
+  /**
    * Expire target effects matching one lifecycle trigger.
    *
    * @return array{expired_count:int,effect_instance_ids:array<int,string>,definition_ids:array<int,string>}
@@ -384,10 +555,20 @@ class EffectInstanceService {
       $duration = is_array($policy['duration'] ?? NULL)
         ? $policy['duration']
         : $policy;
-      $configured = strtolower(trim((string) (
-        $duration['trigger'] ?? $policy['trigger'] ?? ''
+      $configured = array_values(array_filter(array_map(
+        'strtolower',
+        array_map('strval', array_merge(
+          [(string) (
+            $duration['trigger'] ?? $policy['trigger'] ?? ''
+          )],
+          (array) (
+            $duration['triggers']
+            ?? $duration['additional_triggers']
+            ?? []
+          )
+        ))
       )));
-      if ($configured !== strtolower(trim($trigger))) {
+      if (!in_array(strtolower(trim($trigger)), $configured, TRUE)) {
         continue;
       }
 
@@ -859,6 +1040,7 @@ class EffectInstanceService {
     $projection = [
       'armor_class' => 0,
       'speed' => 0,
+      'saving_throw' => 0,
     ];
 
     foreach ($instances as $instance) {
@@ -884,6 +1066,10 @@ class EffectInstanceService {
         }
         if ($target === ImpactContractService::TARGET_SPEED_TOTAL) {
           $projection['speed'] += $value;
+          continue;
+        }
+        if ($target === ImpactContractService::TARGET_SAVING_THROWS_ALL) {
+          $projection['saving_throw'] += $value;
         }
       }
     }

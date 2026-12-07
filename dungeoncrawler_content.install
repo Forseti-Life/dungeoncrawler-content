@@ -4412,6 +4412,7 @@ function dungeoncrawler_content_schema() {
       'source_template_id' => ['type' => 'varchar', 'length' => 191, 'not null' => FALSE],
       'revision' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 1],
       'status' => ['type' => 'varchar', 'length' => 20, 'not null' => TRUE, 'default' => 'editing'],
+      'active_storyline_key' => ['type' => 'varchar', 'length' => 64, 'not null' => FALSE],
       'draft_payload' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
       'payload_hash' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
       'created_at' => ['type' => 'int', 'not null' => TRUE],
@@ -4423,6 +4424,7 @@ function dungeoncrawler_content_schema() {
     'primary key' => ['id'],
     'unique keys' => [
       'draft_id' => ['draft_id'],
+      'active_storyline_key' => ['active_storyline_key'],
     ],
     'indexes' => [
       'owner_status_updated' => ['owner_uid', 'status', 'updated_at'],
@@ -8112,6 +8114,7 @@ function dungeoncrawler_content_update_10270(): string {
   if (!$database->schema()->tableExists($table)) {
     return 'Campaign relationship table is not installed.';
   }
+
   $count = (int) $database->select($table)
     ->countQuery()
     ->execute()
@@ -8121,4 +8124,111 @@ function dungeoncrawler_content_update_10270(): string {
     'Removed %d seeded campaign relationship rows; canonical relationship definitions remain.',
     $count
   );
+}
+
+/**
+ * Synchronizes canonical item identities while retaining prior versions.
+ */
+function dungeoncrawler_content_update_10271(): string {
+  $storage = new \Drupal\dungeoncrawler_content\Service\CanonicalItemVersionStorage(\Drupal::database());
+  $categories = $storage->removeMatchingItemCategories();
+  $identities = $storage->synchronizeCurrentIdentities();
+  return sprintf('Removed %d duplicate item categories and synchronized IDs on %d additional definitions.', $categories, $identities);
+}
+
+/**
+ * Removes category fields that duplicate canonical item types.
+ */
+function dungeoncrawler_content_update_10272(): string {
+  $storage = new \Drupal\dungeoncrawler_content\Service\CanonicalItemVersionStorage(\Drupal::database());
+  return sprintf('Removed duplicate categories from %d canonical items.', $storage->removeMatchingItemCategories());
+}
+
+/**
+ * Fills missing types for quest-associated generated storyline items.
+ */
+function dungeoncrawler_content_update_10273(): string {
+  $storage = new \Drupal\dungeoncrawler_content\Service\CanonicalItemVersionStorage(\Drupal::database());
+  return sprintf('Filled item types on %d generated storyline items.', $storage->fillMissingStorylineQuestItemTypes());
+}
+
+/**
+ * Sets the approved level on named storyline relic placeholders.
+ */
+function dungeoncrawler_content_update_10274(): string {
+  $storage = new \Drupal\dungeoncrawler_content\Service\CanonicalItemVersionStorage(\Drupal::database());
+  return sprintf('Filled levels on %d storyline relics.', $storage->fillStorylineRelicLevels());
+}
+
+/**
+ * Normalizes known bundled equipment statistics.
+ */
+function dungeoncrawler_content_update_10275(): string {
+  $storage = new \Drupal\dungeoncrawler_content\Service\CanonicalItemVersionStorage(\Drupal::database());
+  return sprintf('Normalized statistics on %d bundled items.', $storage->normalizeBundledEquipmentStats());
+}
+
+/**
+ * Normalizes bundled shield definitions while retaining their prior versions.
+ */
+function dungeoncrawler_content_update_10276(): string {
+  $storage = new \Drupal\dungeoncrawler_content\Service\CanonicalItemVersionStorage(\Drupal::database());
+  return sprintf('Normalized statistics on %d bundled shields.', $storage->normalizeBundledShields());
+}
+
+/**
+ * Enforces one editable draft per storyline identity without discarding drafts.
+ */
+function dungeoncrawler_content_update_10277(): string {
+  $database = \Drupal::database();
+  $table = 'dungeoncrawler_content_storyline_authoring_drafts';
+  $schema = $database->schema();
+  if ($schema->fieldExists($table, 'active_storyline_key') && $schema->indexExists($table, 'active_storyline_key')) {
+    return 'Editable storyline identity index already exists.';
+  }
+  $rows = $database->select($table, 'd')
+    ->fields('d', ['draft_id', 'draft_payload', 'payload_hash'])
+    ->condition('status', 'editing')
+    ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+  $keys = [];
+  foreach ($rows as $row) {
+    $payload = json_decode((string) $row['draft_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($payload)) {
+      throw new \RuntimeException('Invalid storyline draft payload: ' . $row['draft_id']);
+    }
+    $key = \Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService::activeStorylineKey($payload);
+    if (isset($keys[$key])) {
+      throw new \RuntimeException('Duplicate editable storyline drafts: ' . $keys[$key]['draft_id'] . ', ' . $row['draft_id']);
+    }
+    $keys[$key] = ['draft_id' => $row['draft_id'], 'payload_hash' => $row['payload_hash']];
+  }
+  if (!$schema->fieldExists($table, 'active_storyline_key')) {
+    $schema->addField($table, 'active_storyline_key', [
+      'type' => 'varchar',
+      'length' => 64,
+      'not null' => FALSE,
+    ]);
+  }
+  foreach ($keys as $key => $row) {
+    $affected = $database->update($table)->fields(['active_storyline_key' => $key])
+      ->condition('draft_id', $row['draft_id'])
+      ->condition('payload_hash', $row['payload_hash'])
+      ->condition('status', 'editing')
+      ->execute();
+    if ($affected !== 1) {
+      $current = $database->select($table, 'd')
+        ->fields('d', ['active_storyline_key'])
+        ->condition('draft_id', $row['draft_id'])
+        ->condition('payload_hash', $row['payload_hash'])
+        ->condition('status', 'editing')
+        ->execute()->fetchField();
+      if ($current !== $key) {
+        throw new \RuntimeException('Storyline draft changed during identity migration: ' . $row['draft_id']);
+      }
+    }
+  }
+  if (!$schema->indexExists($table, 'active_storyline_key')) {
+    $schema->addUniqueKey($table, 'active_storyline_key', ['active_storyline_key']);
+  }
+  return sprintf('Enforced unique editable storyline identities for %d drafts.', count($keys));
 }

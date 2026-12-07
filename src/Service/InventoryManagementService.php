@@ -23,6 +23,7 @@ class InventoryManagementService {
   protected Connection $database;
   protected AccountProxyInterface $currentUser;
   protected CharacterStateService $characterStateService;
+  protected ?CombatEffectModifierService $combatEffectModifier;
 
   /**
    * Item subtypes that sell at full price (CRB Ch10: gems, art objects, raw materials).
@@ -46,11 +47,13 @@ class InventoryManagementService {
   public function __construct(
     Connection $database,
     AccountProxyInterface $current_user,
-    CharacterStateService $character_state_service
+    CharacterStateService $character_state_service,
+    ?CombatEffectModifierService $combat_effect_modifier = NULL
   ) {
     $this->database = $database;
     $this->currentUser = $current_user;
     $this->characterStateService = $character_state_service;
+    $this->combatEffectModifier = $combat_effect_modifier;
   }
 
   /**
@@ -271,7 +274,12 @@ class InventoryManagementService {
 
     $inventory['totalBulk'] = $current_bulk;
     $inventory['capacity'] = $this->getInventoryCapacity($character_id, 'character');
-    $inventory['encumbrance'] = $this->getEncumbranceStatus($current_bulk, $str_score);
+    $inventory['encumbrance'] = $this->getEncumbranceStatus(
+      $current_bulk,
+      $str_score,
+      $this->resolveBulkThresholdBonus($character_id, 'bulk_encumbered'),
+      $this->resolveBulkThresholdBonus($character_id, 'bulk_maximum')
+    );
 
     return CharacterEquipmentSlotHelper::normalizeInventory($inventory);
   }
@@ -2086,9 +2094,16 @@ class InventoryManagementService {
    * @return string
    *   Encumbrance status: 'unencumbered', 'encumbered', or 'immobilized'.
    */
-  public function getEncumbranceStatus(float $current_bulk, float $str_score): string {
-    $encumbered_threshold = floor($str_score / 2) + 5;
-    $immobilized_threshold = $str_score + 5;
+  public function getEncumbranceStatus(
+    float $current_bulk,
+    float $str_score,
+    float $encumbered_bonus = 0,
+    float $maximum_bonus = 0
+  ): string {
+    $encumbered_threshold = floor($str_score / 2) + 5
+      + max(0, $encumbered_bonus);
+    $immobilized_threshold = $str_score + 5
+      + max(0, $maximum_bonus);
     if ($current_bulk >= $immobilized_threshold) {
       return 'immobilized';
     }
@@ -2119,7 +2134,10 @@ class InventoryManagementService {
       $str_mod = floor(($str - 10) / 2);
 
       // PF2e base capacity = 10 + STR mod (max unencumbered bulk)
-      return 10 + $str_mod;
+      return 10 + $str_mod + max(
+        0,
+        $this->resolveBulkThresholdBonus($owner_id, 'bulk_maximum')
+      );
     }
 
     if ($owner_type === 'room') {
@@ -2152,6 +2170,18 @@ class InventoryManagementService {
     
     // Default capacity if not specified
     return 10.0;
+  }
+
+  private function resolveBulkThresholdBonus(
+    string $owner_id,
+    string $stat
+  ): float {
+    if ($this->combatEffectModifier === NULL) {
+      return 0;
+    }
+    return max(0, (int) (
+      $this->combatEffectModifier->resolve($owner_id, $stat)['value'] ?? 0
+    ));
   }
 
   /**

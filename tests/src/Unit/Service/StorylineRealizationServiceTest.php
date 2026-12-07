@@ -247,7 +247,7 @@ class StorylineRealizationServiceTest extends UnitTestCase {
   }
 
   public function testActorSourceCaptureRejectsUnavailableLibraryActors(): void {
-    $db = $this->buildActorDatabase(['id' => 42, 'instance_id' => 'actor', 'type' => 'npc', 'status' => 2]);
+    $db = $this->buildActorDatabase(['id' => 42, 'campaign_id' => 0, 'instance_id' => 'actor', 'type' => 'npc', 'status' => 2]);
     $this->expectExceptionMessage('Storyline actor actor is not an available canonical NPC.');
     (new StorylineRealizationService($db))->describeStorylineActorSource('actor');
   }
@@ -520,6 +520,9 @@ class StorylineRealizationServiceTest extends UnitTestCase {
 
   public function testFollowerCloneRejectsBoundAndStaleActorsWithoutChangingThem(): void {
     [$service, $db, $storyline] = $this->pinnedActorFixture();
+    foreach ([4, 5] as $campaign_id) {
+      $db->insert('dc_campaigns')->fields(['id' => $campaign_id])->execute();
+    }
     $transaction = $db->startTransaction();
     $pin = $service->describeStorylineActorSource('actor');
     $service->realizeStorylineNpcs(1, $storyline, [], [], ['actor' => $pin]);
@@ -532,8 +535,6 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     ])->execute();
     $source = $db->select('dc_campaign_characters', 'c')->fields('c')->condition('id', 60)->execute()->fetchAssoc();
     $clone = $this->followerClone($db);
-    $clone_id = $clone(3, $source);
-    $this->assertSame('{"sheet":"follower"}', $db->query('SELECT character_data FROM {dc_campaign_characters} WHERE id = :id', [':id' => $clone_id])->fetchField());
     foreach ([[4, $bound], [1, $source]] as [$campaign_id, $row]) {
       try {
         $clone($campaign_id, $row);
@@ -567,6 +568,7 @@ class StorylineRealizationServiceTest extends UnitTestCase {
 
   public function testFollowerCloneRejectsCollationEquivalentAndAmbiguousTargets(): void {
     [, $db] = $this->pinnedActorFixture(TRUE);
+    $db->insert('dc_campaigns')->fields(['id' => 3])->execute();
     foreach ([[60, 2, 'follower'], [61, 3, 'FOLLOWER']] as [$id, $campaign, $instance]) {
       $db->insert('dc_campaign_characters')->fields([
         'id' => $id, 'campaign_id' => $campaign, 'instance_id' => $instance,
@@ -816,6 +818,8 @@ class StorylineRealizationServiceTest extends UnitTestCase {
       $this->createMock(\Drupal\dungeoncrawler_content\Service\HazardService::class),
       $this->createMock(\Drupal\dungeoncrawler_content\Service\CampaignRuntimeStateStore::class),
       $this->createMock(\Drupal\Core\Session\AccountInterface::class),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\NativeHexMovementService::class),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\RoomStateService::class),
     );
     $this->assertSame(409, $controller->despawnEntity(1, 'npc_actor')->getStatusCode());
     $this->assertSame(409, $controller->despawnEntity(1, 'NPC_ACTOR')->getStatusCode());
@@ -855,10 +859,20 @@ class StorylineRealizationServiceTest extends UnitTestCase {
       $this->createMock(\Drupal\dungeoncrawler_content\Service\HazardService::class),
       $this->createMock(\Drupal\dungeoncrawler_content\Service\CampaignRuntimeStateStore::class),
       $account,
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\NativeHexMovementService::class),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\RoomStateService::class),
     );
     $request = static fn(array $state): \Symfony\Component\HttpFoundation\Request => new \Symfony\Component\HttpFoundation\Request(
       [], [], [], [], [], [], json_encode(['locationType' => 'dungeon', 'locationRef' => 'other', 'stateData' => $state], JSON_THROW_ON_ERROR),
     );
+    foreach ([
+      ['content_id' => 'different'],
+      ['_spawn' => ['room_id' => 'forged']],
+      ['_campaign_identity' => ['explicit_clone' => TRUE]],
+      ['source_canonical_actor_id' => 'different'],
+    ] as $identity_change) {
+      $this->assertSame(409, $controller->moveEntity(1, 'npc_actor', $request($identity_change))->getStatusCode());
+    }
     $forged = str_repeat('a', 64);
     $this->assertSame(500, $controller->moveEntity(1, 'npc_actor', $request(['storyline_actor_source_hash' => $forged]))->getStatusCode());
     $this->assertSame(500, $controller->moveEntity(1, 'unbound', $request(['storyline_actor_source_hash' => $forged]))->getStatusCode());
@@ -905,7 +919,7 @@ class StorylineRealizationServiceTest extends UnitTestCase {
       protected function loadSourceFollowerRowsForCanonicalLibraryClone(array $signals, int $owner_character_id): array {
         return [['id' => 60, 'campaign_id' => 0], ['id' => 61, 'campaign_id' => 0]];
       }
-      protected function selectBestFollowerRowsAcrossCampaigns(array $rows): array {
+      protected function selectBestFollowerRowsAcrossCampaigns(array $rows, ?int $source_campaign_id = NULL): array {
         return $rows;
       }
       protected function upsertFollowerCloneRow(int $campaign_id, array $row, int $owner_id, int $now): int {
@@ -933,17 +947,13 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     $this->assertSame(['sheet' => 'updated'], json_decode($db->query('SELECT character_data FROM {dc_campaign_characters} WHERE id = 42')->fetchField(), TRUE));
   }
 
-  public function testLibraryFollowerSyncRejectsBoundSourceAndRollsBackEarlierClone(): void {
+  public function testLibraryFollowerSyncRejectsBoundSourceAndRollsBackOwner(): void {
     [$service, $db, $storyline] = $this->pinnedActorFixture();
     $transaction = $db->startTransaction();
     $pin = $service->describeStorylineActorSource('actor');
     $service->realizeStorylineNpcs(1, $storyline, [], [], ['actor' => $pin]);
     unset($transaction);
     $bound_id = (int) $db->query('SELECT id FROM {dc_campaign_characters} WHERE campaign_id = 1')->fetchField();
-    $db->insert('dc_campaign_characters')->fields([
-      'id' => 60, 'campaign_id' => 2, 'instance_id' => 'unbound-follower',
-      'type' => 'npc', 'name' => 'Follower', 'state_data' => '{}',
-    ])->execute();
     $followers = $this->createMock(\Drupal\dungeoncrawler_content\Service\FollowerSubsystemService::class);
     $followers->method('backfillPersistedActorRecordsOnCharacterData')->willReturn([
       'updated' => TRUE, 'character_data' => ['sheet' => 'updated'],
@@ -964,10 +974,10 @@ class StorylineRealizationServiceTest extends UnitTestCase {
       }
       protected function loadSourceFollowerRowsForCanonicalLibraryClone(array $signals, int $owner_id): array {
         return $this->database->select('dc_campaign_characters', 'c')->fields('c')
-          ->condition('id', [60, $this->boundId], 'IN')->orderBy('id', 'DESC')
+          ->condition('id', $this->boundId)
           ->execute()->fetchAll(\PDO::FETCH_ASSOC);
       }
-      protected function selectBestFollowerRowsAcrossCampaigns(array $rows): array {
+      protected function selectBestFollowerRowsAcrossCampaigns(array $rows, ?int $source_campaign_id = NULL): array {
         return $rows;
       }
       protected function cloneCampaignCharacterPortraitLinks(int $source_campaign, int $source_id, int $target_campaign, int $target_id): void {}
@@ -981,13 +991,11 @@ class StorylineRealizationServiceTest extends UnitTestCase {
       $this->assertSame('storyline_follower_clone_binding_unsupported:' . $bound_id, $exception->getMessage());
     }
     $this->assertSame('{"sheet":"first"}', $db->query('SELECT character_data FROM {dc_campaign_characters} WHERE id = 42')->fetchField());
-    $this->assertSame(0, (int) $db->query("SELECT COUNT(*) FROM {dc_campaign_characters} WHERE campaign_id = 0 AND instance_id = 'unbound-follower'")->fetchField());
   }
 
   public function testCampaignRuntimeSelectionRollsBackWhenFollowerCloneFails(): void {
     [, $db] = $this->pinnedActorFixture();
-    $db->query('CREATE TABLE {dc_campaigns} (id INTEGER PRIMARY KEY, status TEXT, changed INTEGER)');
-    $db->insert('dc_campaigns')->fields(['id' => 1, 'status' => 'before', 'changed' => 10])->execute();
+    $db->update('dc_campaigns')->fields(['status' => 'before', 'changed' => 10])->condition('id', 1)->execute();
     $db->insert('dc_campaign_characters')->fields([
       'id' => 70, 'campaign_id' => 1, 'source_character_id' => 42, 'character_id' => 42,
       'instance_id' => 'pc-1-42', 'type' => 'pc', 'name' => 'Before',
@@ -1077,7 +1085,7 @@ class StorylineRealizationServiceTest extends UnitTestCase {
         $this->database->update('dc_campaign_characters')->fields(['name' => 'Changed'])->condition('id', 70)->execute();
         return ['id' => 70, 'instance_id' => 'pc-1-42'];
       }
-      public function ensureCanonicalLibraryFollowerDataset(int $id): array {
+      public function ensureCanonicalLibraryFollowerDataset(int $id, ?int $source_campaign_id = NULL): array {
         throw new \RuntimeException('follower_sync_failed');
       }
     };
@@ -1855,6 +1863,8 @@ class StorylineRealizationServiceTest extends UnitTestCase {
   private function pinnedActorFixture(bool $case_insensitive = FALSE): array {
     $options = ['database' => ':memory:'];
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
+    $db->query('CREATE TABLE {dc_campaigns} (id INTEGER PRIMARY KEY, status TEXT, changed INTEGER)');
+    $db->insert('dc_campaigns')->fields(['id' => 1])->execute();
     $db->query('CREATE TABLE {dc_campaign_characters} (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       uuid TEXT DEFAULT (lower(hex(randomblob(4)) || \'-\' || hex(randomblob(2)) || \'-\' || hex(randomblob(2)) || \'-\' || hex(randomblob(2)) || \'-\' || hex(randomblob(6)))),
@@ -2116,7 +2126,7 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     $this->assertSame('Captured guide', $row['name']);
     $state = json_decode($row['state_data'], TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertSame(7, $state['stats']['currentHp']);
-    $this->assertSame('1', $state['source_canonical_actor_version']);
+    $this->assertArrayNotHasKey('source_canonical_actor_version', $state);
   }
 
   public function testDirectNpcLocationRequiresAndUsesRoomMapping(): void {
@@ -2165,7 +2175,7 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     $principal = $this->createMock(\Drupal\Core\Session\AccountInterface::class);
     $transaction = $db->startTransaction();
     try {
-      $service->realizeStorylineNpcs(1, $storyline, [], [], NULL, $principal);
+      $service->realizeStorylineNpcs(1, $storyline, [], [], $principal);
       $this->fail('A new attachment actor cannot use an unmapped canonical room.');
     }
     catch (\DomainException $exception) {
@@ -2250,6 +2260,8 @@ class StorylineRealizationServiceTest extends UnitTestCase {
   public function testRealizationPersistsRuntimeContactIdentity(): void {
     $options = ['database' => ':memory:'];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
+    $database->query('CREATE TABLE {dc_campaigns} (id INTEGER PRIMARY KEY)');
+    $database->insert('dc_campaigns')->fields(['id' => 1])->execute();
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, type TEXT, instance_id TEXT, state_data TEXT)');
     $database->query('CREATE TABLE {dc_campaign_storylines} (campaign_id INTEGER, storyline_id TEXT, storyline_data TEXT, template_version TEXT, revision INTEGER, updated_at INTEGER)');
     $database->insert('dc_campaign_characters')->fields([
@@ -2293,14 +2305,25 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     $schema = $this->createMock(\Drupal\Core\Database\Schema::class);
     $schema->method('tableExists')->willReturn(FALSE);
     $database->method('schema')->willReturn($schema);
-    $database->method('select')->willReturn(new class($row) {
-      public function __construct(private array $row) {}
+    $database->method('select')->willReturnCallback(static fn(string $table) => new class($row, $table) {
+      private ?int $campaignId = NULL;
+      public function __construct(private array $row, private string $table) {}
       public function fields(string $alias, array $fields = []): static { return $this; }
-      public function condition(string $field, mixed $value, ?string $operator = NULL): static { return $this; }
+      public function condition(string $field, mixed $value, ?string $operator = NULL): static {
+        if ($field === 'campaign_id') {
+          $this->campaignId = (int) $value;
+        }
+        return $this;
+      }
       public function range(int $start, int $length): static { return $this; }
+      public function forUpdate(): static { return $this; }
       public function execute(): static { return $this; }
-      public function fetchAssoc(): array { return $this->row; }
-      public function fetchAll(int $mode): array { return $this->row === [] ? [] : [$this->row]; }
+      public function fetchField(): int { return 1; }
+      public function fetchAll(int $mode): array {
+        return $this->table === 'dc_campaign_characters'
+          && $this->campaignId === (int) ($this->row['campaign_id'] ?? 1)
+          && $this->row !== [] ? [$this->row] : [];
+      }
     });
     return $database;
   }

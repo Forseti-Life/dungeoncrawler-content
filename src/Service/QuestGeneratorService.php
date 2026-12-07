@@ -223,7 +223,7 @@ class QuestGeneratorService {
           throw new \UnexpectedValueException('storyline_quest_giver_source_unexpected:' . $template_id);
         }
         if ($giver_reference !== NULL) {
-          $giver_candidates = $this->resolvePinnedQuestGiverPolicyIds($campaign_id, $template_id, $giver_reference, $giver_actor_pin);
+          $giver_candidates = $this->resolveStorylineQuestGiverPolicyIds($campaign_id, $template_id, $giver_reference, $giver_actor_pin);
         }
       }
       $location = $this->normalizeNullableString($context['location'] ?? NULL);
@@ -1772,9 +1772,9 @@ class QuestGeneratorService {
   }
 
   /**
-   * Resolves policy IDs using a captured actor and its runtime binding.
+   * Resolves policy IDs from the campaign actor's canonical source identity.
    */
-  private function resolvePinnedQuestGiverPolicyIds(int $campaign_id, string $template_id, string $giver_reference, array $pin): array {
+  private function resolveStorylineQuestGiverPolicyIds(int $campaign_id, string $template_id, string $giver_reference, array $pin): array {
     if ($campaign_id <= 0 || !ctype_digit($giver_reference)
       || (int) $giver_reference <= 0 || (string) (int) $giver_reference !== $giver_reference) {
       throw new \UnexpectedValueException('storyline_quest_giver_binding_invalid:' . $template_id);
@@ -1783,19 +1783,15 @@ class QuestGeneratorService {
     if (!is_string($actor_id) || $actor_id === '' || trim($actor_id) !== $actor_id) {
       throw new \UnexpectedValueException('storyline_actor_source_pin_identity_invalid:' . $template_id);
     }
-    (new StorylineRealizationService($this->database))->assertStorylineActorSourcePin($actor_id, $pin);
-    $binding = (new StorylineActorSourceBindingStorage($this->database))->find((int) $giver_reference);
-    if ($binding === NULL || (int) $binding['campaign_id'] !== $campaign_id
-      || $binding['actor_id'] !== $actor_id
-      || (int) $binding['source_character_id'] !== $pin['snapshot']['source']['id']
-      || !hash_equals($pin['snapshot_hash'], $binding['source_hash'])) {
+    $source = (new \Drupal\dungeoncrawler_content\Service\Actor\CampaignActorIdentityResolver($this->database))->loadSource($actor_id);
+    $actor = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['campaign_id', 'source_character_id'])
+      ->condition('id', (int) $giver_reference)->execute()->fetchAssoc();
+    if ($source === [] || !$actor || (int) $actor['campaign_id'] !== $campaign_id
+      || (int) $actor['source_character_id'] !== (int) $source['id']) {
       throw new \UnexpectedValueException('storyline_quest_giver_binding_invalid:' . $template_id);
     }
-    $candidates = [$actor_id];
-    if (str_starts_with($actor_id, 'npc_')) {
-      $candidates[] = substr($actor_id, 4);
-    }
-    return array_values(array_filter(array_unique($candidates), static fn(string $id): bool => $id !== ''));
+    return [$actor_id];
   }
 
   /**
@@ -2759,7 +2755,7 @@ class QuestGeneratorService {
 
     // Scale XP
     if (isset($rewards_schema['xp'])) {
-      $base_xp = $rewards_schema['xp']['base'] ?? 100;
+      $base_xp = $rewards_schema['xp']['base'] ?? QuestRewardContract::DEFAULT_BASE_XP;
       $per_level_xp = $rewards_schema['xp']['per_level'] ?? 20;
       $rewards['xp'] = (int) (($base_xp + ($per_level_xp * $party_level)) * $multiplier);
     }
@@ -2810,7 +2806,7 @@ class QuestGeneratorService {
       $normalized = [];
       foreach ($items_schema as $entry) {
         if (is_string($entry) && trim($entry) !== '') {
-          $normalized[] = ['item_id' => trim($entry), 'quantity' => 1];
+          $normalized[] = QuestRewardContract::authoredItem($entry);
           continue;
         }
         if (!is_array($entry)) {

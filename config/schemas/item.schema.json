@@ -20,6 +20,13 @@
       "pattern": "^[a-z0-9]+(?:[_-][a-z0-9]+)*$",
       "description": "Unique item identifier slug used by the canonical item library."
     },
+    "content_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[a-z0-9]+(?:[_-][a-z0-9]+)*$",
+      "description": "Canonical registry identifier; when present it must match item_id."
+    },
     "name": { 
       "type": "string",
       "minLength": 1,
@@ -31,10 +38,11 @@
       "enum": [
         "weapon", "armor", "shield", "consumable", "potion", "scroll",
         "wand", "talisman", "worn_item", "held_item", "material",
-        "adventuring_gear", "relic", "artifact"
+        "adventuring_gear", "relic", "artifact", "magic_item",
+        "collectible_item", "quest_item", "vehicle"
       ]
     },
-    "level": { "type": "integer", "minimum": 0, "maximum": 25 },
+    "level": { "type": "integer", "minimum": -1, "maximum": 25 },
     "rarity": {
       "type": "string",
       "enum": ["common", "uncommon", "rare", "epic", "legendary"],
@@ -56,6 +64,30 @@
       "maxLength": 2000,
       "description": "Full text description of the item's appearance, history, and properties."
     },
+    "quest_association": {
+      "type": "string",
+      "description": "Quest template identifier associated with the item."
+    },
+    "storyline_id": {
+      "type": "string",
+      "description": "Storyline identifier recorded with the item."
+    },
+    "room_id": {
+      "type": "string",
+      "description": "Room identifier recorded with the item."
+    },
+    "ancestry_granted": {
+      "type": "boolean",
+      "description": "Whether the item was granted by ancestry."
+    },
+    "sell_taboo": {
+      "type": "boolean",
+      "description": "Whether selling the item requires GM authorization."
+    },
+    "sell_taboo_message": {
+      "type": "string",
+      "description": "Explanation shown when sale is restricted."
+    },
     "price": {
       "type": "object",
       "properties": {
@@ -74,9 +106,9 @@
       "examples": ["1", "2", "0.5", "L", "-"]
     },
     "hands": {
-      "type": "string",
-      "enum": ["0", "1", "1+", "2"],
-      "description": "Hands required to use."
+      "type": ["string", "integer", "null"],
+      "enum": ["0", "1", "1+", "2", 0, 1, 2, null],
+      "description": "Hands required to use; null means unspecified."
     },
     "weapon_stats": {
       "type": ["object", "null"],
@@ -169,11 +201,11 @@
     "armor_stats": {
       "type": ["object", "null"],
       "additionalProperties": false,
-      "description": "Armor-specific statistics. Required when item_type is 'armor'.",
+      "description": "Armor statistics; shields may retain legacy armor-only metadata here. Shield mechanics belong in shield_stats.",
       "properties": {
         "category": {
           "type": "string",
-          "enum": ["unarmored", "light", "medium", "heavy"],
+          "enum": ["unarmored", "light", "medium", "heavy", "shield"],
           "description": "Armor proficiency category."
         },
         "ac_bonus": { 
@@ -596,5 +628,12 @@
       "format": "date-time",
       "description": "Last modification timestamp."
     }
+  },
+  "if": {
+    "required": ["level"],
+    "properties": { "level": { "const": -1 } }
+  },
+  "then": {
+    "properties": { "item_type": { "const": "vehicle" } }
   }
 }

@@ -21,12 +21,15 @@ use Symfony\Component\HttpFoundation\Request;
  */
 class StorylinePlaceImageServiceTest extends UnitTestCase {
 
-  public function testDungeonEditorImageUsesCanonicalRoomPlacements(): void {
+  public function testDungeonEditorImageUsesSavedVisualMetadata(): void {
     $images = $this->createMock(ImageGenerationIntegrationService::class);
     $images->expects($this->once())->method('generateImage')
       ->with($this->callback(static fn(array $request): bool =>
         str_contains($request['prompt'], 'A busy original city.')
-        && str_contains($request['prompt'], 'market, tower')))
+        && str_contains($request['prompt'], 'Name: Stonehaven')
+        && str_contains($request['prompt'], 'Theme: city')
+        && str_contains($request['prompt'], 'Do not invent creatures')
+        && !str_contains($request['prompt'], 'market, tower')))
       ->willReturn([
         'success' => TRUE,
         'output' => ['image_data_uri' => 'data:image/png;base64,eA=='],
@@ -41,6 +44,8 @@ class StorylinePlaceImageServiceTest extends UnitTestCase {
       'dungeon_id' => 'city',
       'dungeon' => [
         'dungeon_id' => 'city',
+        'name' => 'Stonehaven',
+        'theme' => 'city',
         'description' => 'A busy original city.',
         'room_placements' => [['room_id' => 'market'], ['room_id' => 'tower']],
       ],

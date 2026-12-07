@@ -20,12 +20,13 @@ final class CanonicalDefinitionGenerationService {
 
   public function generateItemDefinition(array $arguments, array $scope): array {
     $this->assertScope($scope, 'item');
+    $item_type = $this->enum($arguments, 'item_type', GenerationVocabulary::ITEM_TYPES, 'held_item');
     $input = [
       'prompt' => $this->boundedString($arguments, 'prompt', TRUE, 1, 2000),
       'definition_id' => $this->boundedString($arguments, 'definition_id', FALSE, 0, 100),
-      'level' => $this->intRange($arguments, 'level', 0, 25, 1),
+      'level' => $this->intRange($arguments, 'level', $item_type === 'vehicle' ? -1 : 0, 25, 1),
       'rarity' => $this->enum($arguments, 'rarity', GenerationVocabulary::ITEM_RARITIES, 'common'),
-      'item_type' => $this->enum($arguments, 'item_type', GenerationVocabulary::ITEM_TYPES, 'held_item'),
+      'item_type' => $item_type,
       'seed' => $this->seed($arguments),
     ];
 
@@ -192,7 +193,7 @@ final class CanonicalDefinitionGenerationService {
       'item_id' => 'optional canonical slug; server fills if absent',
       'name' => 'string 1..200',
       'item_type' => implode('|', GenerationVocabulary::ITEM_TYPES),
-      'level' => 'integer 0..25',
+      'level' => 'integer 0..25, or -1..25 for vehicles',
       'rarity' => implode('|', GenerationVocabulary::ITEM_RARITIES),
       'traits' => ['magical', 'gen-evidence'],
       'description' => 'string <=2000',
@@ -502,6 +503,9 @@ final class CanonicalDefinitionGenerationService {
     $name = trim((string) ($payload[$name_property] ?? $payload['name'] ?? $payload['display_name'] ?? 'generated-definition'));
     if (!isset($payload[$id_property]) || trim((string) $payload[$id_property]) === '') {
       $payload[$id_property] = $this->slug($name, $seed);
+    }
+    if ($family === 'item' && !array_key_exists('content_id', $payload)) {
+      $payload['content_id'] = $payload[$id_property];
     }
     if ($family === 'actor' && isset($payload['state_data']) && is_array($payload['state_data'])) {
       $state = $payload['state_data'];

@@ -21,6 +21,16 @@ final class DungeonValidationTroubleshootingGuide {
       'scope_rule' => 'Resolve only this Dungeon Editor finding and its required dependency.',
       'code_change_required' => FALSE,
     ];
+    if (($finding['code'] ?? '') === 'site_contents_empty') {
+      $packet['workflow'] = 'empty_site_warning_review';
+      $packet['resolution'] = 'Add content if desired, or ask the GM to accept this warning to defer the contents and encounters progress check. The author can also use Review warnings. The decision is reversible and does not waive errors.';
+      foreach ((array) ($context->status()['stages'] ?? []) as $stage) {
+        if (($stage['stage'] ?? NULL) === 4) {
+          $packet['deferred'] = (bool) ($stage['metrics']['empty_site_deferred'] ?? FALSE);
+          break;
+        }
+      }
+    }
     if (($finding['code'] ?? '') === 'district_building_near_street_edge'
       || ($finding['code'] ?? '') === 'district_building_no_street_access') {
       $street_placements = array_values(array_filter(

@@ -93,7 +93,7 @@ class CharacterPortraitGenerationService {
     if (!$force_regenerate && $this->hasExistingPortrait($character_id, $campaign_id)) {
       $existing_url = $this->withWritablePortraitActor(
         $character_id,
-        fn(): string => $this->syncExistingPortraitUrl($character_id, $campaign_id),
+        fn(): string => $this->syncExistingPortraitUrl($character_id, $campaign_id, $owner_uid),
       );
       return [
         'attempted' => FALSE,
@@ -189,7 +189,7 @@ class CharacterPortraitGenerationService {
     $storage = $this->withWritablePortraitActor($character_id, function () use ($result, $payload, $character_id, $owner_uid, $campaign_id): array {
       $reused_storage = $this->reuseCachedPromptImage($result, $payload, $character_id, $owner_uid, $campaign_id);
       if (is_array($reused_storage)) {
-        $this->syncLegacyPortraitColumn($character_id, (string) ($reused_storage['url'] ?? ''));
+        $this->syncLegacyPortraitColumn($character_id, (string) ($reused_storage['url'] ?? ''), $owner_uid);
         return $reused_storage;
       }
       $storage = $this->generatedImageRepository->persistGeneratedImage($result, [
@@ -203,7 +203,7 @@ class CharacterPortraitGenerationService {
         'visibility' => 'owner',
         'is_primary' => 1,
       ]);
-      $this->syncLegacyPortraitColumn($character_id, (string) ($storage['url'] ?? ''));
+      $this->syncLegacyPortraitColumn($character_id, (string) ($storage['url'] ?? ''), $owner_uid);
       return $storage;
     });
     return [
@@ -365,7 +365,7 @@ class CharacterPortraitGenerationService {
   /**
    * Sync an existing generated portrait URL into the legacy portrait column.
    */
-  private function syncExistingPortraitUrl(int $character_id, ?int $campaign_id): string {
+  private function syncExistingPortraitUrl(int $character_id, ?int $campaign_id, int $owner_uid): string {
     $images = $this->generatedImageRepository->loadImagesForObject(
       'dc_campaign_characters',
       (string) $character_id,
@@ -381,25 +381,35 @@ class CharacterPortraitGenerationService {
       $url = $images[0]['url'];
     }
 
-    $this->syncLegacyPortraitColumn($character_id, $url);
+    $this->syncLegacyPortraitColumn($character_id, $url, $owner_uid);
     return $url;
   }
 
   /**
    * Writes the generated portrait URL into the legacy character row.
    */
-  private function syncLegacyPortraitColumn(int $character_id, string $portrait_url): void {
+  private function syncLegacyPortraitColumn(int $character_id, string $portrait_url, int $owner_uid): void {
     $portrait_url = trim($portrait_url);
     if ($character_id <= 0 || $portrait_url === '') {
       return;
     }
 
-    $this->database->update('dc_campaign_characters')
-      ->fields([
-        'portrait' => $portrait_url,
-      ])
-      ->condition('id', $character_id)
-      ->execute();
+    $actor = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', ['uuid', 'version', 'portrait'])
+      ->condition('id', $character_id)->forUpdate()->execute()->fetchAssoc();
+    if (!$actor) {
+      throw new \OutOfBoundsException('storyline_actor_portrait_actor_missing:' . $character_id);
+    }
+    if ((string) ($actor['portrait'] ?? '') === $portrait_url) {
+      return;
+    }
+    $principal = \Drupal::entityTypeManager()->getStorage('user')->load($owner_uid);
+    if (!$principal) {
+      throw new \UnexpectedValueException('actor_portrait_principal_missing:' . $owner_uid);
+    }
+    \Drupal::service('dungeoncrawler_content.actor_command_processor')->commitPrepared(
+      (string) $actor['uuid'], (int) $actor['version'], 'actor.portrait.update', ['portrait' => $portrait_url], $principal
+    );
   }
 
   /**

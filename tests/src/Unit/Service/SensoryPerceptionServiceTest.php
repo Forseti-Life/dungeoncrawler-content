@@ -80,6 +80,65 @@ class SensoryPerceptionServiceTest extends UnitTestCase {
     $this->assertFalse($too_far['available']);
   }
 
+  public function testNegateAromaBlocksPassiveScentDetection(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')
+      ->willReturn([[
+        'definition_id' => 'spell-negate-aroma',
+        'value_payload' => [
+          'kind' => 'sensory_emission_suppression',
+          'senses' => ['scent'],
+          'suppresses_special_abilities' => TRUE,
+        ],
+      ]]);
+    $effects = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+    $service = new SensoryPerceptionService($effects);
+    $observer = [
+      'entity_id' => 'tracker',
+      'position_q' => 0,
+      'position_r' => 0,
+      'sensory' => [
+        'scent' => [
+          'precision' => 'precise',
+          'range_ft' => 30,
+          'special' => TRUE,
+        ],
+      ],
+    ];
+    $target = [
+      'entity_id' => 'hidden',
+      'position_q' => 1,
+      'position_r' => 0,
+    ];
+
+    $result = $service->resolveCheckContext(
+      $observer,
+      $target,
+      ['sense' => 'scent', 'actor_detection' => TRUE]
+    );
+
+    $this->assertFalse($result['available']);
+    $this->assertSame('sense_blocked', $result['denial_reason']);
+    $this->assertSame(0, $result['effective_range_ft']);
+    $this->assertSame(
+      'undetected',
+      $service->resolveDetectionState(
+        $observer,
+        array_replace($target, [
+          'invisible' => TRUE,
+          'silenced' => TRUE,
+        ]),
+        []
+      )
+    );
+  }
+
   public function testBullhornRangeRequiresExplicitUseAndIsQuantized(): void {
     $lifecycle = $this->createMock(EffectLifecycleService::class);
     $lifecycle->method('activeTargetEffects')->willReturn([[

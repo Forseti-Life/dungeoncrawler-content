@@ -29,7 +29,7 @@
  */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261206-scope-fade-1';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261206-los-2';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
 import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-terrain-texture-wire-1';
 import {
@@ -46,7 +46,7 @@ import {
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
 } from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
-import { renderEditorDraftStatus } from './EditorDraftStatusCard.js?v=20261202-district-room-list-3';
+import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261207-district-warning-sidebar-1';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -174,6 +174,11 @@ export class DungeonEditorShell {
     this._dom = {};
     this._resizeObserver = null;
     this._busy = false;
+    this._draftLoadPromise = null;
+    this._warningQueue = [];
+    this._warningQueueActive = false;
+    this._warningNeedsRefresh = false;
+    this._pendingWarningIds = new Set();
     this._waitingOnGenerator = false;
 
     /**
@@ -224,7 +229,7 @@ export class DungeonEditorShell {
     const initialDraftId = new URLSearchParams(window.location.search).get('draft_id');
     if (initialDraftId) {
       this._setLoadState('Loading dungeon draft…', 'loading');
-      this._createOrLoadDraft(null, initialDraftId);
+      this._trackDraftLoad(this._createOrLoadDraft(null, initialDraftId));
     } else if (initialDungeonId) {
       this.loadDungeon(initialDungeonId);
     } else {
@@ -260,11 +265,24 @@ export class DungeonEditorShell {
   // ---------------------------------------------------------------------------
 
   async loadDungeon(dungeonId) {
-    return this._createOrLoadDraft(dungeonId ? String(dungeonId) : null);
+    return this._trackDraftLoad(this._createOrLoadDraft(dungeonId ? String(dungeonId) : null));
   }
 
   async newDungeon() {
-    return this._createOrLoadDraft(null);
+    return this._trackDraftLoad(this._createOrLoadDraft(null));
+  }
+
+  _trackDraftLoad(promise) {
+    const tracked = Promise.resolve(promise);
+    this._draftLoadPromise = tracked;
+    this._setGmState('Waiting on the district editor to finish loading…');
+    const clear = () => {
+      if (this._draftLoadPromise === tracked) {
+        this._draftLoadPromise = null;
+      }
+    };
+    tracked.then(clear, clear);
+    return tracked;
   }
 
   /**
@@ -516,6 +534,7 @@ export class DungeonEditorShell {
       gmForm: q('[data-dungeon-editor-gm-form]'),
       gmInput: q('[data-dungeon-editor-gm-input]'),
       gmDryRun: q('[data-dungeon-editor-gm-dry-run]'),
+      gmSend: q('[data-dungeon-editor-action="gm-send"]'),
     };
   }
 
@@ -1329,11 +1348,11 @@ export class DungeonEditorShell {
       this._setStatus('Load a dungeon first.', 'error');
       return;
     }
-    if (separator < 1) return this._createOrLoadDraft(dungeonId);
+    if (separator < 1) return this.loadDungeon(dungeonId);
     const kind = selected.slice(0, separator);
     const id = selected.slice(separator + 1);
-    if (kind === 'draft') return this._createOrLoadDraft(dungeonId, id);
-    if (kind === 'published_version') return this._createOrLoadDraft(dungeonId, null, id);
+    if (kind === 'draft') return this._trackDraftLoad(this._createOrLoadDraft(dungeonId, id));
+    if (kind === 'published_version') return this._trackDraftLoad(this._createOrLoadDraft(dungeonId, null, id));
     this._setStatus('The selected dungeon history entry is invalid.', 'error');
   }
 
@@ -2585,6 +2604,14 @@ export class DungeonEditorShell {
     const context = this._gm?.context;
     const status = context?.current_state ?? this.draft?.authoring_status ?? null;
     renderEditorDraftStatus(this._dom.gmStatus, status, {
+      warningBusy: this._warningNeedsRefresh || (this._busy && !this._warningQueueActive),
+      warningNotice: this._warningNeedsRefresh
+        ? 'The server may still be processing a warning decision. Reload the page before trying again.'
+        : (this._warningQueueActive
+          ? 'Waiting on the server to save warning decisions. You can queue other warnings.'
+          : ''),
+      pendingWarningIds: this._pendingWarningIds,
+      onWarningDecision: (id, accepted, snapshot) => this._decideWarning(id, accepted, snapshot),
       onRevalidate: async (kind, id) => {
         if (kind !== 'room') {
           return null;
@@ -2657,8 +2684,7 @@ export class DungeonEditorShell {
    *
    * A message whose first token is a registered tool name is an explicit tool
    * call (`<tool_name> {json arguments}`). Anything else is a natural-language
-   * intent, which the harness may only answer with a read-only tool run or an
-   * explicit proposal; it can never mutate directly.
+   * intent, which the harness routes according to the author's request.
    */
   _parseGmMessage(raw) {
     return parseEditorGmMessage(raw, this._gm?.manifest);
@@ -2666,6 +2692,10 @@ export class DungeonEditorShell {
 
   async _submitGmMessage() {
     const raw = this._dom.gmInput?.value || '';
+    if (this._draftLoadPromise) {
+      this._setGmState('Waiting on the district editor to finish loading…');
+      await this._draftLoadPromise;
+    }
     if (!this.draft?.draft_id) {
       const fallbackDungeonId = this._dom.dungeonSelect?.value || this.settings.selectedDungeonId || '';
       if (fallbackDungeonId) {
@@ -2834,7 +2864,9 @@ export class DungeonEditorShell {
     }
 
     const applied = envelope.tool_result?.final_revision;
-    if (Number.isInteger(applied) && !dryRun && applied !== this.model?.revision) {
+    if (envelope.tool_result?.tool === 'decide_dungeon_warnings' && envelope.tool_result.saved && !dryRun) {
+      await this.refresh().catch((err) => this._showError(err, 'Reload after warning review failed'));
+    } else if (Number.isInteger(applied) && !dryRun && applied !== this.model?.revision) {
       // Assistant-applied commands join the same undo history as manual ones.
       (envelope.tool_result.receipts || []).forEach((receipt) => {
         if (receipt.command_type === 'undo') {
@@ -2925,14 +2957,87 @@ export class DungeonEditorShell {
   // Status / transport
   // ---------------------------------------------------------------------------
 
+  async _decideWarning(id, accepted, snapshot) {
+    const state = this._gm.context?.current_state ?? this.draft?.authoring_status ?? null;
+    if (this._warningNeedsRefresh
+      || (!this._warningQueueActive && this._busy)
+      || !this.draft?.draft_id
+      || this.draft.draft_id !== snapshot?.draft_id
+      || snapshot !== state
+      || this._pendingWarningIds.has(id)) {
+      return;
+    }
+    this._warningQueue.push({ id, accepted, snapshot });
+    this._pendingWarningIds.add(id);
+    if (this._warningQueueActive) {
+      this._renderGmContext();
+      return;
+    }
+    this._warningQueueActive = true;
+    this._setBusy(true);
+    this._renderGmContext();
+    let message;
+    try {
+      while (this._warningQueue.length) {
+        const next = this._warningQueue[0];
+        const current = this._gm.context?.current_state ?? this.draft?.authoring_status ?? null;
+        if (current?.draft_id !== this.draft.draft_id
+          || current?.revision !== next.snapshot.revision
+          || current?.reviewable_warnings?.[next.id]?.accepted !== next.accepted) {
+          throw new Error('The draft or warning changed.');
+        }
+        const response = await this._postJson(this._draftUrl('warningDecision'), {
+          expected_revision: current.revision,
+          warning_ids: Object.keys(current.reviewable_warnings),
+          warning_id: next.id,
+          expected_accepted: next.accepted,
+          decision: next.accepted ? 'reopen' : 'accept',
+        });
+        const result = response.data;
+        const changed = result?.current_state?.reviewable_warnings?.[next.id];
+        if (!result?.saved || !result.current_state || changed?.accepted !== !next.accepted) {
+          throw new Error('The server did not confirm the warning decision.');
+        }
+        this._warningQueue.shift();
+        this._pendingWarningIds.delete(next.id);
+        this.draft.authoring_status = result.current_state;
+        if (this._gm.context) {
+          this._gm.context.current_state = result.current_state;
+        }
+        this._renderGmContext();
+        message = result.assistant_response;
+      }
+      if (message) this._setStatus(message, 'info');
+    } catch (error) {
+      this._warningNeedsRefresh = true;
+      message = `Warning decision failed: ${error.message}. Refresh the editor before trying again.`;
+      this._warningQueue.length = 0;
+      this._pendingWarningIds.clear();
+      this._showError(error, 'Warning decision failed');
+    } finally {
+      this._warningQueueActive = false;
+      this._setBusy(false);
+      if (this._warningNeedsRefresh) this._renderGmContext();
+    }
+    const notice = this.container.querySelector('[data-editor-warning-notice]');
+    if (notice) notice.textContent = message;
+  }
+
   _setBusy(busy) {
     this._busy = busy;
-    [this._dom.loadBtn, this._dom.newBtn, this._dom.dungeonSelect, this._dom.historyBtn, this._dom.historySelect, this._dom.publishButton, this._dom.publishShortcutButton, this._dom.generateBtn].forEach((el) => {
+    [this._dom.loadBtn, this._dom.newBtn, this._dom.dungeonSelect, this._dom.historyBtn, this._dom.historySelect, this._dom.publishButton, this._dom.publishShortcutButton, this._dom.generateBtn, this._dom.gmSend].forEach((el) => {
       if (el) {
         el.disabled = busy;
       }
     });
     if (this._dom.placeImageBtn) this._dom.placeImageBtn.disabled = busy || !this.model;
+    setInlineWarningAvailability(
+      this.container.querySelector('[data-editor-warning-review]'),
+      busy && !this._warningQueueActive,
+      this._warningQueueActive
+        ? 'Waiting on the server to save warning decisions. You can queue other warnings.'
+        : (busy ? 'Waiting on the district editor to finish its current operation.' : ''),
+    );
     if (this._dom.generateBtn) {
       this._dom.generateBtn.textContent = busy && this._waitingOnGenerator ? 'Waiting on generator (LLM)…' : 'Generate dungeon plan';
     }

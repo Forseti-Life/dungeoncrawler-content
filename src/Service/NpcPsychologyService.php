@@ -5,6 +5,7 @@ namespace Drupal\dungeoncrawler_content\Service;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\IntegrityConstraintViolationException;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
+use Drupal\dungeoncrawler_content\Service\Actor\CampaignActorIdentityResolver;
 use Drupal\ai_conversation\Service\AIApiService;
 use Psr\Log\LoggerInterface;
 
@@ -124,35 +125,40 @@ class NpcPsychologyService {
    *   Profile data or NULL if not found.
    */
   public function loadProfile(int $campaign_id, string $entity_ref): ?array {
-    try {
-      $candidates = $this->buildEntityRefCandidates($entity_ref);
-      $query = $this->database->select('dc_psychology', 'p')
-        ->fields('p')
-        ->condition('campaign_id', $campaign_id);
-      $match = $query->orConditionGroup()
-        ->condition('entity_ref', $candidates, 'IN')
-        ->condition('actor_instance_id', $candidates, 'IN');
-      $row = $query
-        ->condition($match)
-        ->orderBy('updated', 'DESC')
-        ->range(0, 1)
-        ->execute()
-        ->fetchAssoc();
-
-      if (!$row) {
-        return NULL;
-      }
-
-      $profile = $this->hydrateProfile($row);
-      $profile_ref = trim((string) ($row['actor_instance_id'] ?? $row['entity_ref'] ?? $entity_ref));
-      $this->repairStoredProfileStructure($campaign_id, $profile_ref, $row, $profile);
-    }
-    catch (\Exception $e) {
-      $this->logger->error('Failed to load NPC psychology: @err', ['@err' => $e->getMessage()]);
+    $actor = $this->loadCanonicalActor($campaign_id, $entity_ref);
+    if ($actor === NULL) {
       return NULL;
     }
+    $row = $this->findProfileRow($campaign_id, $actor);
+    if ($row === NULL) {
+      return NULL;
+    }
+    $profile = $this->hydrateProfile($row);
+    $this->repairStoredProfileStructure($campaign_id, (string) $actor['instance_id'], $row, $profile);
+    return $this->projectCanonicalActorProfile($campaign_id, (string) $actor['instance_id'], $profile);
+  }
 
-    return $this->projectCanonicalActorProfile($campaign_id, $entity_ref, $profile);
+  private function findProfileRow(int $campaign_id, array $actor): ?array {
+    $query = $this->database->select('dc_psychology', 'p')->fields('p')
+      ->condition('campaign_id', $campaign_id);
+    $match = $query->orConditionGroup()
+      ->condition('campaign_character_id', (int) $actor['id'])
+      ->condition('actor_instance_id', (string) $actor['instance_id'])
+      ->condition('entity_ref', (string) $actor['instance_id']);
+    $rows = $query->condition($match)->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($rows) > 1) {
+      throw new \UnexpectedValueException('actor_psychology_identity_ambiguous:' . $actor['instance_id']);
+    }
+    $row = $rows[0] ?? NULL;
+    if ($row !== NULL && (int) ($row['campaign_character_id'] ?? 0) > 0
+      && (int) $row['campaign_character_id'] !== (int) $actor['id']) {
+      throw new \UnexpectedValueException('actor_psychology_identity_conflict:' . $actor['instance_id']);
+    }
+    if ($row !== NULL && !empty($row['actor_instance_id'])
+      && $row['actor_instance_id'] !== $actor['instance_id']) {
+      throw new \UnexpectedValueException('actor_psychology_identity_conflict:' . $actor['instance_id']);
+    }
+    return $row;
   }
 
   /**
@@ -197,7 +203,7 @@ class NpcPsychologyService {
    * Create a new psychology profile from seed data.
    */
   protected function createProfile(int $campaign_id, string $entity_ref, array $seed_data): array {
-    $actor = $this->resolveOrCreateCanonicalActor($campaign_id, $entity_ref, $seed_data);
+    $actor = $this->requireCampaignActor($campaign_id, $entity_ref);
     $canonical_ref = (string) ($actor['instance_id'] ?? '');
     if ($canonical_ref === '') {
       throw new \RuntimeException(sprintf(
@@ -289,23 +295,11 @@ class NpcPsychologyService {
       throw $e;
     }
 
-    return $this->loadProfile($campaign_id, $canonical_ref) ?? [
-      'campaign_id' => $campaign_id,
-      'campaign_character_id' => (int) ($actor['id'] ?? 0),
-      'actor_instance_id' => $canonical_ref,
-      'actor_type' => (string) ($actor['type'] ?? 'npc'),
-      'entity_ref' => $canonical_ref,
-      'display_name' => $display_name,
-      'character_sheet' => $character_sheet,
-      'attitude' => $initial_attitude,
-      'personality_axes' => $personality,
-      'personality_traits' => $traits,
-      'motivations' => $motivations,
-      'fears' => $fears,
-      'bonds' => $bonds,
-      'inner_monologue' => [],
-      'attitude_history' => [],
-    ];
+    $profile = $this->loadProfile($campaign_id, $canonical_ref);
+    if ($profile === NULL) {
+      throw new \UnexpectedValueException('actor_psychology_write_missing:' . $canonical_ref);
+    }
+    return $profile;
   }
 
   /**
@@ -331,23 +325,12 @@ class NpcPsychologyService {
 
     $fields['updated'] = time();
 
-    try {
-      $candidates = $this->buildEntityRefCandidates($entity_ref);
-      $query = $this->database->update('dc_psychology')
-        ->fields($fields)
-        ->condition('campaign_id', $campaign_id);
-      $match = $query->orConditionGroup()
-        ->condition('entity_ref', $candidates, 'IN')
-        ->condition('actor_instance_id', $candidates, 'IN');
-      $affected = $query
-        ->condition($match)
-        ->execute();
-      return $affected > 0;
-    }
-    catch (\Exception $e) {
-      $this->logger->error('Failed to update NPC psychology: @err', ['@err' => $e->getMessage()]);
+    $actor = $this->loadCanonicalActor($campaign_id, $entity_ref);
+    if ($actor === NULL || ($row = $this->findProfileRow($campaign_id, $actor)) === NULL) {
       return FALSE;
     }
+    return $this->database->update('dc_psychology')->fields($fields)
+      ->condition('id', (int) $row['id'])->condition('campaign_id', $campaign_id)->execute() > 0;
   }
 
   // -------------------------------------------------------------------------
@@ -1425,7 +1408,9 @@ class NpcPsychologyService {
         continue;
       }
 
-      $ref = $entity['entity_ref']['content_id']
+      $ref = $entity['entity_instance_id']
+        ?? $entity['instance_id']
+        ?? $entity['entity_ref']['content_id']
         ?? $entity['entity_ref']
         ?? $entity['entity_instance_id']
         ?? NULL;
@@ -1799,398 +1784,27 @@ class NpcPsychologyService {
   }
 
   /**
-   * Build acceptable reference candidates for canonical actor/profile lookup.
+   * Require an actor created by the campaign actor authority.
    *
-   * @return array<int, string>
-   */
-  protected function buildEntityRefCandidates(string $entity_ref): array {
-    $entity_ref = trim($entity_ref);
-    if ($entity_ref === '') {
-      return [];
-    }
-
-    $candidates = [$entity_ref];
-    if (!str_starts_with($entity_ref, 'npc_')) {
-      $candidates[] = 'npc_' . $entity_ref;
-    }
-    elseif (str_starts_with($entity_ref, 'npc_')) {
-      $unprefixed = substr($entity_ref, 4);
-      if ($unprefixed !== '') {
-        $candidates[] = $unprefixed;
-      }
-    }
-
-    return array_values(array_unique(array_filter($candidates, static fn($value): bool => trim((string) $value) !== '')));
-  }
-
-  /**
-   * Resolve or create canonical actor row for psychology ownership.
-   *
-   * @param array<string, mixed> $seed_data
    * @return array<string, mixed>
    */
-  protected function resolveOrCreateCanonicalActor(int $campaign_id, string $entity_ref, array $seed_data = []): array {
-    $candidates = $this->buildEntityRefCandidates($entity_ref);
-    if ($candidates === []) {
-      throw new \InvalidArgumentException('Psychology profile requires a non-empty actor entity_ref.');
-    }
-
+  protected function requireCampaignActor(int $campaign_id, string $entity_ref): array {
     $row = $this->loadCanonicalActor($campaign_id, $entity_ref);
     if ($row !== NULL) {
-      return $this->applyRoomScopedLocationFromSeed($campaign_id, $row, $seed_data);
+      return $row;
     }
-
-    $display_name = trim((string) ($seed_data['display_name'] ?? ''));
-    if ($display_name !== '') {
-      $name_matches = $this->database->select('dc_campaign_characters', 'c')
-        ->fields('c')
-        ->condition('campaign_id', $campaign_id)
-        ->condition('name', $display_name)
-        ->range(0, 2)
-        ->execute()
-        ->fetchAll(\PDO::FETCH_ASSOC);
-      if (count($name_matches) === 1) {
-        return $this->applyRoomScopedLocationFromSeed($campaign_id, $name_matches[0], $seed_data);
-      }
-    }
-
-    $actor_type = $this->inferActorType($entity_ref, $seed_data);
-    if ($actor_type === 'pc') {
-      throw new \RuntimeException(sprintf(
-        'Psychology profile requires canonical PC actor row, but none exists for campaign_id=%d entity_ref=%s.',
-        $campaign_id,
-        $entity_ref
-      ));
-    }
-
-    return $this->createCanonicalActorRow($campaign_id, $entity_ref, $seed_data, $actor_type);
+    throw new \RuntimeException(sprintf(
+      'Psychology profile requires an existing campaign actor for campaign_id=%d entity_ref=%s.',
+      $campaign_id,
+      $entity_ref
+    ));
   }
 
   /**
    * Read the same canonical actor for profile creation and prompt projection.
    */
   protected function loadCanonicalActor(int $campaign_id, string $entity_ref): ?array {
-    $row = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c')
-      ->condition('campaign_id', $campaign_id)
-      ->condition('instance_id', $this->buildEntityRefCandidates($entity_ref), 'IN')
-      ->orderBy('updated', 'DESC')
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
-    return is_array($row) ? $row : NULL;
-  }
-
-  /**
-   * Infer actor type from seed payload and identifier.
-   *
-   * @param array<string, mixed> $seed_data
-   */
-  protected function inferActorType(string $entity_ref, array $seed_data = []): string {
-    $role = strtolower(trim((string) ($seed_data['role'] ?? '')));
-    $entity_type = strtolower(trim((string) ($seed_data['entity_type'] ?? '')));
-    if ($entity_type === 'pc' || $role === 'player' || str_starts_with($entity_ref, 'pc-')) {
-      return 'pc';
-    }
-    return 'npc';
-  }
-
-  /**
-   * Create a canonical actor row for a non-PC entity that needs psychology state.
-   *
-   * @param array<string, mixed> $seed_data
-   * @return array<string, mixed>
-   */
-  protected function createCanonicalActorRow(int $campaign_id, string $entity_ref, array $seed_data, string $actor_type = 'npc'): array {
-    $instance_id = str_starts_with($entity_ref, 'npc_') ? $entity_ref : 'npc_' . $entity_ref;
-    $name = trim((string) ($seed_data['display_name'] ?? $seed_data['name'] ?? $entity_ref));
-    if ($name === '') {
-      $name = $instance_id;
-    }
-
-    $stats = is_array($seed_data['stats'] ?? NULL) ? $seed_data['stats'] : [];
-    $role = trim((string) ($seed_data['role'] ?? 'npc'));
-    if ($role === '') {
-      $role = 'npc';
-    }
-
-    $now = time();
-    $state_data = [
-      'content_id' => $entity_ref,
-      'role' => $role,
-      'description' => (string) ($seed_data['description'] ?? ''),
-      'backstory' => (string) ($seed_data['backstory'] ?? ''),
-      'stats' => $stats,
-    ];
-    $character_data = [
-      'name' => $name,
-      'type' => $actor_type,
-      'role' => $role,
-      'level' => (int) ($seed_data['level'] ?? 1),
-      'description' => (string) ($seed_data['description'] ?? ''),
-      'backstory' => (string) ($seed_data['backstory'] ?? ''),
-      'stats' => $stats,
-    ];
-    $location_seed = $this->normalizeCanonicalActorLocationSeed($seed_data);
-
-    $actor_id = (int) $this->database->insert('dc_campaign_characters')
-      ->fields([
-        'campaign_id' => $campaign_id,
-        'character_id' => 0,
-        'source_character_id' => NULL,
-        'uid' => 0,
-        'role' => $role,
-        'is_active' => 1,
-        'joined' => $now,
-        'instance_id' => $instance_id,
-        'type' => $actor_type,
-        'state_data' => json_encode($state_data, JSON_UNESCAPED_UNICODE),
-        'location_type' => $location_seed['location_type'],
-        'location_ref' => $location_seed['location_ref'],
-        'updated' => $now,
-        'name' => $name,
-        'level' => max(1, (int) ($seed_data['level'] ?? 1)),
-        'ancestry' => (string) ($seed_data['ancestry'] ?? ''),
-        'class' => (string) ($seed_data['class'] ?? ''),
-        'character_data' => json_encode($character_data, JSON_UNESCAPED_UNICODE),
-        'default_character_data' => NULL,
-        'default_locations' => NULL,
-        'portrait' => NULL,
-        'status' => 1,
-        'created' => $now,
-        'changed' => $now,
-        'hp_current' => (int) ($stats['currentHp'] ?? $stats['hp'] ?? 0),
-        'hp_max' => (int) ($stats['maxHp'] ?? $stats['hp'] ?? 0),
-        'armor_class' => (int) ($stats['ac'] ?? 10),
-        'experience_points' => 0,
-        'position_q' => 0,
-        'position_r' => 0,
-        'position_h3' => strtolower(trim((string) (
-          $seed_data['position_h3']
-          ?? $seed_data['position']['h3_index_res14']
-          ?? $seed_data['position']['h3_index']
-          ?? ''
-        ))),
-        'last_room_id' => $location_seed['last_room_id'],
-        'version' => 1,
-        'lifecycle_state' => $role === 'merchant' ? 'campaign_merchant' : 'campaign_npc',
-      ])
-      ->execute();
-
-    $row = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c')
-      ->condition('id', $actor_id)
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
-    if (!is_array($row) || empty($row)) {
-      throw new \RuntimeException(sprintf(
-        'Failed to create canonical actor row for campaign_id=%d instance_id=%s.',
-        $campaign_id,
-        $instance_id
-      ));
-    }
-    return $row;
-  }
-
-  /**
-   * Promote global NPC actor rows to room scope when room context is available.
-   *
-   * @param array<string, mixed> $row
-   * @param array<string, mixed> $seed_data
-   *
-   * @return array<string, mixed>
-   */
-  protected function applyRoomScopedLocationFromSeed(int $campaign_id, array $row, array $seed_data): array {
-    $location_seed = $this->normalizeCanonicalActorLocationSeed($seed_data);
-    if ($location_seed['location_type'] !== 'room' || $location_seed['location_ref'] === '') {
-      return $row;
-    }
-
-    $actor_id = (int) ($row['id'] ?? 0);
-    $actor_type = strtolower(trim((string) ($row['type'] ?? '')));
-    $current_location_type = strtolower(trim((string) ($row['location_type'] ?? '')));
-    $current_location_ref = trim((string) ($row['location_ref'] ?? ''));
-    $current_last_room_id = trim((string) ($row['last_room_id'] ?? ''));
-    $is_unscoped = in_array($current_location_type, ['', 'global', 'roster'], TRUE)
-      && $current_location_ref === ''
-      && $current_last_room_id === '';
-    if ($actor_id <= 0 || $actor_type !== 'npc' || !$is_unscoped) {
-      return $row;
-    }
-
-    $room_id = trim((string) ($location_seed['last_room_id'] ?? $location_seed['location_ref'] ?? ''));
-    $position_q = isset($seed_data['position']['q']) && is_numeric($seed_data['position']['q'])
-      ? (int) $seed_data['position']['q']
-      : (isset($seed_data['position_q']) && is_numeric($seed_data['position_q']) ? (int) $seed_data['position_q'] : (int) ($row['position_q'] ?? 0));
-    $position_r = isset($seed_data['position']['r']) && is_numeric($seed_data['position']['r'])
-      ? (int) $seed_data['position']['r']
-      : (isset($seed_data['position_r']) && is_numeric($seed_data['position_r']) ? (int) $seed_data['position_r'] : (int) ($row['position_r'] ?? 0));
-    $position_h3 = strtolower(trim((string) (
-      $seed_data['position_h3']
-      ?? $seed_data['position']['h3_index_res14']
-      ?? $seed_data['position']['h3_index']
-      ?? ($row['position_h3'] ?? '')
-    )));
-    if ($position_h3 === '' && $room_id !== '') {
-      $position_h3 = $this->lookupRoomHexH3IndexRes14($room_id, $position_q, $position_r);
-    }
-    if ($position_h3 === '' && $room_id !== '') {
-      $fallback = $this->resolveDefaultRoomPlacementFromSparseStorage($room_id, $position_q, $position_r);
-      if (is_array($fallback)) {
-        $position_q = $fallback['q'];
-        $position_r = $fallback['r'];
-        $position_h3 = $fallback['h3_index_res14'];
-      }
-    }
-    if ($room_id !== '' && !$this->isCanonicalH3IndexValue($position_h3)) {
-      throw new \RuntimeException(sprintf(
-        'Unable to resolve canonical res14 H3 placement for NPC row %d in room %s.',
-        $actor_id,
-        $room_id
-      ));
-    }
-
-    $now = time();
-    $updated = $this->database->update('dc_campaign_characters')
-      ->fields([
-        'location_type' => 'room',
-        'location_ref' => $location_seed['location_ref'],
-        'last_room_id' => $location_seed['last_room_id'],
-        'position_q' => $position_q,
-        'position_r' => $position_r,
-        'position_h3' => $position_h3,
-        'updated' => $now,
-        'changed' => $now,
-      ])
-      ->condition('id', $actor_id)
-      ->condition('campaign_id', $campaign_id)
-      ->execute();
-    if ($updated <= 0) {
-      return $row;
-    }
-
-    $reloaded = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c')
-      ->condition('id', $actor_id)
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
-    return is_array($reloaded) && !empty($reloaded) ? $reloaded : $row;
-  }
-
-  /**
-   * Build canonical actor location fields from optional seed data.
-   *
-   * @param array<string, mixed> $seed_data
-   *
-   * @return array{location_type:string,location_ref:string,last_room_id:string}
-   */
-  protected function normalizeCanonicalActorLocationSeed(array $seed_data): array {
-    $location_type = strtolower(trim((string) ($seed_data['location_type'] ?? '')));
-    $location_ref = trim((string) ($seed_data['location_ref'] ?? ''));
-    $room_id = trim((string) ($seed_data['room_id'] ?? ''));
-    $last_room_id = trim((string) ($seed_data['last_room_id'] ?? ''));
-
-    $room_anchor = $location_ref !== '' ? $location_ref : ($room_id !== '' ? $room_id : $last_room_id);
-    if ($room_anchor === '') {
-      return [
-        'location_type' => 'global',
-        'location_ref' => '',
-        'last_room_id' => '',
-      ];
-    }
-
-    return [
-      'location_type' => $location_type !== '' && $location_type !== 'global' ? $location_type : 'room',
-      'location_ref' => $location_ref !== '' ? $location_ref : $room_anchor,
-      'last_room_id' => $last_room_id !== '' ? $last_room_id : $room_anchor,
-    ];
-  }
-
-  /**
-   * Resolve room-owned endpoint H3 index from canonical sparse room-cell rows.
-   */
-  protected function lookupRoomHexH3IndexRes14(string $room_id, int $q, int $r): string {
-    $room_id = trim($room_id);
-    if ($room_id === '') {
-      return '';
-    }
-    $row = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
-      ->fields('c', ['h3_index'])
-      ->condition('room_id', $room_id)
-      ->condition('source_q', $q)
-      ->condition('source_r', $r)
-      ->condition('cell_role', ['room_hex', 'exit_gateway'], 'IN')
-      ->orderBy('h3_resolution', 'DESC')
-      ->orderBy('id', 'ASC')
-      ->range(0, 1)
-      ->execute()
-      ->fetchAssoc();
-    return is_array($row)
-      ? strtolower(trim((string) ($row['h3_index'] ?? '')))
-      : '';
-  }
-
-  /**
-   * Resolve deterministic default placement from sparse canonical room cells.
-   *
-   * @return array{q:int,r:int,h3_index_res14:string}|null
-   *   Canonical placement or NULL when unresolved.
-   */
-  protected function resolveDefaultRoomPlacementFromSparseStorage(string $room_id, int $preferred_q, int $preferred_r): ?array {
-    $room_id = trim($room_id);
-    if ($room_id === '') {
-      return NULL;
-    }
-
-    $rows = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
-      ->fields('c', ['source_q', 'source_r', 'h3_index'])
-      ->condition('room_id', $room_id)
-      ->condition('h3_resolution', 14)
-      ->condition('cell_role', ['room_hex', 'exit_gateway'], 'IN')
-      ->orderBy('id', 'ASC')
-      ->execute()
-      ->fetchAll();
-    if ($rows === []) {
-      return NULL;
-    }
-
-    foreach ($rows as $row) {
-      $q = (int) ($row->source_q ?? 0);
-      $r = (int) ($row->source_r ?? 0);
-      if ($q !== $preferred_q || $r !== $preferred_r) {
-        continue;
-      }
-      $h3_index = strtolower(trim((string) ($row->h3_index ?? '')));
-      if ($this->isCanonicalH3IndexValue($h3_index)) {
-        return ['q' => $q, 'r' => $r, 'h3_index_res14' => $h3_index];
-      }
-    }
-
-    foreach ($rows as $row) {
-      $h3_index = strtolower(trim((string) ($row->h3_index ?? '')));
-      if (!$this->isCanonicalH3IndexValue($h3_index)) {
-        continue;
-      }
-      return [
-        'q' => (int) ($row->source_q ?? 0),
-        'r' => (int) ($row->source_r ?? 0),
-        'h3_index_res14' => $h3_index,
-      ];
-    }
-
-    return NULL;
-  }
-
-  /**
-   * Canonical H3 index guard.
-   */
-  protected function isCanonicalH3IndexValue(string $h3_index): bool {
-    if ($h3_index === '') {
-      return FALSE;
-    }
-    return (bool) preg_match('/^[0-9a-f]{15,16}$/', strtolower(trim($h3_index)));
+    return (new CampaignActorIdentityResolver($this->database))->resolveReference($campaign_id, $entity_ref);
   }
 
 }

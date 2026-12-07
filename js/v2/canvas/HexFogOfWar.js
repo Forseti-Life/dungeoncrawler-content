@@ -15,13 +15,17 @@
  * Vision range derivation (matches old hexmap):
  *   base=8 + clamp(floor(perception/4), -2, 2), clamped to [4, 12]
  *
- * Line-of-sight algorithm:
- *   Axial-linear interpolation; an obstacle with passable=false blocks LOS.
+ * Line-of-sight: delegated to the shell's single LOS rule (only hexes whose
+ * projected objects carry blocks_sight=true — walls — block vision).
+ *
+ * Fog is always drawn from the launch player character (the viewer), not
+ * the selected entity.
  *
  * Subscribes to bus events:
- *   entity:selected   — recalculate and render fog for selected entity
- *   entity:deselected — clear fog overlay
- *   room:changed      — clear fog overlay
+ *   entity:moved          — recalculate when the viewer moves
+ *   canvas:grid-rendered  — recalculate after the hex grid is rebuilt
+ *   room:changed          — recalculate for the new room
+ *   room:entities-changed — recalculate when entities are (re)loaded
  *
  * Fires no bus events (rendering only).
  */
@@ -37,48 +41,44 @@ export class HexFogOfWar {
   /**
    * @param {import('./HexCanvas').HexCanvas} hexCanvas
    * @param {import('../GameEventBus').GameEventBus} bus
+   * @param {(fromQ:number, fromR:number, toQ:number, toR:number) => boolean} hasLineOfSight
    */
-  constructor(hexCanvas, bus) {
+  constructor(hexCanvas, bus, hasLineOfSight, resolveViewer) {
+    if (typeof hasLineOfSight !== 'function' || typeof resolveViewer !== 'function') {
+      throw new TypeError('HexFogOfWar requires the shell hasLineOfSight rule and viewer resolver.');
+    }
     this.hexCanvas = hexCanvas;
     this.bus = bus;
+    this._hasLineOfSight = hasLineOfSight;
+    this._resolveViewer = resolveViewer;
     /** @type {PIXI.Graphics|null} Active fog overlay */
     this._fogOverlay = null;
     this._unsubs = [];
     this._enabled = true;
-    this._selectedEntity = null;
-    this._lastRoomTransitionId = '';
   }
 
   init() {
+    const refresh = () => this._refresh(this._resolveViewer());
     this._unsubs.push(
-      this.bus.on('entity:selected', ({ entity } = {}) => {
-        this._selectedEntity = entity ?? null;
-        this._refresh(entity ?? null);
-      }),
-      this.bus.on('entity:deselected', () => {
-        this._selectedEntity = null;
-        this._clearFog();
-      }),
-      this.bus.on('room:changed', ({ transition } = {}) => {
-        const transitionId = String(transition?.id || '').trim();
-        if (transitionId && transitionId === this._lastRoomTransitionId) {
-          return;
+      this.bus.on('entity:moved', ({ entity } = {}) => {
+        const viewer = this._resolveViewer();
+        if (viewer && entity?.id === viewer.id) {
+          this._refresh(viewer);
         }
-        if (transitionId) {
-          this._lastRoomTransitionId = transitionId;
-        }
-        this._selectedEntity = null;
-        this._clearFog();
       }),
+      this.bus.on('canvas:grid-rendered', refresh),
+      this.bus.on('room:changed', refresh),
+      this.bus.on('room:entities-changed', refresh),
       this.bus.on('canvas:fog-toggled', ({ enabled } = {}) => {
         this._enabled = Boolean(enabled);
         if (!this._enabled) {
           this._clearFog();
           return;
         }
-        this._refresh(this._selectedEntity);
+        refresh();
       })
     );
+    refresh();
   }
 
   destroy() {
@@ -93,7 +93,7 @@ export class HexFogOfWar {
 
   /**
    * Recompute visible set for the given actor and render fog overlay.
-   * If actor is null or not a player entity, fog is cleared.
+   * If no viewer is loaded yet, fog is cleared.
    * @param {object|null} entity - ECS Entity
    * @private
    */
@@ -106,10 +106,8 @@ export class HexFogOfWar {
       return;
     }
 
-    // Only show fog for player-team entities
-    const combat = entity?.getComponent?.('CombatComponent');
-    const isPlayer = combat?.isPlayerTeam?.() || combat?.team === 'player';
-    if (!entity || !isPlayer) {
+    // No launch character loaded yet: nothing to see from.
+    if (!entity) {
       this._clearFog();
       return;
     }
@@ -215,92 +213,5 @@ export class HexFogOfWar {
     const perception = Number(stats?.perception ?? 0);
     const derived = 8 + Math.max(-2, Math.min(2, Math.floor(perception / 4)));
     return Math.max(4, Math.min(12, derived));
-  }
-
-  /**
-   * Axial line-of-sight: return false if an impassable obstacle is in the path.
-   * @param {number} fromQ
-   * @param {number} fromR
-   * @param {number} toQ
-   * @param {number} toR
-   * @returns {boolean}
-   * @private
-   */
-  _hasLineOfSight(fromQ, fromR, toQ, toR) {
-    if (fromQ === toQ && fromR === toR) return true;
-
-    const line = this._axialLine(fromQ, fromR, toQ, toR);
-    for (let i = 1; i < line.length - 1; i++) {
-      const { q, r } = line[i];
-      if (!this._isPassable(q, r)) return false;
-    }
-    return true;
-  }
-
-  /**
-   * Return false if an impassable obstacle occupies hex (q, r).
-   * Checks objectContainer children for entities tagged obstacle+!passable.
-   * @param {number} q
-   * @param {number} r
-   * @returns {boolean}
-   * @private
-   */
-  _isPassable(q, r) {
-    const objectContainer = this.hexCanvas?.objectContainer;
-    if (!objectContainer) return true;
-    for (const child of objectContainer.children) {
-      if (!child._entityType) continue;
-      if (child._entityType !== 'obstacle') continue;
-      // Derive hex from position (token container x/y → axialFromPixel)
-      const pos = this.hexCanvas.pixelToAxial(child.x, child.y);
-      if (pos.q === q && pos.r === r) return false; // obstacle at this hex blocks LOS
-    }
-    return true;
-  }
-
-  /**
-   * Build an array of axial coordinates along the line from origin to target.
-   * Uses cubic interpolation with cube-coordinate rounding.
-   * @param {number} fromQ
-   * @param {number} fromR
-   * @param {number} toQ
-   * @param {number} toR
-   * @returns {Array<{q:number,r:number}>}
-   * @private
-   */
-  _axialLine(fromQ, fromR, toQ, toR) {
-    const dist = hexDistance(fromQ, fromR, toQ, toR);
-    if (dist === 0) return [{ q: fromQ, r: fromR }];
-
-    const toCube = (q, r) => ({ x: q, z: r, y: -q - r });
-    const a = toCube(fromQ, fromR);
-    const b = toCube(toQ, toR);
-    const points = [];
-
-    for (let step = 0; step <= dist; step++) {
-      const t = step / dist;
-      const fx = a.x + (b.x - a.x) * t;
-      const fy = a.y + (b.y - a.y) * t;
-      const fz = a.z + (b.z - a.z) * t;
-
-      let rx = Math.round(fx);
-      let ry = Math.round(fy);
-      let rz = Math.round(fz);
-      const dx = Math.abs(rx - fx);
-      const dy = Math.abs(ry - fy);
-      const dz = Math.abs(rz - fz);
-
-      if (dx > dy && dx > dz) {
-        rx = -ry - rz;
-      } else if (dy > dz) {
-        ry = -rx - rz;
-      } else {
-        rz = -rx - ry;
-      }
-
-      points.push({ q: rx, r: rz });
-    }
-
-    return points;
   }
 }

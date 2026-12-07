@@ -75,6 +75,10 @@ final class SpellDefinitionCompilerService {
       fn(array $target): array => $this->contract->validateTargetRef($target),
       $targets
     ));
+    $range = $this->materializeRange(
+      $spell,
+      (int) ($context['cast_rank'] ?? 1)
+    );
     return $this->contract->validateActionRequest([
       'action_id' => 'spell:' . $spell_id,
       'source' => $source,
@@ -83,7 +87,7 @@ final class SpellDefinitionCompilerService {
         'targets' => $validated_targets,
         'area' => $area !== '' ? $area : NULL,
         'selection_policy' => $selection_policy,
-        'range' => $spell['range'] ?? NULL,
+        'range' => $range,
       ],
       'check_plan' => [
         'kind' => $check_kind,
@@ -166,6 +170,27 @@ final class SpellDefinitionCompilerService {
     }
     unset($selection_policy['rank_overrides']);
     return $selection_policy;
+  }
+
+  private function materializeRange(array $spell, int $cast_rank): ?string {
+    $range = is_scalar($spell['range'] ?? NULL)
+      ? trim((string) $spell['range'])
+      : NULL;
+    foreach ((array) ($spell['range_rank_overrides'] ?? []) as $override) {
+      if (!is_array($override)
+        || $cast_rank < (int) ($override['minimum_rank'] ?? 0)) {
+        continue;
+      }
+      if (is_scalar($override['range'] ?? NULL)) {
+        $range = trim((string) $override['range']);
+      }
+      elseif (is_numeric($override['range_ft'] ?? NULL)) {
+        $range = ((int) $override['range_ft']) . ' feet';
+      }
+    }
+    return $range === '' || strtolower((string) $range) === 'none'
+      ? NULL
+      : $range;
   }
 
 }

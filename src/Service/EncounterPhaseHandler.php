@@ -199,6 +199,41 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
       'requires_turn' => TRUE,
       'targeting' => 'hex',
     ],
+    'leap' => [
+      'label' => 'Leap',
+      'cost' => 1,
+      'category' => 'movement',
+      'requires_turn' => TRUE,
+      'targeting' => 'hex',
+    ],
+    'release' => [
+      'label' => 'Release',
+      'cost' => 0,
+      'category' => 'utility',
+      'requires_turn' => TRUE,
+      'targeting' => 'held_item',
+    ],
+    'stand' => [
+      'label' => 'Stand',
+      'cost' => 1,
+      'category' => 'movement',
+      'requires_turn' => TRUE,
+      'targeting' => 'none',
+    ],
+    'drop_prone' => [
+      'label' => 'Drop Prone',
+      'cost' => 1,
+      'category' => 'movement',
+      'requires_turn' => TRUE,
+      'targeting' => 'none',
+    ],
+    'hold_position' => [
+      'label' => 'Hold Position',
+      'cost' => 1,
+      'category' => 'movement',
+      'requires_turn' => TRUE,
+      'targeting' => 'none',
+    ],
     'interact' => [
       'label' => 'Interact',
       'cost' => 1,
@@ -620,6 +655,10 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
       'dismiss_activation',
       // dc-cr-spells-ch07: Sustain a spell (Concentrate, 1 action).
       'sustain_spell',
+      'repeat_aoe_action',
+      'hold_position',
+      'actor_decision_accept',
+      'actor_decision_refuse',
       // dc-cr-spells-ch07: Dismiss a sustained/dismissible spell (Concentrate, 1 action).
       'dismiss_spell',
       // REQ 2478–2490: Cast from scroll.
@@ -648,16 +687,26 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
   public function validateIntent(array $intent, array $game_state, array $dungeon_data): array {
     $type = $intent['type'] ?? '';
     $actor_id = trim((string) ($intent['actor'] ?? ''));
-    if ($actor_id !== ''
-      && $this->combatEffectModifier !== NULL
-      && $this->combatEffectModifier->inventoryGiftCompulsions(
-        $actor_id
-      ) !== []
-      && $type !== 'gift_item') {
-      return [
-        'valid' => FALSE,
-        'reason' => 'Charitable Urge must resolve before any other action.',
-      ];
+    if ($actor_id !== '') {
+      $mind_control = $this->actionAvailability
+        ->validateMindControlledIntent(
+          $actor_id,
+          (string) $type,
+          (array) ($intent['params'] ?? []),
+          [
+            'encounter_id' => (int) (
+              $game_state['encounter_id'] ?? 0
+            ),
+          ]
+        );
+      if (empty($mind_control['valid'])) {
+        return [
+          'valid' => FALSE,
+          'reason' => (string) (
+            $mind_control['error'] ?? 'Mind control rejects this action.'
+          ),
+        ];
+      }
     }
 
     if (!in_array($type, $this->getLegalIntents(), TRUE)) {

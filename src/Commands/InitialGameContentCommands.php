@@ -80,11 +80,19 @@ class InitialGameContentCommands extends DrushCommands {
       }
 
       $count = 0;
+      $failed = 0;
       foreach ($campaigns as $campaign) {
         $result = $this->loadContentForCampaign($campaign->id, $options['force'], $options['dry-run']);
         if ($result) {
           $count++;
         }
+        else {
+          $failed++;
+        }
+      }
+      if ($failed > 0) {
+        $this->io()->error("Initial content failed for {$failed} campaigns; loaded for {$count}.");
+        return self::EXIT_FAILURE;
       }
       $this->io()->success("Loaded initial content for {$count} campaigns.");
       return self::EXIT_SUCCESS;
@@ -171,14 +179,13 @@ class InitialGameContentCommands extends DrushCommands {
         return TRUE;
       }
 
+      $this->assertNpcSeedingSupported($room_data);
+
       // Create room.
       $this->createRoom($campaign_id, $room_data, $force);
 
       // Create content objects.
       $this->createContentObjects($campaign_id, $room_data, $force);
-
-      // Create NPCs.
-      $this->createNpcs($campaign_id, $room_data, $force);
 
       // Initialize room state.
       $this->initializeRoomState($campaign_id, $room_data['room_id']);
@@ -367,115 +374,9 @@ class InitialGameContentCommands extends DrushCommands {
     }
   }
 
-  /**
-   * Create NPCs.
-   *
-   * @param int $campaign_id
-   *   Campaign ID.
-   * @param array $room_data
-   *   Room definition data.
-   * @param bool $force
-   *   Force reload.
-   */
-  protected function createNpcs(
-    int $campaign_id,
-    array $room_data,
-    bool $force = FALSE
-  ): void {
-    $contents = $room_data['contents_data'] ?? [];
-    $npcs = $contents['npcs'] ?? [];
-    $room_id = $room_data['room_id'] ?? 'unknown';
-
-    if (empty($npcs)) {
-      return;
-    }
-
-    // Delete existing NPCs if forcing reload.
-    if ($force) {
-      $this->database->delete('dc_campaign_characters')
-        ->condition('campaign_id', $campaign_id)
-        ->condition('location_ref', $room_id)
-        ->condition('type', 'npc')
-        ->execute();
-    }
-
-    $now = time();
-    $created = 0;
-
-    foreach ($npcs as $npc) {
-      $instance_id = 'npc_' . ($npc['content_id'] ?? 'unknown');
-      $name = $npc['name'] ?? 'Unknown NPC';
-
-      // Check if NPC exists.
-      $existing = $this->database->select('dc_campaign_characters', 'c')
-        ->fields('c', ['id'])
-        ->condition('campaign_id', $campaign_id)
-        ->condition('instance_id', $instance_id)
-        ->range(0, 1)
-        ->execute()
-        ->fetchAssoc();
-
-      if ($existing && !$force) {
-        continue;
-      }
-
-      if ($existing && $force) {
-        $this->database->delete('dc_campaign_characters')
-          ->condition('campaign_id', $campaign_id)
-          ->condition('instance_id', $instance_id)
-          ->execute();
-      }
-
-      // Prepare NPC state data.
-      $state_data = [
-        'content_id' => $npc['content_id'] ?? NULL,
-        'role' => $npc['role'] ?? 'npc',
-        'description' => $npc['description'] ?? '',
-        'quests' => $npc['quests'] ?? [],
-        'animation_state' => 'idle',
-      ];
-
-      // Insert NPC.
-      $this->database->insert('dc_campaign_characters')
-        ->fields([
-          'campaign_id' => $campaign_id,
-          'character_id' => 0,  // Generic NPC.
-          'source_character_id' => NULL,
-          'name' => $name,
-          'level' => 0,
-          'ancestry' => 'humanoid',
-          'class' => 'npc',
-          'hp_current' => 0,
-          'hp_max' => 0,
-          'armor_class' => 0,
-          'experience_points' => 0,
-          'position_q' => $npc['position']['q'] ?? 0,
-          'position_r' => $npc['position']['r'] ?? 0,
-          'last_room_id' => $room_id,
-          'instance_id' => $instance_id,
-          'type' => 'npc',
-          'lifecycle_state' => 'campaign_npc',
-          'state_data' => json_encode($state_data),
-          'default_locations' => NULL,
-          'portrait' => NULL,
-          'location_type' => 'room',
-          'location_ref' => $room_id,
-          'is_active' => 1,
-          'uid' => 0,
-          'role' => 'npc',
-          'status' => 1,
-          'created' => $now,
-          'changed' => $now,
-          'joined' => $now,
-          'updated' => $now,
-        ])
-        ->execute();
-
-      $created++;
-    }
-
-    if ($created > 0) {
-      $this->io()->writeln("  ✓ Created {$created} NPCs");
+  protected function assertNpcSeedingSupported(array $room_data): void {
+    if (!empty($room_data['contents_data']['npcs'])) {
+      throw new \LogicException('Legacy initial-content NPC seeding lacks canonical placement identity; use published district projection instead.');
     }
   }
 
