@@ -25,7 +25,7 @@ final class PaintDistrictTerrainTool implements EditorGmToolInterface {
       'CanonicalRoomBuildService::paintRoomTerrain()',
       [
         EditorGmToolDefinition::argument('street_placement_id', 'string', TRUE, 'Placement of the street room.'),
-        EditorGmToolDefinition::argument('terrain_type', 'string', TRUE, 'A Room Editor terrain type, e.g. dirt, mud, sand, water_shallow, fungal_growth, rubble, wall, void.'),
+        EditorGmToolDefinition::argument('terrain_type', 'string', TRUE, 'A Room Editor terrain type, e.g. dirt, mud, sand, water_shallow, fungal_growth, rubble, stairs (uphill direction derived from adjacent elevations), noplatform (neither floor), open_air (20 ft or more fall), wall, void.'),
         EditorGmToolDefinition::argument('centre_q', 'integer', FALSE, 'Disk centre q (level coordinates).'),
         EditorGmToolDefinition::argument('centre_r', 'integer', FALSE, 'Disk centre r (level coordinates).'),
         EditorGmToolDefinition::argument('radius', 'integer', FALSE, 'Disk radius in hexes.'),

@@ -29,7 +29,7 @@
  */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261206-los-2';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261207-underworld-slope-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
 import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-terrain-texture-wire-1';
 import {
@@ -757,17 +757,21 @@ export class DungeonEditorShell {
         return;
       }
       const key = field.getAttribute('data-dungeon-editor-meta');
-      const value = key === 'depth' ? Number.parseInt(field.value, 10) : String(field.value);
-      if (key === 'depth' && !Number.isInteger(value)) {
-        this._setStatus('Depth must be a whole number.', 'error');
+      const integerField = ['depth', 'level_id', 'ceiling_height_ft'].includes(key);
+      const value = ['level_id', 'ceiling_height_ft'].includes(key) ? Number(field.value)
+        : key === 'depth' ? Number.parseInt(field.value, 10)
+          : String(field.value);
+      if (integerField && (!Number.isInteger(value) || (['level_id', 'ceiling_height_ft'].includes(key) && field.value.trim() === ''))) {
+        this._setStatus(`${key === 'depth' ? 'Depth' : key === 'level_id' ? 'Level ID' : 'Ceiling height'} must be a whole number.`, 'error');
         this._renderMetadataForm();
         return;
       }
-      const current = key === 'map_context_id' ? this.model.metadata?.map_context_id ?? '' : this.model[key];
+      const metadataField = ['map_context_id', 'world_id', 'level_id', 'ceiling_height_ft'].includes(key);
+      const current = metadataField ? this.model.metadata?.[key] ?? '' : this.model[key];
       if (String(current) === String(value)) {
         return;
       }
-      const changes = key === 'map_context_id' ? { metadata: { map_context_id: value } } : { [key]: value };
+      const changes = metadataField ? { metadata: { [key]: value } } : { [key]: value };
       this.applyCommand('set_dungeon_metadata', { changes }).then((result) => {
         if (!result) {
           this._renderMetadataForm();
@@ -1634,12 +1638,29 @@ export class DungeonEditorShell {
     if (!form) {
       return;
     }
+    const districtIdentity = form.querySelector('[data-dungeon-editor-district-identity]');
+    if (districtIdentity) {
+      districtIdentity.hidden = this.model?.kind !== 'district';
+    }
     form.querySelectorAll('[data-dungeon-editor-meta]').forEach((field) => {
       const key = field.getAttribute('data-dungeon-editor-meta');
-      field.value = this.model
-        ? String((key === 'map_context_id' ? this.model.metadata?.map_context_id : this.model[key]) ?? '')
+      const metadataField = ['map_context_id', 'world_id', 'level_id', 'ceiling_height_ft'].includes(key);
+      const districtOnly = ['world_id', 'level_id', 'ceiling_height_ft'].includes(key);
+      const currentValue = this.model
+        ? (metadataField ? this.model.metadata?.[key] : this.model[key])
         : '';
-      field.disabled = !this.model;
+      const defaultCeiling = Number(this.model?.metadata?.level_id ?? 0) === 0 ? '1000' : '15';
+      field.value = key === 'ceiling_height_ft'
+        && this.model?.kind === 'district'
+        && currentValue == null
+        ? defaultCeiling
+        : String(currentValue ?? '');
+      field.disabled = !this.model || (districtOnly && this.model.kind !== 'district');
+      if (key === 'ceiling_height_ft') {
+        const levelId = Number(this.model?.metadata?.level_id ?? 0);
+        field.min = levelId < 0 ? '1' : '2';
+        field.max = levelId === 0 ? '' : '20';
+      }
     });
   }
 

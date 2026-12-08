@@ -6,6 +6,54 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "dungeon_id", "name", "description", "depth", "theme", "hex_grid", "room_placements", "port_links", "regions", "metadata"],
+  "allOf": [
+    {
+      "if": {
+        "properties": {"kind": {"const": "district"}},
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "metadata": {
+            "required": ["world_id", "level_id"],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {"level_id": {"const": 0}},
+                  "required": ["level_id"]
+                },
+                "then": {
+                  "properties": {
+                    "ceiling_height_ft": {"minimum": 2, "default": 1000}
+                  }
+                },
+                "else": {
+                  "allOf": [
+                    {
+                      "if": {
+                        "properties": {"level_id": {"maximum": -1}},
+                        "required": ["level_id"]
+                      },
+                      "then": {
+                        "properties": {
+                          "ceiling_height_ft": {"minimum": 1, "maximum": 20, "default": 15}
+                        }
+                      },
+                      "else": {
+                        "properties": {
+                          "ceiling_height_ft": {"minimum": 2, "maximum": 20, "default": 15}
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
   "properties": {
     "schema_version": {"const": "canonical-dungeon-v1"},
     "dungeon_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"},
@@ -49,6 +97,27 @@
         "tags": {"type": "array", "uniqueItems": true, "maxItems": 50, "items": {"type": "string"}},
         "provenance": {"type": "object"},
         "catalog_version": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "map_context_id": {
+          "type": "string",
+          "description": "Geographic map-context identity; distinct from the canonical world_id."
+        },
+        "world_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\S(?:.*\\S)?$",
+          "default": "Forseti",
+          "description": "Canonical world identity. Distinct from map_context_id, which identifies a geographic map context."
+        },
+        "level_id": {
+          "type": "integer",
+          "default": 0,
+          "description": "Signed integer level identity within the canonical world."
+        },
+        "ceiling_height_ft": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Level ceiling height in feet. Subzero levels allow 1–20 ft; positive levels allow 2–20 ft; level 0 allows 2 ft or more with no theoretical upper bound. Nonzero levels default to 15 ft and level 0 defaults to 1000 ft."
+        },
         "h3_origin": {
           "type": "object",
           "additionalProperties": false,
@@ -107,7 +176,7 @@
         "link_id": {"type": "string", "format": "uuid"},
         "from": {"$ref": "#/definitions/port_endpoint"},
         "to": {"$ref": "#/definitions/port_endpoint"},
-        "kind": {"enum": ["hallway", "archway", "door", "hatch", "portcullis", "secret_door", "magical_barrier", "collapsed", "bridge", "one_way_drop"]},
+        "kind": {"enum": ["hallway", "archway", "door", "hatch", "portcullis", "secret_door", "magical_barrier", "collapsed", "bridge", "stairs", "one_way_drop"]},
         "direction": {"enum": ["bidirectional", "one_way"]},
         "default_state": {"enum": ["open", "closed", "locked", "barred", "trapped", "triggered", "destroyed"]},
         "travel_cost": {"type": "integer", "minimum": 0, "maximum": 100},

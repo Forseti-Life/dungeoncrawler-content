@@ -511,6 +511,93 @@ class SensoryPerceptionServiceTest extends UnitTestCase {
     $this->assertTrue($results[0]['disbelieved']);
   }
 
+  public function testSearchCanDisbelieveVisualTerrainIllusion(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')
+      ->willReturn([[
+        'effect_instance_id' => 'warped-1',
+        'definition_id' => 'spell-warped-terrain',
+        'value_payload' => [
+          'kind' => 'terrain_illusion',
+          'sense' => 'sight',
+          'visual_description' => 'treacherous-looking ground',
+          'disbelief_dc' => 18,
+          'difficult_terrain' => TRUE,
+        ],
+      ]]);
+    $service = new SensoryPerceptionService(NULL, $lifecycle);
+    $dungeon = [
+      'rooms' => [[
+        'room_id' => 'room-1',
+        'hexes' => [['q' => 1, 'r' => 0]],
+      ]],
+    ];
+
+    $results = $service->resolveIllusionDisbelief(
+      [
+        'entity_instance_id' => 'listener',
+        'position_q' => 0,
+        'position_r' => 0,
+        'vision' => ['range_ft' => 60],
+      ],
+      $dungeon,
+      18
+    );
+
+    $this->assertCount(1, $results);
+    $this->assertSame('sight', $results[0]['sense']);
+    $this->assertTrue($results[0]['disbelieved']);
+    $this->assertSame(
+      'treacherous-looking ground',
+      $results[0]['description']
+    );
+  }
+
+  public function testSpeechRestrictionRequiresPerceptionBeyondTenFeet(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'id' => 54,
+      'definition_id' => 'spell-forced-quiet',
+      'value_payload' => [
+        'kind' => 'speech_restriction',
+        'range_without_check_ft' => 10,
+        'perception_dc' => 24,
+      ],
+    ]]);
+    $number = new NumberGenerationService();
+    $modifier = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService($number, new CombatCalculator())
+    );
+    $service = new SensoryPerceptionService($modifier);
+    $speaker = $this->sensoryChatActor('speaker', 42, 0);
+    $listener = $this->sensoryChatActor('listener', 43, 3);
+
+    $blocked = $service->resolveCheckContext(
+      $listener,
+      $speaker,
+      [
+        'sense' => 'hearing',
+        'speaker_ref' => 'speaker',
+        'speech_volume' => 'relaxed',
+      ]
+    );
+    $heard = $service->resolveCheckContext(
+      $listener,
+      $speaker,
+      [
+        'sense' => 'hearing',
+        'speaker_ref' => 'speaker',
+        'speech_volume' => 'relaxed',
+        'perception_total' => 24,
+      ]
+    );
+
+    $this->assertFalse($blocked['available']);
+    $this->assertSame('sense_blocked', $blocked['denial_reason']);
+    $this->assertTrue($heard['available']);
+  }
+
   public function testPerceptionTransitionsShareOneStateMachine(): void {
     $service = new SensoryPerceptionService();
 

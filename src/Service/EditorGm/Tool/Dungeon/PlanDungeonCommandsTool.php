@@ -35,7 +35,7 @@ final class PlanDungeonCommandsTool implements EditorGmToolInterface {
   ];
 
   public const GOAL_PARAMETERS = [
-    'set_metadata' => 'at least one of name, description, depth, theme, kind (dungeon|district; a district may have one street room and buildings opening onto it), map_context_id (shared by districts on the same map; blank for an independent map)',
+    'set_metadata' => 'at least one of name, description, depth, theme, kind (dungeon|district; a district may have one street room and buildings opening onto it), map_context_id (geographic grouping; blank for an independent map), world_id (canonical world identity), level_id (signed integer level within that world)',
     'place_rooms' => 'placements: [{room_id, origin: {q, r}, rotation_steps (0-5), label (optional)}] (required); version resolves to the published version',
     'arrange_placements' => 'moves: [{placement_id, origin: {q, r} (optional), rotation_steps (optional)}] (required, each needs at least one of origin/rotation_steps)',
     'move_placements_together' => 'moves: [{placement_id, origin: {q, r}}] (required; applied atomically)',
@@ -115,8 +115,24 @@ final class PlanDungeonCommandsTool implements EditorGmToolInterface {
         $changes[$field] = $parameters[$field];
       }
     }
-    if (array_key_exists('map_context_id', $parameters)) {
-      $changes['metadata'] = ['map_context_id' => $parameters['map_context_id']];
+    $metadata = [];
+    foreach (['map_context_id', 'world_id'] as $field) {
+      if (array_key_exists($field, $parameters)) {
+        if (!is_string($parameters[$field])
+          || ($field === 'world_id' && ($parameters[$field] === '' || trim($parameters[$field]) !== $parameters[$field]))) {
+          throw new \InvalidArgumentException($field . '_invalid');
+        }
+        $metadata[$field] = $parameters[$field];
+      }
+    }
+    if (array_key_exists('level_id', $parameters)) {
+      if (!is_int($parameters['level_id'])) {
+        throw new \InvalidArgumentException('level_id_invalid');
+      }
+      $metadata['level_id'] = $parameters['level_id'];
+    }
+    if ($metadata !== []) {
+      $changes['metadata'] = $metadata;
     }
     if ($changes === []) {
       throw new \InvalidArgumentException('metadata_changes_required');

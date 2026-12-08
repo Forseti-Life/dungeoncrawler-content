@@ -22,6 +22,7 @@ final class ParticipantEffectTargetAdapter implements EffectTargetAdapterInterfa
     private readonly ?InventoryManagementService $inventory = NULL,
     private readonly ?AfflictionManager $afflictions = NULL,
     private readonly ?MovementResolverService $movement = NULL,
+    private readonly ?EffectLifecycleService $effectLifecycle = NULL,
   ) {}
 
   public function scope(): string {
@@ -483,11 +484,21 @@ final class ParticipantEffectTargetAdapter implements EffectTargetAdapterInterfa
           'condition_remove mutation requires a condition.'
         );
       }
-      return $this->stateEngine->applyConditionMutation(
+      $result = $this->stateEngine->applyConditionMutation(
         $participant_id,
         $mutation,
         $context
       );
+      if ($this->effectLifecycle !== NULL) {
+        $result['cancelled_delayed_effects'] =
+          $this->effectLifecycle
+            ->cancelPendingTargetEffectsForConditionRemoved(
+              'participant',
+              (string) ($target['id'] ?? $participant_id),
+              $name
+            );
+      }
+      return $result;
     }
     if (in_array($kind, ['movement', 'forced_movement'], TRUE)) {
       $position = is_array($mutation['to'] ?? NULL)
@@ -500,7 +511,10 @@ final class ParticipantEffectTargetAdapter implements EffectTargetAdapterInterfa
         );
       }
       if ($this->movement !== NULL
-        && is_numeric($mutation['max_distance_ft'] ?? NULL)) {
+        && (
+          is_numeric($mutation['max_distance_ft'] ?? NULL)
+          || !empty($mutation['use_actor_speed_as_max_distance'])
+        )) {
         $encounter = $this->store->loadEncounter($encounter_id);
         $participant = NULL;
         foreach ((array) ($encounter['participants'] ?? []) as $candidate) {
@@ -525,6 +539,9 @@ final class ParticipantEffectTargetAdapter implements EffectTargetAdapterInterfa
         }
         $scope = $this->movement->buildMovementScope($dungeon);
         $scope['participant'] = $participant;
+        if (!empty($mutation['ignore_difficult_terrain'])) {
+          $scope['ignore_difficult_terrain'] = TRUE;
+        }
         if (!$this->movement->isPassable($position, $scope)) {
           throw new \InvalidArgumentException(
             'Movement destination is outside the active room or impassable.'
@@ -540,8 +557,15 @@ final class ParticipantEffectTargetAdapter implements EffectTargetAdapterInterfa
           0,
           (string) ($mutation['movement_type'] ?? 'land')
         );
-        if ((int) ($cost['cost'] ?? 0)
-          > (int) $mutation['max_distance_ft']) {
+        $maximum_distance = (int) ($mutation['max_distance_ft'] ?? 0);
+        if (!empty($mutation['use_actor_speed_as_max_distance'])) {
+          $maximum_distance = $this->movement->getCreatureSpeed(
+            $participant,
+            (string) ($mutation['movement_type'] ?? 'land'),
+            !empty($mutation['ignore_speed_penalties'])
+          );
+        }
+        if ((int) ($cost['cost'] ?? 0) > $maximum_distance) {
           throw new \InvalidArgumentException(
             'Movement destination exceeds the declared range.'
           );

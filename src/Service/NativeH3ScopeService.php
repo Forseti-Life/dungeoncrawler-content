@@ -174,7 +174,8 @@ class NativeH3ScopeService {
     $center = H3SpatialHelper::h3CellCenterIndex($cell, 11);
     $chunks = H3SpatialHelper::r11ChunkAndNeighbors($center);
     $budget ??= new H3ScopeBudget();
-    $dungeon_ids = $this->scopedDungeonIds($campaign_id, $dungeon_id, $dungeons[0]['dungeon_data'], $chunks);
+    $scoped_dungeons = $this->scopedDungeonIds($campaign_id, $dungeon_id, $dungeons[0]['dungeon_data'], $chunks);
+    $dungeon_ids = $scoped_dungeons['current'];
     $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
       ->fields('c', ['dungeon_id', 'room_id', 'h3_index', 'h3_chunk_res11', 'source_q', 'source_r'])
       ->condition('dungeon_id', $dungeon_ids, 'IN')
@@ -243,7 +244,9 @@ class NativeH3ScopeService {
       'h3_index_res14' => $cell,
       'h3_chunk_res11' => $center,
       'chunks' => $chunks,
+      'level_id' => $scoped_dungeons['level_id'],
       'dungeon_ids' => $dungeon_ids,
+      'adjacent_dungeon_ids' => $scoped_dungeons['adjacent'],
       'display_resolution' => $display_resolution,
       'cells_by_room' => $cells,
       'room_dungeons' => $room_dungeons,
@@ -264,15 +267,34 @@ class NativeH3ScopeService {
   }
 
   /**
-   * Select already-instantiated districts explicitly sharing this map context.
+   * Select already-instantiated districts explicitly sharing this map identity.
+   *
+   * Adjacent layers are loaded into the campaign but remain outside the
+   * current movement and rendering scope until an actor changes layers.
+   *
+   * @return array{
+   *   level_id:int,
+   *   current:array<int,string>,
+   *   adjacent:array<int,array<int,string>>
+   * }
+   *   Current-level districts and immediate neighboring layer districts.
    */
   private function scopedDungeonIds(int $campaign_id, string $dungeon_id, string $dungeon_data, array $chunks): array {
-    $context = self::mapContextId($dungeon_data);
-    if ($context === NULL) {
-      return [$dungeon_id];
+    $identity = self::mapIdentity($dungeon_data);
+    if ($identity === NULL) {
+      return ['level_id' => 0, 'current' => [$dungeon_id], 'adjacent' => []];
     }
 
-    $this->districts->load($campaign_id, $context, $chunks);
+    $levels = self::adjacentLayerLevels($identity['level_id']);
+    foreach ($levels as $level_id) {
+      $this->districts->load(
+        $campaign_id,
+        $identity['world_id'],
+        $level_id,
+        $identity['map_context_id'],
+        $chunks,
+      );
+    }
 
     $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c');
     $query->innerJoin('dc_campaign_maps', 'd', 'd.dungeon_id = c.dungeon_id');
@@ -283,9 +305,13 @@ class NativeH3ScopeService {
       ->condition('c.cell_role', 'room_hex')
       ->condition('c.h3_resolution', 14)
       ->execute()->fetchCol();
-    $ids = [$dungeon_id => TRUE];
+    $ids = [$identity['level_id'] => [$dungeon_id => TRUE]];
     if ($candidate_ids === []) {
-      return array_keys($ids);
+      return [
+        'level_id' => $identity['level_id'],
+        'current' => [$dungeon_id],
+        'adjacent' => [],
+      ];
     }
     $rows = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['campaign_id', 'dungeon_id', 'dungeon_data'])
@@ -296,14 +322,48 @@ class NativeH3ScopeService {
       if ((int) $row['campaign_id'] !== $campaign_id) {
         continue;
       }
-      if (self::mapContextId((string) $row['dungeon_data']) === $context) {
+      $candidate_identity = self::mapIdentity((string) $row['dungeon_data']);
+      if ($candidate_identity !== NULL
+        && $candidate_identity['world_id'] === $identity['world_id']
+        && in_array($candidate_identity['level_id'], $levels, TRUE)
+        && $candidate_identity['map_context_id'] === $identity['map_context_id']) {
         if ($counts[$row['dungeon_id']] !== 1) {
           throw new \RuntimeException(sprintf('Campaign %d dungeon %s is missing or ambiguous.', $campaign_id, $row['dungeon_id']));
         }
-        $ids[(string) $row['dungeon_id']] = TRUE;
+        $ids[$candidate_identity['level_id']][(string) $row['dungeon_id']] = TRUE;
       }
     }
-    return array_keys($ids);
+    $current = array_keys($ids[$identity['level_id']] ?? []);
+    $adjacent = [];
+    foreach ($ids as $level_id => $level_dungeons) {
+      if ($level_id !== $identity['level_id']) {
+        $adjacent[$level_id] = array_keys($level_dungeons);
+      }
+    }
+    ksort($adjacent, SORT_NUMERIC);
+    return [
+      'level_id' => $identity['level_id'],
+      'current' => $current,
+      'adjacent' => $adjacent,
+    ];
+  }
+
+  /**
+   * Resolve the current and immediately neighboring signed layers.
+   *
+   * @return list<int>
+   *   Current level plus its existing integer neighbors in ascending order.
+   */
+  private static function adjacentLayerLevels(int $level_id): array {
+    $levels = [];
+    if ($level_id > PHP_INT_MIN) {
+      $levels[] = $level_id - 1;
+    }
+    $levels[] = $level_id;
+    if ($level_id < PHP_INT_MAX) {
+      $levels[] = $level_id + 1;
+    }
+    return $levels;
   }
 
   /**
@@ -313,6 +373,49 @@ class NativeH3ScopeService {
     $data = json_decode($dungeon_data, TRUE, 512, JSON_THROW_ON_ERROR);
     $context = $data['hex_map']['metadata']['canonical_metadata']['map_context_id'] ?? NULL;
     return is_string($context) && $context !== '' ? $context : NULL;
+  }
+
+  /**
+   * Read and validate canonical district identity from a runtime dungeon.
+   *
+   * A missing context denotes an ungrouped map. World and level identity are
+   * still validated when present, but only maps with a context are grouped.
+   *
+   * @return array{world_id:string,level_id:int,map_context_id:string}|null
+   *   Canonical map identity, or NULL for a map without an authored context.
+   */
+  private static function mapIdentity(string $dungeon_data): ?array {
+    $data = json_decode($dungeon_data, TRUE, 512, JSON_THROW_ON_ERROR);
+    $metadata = $data['hex_map']['metadata']['canonical_metadata'] ?? NULL;
+    if (!is_array($metadata)) {
+      return NULL;
+    }
+    $has_world = array_key_exists('world_id', $metadata);
+    $has_level = array_key_exists('level_id', $metadata);
+    $has_context = array_key_exists('map_context_id', $metadata);
+    if (!$has_world && !$has_level && !$has_context) {
+      return NULL;
+    }
+    $world_id = $metadata['world_id'] ?? NULL;
+    $level_id = $metadata['level_id'] ?? NULL;
+    $context = $has_context ? $metadata['map_context_id'] : '';
+    if (($has_world !== $has_level)
+      || ($has_world && (!is_string($world_id) || trim($world_id) === '' || trim($world_id) !== $world_id))
+      || ($has_level && !is_int($level_id))
+      || ($has_context && (!is_string($context) || trim($context) !== $context))) {
+      throw new \RuntimeException('Campaign district has an invalid canonical H3 world, signed integer level, or map context identity.');
+    }
+    if (!$has_world && $context !== '') {
+      throw new \RuntimeException('Campaign district has a map context without its canonical H3 world and level identity.');
+    }
+    if (!$has_world || $context === '') {
+      return NULL;
+    }
+    return [
+      'world_id' => $world_id,
+      'level_id' => $level_id,
+      'map_context_id' => $context,
+    ];
   }
 
   /**

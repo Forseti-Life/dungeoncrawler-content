@@ -2773,7 +2773,7 @@ class StorylineAuthoringDraftService {
         $findings[] = [
           'severity' => 'error',
           'code' => 'world_district_not_placed',
-          'message' => sprintf('District "%s" is not placed on the world map.', $id),
+          'message' => sprintf('District "%s" has no canonical world/layer placement.', $id),
           'dungeon_id' => $id,
         ];
       }
@@ -2782,7 +2782,7 @@ class StorylineAuthoringDraftService {
           'severity' => 'error',
           'code' => 'world_district_mapping_conflict',
           'message' => sprintf(
-            'District "%s" conflicts with %s at the same world-map cell.',
+            'District "%s" conflicts with %s at the same world, level, and map cell.',
             $id,
             implode(', ', $placement['conflicts']),
           ),
@@ -2794,6 +2794,8 @@ class StorylineAuthoringDraftService {
         'placed' => $placed,
         'canonical_mapping' => $canonical,
         'completion_percent' => ($placed ? 50 : 0) + ($canonical ? 50 : 0),
+        'world_id' => $placement['world_id'],
+        'level_id' => $placement['level_id'],
         'map_context_id' => $placement['map_context_id'],
         'h3_cell' => $placement['h3_cell'],
         'conflicts' => $placement['conflicts'],

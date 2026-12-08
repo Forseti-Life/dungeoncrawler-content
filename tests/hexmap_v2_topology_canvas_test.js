@@ -72,20 +72,34 @@ const defaultStyleSource = source.slice(defaultStyleStart, defaultStyleEnd + 2);
 const terrainStyleStart = source.indexOf('const TERRAIN_HEX_STYLES =');
 const terrainStyleEnd = source.indexOf('};', terrainStyleStart);
 const terrainStyleSource = source.slice(terrainStyleStart, terrainStyleEnd + 2);
+const neighborOffsetsStart = source.indexOf('const AXIAL_NEIGHBOR_OFFSETS =');
+const neighborOffsetsEnd = source.indexOf('];', neighborOffsetsStart) + 2;
+const neighborOffsetsSource = source.slice(neighborOffsetsStart, neighborOffsetsEnd);
 
 const factory = new Function(`
 ${defaultStyleSource}
 ${terrainStyleSource}
+${neighborOffsetsSource}
 ${extractNamedFunctionSource(source, '_getRoomHexes')}
+${extractNamedFunctionSource(source, '_indexRoomHexes')}
+${extractNamedFunctionSource(source, '_deriveStairSlopeNeighbors')}
 ${extractNamedFunctionSource(source, '_resolveRoomHexStyle')}
 return {
   DEFAULT_HEX_STYLE,
   _getRoomHexes,
+  _indexRoomHexes,
+  _deriveStairSlopeNeighbors,
   _resolveRoomHexStyle,
 };
 `);
 
-const { DEFAULT_HEX_STYLE, _getRoomHexes, _resolveRoomHexStyle } = factory();
+const {
+  DEFAULT_HEX_STYLE,
+  _getRoomHexes,
+  _indexRoomHexes,
+  _deriveStairSlopeNeighbors,
+  _resolveRoomHexStyle,
+} = factory();
 
 console.log('\n=== Hexmap V2 topology canvas helpers ===');
 
@@ -112,6 +126,37 @@ console.log('\n=== Hexmap V2 topology canvas helpers ===');
   assert(_resolveRoomHexStyle({ terrain_type: 'dirt' }).fillColor === 0x8b5a2b, 'dirt uses its canonical brown color');
   assert(_resolveRoomHexStyle({ terrain_type: 'stone_floor' }).fillColor === 0x64748b, 'stone floor stays distinct from dirt and water');
   assert(_resolveRoomHexStyle({ terrain_type: 'water_shallow' }).fillColor === 0x1d4ed8, 'shallow water uses its canonical blue color');
+  assert(_resolveRoomHexStyle({ terrain_type: 'stairs' }).lineColor === 0x4ade80, 'generic stairs have a distinct slope marker color');
+  assert(_resolveRoomHexStyle({ terrain_type: 'stairs_up' }).lineColor === 0x4ade80, 'legacy stair terrain uses generic stair styling');
+  assert(_resolveRoomHexStyle({ terrain_type: 'open_air' }).lineColor === 0xef4444, 'open air has a distinct fall warning color');
+  assert(source.includes('slopeTarget.x - pos.x'), 'points generic stair arrows toward the higher adjacent hex');
+  assert(source.includes('if (!this.config.showHexIndicators && !hasVerticalMarker)'), 'keeps slope and fall markers visible when other hex indicators are disabled');
+
+  const centre = { q: 0, r: 0, elevation_ft: 10 };
+  const neighbors = _indexRoomHexes([
+    centre,
+    { q: 1, r: 0, elevation_ft: 15 },
+    { q: 1, r: -1, elevation_ft: 12 },
+    { q: 0, r: -1, elevation_ft: 8 },
+    { q: -1, r: 0, elevation_ft: 0 },
+  ]);
+  const slope = _deriveStairSlopeNeighbors(centre, neighbors);
+  assert(slope?.higher?.q === 1 && slope.higher.r === -1, 'selects the nearest higher neighbor');
+  assert(slope?.lower?.q === 0 && slope.lower.r === -1, 'selects the nearest lower neighbor');
+
+  const tiedNeighbors = _indexRoomHexes([
+    centre,
+    { q: 1, r: 0, elevation_ft: 12 },
+    { q: 1, r: -1, elevation_ft: 12 },
+    { q: 0, r: -1, elevation_ft: 8 },
+  ]);
+  assert(_deriveStairSlopeNeighbors(centre, tiedNeighbors) === null, 'does not guess when nearest higher neighbors tie');
+
+  const noLowerNeighbors = _indexRoomHexes([
+    centre,
+    { q: 1, r: 0, elevation_ft: 12 },
+  ]);
+  assert(_deriveStairSlopeNeighbors(centre, noLowerNeighbors) === null, 'leaves direction undetermined without both higher and lower neighbors');
 
   const doorStyle = _resolveRoomHexStyle({
     objects: [{ object_id: 'oak_door', category: 'door' }],

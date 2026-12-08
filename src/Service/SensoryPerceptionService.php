@@ -200,6 +200,13 @@ final class SensoryPerceptionService {
     $active_range = $uses_bullhorn && $augmentation !== NULL
       ? $this->normalizeFeet($augmentation['max_ft'] ?? 0)
       : 0;
+    $restriction = $actor_ref !== '' && $this->effects !== NULL
+      ? $this->effects->resolveSpeechRestriction($actor_ref)
+      : [
+        'active' => FALSE,
+        'range_without_check_ft' => PHP_INT_MAX,
+        'perception_dc' => 0,
+      ];
     return [
       'volume' => $mode,
       'base_range_ft' => $base_range,
@@ -213,6 +220,13 @@ final class SensoryPerceptionService {
       ),
       'source_definition' => (string) (
         $augmentation['definition_id'] ?? ''
+      ),
+      'restriction_active' => !empty($restriction['active']),
+      'range_without_check_ft' => (int) (
+        $restriction['range_without_check_ft'] ?? PHP_INT_MAX
+      ),
+      'perception_dc_beyond_range' => (int) (
+        $restriction['perception_dc'] ?? 0
       ),
     ];
   }
@@ -291,6 +305,25 @@ final class SensoryPerceptionService {
           ]
         );
         $effective_range = (int) $speech['effective_range_ft'];
+        if (!empty($speech['restriction_active'])
+          && $distance > (int) $speech['range_without_check_ft']) {
+          $required_dc = (int) (
+            $speech['perception_dc_beyond_range'] ?? 0
+          );
+          $perception_total = (int) (
+            $context['perception_total'] ?? 0
+          );
+          if ($required_dc > 0 && $perception_total >= $required_dc) {
+            $effective_range = max(
+              (int) ($effective_range ?? 0),
+              $distance
+            );
+          }
+          else {
+            $available = FALSE;
+            $sense_blocked = TRUE;
+          }
+        }
       }
       $available = !$barrier
         && empty($observer['deafened'])
@@ -693,6 +726,9 @@ final class SensoryPerceptionService {
       'speech_volume' => $volume,
       'utterance' => $utterance,
       'uses_bullhorn' => !empty($parameters['uses_bullhorn']),
+      'perception_total' => (int) (
+        $parameters['perception_totals'][$ref] ?? 0
+      ),
     ]);
     $audience_refs = [];
     $audience_character_ids = [];
@@ -815,6 +851,9 @@ final class SensoryPerceptionService {
               'speaker_ref' => $speaker_ref,
               'speech_volume' => $volume,
               'utterance' => $utterance,
+              'perception_total' => (int) (
+                $parameters['perception_totals'][$ref] ?? 0
+              ),
               'uses_bullhorn' => !empty($parameters['uses_bullhorn']),
             ]
           );
@@ -958,8 +997,12 @@ final class SensoryPerceptionService {
       }
       $distance = $this->hexSteps($actor_hex, $hex)
         * self::HEX_FEET;
-      $effective_range = $hearing_range
-        + (int) ($illusion['emission_radius_ft'] ?? 0);
+      $effective_range = strtolower((string) (
+        $illusion['sense'] ?? ''
+      )) === 'sight'
+        ? max(25, (int) ($profile['vision']['range_ft'] ?? 60))
+        : $hearing_range
+          + (int) ($illusion['emission_radius_ft'] ?? 0);
       if ($distance > $effective_range) {
         continue;
       }
@@ -1028,8 +1071,11 @@ final class SensoryPerceptionService {
           $payload = is_array($effect['value_payload'] ?? NULL)
             ? $effect['value_payload']
             : [];
-          if (strtolower((string) ($payload['kind'] ?? ''))
-            !== 'sensory_illusion') {
+          if (!in_array(
+            strtolower((string) ($payload['kind'] ?? '')),
+            ['sensory_illusion', 'terrain_illusion'],
+            TRUE
+          )) {
             continue;
           }
           $illusions[] = [
@@ -1040,9 +1086,11 @@ final class SensoryPerceptionService {
               $effect['definition_id'] ?? ''
             ),
             'hex_id' => $hex_id,
-            'sense' => (string) ($payload['sense'] ?? 'hearing'),
+            'sense' => (string) ($payload['sense'] ?? 'sight'),
             'description' => (string) (
-              $payload['sound_description'] ?? 'an indistinct sound'
+              $payload['visual_description']
+              ?? $payload['sound_description']
+              ?? 'an indistinct illusion'
             ),
             'emission_radius_ft' => $this->normalizeFeet(
               $payload['sound_radius_ft'] ?? 0

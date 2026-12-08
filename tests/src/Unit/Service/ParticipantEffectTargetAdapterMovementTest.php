@@ -4,6 +4,7 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\CombatEncounterStore;
 use Drupal\dungeoncrawler_content\Service\ParticipantEffectTargetAdapter;
+use Drupal\dungeoncrawler_content\Service\MovementResolverService;
 use Drupal\dungeoncrawler_content\Service\UnifiedDamageEngine;
 use Drupal\dungeoncrawler_content\Service\UnifiedStateEffectEngine;
 use Drupal\Tests\UnitTestCase;
@@ -44,6 +45,73 @@ class ParticipantEffectTargetAdapterMovementTest extends UnitTestCase {
 
     $this->assertSame('forced_movement', $result['kind']);
     $this->assertSame(['q' => 4, 'r' => -1], $result['to']);
+  }
+
+  public function testMovementMutationUsesSpeedAndIgnoresTerrainPenalties(): void {
+    $participant = [
+      'id' => 22,
+      'position_q' => 0,
+      'position_r' => 0,
+      'entity_ref' => '{"entity_id":"cleric"}',
+    ];
+    $store = $this->createMock(CombatEncounterStore::class);
+    $store->method('loadEncounter')->willReturn([
+      'participants' => [$participant],
+    ]);
+    $store->expects($this->once())
+      ->method('updateParticipant')
+      ->with(22, ['position_q' => 5, 'position_r' => 0]);
+    $movement = $this->createMock(MovementResolverService::class);
+    $movement->method('buildMovementScope')->willReturn([]);
+    $movement->method('isPassable')->willReturn(TRUE);
+    $movement->expects($this->once())
+      ->method('getCreatureSpeed')
+      ->with($participant, 'land', TRUE)
+      ->willReturn(25);
+    $movement->expects($this->once())
+      ->method('calculateMovementCost')
+      ->with(
+        ['q' => 0, 'r' => 0],
+        ['q' => 5, 'r' => 0],
+        $this->callback(static fn(array $scope): bool =>
+          !empty($scope['ignore_difficult_terrain'])
+        ),
+        0,
+        'land'
+      )
+      ->willReturn(['cost' => 25]);
+    $adapter = new ParticipantEffectTargetAdapter(
+      $store,
+      $this->createMock(UnifiedDamageEngine::class),
+      $this->createMock(UnifiedStateEffectEngine::class),
+      NULL,
+      NULL,
+      NULL,
+      NULL,
+      NULL,
+      NULL,
+      $movement
+    );
+
+    $result = $adapter->applyMutation([
+      'scope' => 'participant',
+      'id' => 'cleric',
+      'participant_id' => 22,
+    ], [
+      'kind' => 'movement',
+      'to' => ['q' => 5, 'r' => 0],
+      'movement_type' => 'land',
+      'use_actor_speed_as_max_distance' => TRUE,
+      'ignore_difficult_terrain' => TRUE,
+      'ignore_speed_penalties' => TRUE,
+    ], [
+      'encounter_id' => 9,
+      'runtime_context' => [
+        'dungeon_data' => ['hexes' => []],
+      ],
+    ]);
+
+    $this->assertSame('movement', $result['kind']);
   }
 
   public function testInspectsPoisonConditionWithoutMutation(): void {

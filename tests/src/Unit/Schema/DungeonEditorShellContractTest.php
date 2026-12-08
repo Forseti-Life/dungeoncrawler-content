@@ -118,7 +118,13 @@ class DungeonEditorShellContractTest extends TestCase {
       'room_placements' => $placements,
       'port_links' => [],
       'regions' => [],
-      'metadata' => ['tags' => [], 'provenance' => ['source' => 'test'], 'catalog_version' => str_repeat('a', 64)],
+      'metadata' => [
+        'tags' => [],
+        'provenance' => ['source' => 'test'],
+        'catalog_version' => str_repeat('a', 64),
+        'world_id' => 'Forseti',
+        'level_id' => 0,
+      ],
     ];
   }
 
@@ -176,7 +182,7 @@ class DungeonEditorShellContractTest extends TestCase {
           return $this->database->select('dungeoncrawler_content_dungeon_editor_drafts', 'd')
             ->fields('d')->condition('draft_id', $draft_id)->execute()->fetchAssoc();
         }
-        public function validateAggregate(array $draft, string $profile = 'editing'): array {
+        public function validateAggregate(array $draft, string $profile = 'editing', string $purpose = 'validation'): array {
           return [];
         }
         public function summarizeDraftState(array $draft, array $validation): array {
@@ -455,6 +461,102 @@ class DungeonEditorShellContractTest extends TestCase {
     $this->assertTrue($result['is_valid']);
   }
 
+  public function testNewDistrictMetadataDefaultsRemainDistinctFromMapContext(): void {
+    $service = $this->service([]);
+    $method = new \ReflectionMethod(DungeonEditorService::class, 'initialDistrictMetadata');
+    $metadata = $method->invoke($service, ['latitude' => 1.0, 'longitude' => 2.0], 'map-west');
+
+    $this->assertSame('Forseti', $metadata['world_id']);
+    $this->assertSame(0, $metadata['level_id']);
+    $this->assertSame('map-west', $metadata['map_context_id']);
+    $this->assertSame(['latitude' => 1.0, 'longitude' => 2.0], $metadata['h3_origin']);
+  }
+
+  public function testCeilingHeightRangesAndLevelDefaults(): void {
+    $service = $this->service([]);
+    $default = new \ReflectionMethod(DungeonEditorService::class, 'defaultCeilingHeightForLevel');
+    $valid = new \ReflectionMethod(DungeonEditorService::class, 'isCeilingHeightValidForLevel');
+    $initial = new \ReflectionMethod(DungeonEditorService::class, 'initialDistrictMetadata');
+
+    $this->assertSame(1000, $default->invoke($service, 0));
+    $this->assertSame(15, $default->invoke($service, -1));
+    $this->assertSame(15, $default->invoke($service, 1));
+    $underworld = $initial->invoke(
+      $service,
+      ['latitude' => 0.0, 'longitude' => 0.0],
+      NULL,
+      'Forseti',
+      -1,
+    );
+    $this->assertSame(15, $underworld['ceiling_height_ft']);
+    $this->assertTrue($valid->invoke($service, 1, -1));
+    $this->assertTrue($valid->invoke($service, 20, -1));
+    $this->assertFalse($valid->invoke($service, 1, 1));
+    $this->assertTrue($valid->invoke($service, 2, 1));
+    $this->assertTrue($valid->invoke($service, 1000, 0));
+    $this->assertTrue($valid->invoke($service, 1000000, 0));
+
+    $district = $this->aggregate([]);
+    $district['kind'] = 'district';
+    $district['metadata']['ceiling_height_ft'] = 1000;
+    $service->assertAggregateConforms($district);
+    $district['metadata']['ceiling_height_ft'] = 1000000;
+    $service->assertAggregateConforms($district);
+
+    $district['metadata']['level_id'] = -1;
+    $district['metadata']['ceiling_height_ft'] = 1;
+    $service->assertAggregateConforms($district);
+
+    $district['metadata']['level_id'] = 1;
+    try {
+      $service->assertAggregateConforms($district);
+      $this->fail('Positive levels cannot use a one-foot ceiling.');
+    }
+    catch (DungeonAggregateException $exception) {
+      $this->assertContains('/metadata/ceiling_height_ft', array_column($exception->getFindings(), 'pointer'));
+    }
+  }
+
+  public function testDistrictPublicationRequiresWorldAndSignedLevelMetadata(): void {
+    $service = $this->service([]);
+    $district = $this->aggregate([]);
+    $district['kind'] = 'district';
+    unset($district['metadata']['world_id'], $district['metadata']['level_id']);
+    $district['metadata']['h3_origin'] = ['latitude' => 0.0, 'longitude' => 0.0];
+    $district['metadata']['map_context_id'] = 'map-west';
+    $district['room_placements'][] = $this->placement(
+      1,
+      'room',
+      self::uuid(1),
+      ['q' => 0, 'r' => 0],
+      0,
+    );
+
+    try {
+      $service->validateAggregate($this->draft($district), 'publication');
+      $this->fail('A district without canonical world and level metadata must not validate for publication.');
+    }
+    catch (DungeonAggregateException $exception) {
+      $this->assertEqualsCanonicalizing(
+        ['/metadata/world_id', '/metadata/level_id'],
+        array_column($exception->getFindings(), 'pointer'),
+      );
+    }
+
+    $district['metadata']['world_id'] = 'Forseti';
+    $district['metadata']['level_id'] = -4;
+    $service->assertAggregateConforms($district, 'publication');
+
+    $district['metadata']['level_id'] = -4.5;
+    try {
+      $service->assertAggregateConforms($district, 'publication');
+      $this->fail('level_id must be an integer.');
+    }
+    catch (DungeonAggregateException $exception) {
+      $this->assertContains('/metadata/level_id', array_column($exception->getFindings(), 'pointer'));
+    }
+  }
+
   /**
    * A stored aggregate that fails its schema is a hard failure, never a
    * finding.
@@ -721,8 +823,12 @@ class DungeonEditorShellContractTest extends TestCase {
     $after = $this->transition($service, $base, 'set_dungeon_metadata', ['changes' => ['name' => 'Renamed', 'depth' => 3]]);
     $this->assertSame('Renamed', $after['name']);
     $this->assertSame(3, $after['depth']);
-    $after = $this->transition($service, $after, 'set_dungeon_metadata', ['changes' => ['metadata' => ['map_context_id' => 'world-a']]]);
+    $after = $this->transition($service, $after, 'set_dungeon_metadata', [
+      'changes' => ['metadata' => ['map_context_id' => 'world-a', 'world_id' => 'Underdark', 'level_id' => -3]],
+    ]);
     $this->assertSame('world-a', $after['metadata']['map_context_id']);
+    $this->assertSame('Underdark', $after['metadata']['world_id']);
+    $this->assertSame(-3, $after['metadata']['level_id']);
     $this->assertSame($base['metadata']['provenance'], $after['metadata']['provenance']);
 
     try {

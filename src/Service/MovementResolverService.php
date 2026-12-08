@@ -80,7 +80,7 @@ class MovementResolverService {
    * These values cover payloads that represent blockers as present-but-solid.
    */
   const IMPASSABLE_TERRAIN_TYPES = [
-    'void', 'wall', 'solid_rock', 'chasm', 'pit',
+    'void', 'wall', 'solid_rock', 'chasm', 'pit', 'noplatform', 'open_air',
   ];
 
   protected HexUtilityService $hexUtility;
@@ -294,8 +294,18 @@ class MovementResolverService {
    *   Speed in feet. Returns 0 if the creature lacks that movement type.
    *   Minimum 5 ft when the type exists (REQ 2236).
    */
-  public function getCreatureSpeed(array $participant, string $movement_type = 'land'): int {
+  public function getCreatureSpeed(
+    array $participant,
+    string $movement_type = 'land',
+    bool $ignore_speed_penalties = FALSE
+  ): int {
     $entity = !empty($participant['entity_ref']) ? (json_decode($participant['entity_ref'], TRUE) ?? []) : [];
+    $actor_ref = (string) (
+      $participant['entity_id']
+      ?? $participant['id']
+      ?? $entity['entity_id']
+      ?? ''
+    );
 
     if ($movement_type === 'land') {
       $base = (int) ($participant['speed'] ?? $entity['speed'] ?? 25);
@@ -304,6 +314,15 @@ class MovementResolverService {
       // Non-land speeds stored in entity_ref['speeds'][type] or entity_ref[type.'_speed'].
       $speeds = $entity['speeds'] ?? [];
       $base = (int) ($speeds[$movement_type] ?? $entity[$movement_type . '_speed'] ?? 0);
+      if ($this->combatEffectModifier !== NULL) {
+        $base = max(
+          $base,
+          $this->combatEffectModifier->resolveMovementModeSpeed(
+            $actor_ref,
+            $movement_type
+          )
+        );
+      }
       $rage_modes = is_array($entity['rage_state']['movement_modes'] ?? NULL)
         ? $entity['rage_state']['movement_modes']
         : [];
@@ -318,12 +337,6 @@ class MovementResolverService {
         && $base <= 0) {
         $base = (int) ($participant['speed'] ?? $entity['speed'] ?? 25);
       }
-      $actor_ref = (string) (
-        $participant['entity_id']
-        ?? $participant['entity_ref']
-        ?? $participant['id']
-        ?? ''
-      );
       if ($movement_type === 'swim'
         && $base <= 0
         && $this->combatEffectModifier !== NULL
@@ -383,6 +396,11 @@ class MovementResolverService {
       ));
       $action = ClassFeatEffects::EFFECTS[$stance_id]['actions'][0] ?? [];
       $penalty += (int) ($action['effects']['speed_penalty_feet'] ?? 0);
+    }
+    if ($ignore_speed_penalties) {
+      $status_bonus = max(0, $status_bonus);
+      $circ_bonus = max(0, $circ_bonus);
+      $penalty = 0;
     }
     $total = $base + $status_bonus + $circ_bonus + $item_bonus - $penalty;
 
@@ -449,6 +467,32 @@ class MovementResolverService {
         }
       }
     }
+    if (!empty($dungeon_data['ignore_difficult_terrain'])) {
+      $terrain_cost = 0;
+      $terrain_type = 'normal';
+    }
+    $participant = is_array($dungeon_data['participant'] ?? NULL)
+      ? $dungeon_data['participant']
+      : NULL;
+    if ($this->combatEffectModifier !== NULL
+      && is_array($participant)) {
+      $observer_ref = (string) (
+        $participant['entity_id'] ?? $participant['id'] ?? ''
+      );
+      $hex_id = (int) ($to_hex['q'] ?? 0)
+        . ':' . (int) ($to_hex['r'] ?? 0);
+      $illusion = $this->combatEffectModifier->resolveHexTerrainIllusion(
+        $observer_ref,
+        $hex_id,
+        is_array($dungeon_data['game_state'] ?? NULL)
+          ? $dungeon_data['game_state']
+          : []
+      );
+      if (!empty($illusion['difficult_terrain'])) {
+        $terrain_cost = max($terrain_cost, $hex_distance * 5);
+        $terrain_type = 'difficult';
+      }
+    }
     if ($terrain_cost > 0 && is_array($participant = $dungeon_data['participant'] ?? NULL)) {
       $entity = json_decode((string) ($participant['entity_ref'] ?? '{}'), TRUE);
       $entity = is_array($entity) ? $entity : [];
@@ -462,6 +506,7 @@ class MovementResolverService {
         $entity
       );
       if (!empty($movement_policy['ignore_difficult_terrain'])
+        || !empty($dungeon_data['ignore_difficult_terrain'])
         || !empty($overrides['wild-stride']['ignore_nonmagical_difficult_terrain'])
         || !empty($overrides['light-step']['ignore_difficult_terrain_on_stride_or_step'])
         || (!empty($overrides['favored-terrain']) && in_array(

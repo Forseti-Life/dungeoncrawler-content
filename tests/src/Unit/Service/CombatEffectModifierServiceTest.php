@@ -1106,6 +1106,297 @@ class CombatEffectModifierServiceTest extends UnitTestCase {
     $this->assertCount(1, $resolved['consumed_effects']);
   }
 
+  public function testTentacularLimbsPublishesReusableReachPolicy(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'id' => 44,
+      'definition_id' => 'spell-tentacular-limbs',
+      'value_payload' => [
+        'kind' => 'reach_policy',
+        'unarmed_reach_ft' => 10,
+        'touch_spell_reach_ft' => 10,
+        'extended_touch_spell_reach_ft' => 30,
+      ],
+    ]]);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+
+    $this->assertSame([
+      'unarmed_reach_ft' => 10,
+      'weapon_reach_ft' => 0,
+      'touch_spell_reach_ft' => 10,
+      'extended_touch_spell_reach_ft' => 30,
+    ], $service->resolveReachPolicy('sorcerer'));
+    $this->assertSame([
+      'reach_ft' => 30,
+      'additional_action_cost' => 1,
+    ], $service->resolveTouchSpellReach('sorcerer', TRUE));
+  }
+
+  public function testTemporaryGrantSetProjectsNamedCapabilities(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'id' => 46,
+      'definition_id' => 'spell-wild-morph',
+      'value_payload' => [
+        'kind' => 'temporary_grant_set',
+        'condition_names' => ['Plant Shape', 'Elemental Shape'],
+        'attack_profiles' => [[
+          'id' => 'untamed-claws',
+          'damage' => '1d6',
+        ]],
+        'unarmed_reach_ft' => 10,
+        'weapon_reach_ft' => 15,
+        'fly_speed_ft' => 30,
+        'critical_precision_resistance' => 5,
+        'stock_phrases' => ['Vines extend.'],
+      ],
+    ]]);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+
+    $morph = $service->resolveTemporaryGrantPolicy('druid');
+    $reach = $service->resolveReachPolicy('druid');
+
+    $this->assertSame(
+      ['Plant Shape', 'Elemental Shape'],
+      $morph['condition_names']
+    );
+    $this->assertSame(30, $service->resolveMovementModeSpeed(
+      'druid',
+      'fly'
+    ));
+    $this->assertSame(
+      5,
+      $service->resolveCriticalPrecisionResistance('druid')
+    );
+    $this->assertSame(10, $reach['unarmed_reach_ft']);
+    $this->assertSame(15, $reach['weapon_reach_ft']);
+  }
+
+  public function testActionPolicyAddsLevelOnlyForUntrainedAction(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'id' => 45,
+      'definition_id' => 'spell-thicket-of-knives-feint',
+      'value_payload' => [
+        'kind' => 'action_policy',
+        'action_ids' => ['feint'],
+        'allow_untrained' => TRUE,
+        'untrained_proficiency_bonus' => 'level',
+      ],
+    ]]);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+
+    $untrained = $service->resolveActionPolicy(
+      'caster',
+      'feint',
+      'untrained',
+      7
+    );
+    $trained = $service->resolveActionPolicy(
+      'caster',
+      'feint',
+      'trained',
+      7
+    );
+
+    $this->assertTrue($untrained['active']);
+    $this->assertTrue($untrained['allow_untrained']);
+    $this->assertSame(7, $untrained['proficiency_bonus']);
+    $this->assertSame(0, $trained['proficiency_bonus']);
+  }
+
+  public function testTrackingPolicyUsesHigherOfBonusAndSpellDc(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'id' => 48,
+      'definition_id' => 'spell-pass-without-trace',
+      'value_payload' => [
+        'kind' => 'tracking_policy',
+        'status_bonus' => 4,
+        'spell_dc' => 24,
+      ],
+    ]]);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+
+    $this->assertSame(
+      24,
+      $service->resolveTrackingDc('trail-owner', 18)
+    );
+    $this->assertSame(
+      26,
+      $service->resolveTrackingDc('trail-owner', 22)
+    );
+  }
+
+  public function testContactDamagePolicyUsesAdjacencyAndVitalityBoost(): void {
+    $effect = [[
+      'id' => 49,
+      'definition_id' => 'spell-vibrant-thorns',
+      'value_payload' => [
+        'kind' => 'contact_damage_policy',
+        'damage_type' => 'piercing',
+        'formula' => '2',
+        'boosted_formula' => '2d6',
+        'boost_expires_round' => 7,
+      ],
+    ]];
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn($effect);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+
+    $normal = $service->resolveContactDamagePolicy(
+      'cleric',
+      6,
+      FALSE,
+      TRUE
+    );
+    $boosted = $service->resolveContactDamagePolicy(
+      'cleric',
+      6,
+      TRUE,
+      FALSE
+    );
+    $missing = $service->resolveContactDamagePolicy(
+      'cleric',
+      6,
+      FALSE,
+      FALSE
+    );
+
+    $this->assertSame('2d6', $normal['formula']);
+    $this->assertSame('2d6', $boosted['formula']);
+    $this->assertSame([], $missing);
+  }
+
+  public function testPositiveSpellActivatesContactDamageForNextRound(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'id' => 50,
+      'definition_id' => 'spell-vibrant-thorns',
+      'value_payload' => [
+        'kind' => 'contact_damage_policy',
+      ],
+    ]]);
+    $lifecycle->expects($this->once())
+      ->method('setTargetEffectPayloadNumber')
+      ->with(
+        'participant',
+        'cleric',
+        'spell-vibrant-thorns',
+        'boost_expires_round',
+        8
+      )
+      ->willReturn([]);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+
+    $this->assertSame(
+      1,
+      $service->activateContactDamageBoost('cleric', 7)
+    );
+  }
+
+  public function testTerrainIllusionHonorsObserverDisbelief(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'id' => 51,
+      'effect_instance_id' => 'eff_warped',
+      'definition_id' => 'spell-warped-terrain',
+      'value_payload' => [
+        'kind' => 'terrain_illusion',
+        'difficult_terrain' => TRUE,
+      ],
+    ]]);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+
+    $believed = $service->resolveHexTerrainIllusion(
+      'observer',
+      '2:3',
+      []
+    );
+    $disbelieved = $service->resolveHexTerrainIllusion(
+      'observer',
+      '2:3',
+      [
+        'disbelieved_illusions' => [
+          'observer' => ['eff_warped' => TRUE],
+        ],
+      ]
+    );
+
+    $this->assertTrue($believed['difficult_terrain']);
+    $this->assertFalse($believed['disbelieved']);
+    $this->assertFalse($disbelieved['difficult_terrain']);
+    $this->assertTrue($disbelieved['disbelieved']);
+  }
+
+  public function testSpeechRestrictionPublishesRangeAndPerceptionDc(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'id' => 53,
+      'definition_id' => 'spell-forced-quiet',
+      'value_payload' => [
+        'kind' => 'speech_restriction',
+        'range_without_check_ft' => 10,
+        'perception_dc' => 24,
+      ],
+    ]]);
+    $service = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+
+    $this->assertSame([
+      'range_without_check_ft' => 10,
+      'perception_dc' => 24,
+      'active' => TRUE,
+    ], $service->resolveSpeechRestriction('speaker'));
+  }
+
   public function testAncestralDefenseGrantsFortuneOnlyToWillSaves(): void {
     $lifecycle = $this->createMock(EffectLifecycleService::class);
     $lifecycle->method('activeTargetEffects')->willReturn([[

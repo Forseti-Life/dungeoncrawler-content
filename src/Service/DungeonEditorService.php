@@ -41,6 +41,7 @@ class DungeonEditorService {
    */
   public const AXIAL_BOUND = 1000;
   public const COMMAND_SCHEMA_FILE = 'dungeon_editor_command.schema.json';
+  public const DEFAULT_DISTRICT_WORLD_ID = 'Forseti';
 
   /**
    * Command types the pipeline can execute.
@@ -173,6 +174,17 @@ class DungeonEditorService {
   ) {
     $this->schemaDirectory ??= dirname(__DIR__, 2) . '/config/schemas';
     $this->connectorProjection ??= new ConnectorProjectionService($database);
+  }
+
+  private function defaultCeilingHeightForLevel(int $level_id): int {
+    return $level_id === 0 ? 1000 : 15;
+  }
+
+  private function isCeilingHeightValidForLevel(mixed $ceiling_height_ft, int $level_id): bool {
+    $minimum = $level_id < 0 ? 1 : 2;
+    return is_int($ceiling_height_ft)
+      && $ceiling_height_ft >= $minimum
+      && ($level_id === 0 || $ceiling_height_ft <= 20);
   }
 
   /**
@@ -705,13 +717,19 @@ class DungeonEditorService {
   /**
    * Create a new district with a standard R10 ground room.
    */
-  public function createDistrictDraft(?array $origin = NULL, ?string $map_context_id = NULL, string $name = 'Untitled District'): array {
+  public function createDistrictDraft(
+    ?array $origin = NULL,
+    ?string $map_context_id = NULL,
+    string $name = 'Untitled District',
+    string $world_id = self::DEFAULT_DISTRICT_WORLD_ID,
+    int $level_id = 0,
+  ): array {
     $origin ??= ['latitude' => 0.0, 'longitude' => 0.0];
-    H3SpatialHelper::districtOrigin(['kind' => 'district', 'metadata' => ['h3_origin' => $origin]]);
-    $metadata = ['h3_origin' => $origin];
-    if ($map_context_id !== NULL) {
-      $metadata['map_context_id'] = $map_context_id;
+    if ($world_id === '' || trim($world_id) !== $world_id) {
+      throw new \InvalidArgumentException('district_world_id_invalid');
     }
+    H3SpatialHelper::districtOrigin(['kind' => 'district', 'metadata' => ['h3_origin' => $origin]]);
+    $metadata = $this->initialDistrictMetadata($origin, $map_context_id, $world_id, $level_id);
     $transaction = $this->database->startTransaction();
     try {
       $draft = $this->createDraft();
@@ -812,12 +830,16 @@ class DungeonEditorService {
       $cell = H3SpatialHelper::h3CellParent($anchor, H3SpatialHelper::DISTRICT_RESOLUTION);
       $id = (string) $source['dungeon_id'];
       $context = trim((string) ($source['metadata']['map_context_id'] ?? ''));
-      $key = $id . ':' . $context . ':' . $cell;
+      $world_id = $source['metadata']['world_id'] ?? NULL;
+      $level_id = $source['metadata']['level_id'] ?? NULL;
+      $key = json_encode([$id, $context, $world_id, $level_id, $cell], JSON_THROW_ON_ERROR);
       if (!isset($result[$key])) {
         $result[$key] = [
           'dungeon_id' => $id,
           'name' => (string) $source['name'],
           'map_context_id' => $context,
+          'world_id' => is_string($world_id) ? $world_id : NULL,
+          'level_id' => is_int($level_id) ? $level_id : NULL,
           'h3_cell' => $cell,
           'h3_anchor' => $anchor,
           'status' => (string) $source['status'],
@@ -833,8 +855,11 @@ class DungeonEditorService {
   public function districtWorldPlacement(string $dungeon_id, ?array $aggregate = NULL): array {
     $dungeon_id = trim($dungeon_id);
     $context = '';
+    $world_id = NULL;
+    $level_id = NULL;
     $cell = '';
     $anchor = '';
+    $use_catalog_identity = !is_array($aggregate);
     if (is_array($aggregate)) {
       $origin = H3SpatialHelper::districtOrigin($aggregate);
       if ($origin !== NULL) {
@@ -846,6 +871,8 @@ class DungeonEditorService {
         $cell = H3SpatialHelper::h3CellParent($anchor, H3SpatialHelper::DISTRICT_RESOLUTION);
       }
       $context = trim((string) ($aggregate['metadata']['map_context_id'] ?? ''));
+      $world_id = $aggregate['metadata']['world_id'] ?? NULL;
+      $level_id = $aggregate['metadata']['level_id'] ?? NULL;
     }
     if ($anchor === '' || $cell === '') {
       foreach ($this->districtLocationCatalog(TRUE) as $location) {
@@ -855,26 +882,34 @@ class DungeonEditorService {
         $context = trim((string) ($location['map_context_id'] ?? ''));
         $cell = strtolower(trim((string) ($location['h3_cell'] ?? '')));
         $anchor = strtolower(trim((string) ($location['h3_anchor'] ?? '')));
+        if ($use_catalog_identity) {
+          $world_id = $location['world_id'] ?? NULL;
+          $level_id = $location['level_id'] ?? NULL;
+        }
         break;
       }
     }
     $conflicts = [];
-    if ($context !== '' && $cell !== '') {
+    if (is_string($world_id) && $world_id !== '' && is_int($level_id) && $cell !== '') {
       foreach ($this->districtLocationCatalog(TRUE) as $location) {
         $other = trim((string) ($location['dungeon_id'] ?? ''));
         if ($other !== '' && $other !== $dungeon_id
-          && trim((string) ($location['map_context_id'] ?? '')) === $context
+          && ($location['world_id'] ?? NULL) === $world_id
+          && ($location['level_id'] ?? NULL) === $level_id
           && strtolower(trim((string) ($location['h3_cell'] ?? ''))) === $cell) {
           $conflicts[$other] = TRUE;
         }
       }
     }
-    $placed = $context !== '' && $cell !== '' && $anchor !== '';
+    $placed = is_string($world_id) && $world_id !== ''
+      && is_int($level_id) && $cell !== '' && $anchor !== '';
     return [
       'dungeon_id' => $dungeon_id,
       'placed' => $placed,
       'canonical_mapping' => $placed && $conflicts === [],
-      'map_context_id' => $placed ? $context : NULL,
+      'map_context_id' => $placed && $context !== '' ? $context : NULL,
+      'world_id' => is_string($world_id) ? $world_id : NULL,
+      'level_id' => is_int($level_id) ? $level_id : NULL,
       'h3_cell' => $placed ? $cell : NULL,
       'h3_anchor' => $placed ? $anchor : NULL,
       'conflicts' => array_keys($conflicts),
@@ -1020,12 +1055,19 @@ class DungeonEditorService {
     if ($source === NULL) {
       throw new \OutOfBoundsException('district_relocation_source_not_found');
     }
+    $world_id = $source['world_id'] ?? NULL;
+    $level_id = $source['level_id'] ?? NULL;
+    if (!is_string($world_id) || $world_id === '' || !is_int($level_id)) {
+      throw new \DomainException('district_relocation_source_identity_invalid');
+    }
     if ($source_cell === $target_cell) {
       throw new \InvalidArgumentException('district_relocation_same_cell');
     }
     $occupied = FALSE;
     foreach ($this->districtLocationCatalog(TRUE) as $district) {
-      if ($district['map_context_id'] === $context && $district['h3_cell'] === $target_cell) {
+      if (($district['world_id'] ?? NULL) === $world_id
+        && ($district['level_id'] ?? NULL) === $level_id
+        && $district['h3_cell'] === $target_cell) {
         $occupied = TRUE;
         break;
       }
@@ -1034,19 +1076,52 @@ class DungeonEditorService {
       'source_cell' => $source_cell,
       'target_cell' => $target_cell,
       'map_context_id' => $context,
+      'world_id' => $world_id,
+      'level_id' => $level_id,
       'target_occupied' => $occupied,
       'geometry' => H3SpatialHelper::districtRelocationGeometry($source['h3_anchor'], $target_cell),
     ];
   }
 
   /**
-   * Create district ground in an unoccupied cell of an explicit map context.
+   * Builds canonical metadata for a newly authored district.
+   *
+   * World and level identity are canonical fields; map_context_id remains an
+   * independent geographic context and is never used to derive either value.
    */
-  public function createLocatedDistrictDraft(string $cell, string $context, string $name): array {
+  protected function initialDistrictMetadata(
+    array $origin,
+    ?string $map_context_id,
+    string $world_id = self::DEFAULT_DISTRICT_WORLD_ID,
+    int $level_id = 0,
+  ): array {
+    $metadata = [
+      'h3_origin' => $origin,
+      'world_id' => $world_id,
+      'level_id' => $level_id,
+      'ceiling_height_ft' => $this->defaultCeilingHeightForLevel($level_id),
+    ];
+    if ($map_context_id !== NULL) {
+      $metadata['map_context_id'] = $map_context_id;
+    }
+    return $metadata;
+  }
+
+  /**
+   * Create district ground in an unoccupied canonical world-layer cell.
+   */
+  public function createLocatedDistrictDraft(
+    string $cell,
+    string $context,
+    string $name,
+    string $world_id = self::DEFAULT_DISTRICT_WORLD_ID,
+    int $level_id = 0,
+  ): array {
     $cell = strtolower(trim($cell));
     $context = trim($context);
     $name = trim($name);
     if ($context === '' || strlen($context) > 100 || !preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/', $context)
+      || $world_id === '' || trim($world_id) !== $world_id
       || $name === '' || mb_strlen($name) > 200
       || !preg_match('/^[0-9a-f]{1,16}$/', $cell)
       || H3SpatialHelper::h3CellResolution($cell) !== H3SpatialHelper::DISTRICT_RESOLUTION) {
@@ -1058,17 +1133,22 @@ class DungeonEditorService {
       throw new \DomainException('district_cell_center_parent_mismatch');
     }
     $lock = \Drupal::lock();
-    $lock_name = 'district_location.' . hash('sha256', $context . ':' . $cell);
+    $lock_name = 'district_location.' . hash('sha256', json_encode(
+      [$world_id, $level_id, $cell],
+      JSON_THROW_ON_ERROR,
+    ));
     if (!$lock->acquire($lock_name, 900.0)) {
       throw new \RuntimeException('district_location_creation_in_progress');
     }
     try {
       foreach ($this->districtLocationCatalog(TRUE) as $district) {
-        if ($district['map_context_id'] === $context && $district['h3_cell'] === $cell) {
+        if (($district['world_id'] ?? NULL) === $world_id
+          && ($district['level_id'] ?? NULL) === $level_id
+          && $district['h3_cell'] === $cell) {
           throw new \DomainException('district_location_occupied');
         }
       }
-      return $this->createDistrictDraft($origin, $context, $name);
+      return $this->createDistrictDraft($origin, $context, $name, $world_id, $level_id);
     }
     finally {
       $lock->release($lock_name);
@@ -2358,6 +2438,7 @@ class DungeonEditorService {
       }
 
       if (($dungeon['kind'] ?? 'dungeon') === 'district') {
+        $this->assertDistrictPublicationIdentity($dungeon);
         $dungeon['metadata']['compiled_surface'] = $this->compileDistrictSurface($dungeon);
       }
       $encoded = $this->encodeDungeon($dungeon);
@@ -2384,6 +2465,7 @@ class DungeonEditorService {
           'model' => $this->describe($draft_id),
         ];
       }
+
       if ($row['status'] !== 'active') {
         throw new \DomainException('dungeon_draft_not_active');
       }
@@ -2503,6 +2585,31 @@ class DungeonEditorService {
       'projected_connector_count' => count($projected_rows),
       'model' => $this->describe($draft_id),
     ];
+  }
+
+  /**
+   * Require the canonical H3 identity used by runtime district loading.
+   */
+  private function assertDistrictPublicationIdentity(array $dungeon): void {
+    $metadata = is_array($dungeon['metadata'] ?? NULL)
+      ? $dungeon['metadata']
+      : [];
+    $world_id = $metadata['world_id'] ?? NULL;
+    $level_id = $metadata['level_id'] ?? NULL;
+    $has_context = array_key_exists('map_context_id', $metadata);
+    $context = $metadata['map_context_id'] ?? NULL;
+    if (
+      !is_string($world_id)
+      || $world_id === ''
+      || trim($world_id) !== $world_id
+      || !is_int($level_id)
+      || ($has_context
+        && (!is_string($context) || trim($context) !== $context))
+    ) {
+      throw new \DomainException(
+        'district_h3_identity_invalid'
+      );
+    }
   }
 
   /**
@@ -2742,8 +2849,20 @@ class DungeonEditorService {
             if (!is_array($value) || array_is_list($value)) {
               throw new DungeonCommandPayloadException('dungeon_command_payload_invalid', [$this->payloadFinding('/changes/metadata', 'metadata must be an object.')]);
             }
+            $current_metadata = is_array($dungeon['metadata'] ?? NULL) ? $dungeon['metadata'] : [];
+            if (isset($value['level_id'])
+              && is_int($value['level_id'])
+              && !array_key_exists('ceiling_height_ft', $value)) {
+              $previous_level = is_int($current_metadata['level_id'] ?? NULL) ? $current_metadata['level_id'] : 0;
+              $next_level = $value['level_id'];
+              $current_ceiling = $current_metadata['ceiling_height_ft'] ?? $this->defaultCeilingHeightForLevel($previous_level);
+              if ($current_ceiling === $this->defaultCeilingHeightForLevel($previous_level)
+                || !$this->isCeilingHeightValidForLevel($current_ceiling, $next_level)) {
+                $value['ceiling_height_ft'] = $this->defaultCeilingHeightForLevel($next_level);
+              }
+            }
             $dungeon['metadata'] = array_replace_recursive(
-              is_array($dungeon['metadata'] ?? NULL) ? $dungeon['metadata'] : [],
+              $current_metadata,
               $value
             );
           }
@@ -4079,8 +4198,9 @@ class DungeonEditorService {
         'error',
         'district_r10_id_conflict',
         sprintf(
-          'District R10 identifier %s:%s conflicts with %s.',
-          (string) $world_mapping['map_context_id'],
+          'District placement in world %s level %d at R10 cell %s conflicts with %s.',
+          (string) $world_mapping['world_id'],
+          (int) $world_mapping['level_id'],
           (string) $world_mapping['h3_cell'],
           implode(', ', $world_mapping['conflicts']),
         ),

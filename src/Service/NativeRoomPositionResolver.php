@@ -29,6 +29,20 @@ class NativeRoomPositionResolver {
    *   Indexed location and its room-local presentation coordinates.
    */
   public function resolveH3(int $campaign_id, string $h3, ?array $dungeon_ids = NULL): array {
+    $position = $this->findH3($campaign_id, $h3, $dungeon_ids);
+    if ($position === NULL) {
+      throw new \RuntimeException(sprintf('Campaign %d has no unique H3 location for %s.', $campaign_id, strtolower(trim($h3))));
+    }
+    return $position;
+  }
+
+  /**
+   * Find an indexed cell in the supplied campaign districts, if one exists.
+   *
+   * @return array{h3_index:string,dungeon_id:string,room_id:string,q:int,r:int,level_q:int,level_r:int}|null
+   *   The unique indexed location, or NULL when no matching floor is present.
+   */
+  public function findH3(int $campaign_id, string $h3, ?array $dungeon_ids = NULL): ?array {
     $h3 = strtolower(trim($h3));
     if ($campaign_id <= 0 || $h3 === '' || $dungeon_ids === []) {
       throw new \InvalidArgumentException('Native H3 position requires a campaign and cell.');
@@ -44,6 +58,9 @@ class NativeRoomPositionResolver {
       $query->condition('c.dungeon_id', $dungeon_ids, 'IN');
     }
     $rows = $query->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    if ($rows === []) {
+      return NULL;
+    }
     if (count($rows) !== 1) {
       throw new \RuntimeException(sprintf('Campaign %d has no unique H3 location for %s.', $campaign_id, $h3));
     }

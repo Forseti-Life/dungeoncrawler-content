@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.0.0",
+  "item_id": "ladder",
+  "name": "Ladder",
+  "item_type": "adventuring_gear",
+  "level": 0,
+  "rarity": "common",
+  "traits": [],
+  "description": "A portable wooden ladder for reaching raised ledges and platforms.",
+  "price": {
+    "cp": 0,
+    "sp": 0,
+    "gp": 1,
+    "pp": 0
+  },
+  "bulk": "L",
+  "hands": null
+}

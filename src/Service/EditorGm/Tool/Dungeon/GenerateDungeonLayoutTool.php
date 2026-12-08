@@ -28,7 +28,7 @@ final class GenerateDungeonLayoutTool implements EditorGmToolInterface {
         EditorGmToolDefinition::argument('theme', 'string', FALSE, 'Optional theme, 0..100 chars.'),
         EditorGmToolDefinition::argument('room_count', 'integer', FALSE, 'Number of room placements, 3..' . CanonicalDungeonLayoutPlanService::DUNGEON_MAX_PLACEMENTS . ', default 3.'),
         EditorGmToolDefinition::argument('level', 'integer', FALSE, 'Dungeon level -1..25, default 1.'),
-        EditorGmToolDefinition::argument('link_kind', 'string', FALSE, 'hallway|archway|door|hatch|portcullis|secret_door|magical_barrier|collapsed|bridge|one_way_drop.'),
+        EditorGmToolDefinition::argument('link_kind', 'string', FALSE, 'hallway|archway|door|hatch|portcullis|secret_door|magical_barrier|collapsed|bridge|stairs|one_way_drop.'),
         EditorGmToolDefinition::argument('link_direction', 'string', FALSE, 'bidirectional|one_way.'),
         EditorGmToolDefinition::argument('default_state', 'string', FALSE, 'open|closed|locked|barred|trapped|triggered|destroyed.'),
         EditorGmToolDefinition::argument('seed', 'integer', FALSE, 'Optional deterministic seed 0..2147483647.'),

@@ -6,6 +6,7 @@ use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Config\ImmutableConfig;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\dungeoncrawler_content\Service\ActorAutoplayCoordinator;
+use Drupal\dungeoncrawler_content\Service\ActorLangGraphRuntimeRequestService;
 use Drupal\dungeoncrawler_content\Service\EncounterAiIntegrationService;
 use Drupal\dungeoncrawler_content\Service\HazardService;
 use Drupal\dungeoncrawler_content\Service\MovementResolverService;
@@ -123,6 +124,71 @@ class ActorAutoplayCoordinatorTest extends UnitTestCase {
     $this->assertIsArray($captured_hex);
     $this->assertGreaterThan(1, $this->hexDistance($origin, $captured_hex), 'Aggressive stride should spend more than one hex of movement when needed.');
     $this->assertLessThanOrEqual(1, $this->hexDistance($target, $captured_hex), 'Aggressive stride should end within striking range when the target is reachable this turn.');
+  }
+
+  public function testAutoplayExecutesDismissSpellThroughCanonicalCallback(): void {
+    $service = $this->buildServiceWithMovementBudget(25);
+    $game_state = [
+      'round' => 1,
+      'turn' => [
+        'entity' => 'vex',
+        'actions_remaining' => 1,
+      ],
+      'initiative_order' => [[
+        'entity_id' => 'vex',
+        'team' => 'ally',
+        'position_q' => 1,
+        'position_r' => -1,
+      ]],
+    ];
+    $dungeon_data = [];
+    $captured = NULL;
+
+    $result = $service->autoPlayTurn(
+      11,
+      'vex',
+      $game_state,
+      $dungeon_data,
+      42,
+      fn(): array => [],
+      fn(): array => [
+        'intent_contract' => ['intent' => 'reveal'],
+        'steps' => [[
+          'action_type' => 'dismiss_spell',
+          'target' => NULL,
+          'parameters' => ['spell_id' => 'invisibility'],
+          'decision_reason' => 'Reveal now.',
+          'decision_basis' => [],
+        ]],
+      ],
+      fn(): array => [],
+      fn(): array => [],
+      function (): void {},
+      fn(): ?string => NULL,
+      fn(): array => [],
+      fn(): array => [],
+      function (
+        string $actor_id,
+        array $parameters,
+        array &$state,
+        array &$dungeon,
+        int $campaign_id,
+        int $encounter_id
+      ) use (&$captured): array {
+        $captured = [$actor_id, $parameters, $campaign_id, $encounter_id];
+        return [
+          'result' => ['dismissed' => TRUE],
+          'events' => [],
+          'mutations' => [],
+        ];
+      }
+    );
+
+    $this->assertSame(
+      ['vex', ['spell_id' => 'invisibility'], 42, 11],
+      $captured
+    );
+    $this->assertSame([], $result['mutations']);
   }
 
   /**
@@ -380,6 +446,60 @@ class ActorAutoplayCoordinatorTest extends UnitTestCase {
    * Build the service with deterministic movement behavior for tests.
    */
   protected function buildServiceWithMovementBudget(int $speed): ActorAutoplayCoordinator {
+    return $this->buildServiceWithMovementBudgetAndRuntime($speed);
+  }
+
+  /**
+   * @covers ::autoPlayTurn
+   */
+  public function testBoundActorDefersToLangGraphRuntimeWithoutParallelAutoplay(): void {
+    $runtime = $this->createMock(ActorLangGraphRuntimeRequestService::class);
+    $runtime->expects($this->once())
+      ->method('enqueueEncounterTurn')
+      ->with(12, 3, 'northpole_arrival', 'vex-runtime', 2, 4)
+      ->willReturn([['request_id' => 'runtime-1']]);
+    $service = $this->buildServiceWithMovementBudgetAndRuntime(25, $runtime);
+    $game_state = [
+      'round' => 2,
+      'turn_index' => 4,
+      'turn' => [
+        'entity' => 'vex-runtime',
+        'actions_remaining' => 3,
+      ],
+      'encounter_context' => ['room_id' => 'northpole_arrival'],
+    ];
+    $dungeon_data = ['active_room_id' => 'northpole_arrival'];
+    $unexpected = static function (): never {
+      throw new \LogicException('Parallel actor autoplay must not run.');
+    };
+
+    $result = $service->autoPlayTurn(
+      3,
+      'vex-runtime',
+      $game_state,
+      $dungeon_data,
+      12,
+      $unexpected,
+      $unexpected,
+      $unexpected,
+      $unexpected,
+      $unexpected,
+      $unexpected,
+      $unexpected,
+      $unexpected
+    );
+
+    $this->assertTrue($result['runtime_workflow_pending']);
+    $this->assertSame('actor_runtime_workflow_pending', $result['events'][0]['type']);
+  }
+
+  /**
+   * Build a service with an optional actor runtime request dependency.
+   */
+  protected function buildServiceWithMovementBudgetAndRuntime(
+    int $speed,
+    ?ActorLangGraphRuntimeRequestService $runtime_request_service = NULL
+  ): ActorAutoplayCoordinator {
     $encounter_ai = $this->createMock(EncounterAiIntegrationService::class);
     $hazard_service = $this->getMockBuilder(HazardService::class)
       ->disableOriginalConstructor()
@@ -425,7 +545,8 @@ class ActorAutoplayCoordinatorTest extends UnitTestCase {
       NULL,
       $config_factory,
       $logger_factory,
-      $movement_resolver
+      $movement_resolver,
+      $runtime_request_service
     );
   }
 

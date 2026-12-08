@@ -42,6 +42,7 @@ class EncounterActionExecutor {
   protected ?CachedActorPlacementService $cachedActors = NULL;
   protected ?DismantledItemService $dismantledItems = NULL;
   protected ?GmSpellAdjudicationService $gmSpellAdjudication = NULL;
+  protected $strikeWeaponResolver = NULL;
 
   public function __construct(
     CombatEncounterStore $encounter_store,
@@ -883,6 +884,10 @@ class EncounterActionExecutor {
       $restricted_pools_before = (array) ($game_state['turn']['restricted_action_pools'] ?? []);
       $used_restricted_action = FALSE;
       if ((int) ($game_state['turn']['actions_remaining'] ?? 0) <= 0) {
+        if (!empty($params['included_in_spell_cast'])) {
+          $weapon['defer_action_cost'] = TRUE;
+        }
+        else {
         if (!TurnActionPoolService::consumeRestricted(
           $game_state['turn'],
           'strike',
@@ -893,6 +898,7 @@ class EncounterActionExecutor {
 
         $weapon['defer_action_cost'] = TRUE;
         $used_restricted_action = TRUE;
+        }
       }
 
       if (!empty($params['skip_map'])) {
@@ -1457,6 +1463,7 @@ class EncounterActionExecutor {
 
     if ($this->movementResolver && !$is_forced) {
       $movement_scope = $this->movementResolver->buildMovementScope($dungeon_data);
+      $movement_scope['game_state'] = $game_state;
       $movement_scope['all_squares_difficult_terrain'] = !empty(
         $params['all_squares_difficult_terrain']
       );
@@ -1528,6 +1535,18 @@ class EncounterActionExecutor {
     }
     if ($actor_participant === NULL && $encounter_for_actor) {
       $actor_participant = $this->findEncounterParticipantByEntityId($encounter_for_actor, $actor_id);
+    }
+    $eidolon_distance_result = $this->resolveEidolonMovementDistance(
+      $actor_id,
+      $actor_participant,
+      $entity,
+      $encounter_for_actor,
+      $to_hex,
+      (int) ($game_state['round'] ?? 0),
+      $campaign_id
+    );
+    if (!empty($eidolon_distance_result['error'])) {
+      return $eidolon_distance_result;
     }
 
     if ($encounter_for_actor && !$is_forced) {
@@ -1681,6 +1700,131 @@ class EncounterActionExecutor {
       'snare_triggered' => $snare_trigger,
       'mutations' => $mutations,
     ];
+  }
+
+  /**
+   * Enforce the Summoner/Eidolon 100-foot separation rule and Unfetter expiry.
+   *
+   * @return array<string, mixed>
+   */
+  private function resolveEidolonMovementDistance(
+    string $actor_id,
+    ?array $actor_participant,
+    ?array $actor_entity,
+    ?array $encounter,
+    array $destination_hex,
+    int $round,
+    ?int $campaign_id
+  ): array {
+    if ($campaign_id === NULL || $campaign_id <= 0
+      || !is_array($actor_participant)
+      || !is_array($actor_entity)
+      || !is_array($encounter)) {
+      return [];
+    }
+    $participant_ref = json_decode(
+      (string) ($actor_participant['entity_ref'] ?? '{}'),
+      TRUE
+    );
+    $participant_ref = is_array($participant_ref)
+      ? $participant_ref
+      : [];
+    $role = strtolower((string) (
+      $actor_entity['role']
+      ?? $actor_entity['state']['metadata']['role']
+      ?? $participant_ref['role']
+      ?? ''
+    ));
+    $owner_id = (int) (
+      $actor_entity['metadata']['owner_character_id']
+      ?? $actor_entity['state']['metadata']['owner_character_id']
+      ?? $participant_ref['metadata']['owner_character_id']
+      ?? $participant_ref['state']['metadata']['owner_character_id']
+      ?? (str_starts_with($actor_id, 'eidolon-')
+        ? substr($actor_id, strlen('eidolon-'))
+        : 0)
+    );
+    if ($role !== 'eidolon' && $owner_id <= 0) {
+      return [];
+    }
+    if ($owner_id <= 0) {
+      throw new \RuntimeException(
+        'Eidolon movement requires canonical owner identity.'
+      );
+    }
+    $owner_participant = NULL;
+    $owner_instance_id = NULL;
+    foreach ((array) ($encounter['participants'] ?? []) as $participant) {
+      if (!is_array($participant)) {
+        continue;
+      }
+      $entity_ref = json_decode(
+        (string) ($participant['entity_ref'] ?? '{}'),
+        TRUE
+      );
+      $entity_ref = is_array($entity_ref) ? $entity_ref : [];
+      $identity = $this->canonicalProjectionService
+        ->resolveCanonicalCharacterIdentityFromParticipantEntityRef(
+          $entity_ref,
+          (string) ($participant['entity_id'] ?? '')
+        );
+      if ((int) ($identity['character_id'] ?? 0) === $owner_id) {
+        $owner_participant = $participant;
+        $owner_instance_id = is_string(
+          $identity['instance_id'] ?? NULL
+        ) ? $identity['instance_id'] : NULL;
+        break;
+      }
+    }
+    if (!is_array($owner_participant)
+      || !$this->movementResolver instanceof MovementResolverService) {
+      throw new \RuntimeException(
+        'Eidolon movement requires a present canonical Summoner.'
+      );
+    }
+    $owner_hex = $this->resolveParticipantHex($owner_participant);
+    if (!is_array($owner_hex)) {
+      throw new \RuntimeException(
+        'Eidolon movement requires a canonical Summoner placement.'
+      );
+    }
+    $distance_ft = $this->movementResolver->distanceFeet(
+      $owner_hex,
+      $destination_hex
+    );
+    $state = $this->characterStateService->getState(
+      (string) $owner_id,
+      $campaign_id,
+      $owner_instance_id
+    );
+    $runtime = new SummonerRuntimeService();
+    $resolution = $runtime->resolveEidolonDistance(
+      $state,
+      $round,
+      $distance_ft
+    );
+    if (!empty($resolution['expired'])
+      || !empty($resolution['unmanifested'])) {
+      $this->characterStateService->setState(
+        (string) $owner_id,
+        $resolution['state'],
+        NULL,
+        $campaign_id,
+        $owner_instance_id
+      );
+    }
+    if (empty($resolution['allowed'])) {
+      return [
+        'error' => !empty($resolution['unmanifested'])
+          ? 'The Unfetter Eidolon duration ended beyond 100 feet; the eidolon unmanifested.'
+          : 'The eidolon cannot move more than 100 feet from its Summoner.',
+        'mutations' => [],
+        'eidolon_unmanifested' => (bool) (
+          $resolution['unmanifested'] ?? FALSE
+        ),
+      ];
+    }
+    return [];
   }
 
   /**
@@ -1906,9 +2050,11 @@ class EncounterActionExecutor {
     callable $prepared_spell_list_contains_spell,
     callable $apply_canonical_state_after_spell_consume,
     callable $sync_canonical_spellcasting_projection,
-    callable $normalize_spell_resource_error_message
+    callable $normalize_spell_resource_error_message,
+    ?callable $resolve_strike_weapon = NULL
   ): array {
     try {
+      $this->strikeWeaponResolver = $resolve_strike_weapon;
       $result = $this->processCanonicalCastSpell(
         $encounter_id,
         $actor_id,
@@ -2073,7 +2219,8 @@ class EncounterActionExecutor {
     );
     $spell_contract = $this->materializeSpellAreaForRank(
       $spell_contract,
-      max(1, $cast_at_level)
+      max(1, $cast_at_level),
+      max(1, (int) ($params['action_cost'] ?? 1))
     );
     $spell_contract = $this->materializeSpellTargetForRank(
       $spell_contract,
@@ -2123,6 +2270,7 @@ class EncounterActionExecutor {
     $is_cantrip = !empty($spell_contract['is_cantrip']) || strtolower((string) ($spell_contract['spell_type'] ?? '')) === 'cantrip';
     $is_focus_spell = strtolower((string) ($spell_contract['spell_type'] ?? '')) === 'focus';
     $focus_consumed_by_class_runtime = FALSE;
+    $weapon_strike_result = NULL;
     if ($is_focus_spell && is_array($canonical_state)) {
       $focus_rank = $this->spellCatalog->computeFocusSpellEffectiveRank(
         max(1, (int) (
@@ -2134,6 +2282,85 @@ class EncounterActionExecutor {
       $spell_level = $focus_rank;
       $cast_at_level = $focus_rank;
       $params['cast_at_level'] = $focus_rank;
+    }
+    if (str_replace(
+      '_',
+      '-',
+      strtolower($spell_id)
+    ) === 'wild-morph') {
+      $runtime_context = is_array(
+        $params['spell_runtime_context'] ?? NULL
+      ) ? $params['spell_runtime_context'] : [];
+      $choices = array_map(
+        'strtolower',
+        array_map('strval', (array) (
+          $runtime_context['wild_morph_choices']
+          ?? $params['wild_morph_choices']
+          ?? []
+        ))
+      );
+      $runtime_context['wild_morph_choices'] = $choices;
+      $forms = array_map(
+        'strtolower',
+        array_map('strval', (array) (
+          $canonical_state['druid_state']['wild_shape']['forms']
+          ?? []
+        ))
+      );
+      $eligible = ['untamed-form'];
+      foreach ([
+        'insect-shape' => 'insect',
+        'elemental-shape' => 'elemental',
+        'plant-shape' => 'plant',
+        'soaring-shape' => 'aerial',
+      ] as $choice => $form) {
+        if (in_array($form, $forms, TRUE)) {
+          $eligible[] = $choice;
+        }
+      }
+      $runtime_context['eligible_morph_options'] = $eligible;
+      $params['spell_runtime_context'] = $runtime_context;
+      if (in_array('soaring-shape', $choices, TRUE)) {
+        $params['action_cost'] = 2;
+      }
+    }
+    if (strtolower(trim((string) (
+      $spell_contract['range'] ?? ''
+    ))) === 'touch'
+      && $this->combatEffectModifier !== NULL) {
+      $reach_policy = $this->combatEffectModifier->resolveReachPolicy(
+        (string) $actor_id
+      );
+      if ($reach_policy['touch_spell_reach_ft'] > 0) {
+        $extended = !empty(
+          $params['extend_tentacular_reach']
+            ?? $params['extend_touch_reach']
+            ?? FALSE
+        );
+        $touch_reach = $this->combatEffectModifier
+          ->resolveTouchSpellReach((string) $actor_id, $extended);
+        $params['range_ft'] = $touch_reach['reach_ft'];
+        $spell_contract['range_ft'] = $params['range_ft'];
+        if ($extended) {
+          $params['action_cost'] = max(
+            1,
+            (int) ($params['action_cost'] ?? 1)
+          ) + (int) $touch_reach['additional_action_cost'];
+          if (array_key_exists(
+            'actions_remaining',
+            (array) ($game_state['turn'] ?? [])
+          ) && (int) (
+            $game_state['turn']['actions_remaining']
+          ) < (int) $params['action_cost']) {
+            return [
+              'cast' => FALSE,
+              'error' => 'Extending tentacular reach requires one additional action.',
+              'mutations' => [],
+              'narration' => NULL,
+            ];
+          }
+        }
+      }
     }
     $is_witch_hex = in_array(
       'hex',
@@ -2260,6 +2487,100 @@ class EncounterActionExecutor {
         $params['selected_target_set'] = $selection['target_set'];
       }
       $params['selected_targets'] = $target_refs;
+    }
+    if (!empty($spell_contract['requires_weapon_strike'])) {
+      if ($target_id === NULL) {
+        return [
+          'cast' => FALSE,
+          'error' => 'This spell requires a primary weapon Strike target.',
+          'mutations' => [],
+          'narration' => NULL,
+        ];
+      }
+      if (!in_array((string) $target_id, array_map(
+        'strval',
+        $target_refs
+      ), TRUE)) {
+        return [
+          'cast' => FALSE,
+          'error' =>
+            'The primary weapon Strike target must be inside the spell cone.',
+          'mutations' => [],
+          'narration' => NULL,
+        ];
+      }
+      if ($this->strikeWeaponResolver === NULL) {
+        throw new \RuntimeException(
+          'Weapon Strike spells require the canonical strike resolver.'
+        );
+      }
+      $weapon = ($this->strikeWeaponResolver)(
+        $actor_id,
+        $params,
+        $dungeon_data,
+        $campaign_id > 0 ? $campaign_id : NULL
+      );
+      if (!empty($weapon['error'])) {
+        return [
+          'cast' => FALSE,
+          'error' => (string) $weapon['error'],
+          'mutations' => [],
+          'narration' => NULL,
+        ];
+      }
+      if (strtolower((string) ($weapon['type'] ?? 'melee'))
+          !== 'melee'
+        || (
+          (int) ($weapon['hands'] ?? 0) < 2
+          && empty($params['wielding_two_handed'])
+        )) {
+        return [
+          'cast' => FALSE,
+          'error' =>
+            'This spell requires a melee weapon wielded in two hands.',
+          'mutations' => [],
+          'narration' => NULL,
+        ];
+      }
+      $strike_params = $params + [
+        'included_in_spell_cast' => TRUE,
+        'skip_post_reaction_window' => TRUE,
+      ];
+      $strike_params['included_in_spell_cast'] = TRUE;
+      $strike_params['skip_post_reaction_window'] = TRUE;
+      unset(
+        $strike_params['targets'],
+        $strike_params['target_ids'],
+        $strike_params['min_targets'],
+        $strike_params['max_targets']
+      );
+      $weapon_strike_result = $this->processStrike(
+        $encounter_id,
+        $actor_id,
+        (string) $target_id,
+        $strike_params,
+        $game_state,
+        $dungeon_data,
+        $campaign_id,
+        static fn(
+          string $aid,
+          array $action_params,
+          array $dungeon,
+          ?int $cid
+        ): array => $weapon
+      );
+      if (empty($weapon_strike_result['strike'])
+        || !empty($weapon_strike_result['error'])) {
+        return [
+          'cast' => FALSE,
+          'error' => (string) (
+            $weapon_strike_result['error']
+            ?? 'The weapon Strike could not be completed.'
+          ),
+          'mutations' => [],
+          'narration' => NULL,
+        ];
+      }
     }
     if (!empty($spell_contract['slay_target_before_area'])
       && $target_id !== NULL) {
@@ -2974,7 +3295,13 @@ class EncounterActionExecutor {
       );
 
     $disposition_change = NULL;
+    $area_overlay_results = [];
     if ($is_cantrip) {
+      $this->activatePositiveSpellContactEffects(
+        $actor_id,
+        $spell_contract,
+        (int) ($game_state['round'] ?? 0)
+      );
       $effective_level = $this->canonicalProjectionService->resolveEffectiveCantripLevel($canonical_state, $edata_cs);
       $params['range_ft'] = $this->resolveSpellRangeForRank(
         $spell_contract,
@@ -3212,6 +3539,19 @@ class EncounterActionExecutor {
           'narration' => NULL,
         ];
       }
+      $this->activatePositiveSpellContactEffects(
+        $actor_id,
+        $spell_contract,
+        (int) ($game_state['round'] ?? 0)
+      );
+      $area_overlay_results = $this->applyAreaEffectMutations(
+        $spell_contract,
+        $area_template,
+        $dungeon_data,
+        $actor_id,
+        $encounter_id,
+        $campaign_id
+      );
 
       if ($should_trigger_negative_spell_disposition) {
         $disposition_change = $this->applyClassifiedDispositionMutation(
@@ -3338,6 +3678,7 @@ class EncounterActionExecutor {
           ? $cast_at_level
           : $spell_level),
         'focus_points_remaining' => max(0, (int) ($focus_remaining ?? 0)),
+        'weapon_strike' => $weapon_strike_result,
         'spell_dc' => $spell_dc,
         'attack_result' => $attack_result,
         'damage' => $spell_damage,
@@ -3376,7 +3717,8 @@ class EncounterActionExecutor {
           array_values(array_filter([[
             'entity_id' => $actor_id,
           ], $target_sacrifice_result])),
-          $spell_damage_mutations
+          $spell_damage_mutations,
+          $area_overlay_results
         ),
       ];
     }
@@ -3497,6 +3839,19 @@ class EncounterActionExecutor {
         'narration' => NULL,
       ];
     }
+    $this->activatePositiveSpellContactEffects(
+      $actor_id,
+      $spell_contract,
+      (int) ($game_state['round'] ?? 0)
+    );
+    $area_overlay_results = $this->applyAreaEffectMutations(
+      $spell_contract,
+      $area_template,
+      $dungeon_data,
+      $actor_id,
+      $encounter_id,
+      $campaign_id
+    );
 
     $sustained_cast_trigger_results =
       $this->applySustainedSlotCastTriggers(
@@ -3991,7 +4346,8 @@ class EncounterActionExecutor {
    */
   private function materializeSpellAreaForRank(
     array $spell,
-    int $cast_rank
+    int $cast_rank,
+    int $action_cost = 1
   ): array {
     foreach ((array) (
       $spell['area_rank_overrides'] ?? []
@@ -4031,6 +4387,24 @@ class EncounterActionExecutor {
         . '-foot '
         . (string) ($area_options['shape'] ?? 'burst');
     }
+    $action_increment = max(0, (int) (
+      $spell['area_action_increment_ft'] ?? 0
+    ));
+    if ($action_increment > 0) {
+      $area_options = (array) ($spell['area_options'] ?? []);
+      if (!is_numeric($area_options['size_ft'] ?? NULL)) {
+        throw new \UnexpectedValueException(
+          "Spell '{$spell['id']}' action area increment requires size_ft."
+        );
+      }
+      $area_options['size_ft'] =
+        (int) $area_options['size_ft']
+        + ($action_increment * max(0, $action_cost - 1));
+      $spell['area_options'] = $area_options;
+      $spell['area'] = (int) $area_options['size_ft']
+        . '-foot '
+        . (string) ($area_options['shape'] ?? 'burst');
+    }
     unset($spell['area_rank_overrides']);
     return $spell;
   }
@@ -4045,7 +4419,12 @@ class EncounterActionExecutor {
         || $cast_rank < (int) ($override['minimum_rank'] ?? 0)) {
         continue;
       }
-      foreach (['range', 'targets', 'targeting'] as $field) {
+      foreach ([
+        'range',
+        'targets',
+        'targeting',
+        'target_selection_policy',
+      ] as $field) {
         if (array_key_exists($field, $override)) {
           $spell[$field] = $override[$field];
         }
@@ -4065,6 +4444,140 @@ class EncounterActionExecutor {
   /**
    * Project the canonical effect contract for GM, actor, and client context.
    */
+  private function activatePositiveSpellContactEffects(
+    string $actor_id,
+    array $spell_contract,
+    int $round
+  ): void {
+    if ($this->combatEffectModifier === NULL) {
+      return;
+    }
+    $traits = array_map(
+      'strtolower',
+      array_map('strval', (array) ($spell_contract['traits'] ?? []))
+    );
+    if (array_intersect($traits, ['positive', 'vitality']) === []) {
+      return;
+    }
+    $this->combatEffectModifier->activateContactDamageBoost(
+      $actor_id,
+      $round
+    );
+  }
+
+  /**
+   * Persist non-participant area mutations against canonical hex targets.
+   *
+   * @return array<int, array<string,mixed>>
+   */
+  private function applyAreaEffectMutations(
+    array $spell,
+    ?array $template,
+    array $dungeon_data,
+    string $actor_id,
+    int $encounter_id,
+    int $campaign_id
+  ): array {
+    $mutations = array_values(array_filter(
+      (array) ($spell['area_mutations'] ?? []),
+      'is_array'
+    ));
+    if ($mutations === [] || !is_array($template)) {
+      return [];
+    }
+    if ($this->effectApplication === NULL) {
+      throw new \RuntimeException(
+        'Area effect application service is unavailable.'
+      );
+    }
+    $origin = is_array($template['origin_hex'] ?? NULL)
+      ? $template['origin_hex']
+      : NULL;
+    if (!is_array($origin)) {
+      throw new \InvalidArgumentException(
+        "Spell '{$spell['id']}' requires an area origin."
+      );
+    }
+    $shape = strtolower((string) ($template['shape'] ?? ''));
+    if (!in_array($shape, ['burst', 'emanation'], TRUE)) {
+      throw new \InvalidArgumentException(
+        "Spell '{$spell['id']}' area mutations only support burst or emanation origins."
+      );
+    }
+    $radius = max(0, (int) floor(
+      (int) ($template['size_ft'] ?? 0) / 5
+    ));
+    $active_room_id = (string) (
+      $dungeon_data['active_room_id']
+      ?? $dungeon_data['current_room_id']
+      ?? ''
+    );
+    $hex_targets = [];
+    foreach ((array) ($dungeon_data['rooms'] ?? []) as $room) {
+      if (!is_array($room)) {
+        continue;
+      }
+      $room_id = (string) ($room['room_id'] ?? $room['id'] ?? '');
+      if ($active_room_id !== '' && $room_id !== $active_room_id) {
+        continue;
+      }
+      foreach ((array) (
+        $room['hexes']
+        ?? $room['_layout_data']['hexes']
+        ?? []
+      ) as $hex) {
+        if (!is_array($hex)
+          || !is_numeric($hex['q'] ?? NULL)
+          || !is_numeric($hex['r'] ?? NULL)
+          || $this->axialDistance(
+            $origin,
+            ['q' => (int) $hex['q'], 'r' => (int) $hex['r']]
+          ) > $radius) {
+          continue;
+        }
+        $hex_targets[] = [
+          'target' => [
+            'scope' => 'hex',
+            'id' => (int) $hex['q'] . ':' . (int) $hex['r'],
+            'hex' => [
+              'q' => (int) $hex['q'],
+              'r' => (int) $hex['r'],
+            ],
+          ],
+          'mutations' => $mutations,
+          'degree' => 'automatic',
+        ];
+      }
+    }
+    if ($hex_targets === []) {
+      throw new \RuntimeException(
+        "Spell '{$spell['id']}' area contains no canonical hexes."
+      );
+    }
+    $result = $this->effectApplication->apply([
+      'action_id' => 'spell:' . (string) (
+        $spell['id'] ?? 'area_effect'
+      ),
+      'source' => [
+        'scope' => 'actor',
+        'id' => $actor_id,
+        'entity_ref' => $actor_id,
+      ],
+      'targets' => $hex_targets,
+    ], [
+      'encounter_id' => $encounter_id,
+      'campaign_id' => $campaign_id,
+      'dungeon_data' => $dungeon_data,
+    ]);
+    return (array) ($result['target_results'] ?? []);
+  }
+
+  private function axialDistance(array $left, array $right): int {
+    $dq = (int) ($left['q'] ?? 0) - (int) ($right['q'] ?? 0);
+    $dr = (int) ($left['r'] ?? 0) - (int) ($right['r'] ?? 0);
+    return (int) max(abs($dq), abs($dr), abs($dq + $dr));
+  }
+
   protected function buildSpellEffectContract(array $spell): array {
     return [
       'description' => (string) ($spell['description'] ?? ''),

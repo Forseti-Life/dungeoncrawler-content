@@ -164,6 +164,7 @@ class SpellEffectResolverService {
     ?array $attack_result_override = NULL,
     array $runtime_context = []
   ): array {
+    $runtime_context['spell_dc'] = max(0, $spell_dc);
     $encounter = $this->encounterState->getState($encounter_id);
 
     $spell_id = trim((string) ($spell['id'] ?? ''));
@@ -481,6 +482,7 @@ class SpellEffectResolverService {
           $mutation['degree'] ?? ''
         )));
         if ($required_degree !== ''
+          && $required_degree !== 'automatic'
           && $required_degree !== strtolower((string) (
             $target_result['degree'] ?? ''
           ))) {
@@ -623,7 +625,8 @@ class SpellEffectResolverService {
         $materialized = $this->materializeRuntimeMutation(
           $materialized,
           $runtime_context,
-          $spell_id
+          $spell_id,
+          $cast_rank
         );
         if (($materialized['kind'] ?? '') === 'movement'
           && !is_array($materialized['to'] ?? NULL)
@@ -1557,7 +1560,8 @@ class SpellEffectResolverService {
       $materialized = $this->materializeRuntimeMutation(
         $materialized,
         $runtime_context,
-        (string) ($spell['id'] ?? '')
+        (string) ($spell['id'] ?? ''),
+        $cast_rank
       );
       if (($materialized['kind'] ?? '') === 'movement'
         && !is_array($materialized['to'] ?? NULL)
@@ -1687,6 +1691,18 @@ class SpellEffectResolverService {
     $payload = is_array($mutation['value_payload'] ?? NULL)
       ? $mutation['value_payload']
       : [];
+    if (($payload['formula_pattern'] ?? '')
+      === 'cast_rank_flat') {
+      $payload['formula'] = (string) max(1, $cast_rank);
+      unset($payload['formula_pattern']);
+      $mutation['value_payload'] = $payload;
+    }
+    if (($payload['boosted_formula_pattern'] ?? '')
+      === 'cast_rank_d6') {
+      $payload['boosted_formula'] = max(1, $cast_rank) . 'd6';
+      unset($payload['boosted_formula_pattern']);
+      $mutation['value_payload'] = $payload;
+    }
     if (($payload['value_formula'] ?? '') === 'half_cast_rank_min_1') {
       $payload['value'] = max(1, (int) floor($cast_rank / 2));
       unset($payload['value_formula']);
@@ -1869,11 +1885,159 @@ class SpellEffectResolverService {
   private function materializeRuntimeMutation(
     array $mutation,
     array $runtime_context,
-    string $spell_id
+    string $spell_id,
+    int $cast_rank = 1
   ): array {
+    if (strtolower((string) (
+      ($mutation['value_payload']['kind'] ?? '')
+    )) === 'temporary_grant_set'
+      && is_array(
+        $mutation['value_payload']['morph_options'] ?? NULL
+      )) {
+      $payload = $mutation['value_payload'];
+      $selection_input = (string) (
+        $payload['runtime_selection_input'] ?? 'morph_choices'
+      );
+      $selected = $runtime_context[$selection_input] ?? [];
+      $selected = is_array($selected) ? $selected : [$selected];
+      $selected = array_values(array_unique(array_filter(array_map(
+        'strtolower',
+        array_map('strval', $selected)
+      ))));
+      $maximum = max(1, (int) (
+        $cast_rank >= 10 ? 3 : ($cast_rank >= 6 ? 2 : 1)
+      ));
+      if ($selected === [] || count($selected) > $maximum) {
+        throw new \InvalidArgumentException(sprintf(
+          "Spell '%s' requires between 1 and %d morph choices.",
+          $spell_id,
+          $maximum
+        ));
+      }
+      $eligible = array_map(
+        'strtolower',
+        array_map('strval', (array) (
+          $runtime_context['eligible_morph_options'] ?? []
+        ))
+      );
+      $condition_names = [];
+      $attack_profiles = [];
+      $stock_phrases = [];
+      $unarmed_reach = 0;
+      $weapon_reach = 0;
+      $fly_speed = 0;
+      $critical_precision_resistance = 0;
+      foreach ($selected as $choice) {
+        $option = $payload['morph_options'][$choice] ?? NULL;
+        if (!is_array($option)
+          || ($eligible !== []
+            && !in_array($choice, $eligible, TRUE))) {
+          throw new \InvalidArgumentException(sprintf(
+            "Spell '%s' morph choice '%s' is not available.",
+            $spell_id,
+            $choice
+          ));
+        }
+        $condition_names[] = (string) ($option['condition_name'] ?? '');
+        $stock_phrases[] = (string) ($option['stock_phrase'] ?? '');
+        if (is_array($option['attack_profile'] ?? NULL)) {
+          $profile = $option['attack_profile'];
+          if ($cast_rank >= 6
+            && is_array(
+              $option['rank_6_persistent_damage'] ?? NULL
+            )) {
+            $profile['persistent_on_hit'] =
+              $option['rank_6_persistent_damage'];
+          }
+          if ($cast_rank >= 10
+            && is_array(
+              $option['rank_10_persistent_damage'] ?? NULL
+            )) {
+            $profile['persistent_on_hit'] =
+              $option['rank_10_persistent_damage'];
+          }
+          $attack_profiles[] = $profile;
+        }
+        $unarmed_reach = max(
+          $unarmed_reach,
+          (int) ($option['unarmed_reach_ft'] ?? 0)
+        );
+        $weapon_reach = max(
+          $weapon_reach,
+          (int) ($option['weapon_reach_ft'] ?? 0)
+        );
+        $fly_speed = max(
+          $fly_speed,
+          (int) ($option['fly_speed_ft'] ?? 0)
+        );
+        $critical_precision_resistance = max(
+          $critical_precision_resistance,
+          (int) ($option['critical_precision_resistance'] ?? 0)
+        );
+      }
+      $payload['condition_names'] = array_values(array_filter(
+        $condition_names
+      ));
+      $payload['attack_profiles'] = $attack_profiles;
+      $payload['stock_phrases'] = array_values(array_filter(
+        $stock_phrases
+      ));
+      $payload['unarmed_reach_ft'] = $unarmed_reach;
+      $payload['weapon_reach_ft'] = $weapon_reach;
+      $payload['fly_speed_ft'] = $fly_speed;
+      $payload['critical_precision_resistance'] =
+        $critical_precision_resistance;
+      unset(
+        $payload['morph_options'],
+        $payload['runtime_selection_input']
+      );
+      $mutation['value_payload'] = $payload;
+      $mutation['effect_name'] = implode(
+        ', ',
+        $payload['condition_names']
+      );
+    }
+    foreach ((array) (
+      $mutation['runtime_bindings'] ?? []
+    ) as $output_key => $input_key) {
+      $output_key = trim((string) $output_key);
+      $input_key = trim((string) $input_key);
+      if ($output_key !== 'expires_at') {
+        throw new \InvalidArgumentException(sprintf(
+          "Spell '%s' has unsupported runtime mutation binding '%s'.",
+          $spell_id,
+          $output_key
+        ));
+      }
+      if ($input_key === ''
+        || !is_numeric($runtime_context[$input_key] ?? NULL)) {
+        throw new \InvalidArgumentException(sprintf(
+          "Spell '%s' requires numeric runtime input '%s'.",
+          $spell_id,
+          $input_key
+        ));
+      }
+      $mutation['expires_at'] = (int) $runtime_context[$input_key];
+    }
+    unset($mutation['runtime_bindings']);
     $payload = is_array($mutation['value_payload'] ?? NULL)
       ? $mutation['value_payload']
       : [];
+    if (!empty($payload['bind_spell_dc'])) {
+      $payload['spell_dc'] = (int) (
+        $runtime_context['spell_dc'] ?? 0
+      );
+      if (!empty($payload['use_spell_dc_for_disbelief'])) {
+        $payload['disbelief_dc'] = $payload['spell_dc'];
+        unset($payload['use_spell_dc_for_disbelief']);
+      }
+      if (!empty($payload['use_spell_dc_for_perception'])) {
+        $payload['perception_dc'] = $payload['spell_dc'];
+        unset($payload['use_spell_dc_for_perception']);
+      }
+      unset($payload['bind_spell_dc']);
+      $mutation['value_payload'] = $payload;
+    }
     if (!empty($payload['roll_d20_on_cast'])) {
       $payload['forced_roll'] =
         $this->numberGenerationService->rollPathfinderDie(
@@ -1980,6 +2144,22 @@ class SpellEffectResolverService {
         ];
         $payload['negate_when_subject_observed_cast'] = TRUE;
       }
+      elseif ($selected_stat === 'intelligence_skill') {
+        $payload['stats'] = [
+          'skill:arcana',
+          'skill:crafting',
+          'skill:occultism',
+          'skill:society',
+        ];
+      }
+      if (is_array($payload['values_by_stat'] ?? NULL)
+        && array_key_exists(
+          $selected_stat,
+          $payload['values_by_stat']
+        )) {
+        $payload['value'] = (int) $payload['values_by_stat'][$selected_stat];
+        unset($payload['values_by_stat']);
+      }
       if (is_array($payload['copied_payload'] ?? NULL)) {
         $payload['copied_payload']['stats'] = $payload['stats'];
         if (!empty(
@@ -1991,6 +2171,34 @@ class SpellEffectResolverService {
       }
       unset($payload['allowed_stats']);
       $mutation['value_payload'] = $payload;
+    }
+    if (is_array($payload['ranked_reach_scaling'] ?? NULL)) {
+      $reach_scaling = $payload['ranked_reach_scaling'];
+      $step = max(1, (int) ($reach_scaling['every_ranks'] ?? 2));
+      $steps = max(
+        0,
+        (int) floor(($cast_rank - 1) / $step)
+      );
+      $payload['extended_touch_spell_reach_ft'] = (int) (
+        $reach_scaling['base_reach_ft'] ?? 20
+      ) + ($steps * (int) (
+        $reach_scaling['additional_reach_ft'] ?? 10
+      ));
+      unset($payload['ranked_reach_scaling']);
+      $mutation['value_payload'] = $payload;
+    }
+    if (in_array(
+      strtolower((string) ($mutation['kind'] ?? '')),
+      ['condition_apply', 'condition_adjust', 'condition_remove'],
+      TRUE
+    )) {
+      $mutation['source_rank'] = max(1, $cast_rank);
+      $mutation['source_is_magical'] = TRUE;
+    }
+    if (($mutation['maximum_source_rank_formula'] ?? '')
+      === 'cast_rank') {
+      $mutation['maximum_source_rank'] = max(1, $cast_rank);
+      unset($mutation['maximum_source_rank_formula']);
     }
 
     $variants = array_values(array_filter(
@@ -2601,7 +2809,7 @@ class SpellEffectResolverService {
       $step = max(1, (int) ($heightening['step'] ?? 1));
       $applications = (int) floor($rank_increase / $step);
       $text = (string) ($heightening['text'] ?? '');
-      if ($applications > 0 && preg_match('/damage increases? by\s+(\d+d\d+(?:\+\d+)?)|increases? the damage by\s+(\d+d\d+(?:\+\d+)?)/i', $text, $match) === 1) {
+      if ($applications > 0 && preg_match('/damage increases? by\s+(\d+d\d+(?:\+\d+)?|\d+)|increases? the damage by\s+(\d+d\d+(?:\+\d+)?|\d+)/i', $text, $match) === 1) {
         $increase = $match[1] !== '' ? $match[1] : $match[2];
         for ($i = 0; $i < $applications; $i++) {
           $amount += $this->rollFormula($increase);

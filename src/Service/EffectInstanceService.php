@@ -207,6 +207,36 @@ class EffectInstanceService {
       && (int) ($duration['seconds'] ?? 0) > 0) {
       $expires = $now + (int) $duration['seconds'];
     }
+    if ($expires !== NULL
+      && strtolower((string) ($duration['type'] ?? ''))
+        === 'fixed_seconds'
+      && (int) ($duration['seconds'] ?? 0) > 0) {
+      $maximum_expiry = $now + (int) $duration['seconds'];
+      if ($expires <= $now || $expires > $maximum_expiry) {
+        throw new \InvalidArgumentException(
+          'Effect expiry must fall after creation and within its fixed duration.'
+        );
+      }
+    }
+    $metadata = array_replace(
+      (array) ($mutation['metadata'] ?? []),
+      array_filter([
+        'target_scope' => $scope,
+        'target_id' => $target_id,
+        'participant_id' => $target['participant_id'] ?? NULL,
+        'encounter_id' => $encounter_id,
+      ], static fn(mixed $value): bool => $value !== NULL)
+    );
+    $application_policy = is_array(
+      $mutation['application_policy'] ?? NULL
+    ) ? $mutation['application_policy'] : [];
+    $activation_delay = is_array(
+      $application_policy['activation_delay'] ?? NULL
+    ) ? $application_policy['activation_delay'] : [];
+    if ((int) ($activation_delay['seconds'] ?? 0) > 0) {
+      $metadata['activation_pending'] = TRUE;
+      $metadata['activation_started_at'] = $now;
+    }
     $payload = [
       'scope_key' => $scope_key,
       'definition_id' => $definition_id,
@@ -254,21 +284,10 @@ class EffectInstanceService {
       'expired' => NULL,
       'updated' => $now,
       'metadata_json' => json_encode(
-        array_replace(
-          (array) ($mutation['metadata'] ?? []),
-          array_filter([
-            'target_scope' => $scope,
-            'target_id' => $target_id,
-            'participant_id' => $target['participant_id'] ?? NULL,
-            'encounter_id' => $encounter_id,
-          ], static fn(mixed $value): bool => $value !== NULL)
-        ),
+        $metadata,
         JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
       ),
     ];
-    $application_policy = is_array(
-      $mutation['application_policy'] ?? NULL
-    ) ? $mutation['application_policy'] : [];
     if (!empty($application_policy['replace_source_definition'])) {
       $replace_query = $this->database->update(
         'dc_effect_instances'
@@ -684,6 +703,9 @@ class EffectInstanceService {
       $scope,
       $target_id
     ) as $instance) {
+      if (!empty($instance['metadata']['activation_pending'])) {
+        continue;
+      }
       $policy = is_array($instance['expiration_policy'] ?? NULL)
         ? $instance['expiration_policy']
         : [];
@@ -751,6 +773,62 @@ class EffectInstanceService {
     return $this->expireTargetEffectInstance(
       $instance_id,
       'consume'
+    );
+  }
+
+  /**
+   * Mark a delayed target effect ready for canonical consumers.
+   *
+   * @return array<string, mixed>
+   */
+  public function activateTargetEffectInstance(
+    int $instance_id,
+    ?int $now = NULL
+  ): array {
+    $instance = $this->loadEffectInstanceById($instance_id);
+    if (!is_array($instance) || empty($instance['is_active'])) {
+      throw new \RuntimeException(
+        "Cannot activate inactive or missing effect instance {$instance_id}."
+      );
+    }
+    $metadata = is_array($instance['metadata'] ?? NULL)
+      ? $instance['metadata']
+      : [];
+    if (empty($metadata['activation_pending'])) {
+      return $instance;
+    }
+    $now ??= time();
+    $metadata['activation_pending'] = FALSE;
+    $metadata['activated_at'] = $now;
+    $updated = $this->database->update('dc_effect_instances')
+      ->fields([
+        'metadata_json' => json_encode(
+          $metadata,
+          JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+            | JSON_THROW_ON_ERROR
+        ),
+        'updated' => $now,
+      ])
+      ->condition('id', $instance_id)
+      ->condition('is_active', 1)
+      ->execute();
+    if ((int) $updated !== 1) {
+      throw new \RuntimeException(
+        "Effect instance {$instance_id} was not active at activation time."
+      );
+    }
+    return $this->loadEffectInstanceById($instance_id) ?? [];
+  }
+
+  /**
+   * Cancel a delayed target effect whose continuity requirement was broken.
+   *
+   * @return array{expired:int,follow_ups:array<int,array<string,mixed>>}
+   */
+  public function cancelTargetEffectInstance(int $instance_id): array {
+    return $this->expireTargetEffectInstance(
+      $instance_id,
+      'cancel'
     );
   }
 

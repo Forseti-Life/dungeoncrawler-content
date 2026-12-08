@@ -1,5 +1,5 @@
 import { GameEventBus } from './v2/GameEventBus.js';
-import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261206-los-2';
+import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261207-underworld-slope-1';
 
 class DungeonAnalysisHexCanvasBridge {
   constructor(container, options = {}) {

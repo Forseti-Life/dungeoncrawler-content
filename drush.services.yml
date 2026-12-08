@@ -77,8 +77,12 @@ services:
       - '@dungeoncrawler_content.player_agent_runtime_adapter'
       - '@?dungeoncrawler_content.actor_process_flow_planner'
       - '@dungeoncrawler_content.runtime_bootstrap'
+      - '@dungeoncrawler_content.process_flow_state_store_service'
+      - '@dungeoncrawler_content.process_flow_event_store_service'
       - '@database'
       - '@current_user'
+      - '@?drupal_langgraph.process_flow_registry'
+      - '@?dungeoncrawler_content.actor_context_projection_service'
     tags:
       - { name: drush.command }
 

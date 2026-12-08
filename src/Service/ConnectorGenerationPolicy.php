@@ -40,6 +40,7 @@ class ConnectorGenerationPolicy {
     'collapsed' => 'collapsed',
     'rubble' => 'collapsed',
     'bridge' => 'bridge',
+    'stairs' => 'stairs',
     'one_way' => 'hallway',
     'storyline_progression' => 'hallway',
   ];

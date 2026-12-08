@@ -3213,12 +3213,60 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
   ): array {
     $target_ref = $params['target_id'] ?? $target_id ?? '';
     $dc = (int) ($params['dc'] ?? 15);
+    $encounter = $this->encounterStore->loadEncounter((int) $encounter_id);
+    $actor_participant = $encounter
+      ? $this->findEncounterParticipantByEntityId(
+        $encounter,
+        (string) $actor_id
+      )
+      : NULL;
+    $actor_state = $actor_participant
+      ? json_decode(
+        (string) ($actor_participant['entity_ref'] ?? '{}'),
+        TRUE
+      )
+      : [];
+    $actor_state = is_array($actor_state) ? $actor_state : [];
     $deception = (int) ($params['deception_bonus'] ?? $params['skill_bonus'] ?? 0)
       + $this->resolveSwashbucklerPanacheCheck(
         $encounter_id,
         $actor_id,
         'feint'
       );
+    if ($this->combatEffectModifier !== NULL && $actor_id !== NULL) {
+      $deception += (int) (
+        $this->combatEffectModifier->resolve(
+          $actor_id,
+          'skill:deception'
+        )['value'] ?? 0
+      );
+      $skills = is_array($actor_state['skills'] ?? NULL)
+        ? $actor_state['skills']
+        : [];
+      $deception_rank = (string) ($skills['deception'] ?? '');
+      if ($deception_rank === '') {
+        $trained = array_map(
+          'strtolower',
+          array_map('strval', (array) (
+            $actor_state['trained_skills'] ?? []
+          ))
+        );
+        $deception_rank = in_array('deception', $trained, TRUE)
+          ? 'trained'
+          : 'untrained';
+      }
+      $deception += $this->combatEffectModifier
+        ->resolveActionPolicy(
+          $actor_id,
+          'feint',
+          $deception_rank,
+          max(1, (int) (
+            $actor_state['basicInfo']['level']
+            ?? $actor_state['level']
+            ?? 1
+          ))
+        )['proficiency_bonus'];
+    }
     $d20 = $this->numberGenerationService->rollPathfinderDie(20);
     $total = $d20 + $deception;
     $degree = $this->combatCalculator->calculateDegreeOfSuccess($total, $dc, $d20);
@@ -3279,14 +3327,6 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         ['encounter_id' => $encounter_id, 'action' => 'feint', 'degree' => $degree]
       );
     }
-    $encounter = $this->encounterStore->loadEncounter((int) $encounter_id);
-    $actor_participant = $encounter
-      ? $this->findEncounterParticipantByEntityId($encounter, (string) $actor_id)
-      : NULL;
-    $actor_state = $actor_participant
-      ? json_decode((string) ($actor_participant['entity_ref'] ?? '{}'), TRUE)
-      : [];
-    $actor_state = is_array($actor_state) ? $actor_state : [];
     $goading = $actor_state['features']['featEffects']['feat_overrides']['goading-feint'] ?? NULL;
     $target_participant = $encounter
       ? $this->findEncounterParticipantByEntityId($encounter, (string) $target_ref)

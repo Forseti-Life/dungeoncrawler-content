@@ -17,7 +17,13 @@ class NativeH3DistrictLoader {
   /**
    * Instantiates matching published districts intersecting the requested chunks.
    */
-  public function load(int $campaign_id, string $context, array $chunks): void {
+  public function load(
+    int $campaign_id,
+    string $world_id,
+    int $level_id,
+    string $context,
+    array $chunks,
+  ): void {
     $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c');
     $query->innerJoin('dungeoncrawler_content_dungeons', 'd', 'd.dungeon_id = c.dungeon_id');
     $source_ids = $query->distinct()
@@ -41,8 +47,28 @@ class NativeH3DistrictLoader {
     $selected = [];
     foreach ($sources as $source) {
       $aggregate = json_decode((string) $source['dungeon_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
-      if (($aggregate['kind'] ?? 'dungeon') === 'district'
-        && ($aggregate['metadata']['map_context_id'] ?? NULL) === $context) {
+      if (($aggregate['kind'] ?? 'dungeon') !== 'district') {
+        continue;
+      }
+      $metadata = $aggregate['metadata'] ?? NULL;
+      if (!is_array($metadata)) {
+        continue;
+      }
+      $source_context = $metadata['map_context_id'] ?? '';
+      if ($source_context === '') {
+        continue;
+      }
+      if (!is_string($source_context)
+        || trim($source_context) !== $source_context
+        || !is_string($metadata['world_id'] ?? NULL)
+        || trim($metadata['world_id']) === ''
+        || trim($metadata['world_id']) !== $metadata['world_id']
+        || !is_int($metadata['level_id'] ?? NULL)) {
+        throw new \RuntimeException(sprintf('Published district %s has an invalid canonical H3 world, level, or map context identity.', $source['dungeon_id']));
+      }
+      if ($metadata['world_id'] === $world_id
+        && $metadata['level_id'] === $level_id
+        && $source_context === $context) {
         $selected[] = $source;
       }
     }

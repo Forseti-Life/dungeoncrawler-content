@@ -2542,6 +2542,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
       ->execute()
       ->fetchAssoc();
     $conditions = [];
+    $placement_instance_id = '';
     if (is_array($row)) {
       foreach (['state_data', 'character_data'] as $column) {
         $state = json_decode(
@@ -2550,8 +2551,12 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
         );
         if (is_array($state['conditions'] ?? NULL)) {
           $conditions = $state['conditions'];
-          break;
         }
+        $placement_instance_id = trim((string) (
+          $state['_spawn']['placement_instance_id']
+          ?? $state['spawn']['placement_instance_id']
+          ?? $placement_instance_id
+        ));
       }
     }
     $matched = NULL;
@@ -2581,6 +2586,11 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
       $condition_id,
       $campaign_id,
       $actor_id
+    );
+    $this->clearCampaignActorHiddenOverride(
+      $campaign_id,
+      $actor_id,
+      $placement_instance_id
     );
 
     foreach ((array) ($dungeon_data['entities'] ?? []) as &$entity) {
@@ -2622,6 +2632,110 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
       ),
       'source_spell_id' => $spell_id,
     ]];
+  }
+
+  /**
+   * Persist visibility release so authored hidden placement cannot reappear.
+   */
+  private function clearCampaignActorHiddenOverride(
+    int $campaign_id,
+    string $actor_id,
+    string $placement_instance_id
+  ): void {
+    if ($campaign_id <= 0 || $actor_id === '') {
+      throw new \InvalidArgumentException(
+        'campaign_actor_hidden_override_identity_invalid'
+      );
+    }
+
+    $runtime_row = $this->database->select(
+      'dc_campaign_actor_runtime_state',
+      'a'
+    )
+      ->fields('a', ['entity_payload'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('actor_instance_id', $actor_id)
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    if (is_array($runtime_row)) {
+      $payload = json_decode(
+        (string) ($runtime_row['entity_payload'] ?? '{}'),
+        TRUE,
+        512,
+        JSON_THROW_ON_ERROR
+      );
+      if (!is_array($payload)) {
+        throw new \RuntimeException(
+          'campaign_actor_runtime_payload_invalid:' . $actor_id
+        );
+      }
+      unset(
+        $payload['state']['hidden'],
+        $payload['state']['metadata']['hidden']
+      );
+      $this->database->update('dc_campaign_actor_runtime_state')
+        ->fields([
+          'entity_payload' => json_encode(
+            $payload,
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+          ),
+          'updated' => time(),
+        ])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('actor_instance_id', $actor_id)
+        ->execute();
+    }
+
+    if ($placement_instance_id === '') {
+      return;
+    }
+    $districts = $this->database->select('dc_campaign_districts', 'd')
+      ->fields('d', ['id', 'contents_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->execute()
+      ->fetchAll();
+    foreach ($districts as $district) {
+      $contents = json_decode(
+        (string) ($district->contents_data ?? '{}'),
+        TRUE,
+        512,
+        JSON_THROW_ON_ERROR
+      );
+      if (!is_array($contents) || !is_array($contents['entities'] ?? NULL)) {
+        continue;
+      }
+      $changed = FALSE;
+      foreach ($contents['entities'] as &$entity) {
+        if (
+          !is_array($entity)
+          || trim((string) ($entity['instance_id'] ?? '')) !== $placement_instance_id
+        ) {
+          continue;
+        }
+        if (array_key_exists('hidden', $entity['overrides'] ?? [])) {
+          unset($entity['overrides']['hidden']);
+          $changed = TRUE;
+        }
+        if (array_key_exists('hidden', $entity['state_defaults'] ?? [])) {
+          unset($entity['state_defaults']['hidden']);
+          $changed = TRUE;
+        }
+        break;
+      }
+      unset($entity);
+      if ($changed) {
+        $this->database->update('dc_campaign_districts')
+          ->fields([
+            'contents_data' => json_encode(
+              $contents,
+              JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+            ),
+          ])
+          ->condition('id', $district->id)
+          ->execute();
+      }
+    }
   }
 
   /**

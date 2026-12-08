@@ -18,7 +18,7 @@
     <div class="hexmap-container room-editor editor-page__editor world-editor">
       <header class="room-editor__header">
         <div class="room-editor__header-row">
-          <label class="room-editor__field room-editor__field--inline">{{ 'Map context'|t }} <input type="text" data-world-context placeholder="{{ 'Shared world ID'|t }}"></label>
+          <label class="room-editor__field room-editor__field--inline">{{ 'Map context ID'|t }} <input type="text" data-world-context placeholder="{{ 'Geographic grouping'|t }}"></label>
           <label class="room-editor__field room-editor__field--inline">{{ 'District'|t }} <select data-world-district><option value="">{{ 'Select a district'|t }}</option></select></label>
           <button type="button" class="room-editor__button" data-world-show>{{ 'Show district and neighbors'|t }}</button>
           <a class="room-editor__button" data-world-open hidden>{{ 'Open in District Editor'|t }}</a>
@@ -41,8 +41,11 @@
         </div>
         <div class="room-editor__header-row">
           <label class="room-editor__field room-editor__field--inline">{{ 'New district name'|t }} <input type="text" maxlength="200" data-world-name></label>
+          <label class="room-editor__field room-editor__field--inline">{{ 'World ID'|t }} <input type="text" value="Forseti" required data-world-id></label>
+          <label class="room-editor__field room-editor__field--inline">{{ 'Level ID'|t }} <input type="number" step="1" value="0" required data-world-level></label>
           <button type="button" class="room-editor__button room-editor__button--primary" data-world-create>{{ 'Create district in selected cell'|t }}</button>
         </div>
+        <p class="room-editor__hint">{{ 'World ID and Level ID select the map layer and are also used for new districts. Level 0 is the baseline; negative and positive integers identify layers below and above it.'|t }}</p>
         <p class="room-editor__hint">{{ 'Choose larger H3 cells to see distant districts. At R10, move the pointer over the map to load cells within 300 miles of a located district. Distance is measured between cell centers.'|t }}</p>
         <div class="room-editor__status" data-world-status role="status" aria-live="polite"></div>
       </header>

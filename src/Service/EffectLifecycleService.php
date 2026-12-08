@@ -83,10 +83,14 @@ class EffectLifecycleService {
    */
   public function activeTargetEffects(
     string $scope,
-    string $target_id
+    string $target_id,
+    ?int $now = NULL
   ): array {
-    return $this->effectInstanceService
-      ->listActiveTargetEffectInstances($scope, $target_id);
+    return $this->materializeDelayedEffects(
+      $this->effectInstanceService
+        ->listActiveTargetEffectInstances($scope, $target_id),
+      $now
+    );
   }
 
   /**
@@ -95,8 +99,47 @@ class EffectLifecycleService {
   public function activeTargetEffectsByPayloadKind(
     string $payload_kind
   ): array {
-    return $this->effectInstanceService
-      ->listActiveTargetEffectsByPayloadKind($payload_kind);
+    return $this->materializeDelayedEffects(
+      $this->effectInstanceService
+        ->listActiveTargetEffectsByPayloadKind($payload_kind)
+    );
+  }
+
+  /**
+   * Cancel pending delayed effects when a continuity condition is removed.
+   */
+  public function cancelPendingTargetEffectsForConditionRemoved(
+    string $scope,
+    string $target_id,
+    string $condition
+  ): int {
+    $condition = strtolower(trim($condition));
+    $cancelled = 0;
+    foreach ($this->effectInstanceService->listActiveTargetEffectInstances(
+      $scope,
+      $target_id
+    ) as $instance) {
+      if (empty($instance['metadata']['activation_pending'])) {
+        continue;
+      }
+      $delay = (array) (
+        $instance['application_policy']['activation_delay'] ?? []
+      );
+      $required = array_map(
+        'strtolower',
+        array_map('strval', (array) (
+          $delay['requires_target_conditions'] ?? []
+        ))
+      );
+      if (!in_array($condition, $required, TRUE)) {
+        continue;
+      }
+      $this->effectInstanceService->cancelTargetEffectInstance(
+        (int) $instance['id']
+      );
+      $cancelled++;
+    }
+    return $cancelled;
   }
 
   /**
@@ -272,6 +315,97 @@ class EffectLifecycleService {
         );
       }
     }
+  }
+
+  /**
+   * Hide pending effects and activate or cancel them at the required time.
+   *
+   * @param array<int, array<string, mixed>> $instances
+   *
+   * @return array<int, array<string, mixed>>
+   */
+  private function materializeDelayedEffects(
+    array $instances,
+    ?int $now = NULL
+  ): array {
+    $now ??= time();
+    $active = [];
+    foreach ($instances as $instance) {
+      $delay = is_array(
+        $instance['application_policy']['activation_delay'] ?? NULL
+      ) ? $instance['application_policy']['activation_delay'] : [];
+      if ($delay === []
+        || empty($instance['metadata']['activation_pending'])) {
+        $active[] = $instance;
+        continue;
+      }
+      $seconds = max(0, (int) ($delay['seconds'] ?? 0));
+      $started_at = (int) (
+        $instance['metadata']['activation_started_at']
+        ?? $instance['created']
+        ?? $now
+      );
+      $required = array_values(array_filter(array_map(
+        'strtolower',
+        array_map(
+          'strval',
+          (array) ($delay['requires_target_conditions'] ?? [])
+        )
+      )));
+      $requirements_met = TRUE;
+      if ($required !== []) {
+        if ($this->conditionManager === NULL) {
+          throw new \RuntimeException(
+            "Delayed effect '{$instance['definition_id']}' requires canonical condition tracking."
+          );
+        }
+        $participant_id = (int) (
+          $instance['metadata']['participant_id'] ?? 0
+        );
+        $encounter_id = (int) (
+          $instance['metadata']['encounter_id'] ?? 0
+        );
+        if ($participant_id <= 0) {
+          throw new \RuntimeException(
+            "Delayed effect '{$instance['definition_id']}' requires participant metadata."
+          );
+        }
+        $active_conditions = [];
+        foreach ($this->conditionManager->getActiveConditions(
+          $participant_id,
+          $encounter_id
+        ) as $condition) {
+          $condition_type = strtolower((string) (
+            $condition['condition_type'] ?? ''
+          ));
+          $active_conditions[$condition_type] = $condition;
+        }
+        foreach ($required as $condition_type) {
+          $condition = $active_conditions[$condition_type] ?? NULL;
+          if (!is_array($condition)
+            || (int) ($condition['created'] ?? $started_at)
+              > $started_at) {
+            $requirements_met = FALSE;
+            break;
+          }
+        }
+      }
+      if (!$requirements_met) {
+        $this->effectInstanceService->cancelTargetEffectInstance(
+          (int) ($instance['id'] ?? 0)
+        );
+        continue;
+      }
+      if ($now < $started_at + $seconds) {
+        continue;
+      }
+      $active[] = $this->effectInstanceService
+        ->activateTargetEffectInstance(
+          (int) ($instance['id'] ?? 0),
+          $now
+        );
+    }
+    return $active;
   }
 
 }

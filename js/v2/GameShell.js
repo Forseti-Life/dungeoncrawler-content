@@ -25,7 +25,7 @@
  * @see systems/EncounterSystem
  */
 import { GameEventBus } from './GameEventBus.js';
-import { HexCanvas } from './canvas/HexCanvas.js?v=20261206-los-2';
+import { HexCanvas } from './canvas/HexCanvas.js?v=20261207-underworld-slope-1';
 import { HexTokenRenderer } from './canvas/HexTokenRenderer.js?v=20261206-actor-glide-1';
 import { HexFogOfWar } from './canvas/HexFogOfWar.js?v=20261206-los-2';
 import { HexInputHandler } from './canvas/HexInputHandler.js?v=20261206-explore-controls-1';
@@ -4135,7 +4135,18 @@ export class GameShell {
       roomId = serverRoomId;
       q = placement.hex.q;
       r = placement.hex.r;
-      this.applyLocalEntityPlacement(entity, roomId, q, r);
+      const targetMapId = String(payload?.data?.mapId || '').trim();
+      const currentMapId = String(this.dungeonData?.map_id || this.launchContext?.map_id || '').trim();
+      if (targetMapId && targetMapId !== currentMapId) {
+        await this.loadRuntimeStateBundle({
+          map_id: targetMapId,
+          room_id: roomId,
+          start_q: q,
+          start_r: r,
+        });
+      } else {
+        this.applyLocalEntityPlacement(entity, roomId, q, r);
+      }
       const launchActor = this.findLaunchPlayerEntity?.() || null;
       const fallbackActorRef = this.getEntityInstanceRef(launchActor);
       const fallbackCharacterId = this.getEntityCharacterId(launchActor) || this.resolveLaunchCharacterStateId() || null;

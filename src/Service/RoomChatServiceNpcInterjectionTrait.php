@@ -821,6 +821,35 @@ PROMPT;
     $this->recordDebugStage('npc.interjection_persist_dungeon_chat_state', $stage_started_at, [
       'npc_entity' => $speaker_ref,
     ]);
+    if (
+      $addressing_character_id !== NULL
+      && \Drupal::hasService('dungeoncrawler_content.actor_langgraph_runtime_requests')
+    ) {
+      $runtime_requests = \Drupal::service('dungeoncrawler_content.actor_langgraph_runtime_requests');
+      if (!$runtime_requests instanceof ActorLangGraphRuntimeRequestService) {
+        throw new \RuntimeException('actor_langgraph_runtime_request_service_contract_invalid');
+      }
+      $runtime_requests->enqueueCompletedRoomExchange(
+        $campaign_id,
+        $room_id,
+        (string) $speaker_ref,
+        'character:' . $addressing_character_id,
+        [
+          'event_id' => sha1(json_encode([
+            'campaign_id' => $campaign_id,
+            'room_id' => $room_id,
+            'speaker_ref' => $speaker_ref,
+            'sequence_index' => (int) ($npc_message['sequence_index'] ?? 0),
+            'message' => (string) ($npc_message['message'] ?? ''),
+          ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: ''),
+          'event_cursor' => (int) ($npc_message['sequence_index'] ?? 0),
+          'message_type' => (string) ($npc_message['type'] ?? 'room'),
+          'sensory_scope' => is_array($npc_message['sensory_scope'] ?? NULL)
+            ? $npc_message['sensory_scope']
+            : [],
+        ]
+      );
+    }
 
     // Record the interjection in the NPC's own AI session.
     $stage_started_at = hrtime(true);

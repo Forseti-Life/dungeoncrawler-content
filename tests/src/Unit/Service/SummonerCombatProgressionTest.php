@@ -85,6 +85,26 @@ class SummonerCombatProgressionTest extends UnitTestCase {
       4,
       $state['som_state']['eidolon']['unfettered_round']
     );
+    $this->assertSame(
+      14,
+      $state['som_state']['eidolon']['unfetter_expires_round']
+    );
+    $active = $runtime->resolveEidolonDistance($state, 13, 180);
+    $this->assertTrue($active['unfetter_active']);
+    $this->assertTrue($active['allowed']);
+    $this->assertFalse($active['unmanifested']);
+    $expired = $runtime->resolveEidolonDistance($state, 14, 120);
+    $this->assertTrue($expired['expired']);
+    $this->assertFalse($expired['allowed']);
+    $this->assertTrue($expired['unmanifested']);
+    $this->assertTrue(
+      $expired['state']['som_state']['eidolon']['dismissed']
+    );
+    $within = $runtime->resolveEidolonDistance($state, 14, 100);
+    $this->assertTrue($within['allowed']);
+    $this->assertFalse(
+      $within['state']['som_state']['eidolon']['dismissed']
+    );
   }
 
   public function testSummonerProgressionExposesEidolonTraditionAndMilestones(): void {

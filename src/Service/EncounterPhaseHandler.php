@@ -509,7 +509,10 @@ class EncounterPhaseHandler implements EncounterMasterInterface, MutationContext
         function (?int $eid, string $aid, int $cid, array &$dungeon, ?array $canonical_state): void {
           $this->syncCanonicalSpellcastingProjectionForActor($eid, $aid, $cid, $dungeon, $canonical_state);
         },
-        fn(string $message, bool $is_focus_spell, int $slot_level): string => $this->normalizeSpellResourceErrorMessage($message, $is_focus_spell, $slot_level)
+        fn(string $message, bool $is_focus_spell, int $slot_level): string => $this->normalizeSpellResourceErrorMessage($message, $is_focus_spell, $slot_level),
+        function (string $aid, array $action_params, array $dungeon, ?int $cid): array {
+          return $this->resolveStrikeWeapon($aid, $action_params, $dungeon, $cid);
+        }
       );
     });
     $this->encounterIntentRouter = $encounter_intent_router ?? new EncounterIntentRouter();

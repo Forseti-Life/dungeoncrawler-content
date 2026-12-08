@@ -405,6 +405,91 @@ class CanonicalRoomBuildService {
     ];
   }
 
+  /**
+   * Publishes an ordered, connected stair slope with explicit elevations.
+   *
+   * @param list<array{q: int, r: int, elevation_ft: int}> $profile
+   *   At least three adjacent hexes in order from one end of the slope to the
+   *   other. Elevations must change monotonically and are never inferred.
+   *
+   * @return array<string, mixed>
+   */
+  public function createSlopeSet(string $room_id, array $profile, string $publication_note): array {
+    if (!array_is_list($profile) || count($profile) < 3 || count($profile) > 100) {
+      throw new \InvalidArgumentException('canonical_room_slope_profile_size_invalid');
+    }
+
+    $result = $this->editPublishedRoom($room_id, $publication_note, function (array $draft, callable $command) use ($room_id, $profile): void {
+      $room_hexes = [];
+      foreach ($draft['room']['hexes'] as $hex) {
+        $room_hexes[RoomPlacementTransformer::hexKey($hex)] = $hex;
+      }
+
+      $seen = [];
+      $coordinates = [];
+      $direction = 0;
+      $previous = NULL;
+      $changed = FALSE;
+      foreach ($profile as $point) {
+        if (!is_array($point)
+          || !is_int($point['q'] ?? NULL)
+          || !is_int($point['r'] ?? NULL)
+          || !is_int($point['elevation_ft'] ?? NULL)
+          || $point['elevation_ft'] < -50
+          || $point['elevation_ft'] > 200) {
+          throw new \InvalidArgumentException('canonical_room_slope_profile_point_invalid');
+        }
+        $coordinate = ['q' => $point['q'], 'r' => $point['r']];
+        $key = RoomPlacementTransformer::hexKey($coordinate);
+        if (isset($seen[$key])) {
+          throw new \InvalidArgumentException('canonical_room_slope_profile_duplicate_hex');
+        }
+        if (!isset($room_hexes[$key])) {
+          throw new \DomainException(sprintf('canonical_room_hex_not_in_room:%s:%d,%d', $room_id, $point['q'], $point['r']));
+        }
+        if ($previous !== NULL) {
+          if (RoomPortEdgePolicy::hexDistance($previous, $coordinate) !== 1) {
+            throw new \InvalidArgumentException('canonical_room_slope_profile_disconnected');
+          }
+          $step = $point['elevation_ft'] <=> $previous['elevation_ft'];
+          if ($step === 0 || ($direction !== 0 && $step !== $direction)) {
+            throw new \InvalidArgumentException('canonical_room_slope_profile_not_monotonic');
+          }
+          $direction = $step;
+        }
+        $previous = $point;
+        $seen[$key] = TRUE;
+        $coordinates[] = $coordinate;
+        $changed = $changed
+          || ($room_hexes[$key]['terrain_type'] ?? NULL) !== 'stairs'
+          || ($room_hexes[$key]['elevation_ft'] ?? NULL) !== $point['elevation_ft'];
+      }
+      if (!$changed) {
+        throw new \DomainException('canonical_room_slope_unchanged:' . $room_id);
+      }
+
+      foreach (array_chunk($coordinates, 5000) as $chunk) {
+        $command('set_hexes_terrain', ['hexes' => $chunk, 'terrain_type' => 'stairs']);
+      }
+      foreach ($profile as $point) {
+        $command('set_hex_elevation', [
+          'hex' => ['q' => $point['q'], 'r' => $point['r']],
+          'elevation_ft' => $point['elevation_ft'],
+        ]);
+      }
+    });
+
+    return $result + [
+      'slope_hexes' => count($profile),
+      'lower_endpoint' => $profile[0]['elevation_ft'] < $profile[array_key_last($profile)]['elevation_ft']
+        ? ['q' => $profile[0]['q'], 'r' => $profile[0]['r']]
+        : ['q' => $profile[array_key_last($profile)]['q'], 'r' => $profile[array_key_last($profile)]['r']],
+      'higher_endpoint' => $profile[0]['elevation_ft'] > $profile[array_key_last($profile)]['elevation_ft']
+        ? ['q' => $profile[0]['q'], 'r' => $profile[0]['r']]
+        : ['q' => $profile[array_key_last($profile)]['q'], 'r' => $profile[array_key_last($profile)]['r']],
+    ];
+  }
+
   public function editableRoomDraft(string $room_id): array {
     return $this->roomEditor->createDraft($room_id);
   }

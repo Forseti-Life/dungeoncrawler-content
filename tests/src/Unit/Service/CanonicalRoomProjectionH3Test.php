@@ -132,6 +132,46 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
   }
 
   /**
+   * Stair terrain uses the same native tactical cells across district layers.
+   */
+  public function testNorthPoleStairHexesRetainH3IdentityAcrossDistrictOrigins(): void {
+    $upper_origin = ['latitude' => 90.0, 'longitude' => 0.0];
+    $lower_origin = ['latitude' => 89.9998615675076, 'longitude' => 96.38115555351274];
+    $upper_hexes = [[0, 0], [1, 0], [2, 0]];
+    $lower_hexes = [[-6, 4], [-5, 4], [-4, 4]];
+
+    $upper_anchor = H3SpatialHelper::latLngToH3Index(90.0, 0.0, H3SpatialHelper::TACTICAL_RESOLUTION);
+    $lower_anchor = H3SpatialHelper::latLngToH3Index(
+      $lower_origin['latitude'],
+      $lower_origin['longitude'],
+      H3SpatialHelper::TACTICAL_RESOLUTION,
+    );
+    $this->assertSame(
+      H3SpatialHelper::h3CellParent($upper_anchor, H3SpatialHelper::DISTRICT_RESOLUTION),
+      H3SpatialHelper::h3CellParent($lower_anchor, H3SpatialHelper::DISTRICT_RESOLUTION),
+    );
+
+    foreach ($upper_hexes as $index => [$upper_q, $upper_r]) {
+      [$lower_q, $lower_r] = $lower_hexes[$index];
+      $upper_cell = H3SpatialHelper::projectDungeonLevelCell(
+        'north-pole-upper',
+        $upper_q,
+        $upper_r,
+        'district',
+        $upper_origin,
+      );
+      $lower_cell = H3SpatialHelper::projectDungeonLevelCell(
+        'north-pole-lower',
+        $lower_q,
+        $lower_r,
+        'district',
+        $lower_origin,
+      );
+      $this->assertSame($upper_cell['h3_index'], $lower_cell['h3_index']);
+    }
+  }
+
+  /**
    * Native movement uses H3 positions across district-local frames.
    */
   public function testNativeMovementUsesRealScopeAcrossRoomHexes(): void {

@@ -598,6 +598,36 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
           $weapon_input
         );
       }
+      if ($this->combatEffectModifier !== NULL
+        && is_array($canonical_state)) {
+        $requested_morph = strtolower(trim(
+          $weapon_id !== '' ? $weapon_id : $action_id
+        ));
+        foreach ($this->combatEffectModifier->resolveTemporaryGrantPolicy(
+          $actor_id
+        )['attack_profiles'] as $profile) {
+          if (strtolower((string) ($profile['id'] ?? ''))
+            !== $requested_morph) {
+            continue;
+          }
+          if (!empty($profile['requires_free_hand'])
+            && empty(
+              $weapon_input['has_free_hand']
+              ?? $params['has_free_hand']
+              ?? TRUE
+            )) {
+            return [
+              'error' =>
+                'Untamed Form requires a free hand to use its claws.',
+            ];
+          }
+          return $this->resolveMonkUnarmedWeapon(
+            $canonical_state,
+            $action_id,
+            $weapon_input + ['morph_profile' => $profile]
+          );
+        }
+      }
     }
 
     if ($weapon_id !== '') {
@@ -1272,7 +1302,9 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
     string $action_id,
     array $weapon_input = []
   ): array {
-    $profile = [
+    $profile = is_array($weapon_input['morph_profile'] ?? NULL)
+      ? $weapon_input['morph_profile']
+      : [
       'id' => 'fist',
       'damage' => '1d6',
       'damage_type' => 'bludgeoning',
@@ -1344,10 +1376,12 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
     $attack_ability_mod = in_array('finesse', $traits, TRUE)
       ? max($strength_mod, $dexterity_mod)
       : $strength_mod;
-    $rank = strtolower((string) (
-      $character_state['class_proficiencies']['unarmed']
-      ?? 'trained'
-    ));
+    $rank = is_array($weapon_input['morph_profile'] ?? NULL)
+      ? 'trained'
+      : strtolower((string) (
+        $character_state['class_proficiencies']['unarmed']
+        ?? 'trained'
+      ));
     $rank_bonus = match ($rank) {
       'trained' => 2,
       'expert' => 4,
@@ -1417,6 +1451,9 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
       'is_unarmed' => TRUE,
       'circumstance_damage_bonus' => 0,
       'forced_attack_roll_minimum' => $minimum_roll,
+      'persistent_on_hit' => is_array(
+        $profile['persistent_on_hit'] ?? NULL
+      ) ? $profile['persistent_on_hit'] : [],
       'critical_persistent_damage' => is_array($selected_stance['effects']['critical_persistent_damage'] ?? NULL)
         ? $selected_stance['effects']['critical_persistent_damage']
         : (isset($selected_stance['effects']['critical_persistent_damage'])
@@ -2348,6 +2385,20 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
       $npc_events = array_merge($npc_events, $npc_result['events'] ?? []);
       if (is_array($npc_result['mutations'] ?? NULL) && $npc_result['mutations'] !== []) {
         $npc_mutations = array_merge($npc_mutations, $npc_result['mutations']);
+      }
+      if (!empty($npc_result['runtime_workflow_pending'])) {
+        return [
+          'turn_advanced' => FALSE,
+          'next_entity' => $next_entity,
+          'next_team' => $next_team,
+          'round' => $game_state['round'],
+          'new_round' => $new_round,
+          'round_advances' => $round_advances,
+          'npc_events' => $npc_events,
+          'mutations' => $npc_mutations,
+          'actions_remaining_before_end' => $actions_remaining_before_end,
+          'runtime_workflow_pending' => TRUE,
+        ];
       }
 
       // After NPC turn, recursively advance. The recursive call's own

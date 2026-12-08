@@ -1360,6 +1360,7 @@ services:
       - '@config.factory'
       - '@logger.factory'
       - '@dungeoncrawler_content.movement_resolver'
+      - '@dungeoncrawler_content.actor_langgraph_runtime_requests'
 
   dungeoncrawler_content.room_scene_encounter_coordinator:
     class: Drupal\dungeoncrawler_content\Service\RoomSceneEncounterCoordinator
@@ -1427,6 +1428,7 @@ services:
       - '@dungeoncrawler_content.inventory_management'
       - '@dungeoncrawler_content.affliction_manager'
       - '@dungeoncrawler_content.movement_resolver'
+      - '@dungeoncrawler_content.effect_lifecycle'
 
   dungeoncrawler_content.actor_effect_target_adapter:
     class: Drupal\dungeoncrawler_content\Service\ActorEffectTargetAdapter
@@ -2006,6 +2008,13 @@ services:
     arguments:
       - '@dungeoncrawler_content.campaign_state_service'
       - '@database'
+
+  dungeoncrawler_content.actor_langgraph_runtime_requests:
+    class: Drupal\dungeoncrawler_content\Service\ActorLangGraphRuntimeRequestService
+    arguments:
+      - '@database'
+      - '@?drupal_langgraph.control_plane_artifacts'
+      - '@?drupal_langgraph.process_flow_registry'
 
   dungeoncrawler_content.actor_process_flow_coordinator_service:
     class: Drupal\dungeoncrawler_content\Service\ActorProcessFlowCoordinatorService

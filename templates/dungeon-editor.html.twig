@@ -144,6 +144,12 @@
                 <label class="room-editor__field">{{ 'Description'|t }}<textarea name="description" rows="3" maxlength="8000" data-dungeon-editor-meta="description"></textarea></label>
                 <label class="room-editor__field">{{ 'Shared map context'|t }}<input type="text" name="map_context_id" data-dungeon-editor-meta="map_context_id"></label>
                 <p class="room-editor__hint">{{ 'Districts with the same context share a map. Leave blank for an independent map.'|t }}</p>
+                <div data-dungeon-editor-district-identity hidden>
+                  <label class="room-editor__field">{{ 'World ID'|t }}<input type="text" name="world_id" required data-dungeon-editor-meta="world_id"></label>
+                  <label class="room-editor__field">{{ 'Level ID'|t }}<input type="number" name="level_id" step="1" required data-dungeon-editor-meta="level_id"></label>
+                  <label class="room-editor__field">{{ 'Ceiling height (ft)'|t }}<input type="number" name="ceiling_height_ft" min="2" step="1" required data-dungeon-editor-meta="ceiling_height_ft"></label>
+                  <p class="room-editor__hint">{{ 'Below level 0: 1–20 ft. Above level 0: 2–20 ft. Level 0: 2 ft or more; defaults to 1000 ft.'|t }}</p>
+                </div>
               </form>
             </section>
 

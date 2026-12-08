@@ -548,6 +548,34 @@ class RoomEditorContractTest extends UnitTestCase {
     $this->assertSame('bright_light', $updated['hexes'][0]['lighting']);
   }
 
+  public function testGenericStairsTerrainUsesElevationDerivedDirection(): void {
+    $service = $this->roomEditorService();
+    $room = $this->legacyRoomWithTwoBadPortEdges();
+    $shell = (string) file_get_contents(dirname(__DIR__, 4) . '/js/v2/editor/RoomEditorShell.js');
+    $this->assertStringContainsString('Stairs (slope from adjacent elevations)', $shell);
+    $this->assertStringContainsString('No platform (neither floor)', $shell);
+    $this->assertStringContainsString('Open Air (20+ ft fall)', $shell);
+    foreach (['stairs', 'stairs_up', 'stairs_down', 'noplatform', 'open_air'] as $terrain) {
+      $candidate = $room;
+      $candidate['hexes'][0]['terrain_type'] = $terrain;
+      $validation = $service->validateAggregate($candidate);
+      $terrain_findings = array_filter(
+        $validation['findings'],
+        static fn(array $finding): bool => in_array($finding['code'], ['terrain_type_invalid', 'room_terrain_invalid'], TRUE),
+      );
+      $this->assertSame([], array_values($terrain_findings), sprintf('%s must be a canonical terrain type.', $terrain));
+    }
+    $room['hexes'][0]['terrain_type'] = 'stairs_custom';
+    $validation = $service->validateAggregate($room);
+    $this->assertContains('terrain_type_invalid', array_column($validation['findings'], 'code'));
+
+    foreach (['upstair', 'bottomstair'] as $legacy_direction) {
+      $room['hexes'][0]['terrain_type'] = $legacy_direction;
+      $validation = $service->validateAggregate($room);
+      $this->assertContains('terrain_type_invalid', array_column($validation['findings'], 'code'));
+    }
+  }
+
   /**
    * Collision checks include rotated non-anchor cells.
    */
@@ -697,6 +725,46 @@ class RoomEditorContractTest extends UnitTestCase {
     $this->expectException(\DomainException::class);
     $this->expectExceptionMessage('placement_outside_room');
     $mutate->invoke($service, $room, 'place_object', $payload, 'draft');
+  }
+
+  public function testLadderAndRopeItemsUseTheExistingPlacementPathOnStairTerrain(): void {
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('definitionExists')->willReturn(TRUE);
+    $definitions->method('catalogEntry')->willReturn([
+      'definition_version' => '1.0.0',
+      'footprint' => [['q' => 0, 'r' => 0]],
+    ]);
+    $uuid = $this->createMock(UuidInterface::class);
+    $uuid->method('generate')->willReturnOnConsecutiveCalls(
+      '3277c479-0fe1-40c6-8de8-066b9ead1d97',
+      '4277c479-0fe1-40c6-8de8-066b9ead1d97',
+    );
+    $service = new RoomEditorService(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      $uuid,
+      $definitions,
+    );
+    $room = $this->legacyRoomWithTwoBadPortEdges();
+    $room['entry_ports'] = $room['exit_ports'] = [];
+    $room['hexes'][0]['terrain_type'] = 'stairs_down';
+    $room['hexes'][] = ['q' => 2, 'r' => 0, 'terrain_type' => 'stairs_up', 'elevation_ft' => 0, 'lighting' => 'bright_light'];
+    $mutate = new \ReflectionMethod(RoomEditorService::class, 'mutate');
+
+    foreach (['rope', 'ladder'] as $index => $definition_id) {
+      $room = $mutate->invoke($service, $room, 'place_object', [
+        'definition_ref' => ['family' => 'item', 'definition_id' => $definition_id, 'version' => '1.0.0'],
+        'anchor_hex' => ['q' => $index * 2, 'r' => 0],
+      ], 'draft');
+    }
+
+    $this->assertSame(['rope', 'ladder'], array_column(array_column($room['placements'], 'definition_ref'), 'definition_id'));
+    $terrain_by_coordinate = [];
+    foreach ($room['hexes'] as $hex) {
+      $terrain_by_coordinate[$hex['q'] . ':' . $hex['r']] = $hex['terrain_type'];
+    }
+    $this->assertSame('stairs_down', $terrain_by_coordinate['0:0']);
+    $this->assertSame('stairs_up', $terrain_by_coordinate['2:0']);
   }
 
   /**

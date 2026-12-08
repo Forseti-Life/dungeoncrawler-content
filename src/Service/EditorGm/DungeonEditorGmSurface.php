@@ -24,6 +24,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\BuildDistrictStr
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\MoveRoomPortTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\PaintDistrictTerrainTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\CarveDistrictCorridorTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\CreateDistrictSlopeSetTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\RingDistrictTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\PrepareDistrictNavigationTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ResizeRoomTool;
@@ -126,6 +127,7 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
       $tools[] = new ReflowDungeonTool($roomBuild);
       $tools[] = new MoveRoomPortTool($roomBuild);
       $tools[] = new PaintDistrictTerrainTool($roomBuild);
+      $tools[] = new CreateDistrictSlopeSetTool($roomBuild);
       $tools[] = new CarveDistrictCorridorTool($roomBuild);
       $tools[] = new PrepareDistrictNavigationTool($roomBuild);
       $tools[] = new RingDistrictTool($roomBuild);

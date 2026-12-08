@@ -66,6 +66,29 @@ class AttackModifierResolverService {
     $flanking_ally_id = NULL;
     if ($is_melee_attack && $this->movementResolver) {
       $attacker_reach_ft = $this->movementResolver->resolveCreatureReachFeet($attacker, $weapon);
+      if ($this->combatEffectModifier !== NULL
+        && $this->isUnarmedStrike($weapon)) {
+        $attacker_reach_ft = max(
+          $attacker_reach_ft,
+          $this->combatEffectModifier->resolveReachPolicy(
+            (string) ($attacker['entity_id'] ?? $attacker['id'] ?? '')
+          )['unarmed_reach_ft']
+        );
+      }
+      elseif ($this->combatEffectModifier !== NULL) {
+        $traits = array_map(
+          'strtolower',
+          array_map('strval', (array) ($weapon['traits'] ?? []))
+        );
+        if (in_array('reach', $traits, TRUE)) {
+          $attacker_reach_ft = max(
+            $attacker_reach_ft,
+            $this->combatEffectModifier->resolveReachPolicy(
+              (string) ($attacker['entity_id'] ?? $attacker['id'] ?? '')
+            )['weapon_reach_ft']
+          );
+        }
+      }
       if ($this->canParticipantThreatenMelee($attacker, $encounter_id, $attacker_hex, $target_hex, $attacker_reach_ft)) {
         foreach ($allies as $ally) {
           if (!is_array($ally) || (int) ($ally['is_defeated'] ?? 0) === 1) {
@@ -76,6 +99,14 @@ class AttackModifierResolverService {
           }
           $ally_hex = ['q' => (int) ($ally['position_q'] ?? 0), 'r' => (int) ($ally['position_r'] ?? 0)];
           $ally_reach_ft = $this->movementResolver->resolveCreatureReachFeet($ally, []);
+          if ($this->combatEffectModifier !== NULL) {
+            $ally_reach_ft = max(
+              $ally_reach_ft,
+              $this->combatEffectModifier->resolveReachPolicy(
+                (string) ($ally['entity_id'] ?? $ally['id'] ?? '')
+              )['unarmed_reach_ft']
+            );
+          }
           if (!$this->canParticipantThreatenMelee($ally, $encounter_id, $ally_hex, $target_hex, $ally_reach_ft)) {
             continue;
           }
@@ -182,6 +213,27 @@ class AttackModifierResolverService {
         'target_underwater' => !empty($target_aquatic['is_underwater']),
       ],
     ];
+  }
+
+  private function isUnarmedStrike(array $weapon): bool {
+    if ($weapon === []) {
+      return TRUE;
+    }
+    $candidates = array_merge(
+      array_map('strval', (array) ($weapon['traits'] ?? [])),
+      [(string) (
+        $weapon['category']
+        ?? $weapon['weapon_category']
+        ?? $weapon['name']
+        ?? ''
+      )]
+    );
+    foreach ($candidates as $candidate) {
+      if (str_contains(strtolower($candidate), 'unarmed')) {
+        return TRUE;
+      }
+    }
+    return FALSE;
   }
 
   /**

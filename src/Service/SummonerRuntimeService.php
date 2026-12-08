@@ -45,6 +45,7 @@ final class SummonerRuntimeService {
       'dismissed' => FALSE,
       'melded' => FALSE,
       'unfettered_round' => NULL,
+      'unfetter_expires_round' => 0,
       'evolutions' => [],
       'level' => $this->level($character_data),
     ], $existing);
@@ -200,7 +201,7 @@ final class SummonerRuntimeService {
   }
 
   /**
-   * Let the eidolon travel beyond the Summoner for one round marker.
+   * Let the eidolon travel beyond the Summoner for one minute.
    *
    * @param array<string, mixed> $character_data
    *
@@ -209,7 +210,57 @@ final class SummonerRuntimeService {
   public function unfetter(array $character_data, int $round): array {
     $character_data = $this->initialize($character_data);
     $character_data['som_state']['eidolon']['unfettered_round'] = $round;
+    $character_data['som_state']['eidolon']['unfetter_expires_round'] =
+      max(0, $round) + 10;
     return $character_data;
+  }
+
+  /**
+   * Resolve the eidolon distance limit at movement or expiry time.
+   *
+   * @param array<string, mixed> $character_data
+   *
+   * @return array{
+   *   state:array<string,mixed>,
+   *   allowed:bool,
+   *   unfetter_active:bool,
+   *   expired:bool,
+   *   unmanifested:bool
+   * }
+   */
+  public function resolveEidolonDistance(
+    array $character_data,
+    int $round,
+    int $distance_ft
+  ): array {
+    $character_data = $this->initialize($character_data);
+    $expires_round = max(0, (int) (
+      $character_data['som_state']['eidolon']['unfetter_expires_round']
+      ?? 0
+    ));
+    $active = $expires_round > $round;
+    $expired = $expires_round > 0 && !$active;
+    $distance_ft = max(0, $distance_ft);
+    $unmanifested = FALSE;
+    if ($expired) {
+      $character_data['som_state']['eidolon']['unfettered_round'] = NULL;
+      $character_data['som_state']['eidolon']['unfetter_expires_round'] = 0;
+      if ($distance_ft > 100
+        && !empty(
+          $character_data['som_state']['eidolon']['manifested']
+        )) {
+        $character_data = $this->dismiss($character_data);
+        $unmanifested = TRUE;
+      }
+    }
+    return [
+      'state' => $character_data,
+      'allowed' => $active
+        || (!$unmanifested && $distance_ft <= 100),
+      'unfetter_active' => $active,
+      'expired' => $expired,
+      'unmanifested' => $unmanifested,
+    ];
   }
 
   /**

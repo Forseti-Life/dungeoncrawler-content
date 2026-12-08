@@ -273,6 +273,86 @@ class EffectInstanceServiceTest extends UnitTestCase {
     );
   }
 
+  public function testDelayedEffectPersistsPendingActivationState(): void {
+    $database = $this->fixture();
+    $service = new EffectInstanceService(
+      $database,
+      new EffectDefinitionRegistryService()
+    );
+    $instance = $service->upsertTargetEffectInstance(
+      [
+        'scope' => 'participant',
+        'id' => 'target-creature',
+        'participant_id' => 22,
+      ],
+      ['scope' => 'participant', 'id' => 'caster'],
+      [
+        'kind' => 'effect_instance_upsert',
+        'definition_id' => 'spell-delayed-benefit',
+        'duration' => [
+          'type' => 'fixed_seconds',
+          'seconds' => 600,
+        ],
+        'application_policy' => [
+          'activation_delay' => [
+            'seconds' => 60,
+            'requires_target_conditions' => ['unconscious'],
+          ],
+        ],
+        'value_payload' => ['kind' => 'modifier_effect'],
+      ],
+      ['encounter_id' => 9]
+    );
+
+    $this->assertTrue(
+      $instance['metadata']['activation_pending']
+    );
+    $started = (int) (
+      $instance['metadata']['activation_started_at'] ?? 0
+    );
+    $this->assertGreaterThan(0, $started);
+
+    $activated = $service->activateTargetEffectInstance(
+      (int) $instance['id'],
+      $started + 60
+    );
+    $this->assertFalse(
+      $activated['metadata']['activation_pending']
+    );
+    $this->assertSame(
+      $started + 60,
+      $activated['metadata']['activated_at']
+    );
+  }
+
+  public function testFixedDurationRejectsExpiryOutsideItsWindow(): void {
+    $database = $this->fixture();
+    $service = new EffectInstanceService(
+      $database,
+      new EffectDefinitionRegistryService()
+    );
+
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessage(
+      'Effect expiry must fall after creation and within its fixed duration.'
+    );
+    $service->upsertTargetEffectInstance(
+      ['scope' => 'participant', 'id' => 'target-creature'],
+      ['scope' => 'participant', 'id' => 'caster'],
+      [
+        'kind' => 'effect_instance_upsert',
+        'definition_id' => 'spell-synchronize-sigil',
+        'duration' => [
+          'type' => 'fixed_seconds',
+          'seconds' => 86400,
+        ],
+        'expires_at' => time() + 86401,
+        'value_payload' => ['kind' => 'timed_marker'],
+      ],
+      []
+    );
+  }
+
   public function testConsumeExpiresUseEffectAndCreatesImmunity(): void {
     $database = $this->fixture();
     $service = new EffectInstanceService(

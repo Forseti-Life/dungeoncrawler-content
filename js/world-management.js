@@ -1,4 +1,4 @@
-import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v=20261206-explore-controls-1';
+import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v=20261207-underworld-slope-1';
 
 (function (Drupal, once, drupalSettings) {
   Drupal.behaviors.dungeoncrawlerWorldManagement = {
@@ -170,6 +170,9 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
               button.setAttribute('aria-label', `Show ${district.name} on map`);
               button.addEventListener('click', () => run(async () => {
                 storylineSelect.value = `${option.selector_type}:${option.selector_type === 'template' ? option.template_id : option.draft_id}`;
+                contextInput.value = district.map_context_id;
+                find('id').value = district.world_id;
+                find('level').value = String(district.level_id);
                 await selectStoryline(false, district);
               }));
               row.append(link, button);
@@ -192,7 +195,7 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
             const row = document.createElement('div');
             row.className = 'world-editor__district';
             const label = document.createElement('span');
-            label.textContent = `${district.name} · ${district.map_context_id || 'no context'} · ${district.h3_cell} (${district.status})${storylineDistrictIds.includes(district.dungeon_id) ? ' · linked' : ''}`;
+            label.textContent = `${district.name} · ${district.map_context_id || 'no context'} · ${district.world_id || 'unknown world'} / ${district.level_id ?? 'unknown level'} · ${district.h3_cell} (${district.status})${storylineDistrictIds.includes(district.dungeon_id) ? ' · linked' : ''}`;
             row.append(label);
             if (resolution !== 10 || district.map_context_id !== contextInput.value.trim()) {
               const button = document.createElement('button');
@@ -201,11 +204,13 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
               button.textContent = 'Show district on map';
               button.addEventListener('click', () => run(() => {
                 contextInput.value = district.map_context_id;
+                find('id').value = district.world_id;
+                find('level').value = String(district.level_id);
                 return load({ cell: district.h3_cell, resolution: 10 });
               }));
               row.append(button);
             }
-            if (storylineSettings && district.map_context_id !== '' && district.map_context_id === contextInput.value.trim()) {
+            if (storylineSettings && district.map_context_id === contextInput.value.trim()) {
               const button = document.createElement('button');
               button.type = 'button';
               button.className = 'room-editor__button';
@@ -255,6 +260,8 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
           url.searchParams.set('return_to', 'world');
           url.searchParams.set('world_cell', district.h3_cell);
           url.searchParams.set('world_context', district.map_context_id);
+          url.searchParams.set('world_id', district.world_id);
+          url.searchParams.set('level_id', String(district.level_id));
           if (option) url.searchParams.set(option.selector_type === 'template' ? 'storyline_template_id' : 'storyline_draft_id',
             option.selector_type === 'template' ? option.template_id : option.draft_id);
           return url.toString();
@@ -268,7 +275,9 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
         };
         const syncDistrictSelection = () => {
           const matches = (district) => resolution === 10 && district.h3_cell === selected
-            && contextInput.value.trim() !== '' && district.map_context_id === contextInput.value.trim();
+            && district.map_context_id === contextInput.value.trim()
+            && district.world_id === find('id').value.trim()
+            && district.level_id === Number(find('level').value);
           if (!selectedDistrict() || !matches(selectedDistrict())) {
             const index = districts.findIndex(matches);
             districtSelect.value = index < 0 ? '' : String(index);
@@ -330,6 +339,12 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
         };
         const explore = async (point, select) => {
           if (!select && exploreSelecting) return;
+          const worldId = find('id').value.trim();
+          const levelId = Number(find('level').value.trim());
+          if (!worldId || !Number.isInteger(levelId)) {
+            showStatus('Enter a world ID and integer level ID to explore a map layer.');
+            return;
+          }
           cancelExplore();
           const sequence = exploreSequence;
           exploreSelecting = select;
@@ -337,6 +352,8 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
           exploreRequest = controller;
           const url = new URL(settings.locationsUrl, window.location.href);
           Object.entries({ ...point, resolution: 10, explore: 1 }).forEach(([key, value]) => url.searchParams.set(key, value));
+          url.searchParams.set('world_id', worldId);
+          url.searchParams.set('level_id', String(levelId));
           if (select) showStatus('Loading the selected R10 cell; waiting for the server…');
           try {
             const data = await readJson(await fetch(url, {
@@ -375,6 +392,14 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
           const url = new URL(settings.locationsUrl, window.location.href);
           Object.entries(parameters).forEach(([key, value]) => url.searchParams.set(key, value));
           url.searchParams.set('context', contextInput.value.trim());
+          const worldId = find('id').value.trim();
+          const levelInput = find('level').value.trim();
+          const levelId = Number(levelInput);
+          if (!worldId || !levelInput || !Number.isInteger(levelId)) {
+            throw new Error('Enter a world ID and integer level ID to view a map layer.');
+          }
+          url.searchParams.set('world_id', worldId);
+          url.searchParams.set('level_id', String(levelId));
           url.searchParams.set('overview_all', '1');
           let response;
           let payload;
@@ -393,7 +418,7 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
           districts = payload.data.districts;
           districtSelect.replaceChildren(new Option('Select a district', ''));
           districts.forEach((district, index) => {
-            districtSelect.add(new Option(`${district.name} · ${district.map_context_id || 'no context'} · ${district.h3_cell} (${district.status})`, String(index)));
+            districtSelect.add(new Option(`${district.name} · ${district.map_context_id || 'no context'} · ${district.world_id || 'unknown world'} / ${district.level_id ?? 'unknown level'} · ${district.h3_cell} (${district.status})`, String(index)));
           });
           const previous = districts.findIndex((district) => district.dungeon_id === previousId);
           if (previous >= 0) districtSelect.value = String(previous);
@@ -416,8 +441,8 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
           showStatus(tacticalParent
             ? `The point is in ${selected}; its R14 cell has hierarchy parent ${payload.data.tactical_parent}. Geographic containment and hierarchy differ here.`
             : (contextInput.value.trim()
-                ? 'White: includes a visible district in any context. Dark: no visible district; availability is checked in the selected context on creation. Grouping uses H3 hierarchy.'
-                : 'White: includes a visible district in any context. Enter a map context to create a district.'));
+                ? 'White: includes a visible district on this world and level in any context. Dark: no visible district; occupancy is checked across this world and level on creation. Grouping uses H3 hierarchy.'
+                : 'White: includes a visible district on this world and level in any context. Enter a map context to create a district.'));
         };
         const run = (action) => Promise.resolve().then(action).catch((error) => showStatus(error.message));
         districtSelect.addEventListener('change', () => {
@@ -425,8 +450,12 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
           updateDistrictLink();
           if (!district) return;
           contextInput.value = district.map_context_id;
+          find('id').value = district.world_id;
+          find('level').value = String(district.level_id);
           run(() => load({ cell: district.h3_cell }));
         });
+        find('id').addEventListener('change', () => run(() => load()));
+        find('level').addEventListener('change', () => run(() => load()));
         contextInput.addEventListener('input', () => {
           ++requestNumber;
           loading = false;
@@ -464,8 +493,13 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
           if (loading) throw new Error('Waiting for the server to finish loading the selected location.');
           const name = find('name').value.trim();
           const mapContext = contextInput.value.trim();
+          const worldId = find('id').value.trim();
+          const levelInput = find('level').value.trim();
+          const levelId = Number(levelInput);
           if (resolution !== 10) throw new Error('Select an R10 district cell before creating a district.');
-          if (!selected || !mapContext || !name) throw new Error('Select a cell and enter a map context and district name.');
+          if (!selected || !mapContext || !name || !worldId || !levelInput || !Number.isInteger(levelId)) {
+            throw new Error('Select a cell and enter a map context, world ID, integer level ID, and district name.');
+          }
           const cell = selected;
           const button = find('create');
           button.disabled = true;
@@ -475,7 +509,14 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
               method: 'POST',
               credentials: 'same-origin',
               headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': settings.csrfToken },
-              body: JSON.stringify({ kind: 'district', h3_cell: cell, map_context_id: mapContext, name }),
+              body: JSON.stringify({
+                kind: 'district',
+                h3_cell: cell,
+                map_context_id: mapContext,
+                world_id: worldId,
+                level_id: levelId,
+                name,
+              }),
             });
             const payload = await response.json();
             if (!response.ok) throw new Error(payload?.error?.message || `district_create_${response.status}`);
@@ -483,7 +524,10 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
             try {
               await load({ cell });
               const index = districts.findIndex((district) => district.dungeon_id === draft.dungeon_id
-                && district.h3_cell === cell && district.map_context_id === mapContext);
+                && district.h3_cell === cell
+                && district.map_context_id === mapContext
+                && district.world_id === worldId
+                && district.level_id === levelId);
               if (index < 0) throw new Error('The created district is missing from the catalog.');
               districtSelect.value = String(index);
               contextInput.value = mapContext;
@@ -499,13 +543,18 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
           }
         }));
         const parameters = new URLSearchParams(window.location.search);
-        const initialCell = parameters.get('cell') || '';
-        const initialContext = parameters.get('context') || '';
+        const initialCell = parameters.get('cell') || parameters.get('world_cell') || '';
+        const initialContext = parameters.get('context') || parameters.get('world_context') || '';
         contextInput.value = initialContext;
+        if (parameters.has('world_id')) find('id').value = parameters.get('world_id');
+        if (parameters.has('level_id')) find('level').value = parameters.get('level_id');
         const centerAtPole = async () => {
           await load({ latitude: 90, longitude: 0, resolution: 10 });
           if (!contextInput.value.trim()) {
-            const poleDistrict = districts.find((district) => district.h3_cell === selected && district.map_context_id);
+            const poleDistrict = districts.find((district) => district.h3_cell === selected
+              && district.map_context_id
+              && district.world_id === find('id').value.trim()
+              && district.level_id === Number(find('level').value));
             if (poleDistrict) {
               contextInput.value = poleDistrict.map_context_id;
               await load({ cell: selected, resolution: 10 });
@@ -560,11 +609,15 @@ import { destroyDistrictMap, renderDistrictMap } from './district-world-map.js?v
           storylineStatus.textContent = '';
           if (targetDistrict) {
             contextInput.value = targetDistrict.map_context_id;
+            find('id').value = targetDistrict.world_id;
+            find('level').value = String(targetDistrict.level_id);
             await load({ cell: targetDistrict.h3_cell, resolution: 10 });
           } else if (keepLocation) {
             await load({ cell: selected, resolution });
           } else if (primary) {
             contextInput.value = primary.map_context_id;
+            find('id').value = primary.world_id;
+            find('level').value = String(primary.level_id);
             await load({ cell: primary.h3_cell, resolution: 10 });
           } else {
             await centerAtPole();

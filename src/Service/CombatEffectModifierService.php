@@ -593,6 +593,392 @@ final class CombatEffectModifierService {
   }
 
   /**
+   * Resolve active creature and spell-delivery reach policy.
+   *
+   * @return array{
+   *   unarmed_reach_ft:int,
+   *   touch_spell_reach_ft:int,
+   *   extended_touch_spell_reach_ft:int
+   * }
+   */
+  public function resolveReachPolicy(string $target_entity_ref): array {
+    $policy = [
+      'unarmed_reach_ft' => 0,
+      'weapon_reach_ft' => 0,
+      'touch_spell_reach_ft' => 0,
+      'extended_touch_spell_reach_ft' => 0,
+    ];
+    foreach ($this->effects->activeTargetEffects(
+      'participant',
+      $target_entity_ref
+    ) as $instance) {
+      $payload = is_array($instance['value_payload'] ?? NULL)
+        ? $instance['value_payload']
+        : [];
+      if (strtolower((string) ($payload['kind'] ?? ''))
+          !== 'reach_policy'
+        && strtolower((string) ($payload['kind'] ?? ''))
+          !== 'temporary_grant_set') {
+        continue;
+      }
+      foreach (array_keys($policy) as $field) {
+        $policy[$field] = max(
+          $policy[$field],
+          (int) ($payload[$field] ?? 0)
+        );
+      }
+    }
+    return $policy;
+  }
+
+  /**
+   * Resolve named temporary morph capabilities.
+   *
+   * @return array{
+   *   condition_names:array<int,string>,
+   *   attack_profiles:array<int,array<string,mixed>>,
+   *   fly_speed_ft:int,
+   *   critical_precision_resistance:int,
+   *   stock_phrases:array<int,string>
+   * }
+   */
+  public function resolveTemporaryGrantPolicy(
+    string $target_entity_ref
+  ): array {
+    $resolved = [
+      'condition_names' => [],
+      'attack_profiles' => [],
+      'fly_speed_ft' => 0,
+      'critical_precision_resistance' => 0,
+      'stock_phrases' => [],
+    ];
+    foreach ($this->effects->activeTargetEffects(
+      'participant',
+      $target_entity_ref
+    ) as $instance) {
+      $payload = is_array($instance['value_payload'] ?? NULL)
+        ? $instance['value_payload']
+        : [];
+      if (strtolower((string) ($payload['kind'] ?? ''))
+        !== 'temporary_grant_set') {
+        continue;
+      }
+      $resolved['condition_names'] = array_values(array_unique(
+        array_merge(
+          $resolved['condition_names'],
+          array_map('strval', (array) (
+            $payload['condition_names'] ?? []
+          ))
+        )
+      ));
+      $resolved['attack_profiles'] = array_merge(
+        $resolved['attack_profiles'],
+        array_values(array_filter(
+          (array) ($payload['attack_profiles'] ?? []),
+          'is_array'
+        ))
+      );
+      $resolved['fly_speed_ft'] = max(
+        $resolved['fly_speed_ft'],
+        (int) ($payload['fly_speed_ft'] ?? 0)
+      );
+      $resolved['critical_precision_resistance'] = max(
+        $resolved['critical_precision_resistance'],
+        (int) ($payload['critical_precision_resistance'] ?? 0)
+      );
+      $resolved['stock_phrases'] = array_values(array_unique(
+        array_merge(
+          $resolved['stock_phrases'],
+          array_map('strval', (array) (
+            $payload['stock_phrases'] ?? []
+          ))
+        )
+      ));
+    }
+    return $resolved;
+  }
+
+  public function resolveMovementModeSpeed(
+    string $target_entity_ref,
+    string $movement_type
+  ): int {
+    if (strtolower($movement_type) !== 'fly') {
+      return 0;
+    }
+    return $this->resolveTemporaryGrantPolicy(
+      $target_entity_ref
+    )['fly_speed_ft'];
+  }
+
+  public function resolveCriticalPrecisionResistance(
+    string $target_entity_ref
+  ): int {
+    return $this->resolveTemporaryGrantPolicy(
+      $target_entity_ref
+    )['critical_precision_resistance'];
+  }
+
+  public function resolveTrackingDc(
+    string $tracked_entity_ref,
+    int $base_dc
+  ): int {
+    $resolved = max(0, $base_dc);
+    foreach ($this->effects->activeTargetEffects(
+      'participant',
+      $tracked_entity_ref
+    ) as $instance) {
+      $payload = is_array($instance['value_payload'] ?? NULL)
+        ? $instance['value_payload']
+        : [];
+      if (strtolower((string) ($payload['kind'] ?? ''))
+        !== 'tracking_policy') {
+        continue;
+      }
+      $resolved = max(
+        $resolved,
+        max(0, $base_dc)
+          + max(0, (int) ($payload['status_bonus'] ?? 0)),
+        max(0, (int) ($payload['spell_dc'] ?? 0))
+      );
+    }
+    return $resolved;
+  }
+
+  /**
+   * Resolve observer-specific terrain overlays projected by effects on a hex.
+   *
+   * @param array<string,mixed> $game_state
+   *
+   * @return array{difficult_terrain:bool,disbelieved:bool,effect_instance_ids:array<int,string>}
+   */
+  public function resolveHexTerrainIllusion(
+    string $observer_entity_ref,
+    string $hex_id,
+    array $game_state
+  ): array {
+    $difficult = FALSE;
+    $disbelieved = TRUE;
+    $ids = [];
+    foreach ($this->effects->activeTargetEffects(
+      'hex',
+      $hex_id
+    ) as $instance) {
+      $payload = is_array($instance['value_payload'] ?? NULL)
+        ? $instance['value_payload']
+        : [];
+      if (strtolower((string) ($payload['kind'] ?? ''))
+        !== 'terrain_illusion') {
+        continue;
+      }
+      $instance_id = (string) (
+        $instance['effect_instance_id'] ?? $instance['id'] ?? ''
+      );
+      $observer_disbelieved = $instance_id !== ''
+        && isset(
+          $game_state['disbelieved_illusions']
+            [$observer_entity_ref][$instance_id]
+        );
+      if (!$observer_disbelieved) {
+        $disbelieved = FALSE;
+        $difficult = $difficult
+          || !empty($payload['difficult_terrain']);
+      }
+      $ids[] = $instance_id;
+    }
+    return [
+      'difficult_terrain' => $difficult,
+      'disbelieved' => $ids === [] ? FALSE : $disbelieved,
+      'effect_instance_ids' => array_values(array_filter(
+        array_unique($ids)
+      )),
+    ];
+  }
+
+  /**
+   * @return array<string,mixed>
+   */
+  public function resolveContactDamagePolicy(
+    string $target_entity_ref,
+    int $round,
+    bool $is_unarmed,
+    bool $is_adjacent
+  ): array {
+    $resolved = [];
+    foreach ($this->effects->activeTargetEffects(
+      'participant',
+      $target_entity_ref
+    ) as $instance) {
+      $payload = is_array($instance['value_payload'] ?? NULL)
+        ? $instance['value_payload']
+        : [];
+      if (strtolower((string) ($payload['kind'] ?? ''))
+          !== 'contact_damage_policy'
+        || (!$is_unarmed && !$is_adjacent)) {
+        continue;
+      }
+      $formula = (string) (
+        $payload['formula'] ?? '0'
+      );
+      if ((int) ($payload['boost_expires_round'] ?? 0) > $round) {
+        $formula = (string) (
+          $payload['boosted_formula'] ?? $formula
+        );
+      }
+      $resolved = [
+        'formula' => $formula,
+        'damage_type' => (string) (
+          $payload['damage_type'] ?? 'piercing'
+        ),
+        'definition_id' => (string) (
+          $instance['definition_id'] ?? ''
+        ),
+      ];
+    }
+    return $resolved;
+  }
+
+  /**
+   * @return array{range_without_check_ft:int,perception_dc:int,active:bool}
+   */
+  public function resolveSpeechRestriction(
+    string $speaker_entity_ref
+  ): array {
+    $restriction = [
+      'range_without_check_ft' => PHP_INT_MAX,
+      'perception_dc' => 0,
+      'active' => FALSE,
+    ];
+    foreach ($this->activeTargetPayloads(
+      $speaker_entity_ref,
+      'speech_restriction'
+    ) as $payload) {
+      $restriction['active'] = TRUE;
+      $restriction['range_without_check_ft'] = min(
+        $restriction['range_without_check_ft'],
+        max(0, (int) (
+          $payload['range_without_check_ft'] ?? 10
+        ))
+      );
+      $restriction['perception_dc'] = max(
+        $restriction['perception_dc'],
+        max(0, (int) ($payload['perception_dc'] ?? 0))
+      );
+    }
+    return $restriction;
+  }
+
+  public function activateContactDamageBoost(
+    string $target_entity_ref,
+    int $round
+  ): int {
+    $activated = 0;
+    foreach ($this->effects->activeTargetEffects(
+      'participant',
+      $target_entity_ref
+    ) as $instance) {
+      $payload = is_array($instance['value_payload'] ?? NULL)
+        ? $instance['value_payload']
+        : [];
+      if (strtolower((string) ($payload['kind'] ?? ''))
+        !== 'contact_damage_policy') {
+        continue;
+      }
+      $this->effects->setTargetEffectPayloadNumber(
+        'participant',
+        $target_entity_ref,
+        (string) ($instance['definition_id'] ?? ''),
+        'boost_expires_round',
+        $round + 1
+      );
+      $activated++;
+    }
+    return $activated;
+  }
+
+  /**
+   * Resolve touch-spell delivery reach and its optional action surcharge.
+   *
+   * @return array{reach_ft:int,additional_action_cost:int}
+   */
+  public function resolveTouchSpellReach(
+    string $target_entity_ref,
+    bool $extend
+  ): array {
+    $policy = $this->resolveReachPolicy($target_entity_ref);
+    return [
+      'reach_ft' => $extend
+        ? $policy['extended_touch_spell_reach_ft']
+        : $policy['touch_spell_reach_ft'],
+      'additional_action_cost' => $extend
+        && $policy['extended_touch_spell_reach_ft'] > 0
+          ? 1
+          : 0,
+    ];
+  }
+
+  /**
+   * Resolve one temporary action-access/proficiency policy.
+   *
+   * @return array{
+   *   active:bool,
+   *   allow_untrained:bool,
+   *   proficiency_bonus:int
+   * }
+   */
+  public function resolveActionPolicy(
+    string $target_entity_ref,
+    string $action_id,
+    string $current_proficiency,
+    int $level
+  ): array {
+    $result = [
+      'active' => FALSE,
+      'allow_untrained' => FALSE,
+      'proficiency_bonus' => 0,
+    ];
+    foreach ($this->effects->activeTargetEffects(
+      'participant',
+      $target_entity_ref
+    ) as $instance) {
+      $payload = is_array($instance['value_payload'] ?? NULL)
+        ? $instance['value_payload']
+        : [];
+      if (strtolower((string) ($payload['kind'] ?? ''))
+          !== 'action_policy'
+        || !in_array(
+          strtolower(trim($action_id)),
+          array_map(
+            'strtolower',
+            array_map('strval', (array) (
+              $payload['action_ids'] ?? []
+            ))
+          ),
+          TRUE
+        )) {
+        continue;
+      }
+      $result['active'] = TRUE;
+      $result['allow_untrained'] =
+        $result['allow_untrained']
+        || !empty($payload['allow_untrained']);
+      $is_untrained = in_array(
+        strtolower(trim($current_proficiency)),
+        ['', 'untrained'],
+        TRUE
+      );
+      if ($is_untrained
+        && ($payload['untrained_proficiency_bonus'] ?? '')
+          === 'level') {
+        $result['proficiency_bonus'] = max(
+          $result['proficiency_bonus'],
+          max(0, $level)
+        );
+      }
+    }
+    return $result;
+  }
+
+  /**
    * Apply one-use roll-fortune effects to an incoming check policy.
    *
    * @param array<string, mixed> $options

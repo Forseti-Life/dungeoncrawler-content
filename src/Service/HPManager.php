@@ -91,6 +91,21 @@ class HPManager {
     $bypass_all_resistance = is_array($source)
       && !empty($source['bypass_all_resistance']);
     $resistance_value = 0;
+    if (!$bypass_all_resistance
+      && $this->combatEffectModifier !== NULL
+      && (
+        $is_critical
+        || (is_array($source)
+          && !empty($source['is_precision_damage']))
+      )) {
+      $resistance_value = max(
+        $resistance_value,
+        $this->combatEffectModifier
+          ->resolveCriticalPrecisionResistance(
+            (string) ($participant['entity_id'] ?? $participant_id)
+          )
+      );
+    }
     foreach ($bypass_all_resistance ? [] : $resistances as $r) {
       $type = strtolower((string) ($r['type'] ?? ''));
       if ($type === $damage_type_str

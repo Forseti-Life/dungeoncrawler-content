@@ -70,6 +70,14 @@ assert(
   'rejected room moves surface the server error message to the user'
 );
 
+assert(
+  shellSource.includes("const targetMapId = String(payload?.data?.mapId || '').trim();")
+    && shellSource.includes("if (targetMapId && targetMapId !== currentMapId) {")
+    && shellSource.includes('map_id: targetMapId,')
+    && shellSource.includes('await this.loadRuntimeStateBundle({'),
+  'successful native movement reloads the destination layer when the server changes map IDs'
+);
+
 // ---------------------------------------------------------------------------
 // Behavioral: extract and execute the real routing predicate + drop router.
 // ---------------------------------------------------------------------------

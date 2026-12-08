@@ -3,6 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\Component\Datetime\TimeInterface;
+use Drupal\Component\Uuid\Php;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
@@ -12,6 +13,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\DungeonEditorGmToolContext;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalGenerationException;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalGenerationService;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalDungeonLayoutPlanService;
+use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomBuildService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\RoomEditorGmToolContext;
 use Drupal\dungeoncrawler_content\Service\RoomEditorService;
 use PHPUnit\Framework\TestCase;
@@ -185,6 +187,54 @@ final class CanonicalGenerationServiceTest extends TestCase {
       $this->assertStringContainsString('model_id', $exception->getFindings()[0]['message']);
       throw $exception;
     }
+  }
+
+  public function testSlopeSetPublishesTerrainAndExplicitElevationsTogether(): void {
+    $room_editor = $this->createMock(RoomEditorService::class);
+    $room_editor->method('publishedVersion')->with('street')->willReturn('1.0.0');
+    $room_editor->method('createDraft')->with('street')->willReturn([
+      'draft_id' => 'slope-draft',
+      'revision' => 0,
+      'base_version_id' => 'version-one',
+      'room' => [
+        'room_id' => 'street',
+        'hexes' => [
+          ['q' => 0, 'r' => 0, 'terrain_type' => 'dirt', 'elevation_ft' => 0],
+          ['q' => 1, 'r' => 0, 'terrain_type' => 'dirt', 'elevation_ft' => 0],
+          ['q' => 2, 'r' => 0, 'terrain_type' => 'dirt', 'elevation_ft' => 0],
+        ],
+      ],
+    ]);
+    $commands = [];
+    $room_editor->expects($this->exactly(4))
+      ->method('applyCommand')
+      ->willReturnCallback(static function (string $draft_id, array $command) use (&$commands): array {
+        $commands[] = $command;
+        return ['draft' => ['revision' => count($commands)]];
+      });
+    $room_editor->expects($this->once())
+      ->method('publish')
+      ->with('slope-draft', $this->callback(static fn(array $payload): bool => $payload['version'] === '1.1.0'))
+      ->willReturn(['version_id' => 'version-two']);
+
+    $builder = new CanonicalRoomBuildService(
+      $room_editor,
+      $this->createMock(EditorCanonicalGenerationPlanService::class),
+      $this->definitions(),
+      new Php(),
+    );
+    $result = $builder->createSlopeSet('street', [
+      ['q' => 0, 'r' => 0, 'elevation_ft' => 0],
+      ['q' => 1, 'r' => 0, 'elevation_ft' => 10],
+      ['q' => 2, 'r' => 0, 'elevation_ft' => 20],
+    ], 'Test stair slope');
+
+    $this->assertSame(3, $result['slope_hexes']);
+    $this->assertSame(['q' => 0, 'r' => 0], $result['lower_endpoint']);
+    $this->assertSame(['q' => 2, 'r' => 0], $result['higher_endpoint']);
+    $this->assertSame('set_hexes_terrain', $commands[0]['type']);
+    $this->assertSame('stairs', $commands[0]['payload']['terrain_type']);
+    $this->assertSame([0, 10, 20], array_column(array_column(array_slice($commands, 1), 'payload'), 'elevation_ft'));
   }
 
   public function testNonconformingThenConformingRetriesWithFindings(): void {

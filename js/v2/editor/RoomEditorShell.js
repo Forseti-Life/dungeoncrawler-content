@@ -33,7 +33,7 @@
 /* global PIXI */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261206-los-2';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261207-underworld-slope-1';
 import { SpriteService } from '../../SpriteService.js?v=20261129-terrain-texture-wire-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
 import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-terrain-texture-wire-1';
@@ -72,8 +72,20 @@ const FAMILY_COLORS = {
 const TERRAIN_TYPES = [
   'stone_floor', 'rough_stone', 'smooth_stone', 'dirt', 'mud', 'sand', 'snow',
   'water_shallow', 'water_deep', 'ice', 'lava', 'fungal_growth', 'bone',
-  'crystal', 'metal_grate', 'wooden_floor', 'carpet', 'rubble', 'void', 'wall',
+  'crystal', 'metal_grate', 'wooden_floor', 'carpet', 'rubble', 'stairs',
+  'noplatform', 'open_air', 'void', 'wall',
 ];
+const TERRAIN_LABELS = {
+  stairs: 'Stairs (slope from adjacent elevations)',
+  stairs_up: 'Stairs (legacy; direction from elevation)',
+  stairs_down: 'Stairs (legacy; direction from elevation)',
+  noplatform: 'No platform (neither floor)',
+  open_air: 'Open Air (20+ ft fall)',
+};
+
+function formatTerrainLabel(value) {
+  return TERRAIN_LABELS[value] || String(value || '').replace(/_/g, ' ');
+}
 
 const LIGHTING_LEVELS = ['bright_light', 'dim_light', 'darkness', 'magical_darkness'];
 
@@ -408,7 +420,7 @@ export class RoomEditorShell {
       gmDryRun: q('[data-room-editor-gm-dry-run]'),
     };
     TERRAIN_TYPES.forEach((value) => {
-      this._dom.terrainValue?.appendChild(makeOption(value, value.replace(/_/g, ' '), value === 'stone_floor'));
+      this._dom.terrainValue?.appendChild(makeOption(value, formatTerrainLabel(value), value === 'stone_floor'));
     });
     this._dom.terrainValue?.addEventListener('change', () => {
       this._syncTerrainImagePanel(this._dom.terrainValue.value);
@@ -417,7 +429,7 @@ export class RoomEditorShell {
     const populate = (selector, values) => {
       const select = this._dom.metadataForm?.querySelector(selector);
       if (!select) return;
-      values.forEach((value) => select.appendChild(makeOption(value, value.replace(/_/g, ' '))));
+      values.forEach((value) => select.appendChild(makeOption(value, formatTerrainLabel(value))));
     };
     populate('[data-room-editor-meta="room_type"]', ROOM_TYPES);
     populate('[data-room-editor-meta="size_category"]', SIZE_CATEGORIES);
@@ -427,7 +439,7 @@ export class RoomEditorShell {
   _syncTerrainImagePanel(terrainType) {
     const panel = this._dom.terrainImagePanel;
     const template = String(this.urls.objectImage || '');
-    const label = String(terrainType || '').replace(/_/g, ' ');
+    const label = formatTerrainLabel(terrainType);
     const displayName = label ? label[0].toUpperCase() + label.slice(1) : 'Terrain tile';
     if (this._dom.terrainImageName) {
       this._dom.terrainImageName.textContent = displayName;
@@ -3019,7 +3031,11 @@ export class RoomEditorShell {
     lighting.textContent = `Lighting: ${hex.lighting || 'unknown'} (${LIGHTING_LEVELS.includes(hex.lighting) ? 'canonical' : 'legacy'})`;
     wrapper.appendChild(lighting);
 
-    wrapper.appendChild(this._labeledSelect('hex-terrain', 'Terrain type', TERRAIN_TYPES, hex.terrain_type || ''));
+    const terrainChoices = [...TERRAIN_TYPES];
+    if (['stairs_up', 'stairs_down'].includes(hex.terrain_type)) {
+      terrainChoices.push(hex.terrain_type);
+    }
+    wrapper.appendChild(this._labeledSelect('hex-terrain', 'Terrain type', terrainChoices, hex.terrain_type || ''));
     const terrainBtn = document.createElement('button');
     terrainBtn.type = 'button';
     terrainBtn.className = 'room-editor__button';

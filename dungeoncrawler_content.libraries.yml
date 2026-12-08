@@ -156,7 +156,7 @@ district-world-map:
       css/district-world-map.css: {}
 
 world-management:
-  version: 20261207-storyline-attachment-1
+  version: 20261207-underworld-slope-1
   js:
     js/world-management.js: { attributes: { type: module } }
   css:
@@ -284,7 +284,7 @@ hexmap:
 # All js/v2/** modules are imported inside hexmap-v2.js (ES module imports);
 # only the entry point is listed here.
 hexmap-v2:
-  version: 20261207-sensory-chat-2
+  version: 20261208-stair-layer-switch-1
   js:
     # PixiJS CDN (version locked — same as hexmap library)
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
@@ -302,7 +302,7 @@ hexmap-v2:
     - core/once
 
 room-editor:
-  version: 20261207-district-tab-findings-1
+  version: 20261207-underworld-slope-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/room-editor.js: { attributes: { type: module } }
@@ -375,7 +375,7 @@ module-explorer:
     - core/once
 
 dungeon-editor:
-  version: 20261207-district-h3-contract-1
+  version: 20261208-underworld-slope-tool-1
   js:
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }
     js/dungeon-editor.js: { attributes: { type: module } }

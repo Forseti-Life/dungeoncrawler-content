@@ -93,6 +93,8 @@ export class HexCanvas {
     this.currentRoom = null;
     this.currentRoomId = null;
     this.currentMapVisualState = null;
+    this._stairHexesByRoom = new Map();
+    this._renderedRoomCellPositions = new Map();
     this.currentDisplayResolution = 14;
     this._resolutionSelect = null;
     /** @type {PIXI.Container|null} Hexes leaving the loaded scope, fading out. */
@@ -418,6 +420,16 @@ export class HexCanvas {
   generateHexGrid() {
     if (!this.hexContainer) return;
 
+    this._stairHexesByRoom = new Map();
+    this._renderedRoomCellPositions = new Map();
+    const roomHexes = _getRoomHexes(this.currentRoom);
+    const roomHexIndex = _indexRoomHexes(roomHexes);
+    const roomId = String(this.currentRoomId || '');
+    this._stairHexesByRoom.set('', roomHexIndex);
+    if (roomId) {
+      this._stairHexesByRoom.set(roomId, roomHexIndex);
+    }
+
     const mapSerial = ++this._sourceMapSerial;
     this._geographicHoverGraphic = null;
     this.backgroundContainer?.removeChildren().forEach((child) => child.destroy({ children: true }));
@@ -700,6 +712,12 @@ export class HexCanvas {
     }
     const activeRoom = rooms[activeRoomId];
     const activeHexes = Array.isArray(activeRoom?.hexes) ? activeRoom.hexes : [];
+    this._stairHexesByRoom = new Map(
+      Object.entries(rooms).map(([roomId, room]) => [
+        roomId,
+        _indexRoomHexes(Array.isArray(room?.hexes) ? room.hexes : []),
+      ]),
+    );
     const actorHex = activeHexes.find((hex) => String(hex?.hex_id || '').trim().toLowerCase() === actorCell);
     if (!actorCell || !activeRoomId || !actorHex) {
       throw new Error('h3_tactical_scope_contract_violation:actor_cell');
@@ -752,6 +770,7 @@ export class HexCanvas {
           throw new Error(`h3_tactical_scope_contract_violation:duplicate_room_cell:${roomCellKey}`);
         }
         roomCells.set(roomCellKey, hexId);
+        this._renderedRoomCellPositions.set(roomCellKey, { q, r });
 
         const existing = renderedCells.get(hexId);
         if (existing) {
@@ -1916,6 +1935,25 @@ export class HexCanvas {
     return texture ? { ...style, texture } : style;
   }
 
+  _resolveStairSlope(roomHex) {
+    const roomId = String(roomHex?.room_id || this.currentRoomId || '');
+    const roomHexes = this._stairHexesByRoom.get(roomId) || this._stairHexesByRoom.get('');
+    return roomHexes ? _deriveStairSlopeNeighbors(roomHex, roomHexes) : null;
+  }
+
+  _resolveStairSlopeTarget(roomHex, higherHex, size) {
+    if (this.currentDisplayResolution === 9 || Array.isArray(this.geographicCells)) {
+      return null;
+    }
+    const roomId = String(roomHex?.room_id || this.currentRoomId || '');
+    const rendered = this._renderedRoomCellPositions.get(`${roomId}:${higherHex.q}:${higherHex.r}`);
+    const q = Number(rendered?.q ?? higherHex.q);
+    const r = Number(rendered?.r ?? higherHex.r);
+    return Number.isSafeInteger(q) && Number.isSafeInteger(r)
+      ? this.axialToPixel(q, r, size)
+      : null;
+  }
+
   _beginHexFill(graphics, style, size) {
     if (style.texture) {
       graphics.beginTextureFill({
@@ -1929,10 +1967,18 @@ export class HexCanvas {
   }
 
   _renderHexAttributeIndicators(pos, size, roomHex = null) {
-    if (!this.propsContainer || !window.PIXI || !this.config.showHexIndicators) {
+    if (!this.propsContainer || !window.PIXI || !roomHex) {
       return;
     }
-    if (!roomHex) {
+
+    const terrainType = String(roomHex?.terrain_type || '').toLowerCase();
+    const isStairs = terrainType === 'stairs'
+      || terrainType === 'stairs_up'
+      || terrainType === 'stairs_down';
+    const slope = isStairs ? this._resolveStairSlope(roomHex) : null;
+    const slopeTarget = slope ? this._resolveStairSlopeTarget(roomHex, slope.higher, size) : null;
+    const hasVerticalMarker = terrainType === 'open_air' || Boolean(slopeTarget);
+    if (!this.config.showHexIndicators && !hasVerticalMarker) {
       return;
     }
 
@@ -1971,6 +2017,43 @@ export class HexCanvas {
       root.addChild(badge);
       root.addChild(text);
 
+      this.propsContainer.addChild(root);
+      return;
+    }
+
+    if (terrainType === 'open_air' || slopeTarget) {
+      const radius = Math.max(9, size * 0.2);
+      const directionColor = terrainType === 'open_air' ? 0xef4444 : 0x4ade80;
+      const deltaX = terrainType === 'open_air' ? 0 : slopeTarget.x - pos.x;
+      const deltaY = terrainType === 'open_air' ? 1 : slopeTarget.y - pos.y;
+      const length = Math.hypot(deltaX, deltaY) || 1;
+      const directionX = deltaX / length;
+      const directionY = deltaY / length;
+      const badge = new PIXI.Graphics();
+      badge.lineStyle(1.5, directionColor, alpha);
+      badge.beginFill(0x0f172a, 0.92 * alpha);
+      badge.drawCircle(0, 0, radius);
+      badge.endFill();
+
+      const arrow = new PIXI.Graphics();
+      const tipX = directionX * radius * 0.45;
+      const tipY = directionY * radius * 0.45;
+      const baseX = tipX - directionX * radius * 0.3;
+      const baseY = tipY - directionY * radius * 0.3;
+      const headWidth = radius * 0.34;
+      const perpendicularX = -directionY;
+      const perpendicularY = directionX;
+      arrow.lineStyle(2, directionColor, alpha);
+      arrow.moveTo(-directionX * radius * 0.35, -directionY * radius * 0.35);
+      arrow.lineTo(tipX, tipY);
+      arrow.moveTo(baseX + perpendicularX * headWidth, baseY + perpendicularY * headWidth);
+      arrow.lineTo(tipX, tipY);
+      arrow.lineTo(baseX - perpendicularX * headWidth, baseY - perpendicularY * headWidth);
+      root.addChild(badge);
+      root.addChild(arrow);
+    }
+
+    if (!this.config.showHexIndicators) {
       this.propsContainer.addChild(root);
       return;
     }
@@ -2105,6 +2188,11 @@ export class HexCanvas {
     const fallbackHexId = this.currentRoomId ? `${this.currentRoomId}:${qNum}:${rNum}` : `${qNum}:${rNum}`;
     const hexId = String(roomHex?.h3_index_res9 || roomHex?.hex_id || fallbackHexId);
     const terrainType = String(roomHex?.terrain_type || 'unknown');
+    const isStairs = ['stairs', 'stairs_up', 'stairs_down'].includes(terrainType.toLowerCase());
+    const slope = isStairs ? this._resolveStairSlope(roomHex) : null;
+    const stairAccess = isStairs
+      ? slope ? ' (slope follows adjacent elevations)' : ' (slope direction undetermined)'
+      : terrainType.toLowerCase() === 'open_air' ? ' (20+ ft fall)' : '';
     const lighting = String(roomHex?.lighting || 'unknown');
     const elevation = Number.isFinite(Number(roomHex?.elevation_ft)) ? Number(roomHex.elevation_ft) : 0;
     const flags = [
@@ -2129,7 +2217,7 @@ export class HexCanvas {
       : [
         `hex: ${hexId}`,
         `q=${qNum} r=${rNum}${flags ? ` (${flags})` : ''}`,
-        `terrain=${terrainType} | light=${lighting} | elev_ft=${elevation}`,
+        `terrain=${terrainType}${stairAccess} | light=${lighting} | elev_ft=${elevation}`,
         `objects=${objectCount}`,
       ].join('\n');
     text.x = 10;
@@ -2241,6 +2329,9 @@ const TERRAIN_HEX_STYLES = {
   wooden_floor: { fillColor: 0x7c4a2d, lineColor: 0xd39a6b },
   carpet: { fillColor: 0x7f1d4b, lineColor: 0xf472b6 },
   rubble: { fillColor: 0x57534e, lineColor: 0xa8a29e },
+  stairs: { fillColor: 0x14532d, lineColor: 0x4ade80 },
+  noplatform: { fillColor: 0x0b1020, lineColor: 0x64748b },
+  open_air: { fillColor: 0x111827, lineColor: 0xef4444 },
   void: { fillColor: 0x0b1020, lineColor: 0x334155 },
   wall: { fillColor: 0x1f2937, lineColor: 0x94a3b8 },
 };
@@ -2283,13 +2374,69 @@ function _getRoomHexes(room = null) {
     : [];
 }
 
+const AXIAL_NEIGHBOR_OFFSETS = [
+  [1, 0],
+  [1, -1],
+  [0, -1],
+  [-1, 0],
+  [-1, 1],
+  [0, 1],
+];
+
+function _indexRoomHexes(roomHexes) {
+  return new Map(roomHexes.map((hex) => [`${Number(hex.q)}:${Number(hex.r)}`, hex]));
+}
+
+function _deriveStairSlopeNeighbors(roomHex, roomHexByAxial) {
+  const q = Number(roomHex?.q);
+  const r = Number(roomHex?.r);
+  const elevation = Number(roomHex?.elevation_ft);
+  if (!Number.isSafeInteger(q) || !Number.isSafeInteger(r) || !Number.isFinite(elevation)) {
+    return null;
+  }
+
+  let higher = null;
+  let lower = null;
+  let higherDifference = Infinity;
+  let lowerDifference = Infinity;
+  let higherTie = false;
+  let lowerTie = false;
+
+  AXIAL_NEIGHBOR_OFFSETS.forEach(([dq, dr]) => {
+    const neighbor = roomHexByAxial.get(`${q + dq}:${r + dr}`);
+    const neighborElevation = Number(neighbor?.elevation_ft);
+    if (!neighbor || !Number.isFinite(neighborElevation)) {
+      return;
+    }
+
+    const difference = neighborElevation - elevation;
+    if (difference > 0 && difference < higherDifference) {
+      higher = neighbor;
+      higherDifference = difference;
+      higherTie = false;
+    } else if (difference > 0 && difference === higherDifference) {
+      higherTie = true;
+    } else if (difference < 0 && -difference < lowerDifference) {
+      lower = neighbor;
+      lowerDifference = -difference;
+      lowerTie = false;
+    } else if (difference < 0 && -difference === lowerDifference) {
+      lowerTie = true;
+    }
+  });
+
+  return higher && lower && !higherTie && !lowerTie ? { higher, lower } : null;
+}
+
 function _resolveRoomHexStyle(roomHex = {}) {
   const objects = Array.isArray(roomHex?.objects) ? roomHex.objects : [];
   const objectCategories = objects
     .map((object) => String(object?.category || object?.type || object?.object_type || '').toLowerCase())
     .filter(Boolean);
   const terrain = String(roomHex?.terrain_type || '').toLowerCase();
-  const terrainKey = terrain === 'water' ? 'water_shallow' : terrain;
+  const terrainKey = ['stairs_up', 'stairs_down'].includes(terrain)
+    ? 'stairs'
+    : terrain === 'water' ? 'water_shallow' : terrain;
   const lighting = String(roomHex?.lighting || '').toLowerCase();
   // Movable blockers (barrels, tables) are furniture, not walls.
   const blocked = objects.some((object) => object?.movable !== true && (object?.blocks_movement === true || object?.passable === false));

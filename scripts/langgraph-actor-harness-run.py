@@ -27,6 +27,7 @@ ISSUE_LOG_DIR = REPO_ROOT / "tmp" / "langgraph-actor-harness" / "issues"
 TRACE_LOG_DIR = REPO_ROOT / "tmp" / "langgraph-actor-harness" / "traces"
 
 class HarnessState(TypedDict, total=False):
+    flow_id: str
     campaign_id: int
     campaign_name: str
     owner_uid: int
@@ -52,13 +53,41 @@ class HarnessState(TypedDict, total=False):
     scripted_step_index: int
     scripted_pending_step_id: str
     module_release_id: str
+    phase: str
+    workflow_id: str
+    workflow_version: str
+    workflow_bindings: list[dict[str, Any]]
+    workflow_current_state: str
+    workflow_variables: dict[str, Any]
+    workflow_transition: dict[str, Any]
+    pending_intent: dict[str, Any]
+    pending_intent_reason: str
+    last_event_cursor: int
+    processed_event_ids: list[str]
+    event_type: str
+    event_parameters: dict[str, Any]
+    runtime_event_cursor: int
+    stance_summary: dict[str, Any]
+    aggression_summary: dict[str, Any]
+    disposition_summary: dict[str, Any]
+    sensory_summary: dict[str, Any]
+    condition_summary: dict[str, Any]
+    verified_transition: dict[str, Any]
+    workflow_state_before: str
+    workflow_reconciled_this_run: bool
+    workflow_new_trigger_accepted: bool
 
 
 ACTION_PARAM_REQUIREMENTS: dict[str, tuple[str, ...]] = {
+    "dismiss_spell": ("spell_id",),
     "transition": ("target_room_id",),
 }
 DEFAULT_STORYLINE_QUEST_ID = "automation_default_storyline"
 DEFAULT_STORYLINE_OBJECTIVE_ID = "talk_to_eldric_for_storyline"
+VEX_WORKFLOW_ID = "actor_vex_cloaked_observer"
+VEX_WORKFLOW_VERSION = "1.0.0"
+VEX_ACTOR_ID = "northpole_invisible_imp"
+VEX_PARTNER_ID = "northpole_snow_elf_north"
 SCRIPTED_TARGET_QUEST_TEMPLATES: tuple[str, ...] = (
     "tavern_storyline_leads",
     "gather_wine",
@@ -1259,6 +1288,192 @@ def call_routed_decider(state: HarnessState) -> dict[str, Any]:
     raise RuntimeError(last_error)
 
 
+def workflow_actor_refs(state: HarnessState, snapshot: dict[str, Any]) -> set[str]:
+    refs = {normalize_action_id(state.get("actor_id"))}
+    actor_entity = snapshot.get("actor_entity")
+    if not isinstance(actor_entity, dict):
+        return {ref for ref in refs if ref}
+
+    def collect(value: Any, key: str = "") -> None:
+        if isinstance(value, dict):
+            for child_key, child in value.items():
+                collect(child, str(child_key))
+            return
+        if isinstance(value, list):
+            for child in value:
+                collect(child, key)
+            return
+        if key not in {
+            "actor_id",
+            "actor_instance_id",
+            "entity_instance_id",
+            "canonical_actor_id",
+            "source_canonical_actor_id",
+            "content_id",
+        }:
+            return
+        normalized = normalize_entity_ref_content_id(value)
+        if normalized:
+            refs.add(normalized)
+
+    collect(actor_entity)
+    return {ref for ref in refs if ref}
+
+
+def workflow_has_condition(snapshot: dict[str, Any], condition_ids: set[str]) -> bool:
+    actor_entity = snapshot.get("actor_entity")
+    if not isinstance(actor_entity, dict):
+        return False
+
+    def matches(value: Any) -> bool:
+        if isinstance(value, dict):
+            values = {
+                normalize_action_id(value.get("id")),
+                normalize_action_id(value.get("condition_type")),
+                normalize_action_id(value.get("source_spell_id")),
+                normalize_action_id(value.get("name")),
+            }
+            if values & condition_ids:
+                return True
+            return any(matches(child) for child in value.values())
+        if isinstance(value, list):
+            return any(matches(child) for child in value)
+        return False
+
+    state_value = actor_entity.get("state")
+    conditions = state_value.get("conditions", []) if isinstance(state_value, dict) else []
+    return matches(conditions)
+
+
+def workflow_has_hidden_override(snapshot: dict[str, Any]) -> bool:
+    actor_entity = snapshot.get("actor_entity")
+    if not isinstance(actor_entity, dict):
+        return False
+    state_value = actor_entity.get("state")
+    if not isinstance(state_value, dict):
+        return False
+    metadata = state_value.get("metadata")
+    return bool(state_value.get("hidden")) or (
+        isinstance(metadata, dict) and bool(metadata.get("hidden"))
+    )
+
+
+def resolve_registered_actor_bindings(state: HarnessState, snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    bindings = snapshot.get("actor_workflow_bindings")
+    if not isinstance(bindings, list):
+        return []
+    actor_refs = workflow_actor_refs(state, snapshot)
+    roles = set()
+    actor_entity = snapshot.get("actor_entity")
+    if isinstance(actor_entity, dict):
+        for path in (
+            actor_entity,
+            actor_entity.get("metadata") if isinstance(actor_entity.get("metadata"), dict) else {},
+            actor_entity.get("state", {}).get("metadata", {}) if isinstance(actor_entity.get("state"), dict) else {},
+        ):
+            if not isinstance(path, dict):
+                continue
+            for key in ("role", "roles", "archetype", "archetypes", "ancestry", "class"):
+                value = path.get(key)
+                values = value if isinstance(value, list) else [value]
+                roles.update(normalize_action_id(item) for item in values if normalize_action_id(item))
+
+    actor_binding = next(
+        (
+            binding
+            for binding in bindings
+            if isinstance(binding, dict)
+            and normalize_action_id(binding.get("scope")) == "actor"
+            and normalize_action_id(binding.get("scope_id")) in actor_refs
+        ),
+        None,
+    )
+    if isinstance(actor_binding, dict):
+        parameters = actor_binding.get("parameters")
+        if isinstance(parameters, dict):
+            role = normalize_action_id(parameters.get("role"))
+            if role:
+                roles.add(role)
+
+    phase = normalize_action_id(snapshot.get("phase") or state.get("phase"))
+    resolved: list[dict[str, Any]] = []
+    scope_rank = {
+        "global": 0,
+        "ancestry": 10,
+        "class": 20,
+        "role": 30,
+        "archetype": 40,
+        "actor": 50,
+        "instance": 60,
+    }
+    for binding in bindings:
+        if not isinstance(binding, dict) or not bool(binding.get("enabled", True)):
+            continue
+        scope = normalize_action_id(binding.get("scope"))
+        scope_id = normalize_action_id(binding.get("scope_id"))
+        binding_phase = normalize_action_id(binding.get("phase") or "any")
+        if binding_phase not in {"", "any", phase}:
+            continue
+        if scope == "global":
+            matches = scope_id in {"", "*"}
+        elif scope in {"actor", "instance"}:
+            matches = scope_id in actor_refs
+        elif scope == "role":
+            matches = scope_id in roles
+        else:
+            matches = scope_id in roles
+        if not matches:
+            continue
+        normalized_binding = dict(binding)
+        normalized_binding["scope_rank"] = scope_rank.get(scope, 100)
+        resolved.append(normalized_binding)
+
+    resolved.sort(key=lambda binding: (int(binding.get("scope_rank", 100)), int(binding.get("priority", 0))))
+    replacements: dict[str, dict[str, Any]] = {}
+    for binding in resolved:
+        if normalize_action_id(binding.get("integration_mode")) != "replacement":
+            continue
+        group = str(binding.get("exclusive_group") or "").strip()
+        if group == "":
+            group = normalize_action_id(binding.get("flow_id"))
+        if group in replacements and replacements[group].get("flow_id") != binding.get("flow_id"):
+            raise RuntimeError(f"workflow_binding_replacement_conflict:{group}")
+        replacements[group] = binding
+    return resolved
+
+
+def node_load_workflow_state(state: HarnessState) -> HarnessState:
+    if int(state.get("campaign_id", 0)) <= 0:
+        return dict(state)
+    command = [
+        drush_bin(),
+        "dc:actor-harness-workflow-state",
+        str(state["campaign_id"]),
+        state["actor_id"],
+        f"--flow-id={state.get('flow_id') or 'actor_runtime_flow'}",
+    ]
+    payload = run_json_command(command)
+    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    next_state: HarnessState = dict(state)
+    if summary:
+        workflow_id = str(summary.get("workflow_id") or "").strip()
+        if workflow_id:
+            next_state["workflow_id"] = workflow_id
+        next_state["workflow_version"] = str(summary.get("workflow_version") or "").strip()
+        next_state["workflow_current_state"] = str(
+            summary.get("workflow_current_state") or summary.get("active_flow") or ""
+        ).strip()
+        next_state["workflow_state_before"] = next_state["workflow_current_state"]
+        variables = summary.get("workflow_variables")
+        next_state["workflow_variables"] = dict(variables) if isinstance(variables, dict) else {}
+        next_state["last_event_cursor"] = to_int_or_default(summary.get("last_event_cursor"))
+        processed = summary.get("processed_event_ids")
+        next_state["processed_event_ids"] = (
+            [str(item) for item in processed if str(item).strip()] if isinstance(processed, list) else []
+        )
+    return next_state
+
+
 def node_bootstrap(state: HarnessState) -> HarnessState:
     if state.get("campaign_id", 0) > 0:
         return state
@@ -1296,8 +1511,11 @@ def node_snapshot(state: HarnessState) -> HarnessState:
         "dc:actor-harness-snapshot",
         str(state["campaign_id"]),
         state["actor_id"],
-        f"--character-id={state['character_id']}",
     ]
+    if int(state.get("character_id", 0)) > 0:
+        command.append(f"--character-id={state['character_id']}")
+    if int(state.get("last_event_cursor", 0)) > 0:
+        command.append(f"--event-cursor={int(state['last_event_cursor'])}")
     payload = run_json_command(command)
     next_state: HarnessState = dict(state)
     next_state["snapshot"] = payload
@@ -1306,7 +1524,301 @@ def node_snapshot(state: HarnessState) -> HarnessState:
     return next_state
 
 
+def node_resolve_actor_workflows(state: HarnessState) -> HarnessState:
+    snapshot = state.get("snapshot") or {}
+    bindings = resolve_registered_actor_bindings(state, snapshot)
+    next_state: HarnessState = dict(state)
+    next_state["workflow_bindings"] = bindings
+    if VEX_ACTOR_ID in workflow_actor_refs(state, snapshot) and not any(
+        normalize_action_id(binding.get("flow_id")) == VEX_WORKFLOW_ID
+        for binding in bindings
+    ):
+        next_state["run_status"] = "blocked"
+        next_state["stop_reason"] = "vex_actor_workflow_binding_missing"
+        return next_state
+    next_state["phase"] = str(snapshot.get("phase") or "")
+    actor_entity = snapshot.get("actor_entity")
+    if isinstance(actor_entity, dict):
+        next_state["stance_summary"] = (
+            dict(actor_entity.get("stance_summary"))
+            if isinstance(actor_entity.get("stance_summary"), dict)
+            else {}
+        )
+        next_state["aggression_summary"] = (
+            dict(actor_entity.get("aggression_summary"))
+            if isinstance(actor_entity.get("aggression_summary"), dict)
+            else {}
+        )
+        next_state["disposition_summary"] = (
+            dict(actor_entity.get("disposition_summary"))
+            if isinstance(actor_entity.get("disposition_summary"), dict)
+            else {}
+        )
+        resolved_context = actor_entity.get("resolved_actor_context")
+        if isinstance(resolved_context, dict):
+            if not next_state["stance_summary"] and isinstance(resolved_context.get("stance"), dict):
+                next_state["stance_summary"] = dict(resolved_context["stance"])
+            if not next_state["aggression_summary"] and isinstance(resolved_context.get("aggression"), dict):
+                next_state["aggression_summary"] = dict(resolved_context["aggression"])
+            if not next_state["disposition_summary"] and isinstance(resolved_context.get("disposition"), dict):
+                next_state["disposition_summary"] = dict(resolved_context["disposition"])
+    if bindings:
+        highest = bindings[-1]
+        workflow_id = normalize_action_id(highest.get("flow_id"))
+        if workflow_id:
+            next_state["workflow_id"] = workflow_id
+        next_state["workflow_version"] = str(highest.get("flow_version") or "").strip()
+    return next_state
+
+
+def vex_binding_parameters(state: HarnessState) -> dict[str, Any] | None:
+    if state.get("workflow_id") != VEX_WORKFLOW_ID:
+        return None
+    for binding in reversed(state.get("workflow_bindings") or []):
+        if normalize_action_id(binding.get("flow_id")) == VEX_WORKFLOW_ID:
+            parameters = binding.get("parameters")
+            return dict(parameters) if isinstance(parameters, dict) else {}
+    return None
+
+
+def completed_vex_exchange_event(event: dict[str, Any], partner_id: str) -> bool:
+    event_type = normalize_action_id(event.get("event_type") or event.get("type"))
+    if not any(token in event_type for token in ("chat", "talk", "dialogue", "exchange")):
+        return False
+    payload = event.get("payload") if isinstance(event.get("payload"), dict) else event
+    actor_ref = normalize_action_id(
+        payload.get("actor_id")
+        or payload.get("actor")
+        or payload.get("speaker_id")
+        or payload.get("speaker")
+    )
+    target_ref = normalize_action_id(payload.get("target") or payload.get("target_actor_id"))
+    completed = payload.get("completed")
+    if "completed" in payload and not bool(completed):
+        return False
+    valid_player_target = (
+        target_ref.startswith("character:")
+        or target_ref.startswith("pc-")
+    )
+    return (
+        actor_ref == normalize_action_id(partner_id)
+        and valid_player_target
+    )
+
+
+def node_evaluate_triggers(state: HarnessState) -> HarnessState:
+    next_state: HarnessState = dict(state)
+    if str(next_state.get("run_status", "")).strip().lower() == "blocked":
+        return next_state
+    parameters = vex_binding_parameters(next_state)
+    if parameters is None:
+        next_state["run_status"] = "running"
+        return next_state
+
+    snapshot = next_state.get("snapshot") or {}
+    current_state = str(next_state.get("workflow_current_state") or "").strip()
+    invisible = workflow_has_condition(snapshot, {"invisible", "invisibility"})
+    hidden = workflow_has_hidden_override(snapshot)
+    if hidden and not invisible and current_state not in {"revealed", "reveal_requested"}:
+        next_state["run_status"] = "blocked"
+        next_state["stop_reason"] = "vex_invisibility_contract_missing"
+        next_state["workflow_current_state"] = current_state or "observing_invisible"
+        return next_state
+    if not current_state:
+        current_state = "observing_invisible" if invisible else "revealed"
+    if not invisible and current_state not in {"revealed", "reveal_requested"}:
+        current_state = "revealed"
+        next_state["workflow_reconciled_this_run"] = True
+        next_state["pending_intent"] = {}
+        next_state["verified_transition"] = {
+            "verified": True,
+            "reason": "authoritative_visibility_reconciled",
+        }
+    if current_state == "reveal_requested":
+        if invisible or hidden:
+            current_state = "pending_reveal"
+            next_state["pending_intent_reason"] = "reconcile_reveal_request_before_retry"
+            next_state["verified_transition"] = {
+                "verified": False,
+                "reason": "prior_action_not_authoritatively_verified",
+            }
+        else:
+            current_state = "revealed"
+            next_state["workflow_reconciled_this_run"] = True
+            next_state["pending_intent_reason"] = ""
+            next_state["pending_intent"] = {}
+            next_state["verified_transition"] = {
+                "verified": True,
+                "reason": "authoritative_result_reconciled_after_restart",
+            }
+    next_state["workflow_current_state"] = current_state
+    next_state.setdefault("workflow_state_before", current_state)
+
+    variables = dict(next_state.get("workflow_variables") or {})
+    completed_count = to_int_or_default(variables.get("completed_exchanges"))
+    processed_ids = list(next_state.get("processed_event_ids") or [])
+    processed_set = set(processed_ids)
+    previous_cursor = int(next_state.get("last_event_cursor", 0))
+    events = snapshot.get("new_events") if isinstance(snapshot.get("new_events"), list) else []
+    partner_id = normalize_action_id(parameters.get("partner_actor_id") or VEX_PARTNER_ID)
+
+    event_type = str(next_state.get("event_type") or "").strip()
+    event_parameters = next_state.get("event_parameters") or {}
+    if event_type:
+        synthetic_event = {
+            "type": event_type,
+            "event_id": f"runtime-request:{int(next_state.get('runtime_event_cursor', 0))}:{event_type}",
+            **dict(event_parameters),
+            "_runtime_trigger": True,
+        }
+        events = [synthetic_event, *events]
+
+    threshold = max(1, to_int_or_default(parameters.get("threshold"), 3))
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        event_id = str(event.get("event_id") or event.get("id") or "").strip()
+        if event_id == "":
+            event_id = json.dumps(event, sort_keys=True, separators=(",", ":"))
+        if event_id in processed_set:
+            continue
+        processed_set.add(event_id)
+        processed_ids.append(event_id)
+        if bool(event.get("_runtime_trigger")):
+            next_state["workflow_new_trigger_accepted"] = True
+        if completed_vex_exchange_event(event, partner_id):
+            completed_count += 1
+
+    variables["completed_exchanges"] = completed_count
+    variables["threshold"] = threshold
+    next_state["workflow_variables"] = variables
+    next_state["processed_event_ids"] = processed_ids[-500:]
+    next_state["last_event_cursor"] = max(
+        to_int_or_default(snapshot.get("event_cursor"), previous_cursor),
+        int(next_state.get("runtime_event_cursor", 0)),
+    )
+    if current_state == "observing_invisible" and completed_count >= threshold:
+        next_state["workflow_current_state"] = "pending_reveal"
+        next_state["pending_intent_reason"] = "completed_exchange_threshold_reached"
+    return next_state
+
+
+def node_evaluate_stance_gate(state: HarnessState) -> HarnessState:
+    next_state: HarnessState = dict(state)
+    if str(next_state.get("run_status", "")).strip().lower() == "blocked":
+        return next_state
+    if vex_binding_parameters(next_state) is None:
+        return next_state
+    if next_state.get("workflow_current_state") != "pending_reveal":
+        return next_state
+
+    snapshot = next_state.get("snapshot") or {}
+    game_state = snapshot.get("game_state") if isinstance(snapshot.get("game_state"), dict) else {}
+    turn = game_state.get("turn") if isinstance(game_state.get("turn"), dict) else {}
+    turn_actor = normalize_action_id(turn.get("entity") or turn.get("actor_id"))
+    actor_refs = workflow_actor_refs(next_state, snapshot)
+    phase = normalize_action_id(snapshot.get("phase") or next_state.get("phase"))
+    if phase != "encounter" or turn_actor not in actor_refs:
+        next_state["pending_intent_reason"] = "waiting_for_vex_initiative_turn"
+        return next_state
+
+    stance_summary = next_state.get("stance_summary") or {}
+    behavioral_stance = (
+        stance_summary.get("behavioral_stance")
+        if isinstance(stance_summary.get("behavioral_stance"), dict)
+        else {}
+    )
+    stance = normalize_action_id(behavioral_stance.get("stance"))
+    compatible_stances = {"observe", "engage_dialogue", "deescalate", "warn"}
+    if stance not in compatible_stances:
+        next_state["pending_intent_reason"] = f"stance_deferred:{stance or 'missing'}"
+        return next_state
+    available_actions = extract_available_actions(snapshot)
+    if "dismiss_spell" not in available_actions:
+        next_state["pending_intent_reason"] = "dismiss_spell_unavailable"
+        return next_state
+
+    next_state["pending_intent"] = {
+        "type": "dismiss_spell",
+        "actor": state["actor_id"],
+        "params": {"spell_id": "invisibility"},
+    }
+    next_state["pending_intent_reason"] = "stance_gate_approved"
+    next_state["workflow_current_state"] = "reveal_requested"
+    return next_state
+
+
 def node_decide(state: HarnessState) -> HarnessState:
+    if (
+        vex_binding_parameters(state) is not None
+        and (
+            state.get("workflow_current_state") != "revealed"
+            or bool(state.get("workflow_reconciled_this_run"))
+        )
+    ):
+        pending_intent = state.get("pending_intent")
+        if isinstance(pending_intent, dict):
+            next_state: HarnessState = dict(state)
+            decision = stamp_decision_metadata(
+                state,
+                create_tool_decision(
+                    "dismiss_spell",
+                    dict(pending_intent),
+                    "vex_cloaked_observer_reveal_gate",
+                ),
+            )
+            contract_error = validate_tool_decision_contract(state, decision)
+            if contract_error is not None:
+                next_state["run_status"] = "blocked"
+                next_state["stop_reason"] = f"invalid_vex_reveal_decision:{contract_error}"
+                return next_state
+            next_state["decision"] = decision
+            return next_state
+        snapshot = state.get("snapshot") or {}
+        game_state = snapshot.get("game_state") if isinstance(snapshot.get("game_state"), dict) else {}
+        turn = game_state.get("turn") if isinstance(game_state.get("turn"), dict) else {}
+        turn_actor = normalize_action_id(turn.get("entity") or turn.get("actor_id"))
+        if (
+            normalize_action_id(snapshot.get("phase") or state.get("phase")) == "encounter"
+            and turn_actor in workflow_actor_refs(state, snapshot)
+        ):
+            if "end_turn" not in extract_available_actions(snapshot):
+                next_state = dict(state)
+                next_state["run_status"] = "blocked"
+                next_state["stop_reason"] = "hidden_observer_end_turn_unavailable"
+                return next_state
+            next_state = dict(state)
+            next_state["decision"] = stamp_decision_metadata(
+                state,
+                create_tool_decision(
+                    "end_turn",
+                    {
+                        "type": "end_turn",
+                        "actor": state["actor_id"],
+                        "params": {"reason": "hidden_observer_turn_deferred"},
+                    },
+                    "hidden_observer_turn_deferred",
+                ),
+            )
+            return next_state
+        next_state = dict(state)
+        next_state["run_status"] = "completed"
+        next_state["stop_reason"] = (
+            "vex_hidden_observation_no_action"
+            if state.get("workflow_current_state") != "revealed"
+            else "vex_revealed_no_action"
+        )
+        return next_state
+    if (
+        vex_binding_parameters(state) is not None
+        and state.get("workflow_current_state") == "revealed"
+        and not bool(state.get("workflow_new_trigger_accepted"))
+    ):
+        next_state = dict(state)
+        next_state["run_status"] = "completed"
+        next_state["stop_reason"] = "duplicate_or_noop_workflow_event"
+        return next_state
+
     snapshot = state.get("snapshot") or {}
     context_error = validate_canonical_context_contract(state)
     if context_error is not None:
@@ -1564,6 +2076,8 @@ def node_execute_action(state: HarnessState) -> HarnessState:
         intent.get("client_state_version")
         or (((state.get("snapshot") or {}).get("state_version")) or 1)
     )
+    if vex_binding_parameters(state) is not None:
+        state = node_commit_workflow_transition(state)
 
     command = [
         drush_bin(),
@@ -1629,6 +2143,193 @@ def node_execute_action(state: HarnessState) -> HarnessState:
         normalized_result["runtime_state_version_before"] = previous_state_version
     next_state["last_result"] = normalized_result
     return next_state
+
+
+def node_verify_authoritative_result(state: HarnessState) -> HarnessState:
+    next_state: HarnessState = dict(state)
+    if vex_binding_parameters(next_state) is None:
+        return next_state
+    decision = next_state.get("decision") or {}
+    if normalize_action_id(decision.get("tool_name")) != "dismiss_spell":
+        return next_state
+
+    result = next_state.get("last_result")
+    if not isinstance(result, dict) or not bool(result.get("success")):
+        next_state["workflow_current_state"] = "pending_reveal"
+        next_state["verified_transition"] = {
+            "verified": False,
+            "reason": "canonical_action_failed",
+            "action_success": False,
+            "action_error": str(result.get("error") or "")[:1000]
+            if isinstance(result, dict)
+            else "missing_action_result",
+        }
+        next_state["pending_intent"] = {}
+        return next_state
+
+    command = [
+        drush_bin(),
+        "dc:actor-harness-snapshot",
+        str(next_state["campaign_id"]),
+        str(next_state["actor_id"]),
+        f"--event-cursor={int(next_state.get('last_event_cursor', 0))}",
+    ]
+    if int(next_state.get("character_id", 0)) > 0:
+        command.append(f"--character-id={next_state['character_id']}")
+    refreshed = run_json_command(command)
+    previous_version = int((state.get("snapshot") or {}).get("state_version") or 0)
+    refreshed_version = int(refreshed.get("state_version") or 0)
+    invisible = workflow_has_condition(refreshed, {"invisible", "invisibility"})
+    hidden = workflow_has_hidden_override(refreshed)
+    verified = not invisible and not hidden and refreshed_version >= previous_version
+    next_state["snapshot"] = refreshed
+    next_state["verified_transition"] = {
+        "verified": verified,
+        "reason": (
+            "invisibility_absent_after_dismissal"
+            if verified
+            else (
+                "authoritative_invisibility_still_present"
+                if invisible
+                else "authoritative_hidden_override_still_present"
+            )
+        ),
+        "state_version_before": previous_version,
+        "state_version_after": refreshed_version,
+        "action_success": bool(result.get("success")),
+    }
+    if verified:
+        next_state["workflow_current_state"] = "revealed"
+        next_state["pending_intent"] = {}
+        next_state["pending_intent_reason"] = ""
+    else:
+        next_state["workflow_current_state"] = "pending_reveal"
+        next_state["pending_intent"] = {}
+        next_state["pending_intent_reason"] = "verification_failed"
+        next_state["run_status"] = "blocked"
+        next_state["stop_reason"] = "vex_reveal_verification_failed"
+    return next_state
+
+
+def node_commit_workflow_transition(state: HarnessState) -> HarnessState:
+    next_state: HarnessState = dict(state)
+    if vex_binding_parameters(next_state) is None:
+        return next_state
+
+    workflow_id = str(next_state.get("workflow_id") or VEX_WORKFLOW_ID)
+    stance_summary = state.get("stance_summary") or {}
+    behavioral_stance = (
+        stance_summary.get("behavioral_stance")
+        if isinstance(stance_summary.get("behavioral_stance"), dict)
+        else {}
+    )
+    aggression_summary = next_state.get("aggression_summary") or {}
+    disposition_summary = next_state.get("disposition_summary") or {}
+    verified_transition = next_state.get("verified_transition") or {}
+    compact_verification = {
+        key: value
+        for key, value in verified_transition.items()
+        if key
+        in {
+            "verified",
+            "reason",
+            "state_version_before",
+            "state_version_after",
+            "action_success",
+            "action_error",
+        }
+    }
+    compact_stance = {
+        "behavioral_stance": {
+            key: value
+            for key, value in behavioral_stance.items()
+            if key in {"stance", "confidence", "reason"}
+        }
+    }
+    compact_aggression = {
+        key: value
+        for key, value in aggression_summary.items()
+        if key in {"state", "entry_authorized", "entry_blockers", "reason"}
+    }
+    compact_disposition = {
+        key: value
+        for key, value in disposition_summary.items()
+        if key in {"label", "score", "source", "effective_label", "effective_score"}
+    }
+    workflow_state = {
+        "flow_id": str(next_state.get("flow_id") or "actor_runtime_flow"),
+        "workflow_id": workflow_id,
+        "workflow_version": str(next_state.get("workflow_version") or VEX_WORKFLOW_VERSION),
+        "workflow_current_state": str(next_state.get("workflow_current_state") or ""),
+        "workflow_variables": dict(next_state.get("workflow_variables") or {}),
+        "last_event_cursor": int(next_state.get("last_event_cursor", 0)),
+        "processed_event_ids": list(next_state.get("processed_event_ids") or []),
+        "pending_intent_reason": str(next_state.get("pending_intent_reason") or ""),
+        "stance_summary": compact_stance,
+        "aggression_summary": compact_aggression,
+        "disposition_summary": compact_disposition,
+        "verified_transition": compact_verification,
+        "decision_id": str((next_state.get("decision") or {}).get("decision_id") or ""),
+    }
+    transition = {
+        "event_type": (
+            "actor_workflow_transition_verified"
+            if bool(next_state.get("verified_transition", {}).get("verified"))
+            else "actor_workflow_checkpoint"
+        ),
+        "flow_id": workflow_id,
+        "from_state": str(next_state.get("workflow_state_before") or ""),
+        "to_state": str(next_state.get("workflow_current_state") or ""),
+        "trigger": str(next_state.get("event_type") or "actor_runtime_evaluation"),
+        "event_cursor": int(next_state.get("last_event_cursor", 0)),
+        "summary": {
+            "stance_summary": compact_stance,
+            "pending_intent_reason": str(next_state.get("pending_intent_reason") or ""),
+            "decision_id": str((next_state.get("decision") or {}).get("decision_id") or ""),
+            "verified_transition": compact_verification,
+        },
+    }
+    command = [
+        drush_bin(),
+        "dc:actor-harness-workflow-state",
+        str(next_state["campaign_id"]),
+        str(next_state["actor_id"]),
+        f"--flow-id={next_state.get('flow_id') or 'actor_runtime_flow'}",
+        f"--payload={json.dumps(workflow_state, separators=(',', ':'))}",
+        f"--event={json.dumps(transition, separators=(',', ':'))}",
+    ]
+    run_json_command(command)
+    next_state["workflow_transition"] = transition
+    next_state["workflow_state_before"] = str(next_state.get("workflow_current_state") or "")
+    return next_state
+
+
+def node_close_vex_turn(state: HarnessState) -> HarnessState:
+    snapshot = state.get("snapshot") or {}
+    game_state = snapshot.get("game_state") if isinstance(snapshot.get("game_state"), dict) else {}
+    turn = game_state.get("turn") if isinstance(game_state.get("turn"), dict) else {}
+    if normalize_action_id(turn.get("entity") or turn.get("actor_id")) not in workflow_actor_refs(state, snapshot):
+        return dict(state)
+    if "end_turn" not in extract_available_actions(snapshot):
+        next_state: HarnessState = dict(state)
+        next_state["run_status"] = "blocked"
+        next_state["stop_reason"] = "vex_revealed_turn_close_unavailable"
+        return next_state
+
+    next_state = dict(state)
+    next_state["decision"] = stamp_decision_metadata(
+        state,
+        create_tool_decision(
+            "end_turn",
+            {
+                "type": "end_turn",
+                "actor": state["actor_id"],
+                "params": {"reason": "reveal_verified_close_turn"},
+            },
+            "reveal_verified_close_turn",
+        ),
+    )
+    return node_execute_action(next_state)
 
 
 def select_current_objective(snapshot: dict[str, Any]) -> dict[str, Any] | None:
@@ -1723,7 +2424,15 @@ def has_unresolved_active_quest(snapshot: dict[str, Any]) -> bool:
 def node_assess(state: HarnessState) -> HarnessState:
     status = str(state.get("run_status", "")).strip().lower()
     if status in {"blocked", "completed"}:
-        return dict(state)
+        next_state: HarnessState = dict(state)
+        if vex_binding_parameters(next_state) is not None:
+            next_state["run_status"] = status
+        return next_state
+    if vex_binding_parameters(state) is not None:
+        next_state = dict(state)
+        next_state["run_status"] = "completed"
+        next_state["stop_reason"] = "actor_runtime_workflow_evaluation_complete"
+        return next_state
 
     next_state: HarnessState = dict(state)
     snapshot = state.get("snapshot") or {}
@@ -1833,7 +2542,7 @@ def route_after_decision(state: HarnessState) -> str:
     if status == "blocked":
         return "notify_and_log_issue"
     if status == "completed":
-        return END
+        return "commit_workflow_transition" if vex_binding_parameters(state) is not None else END
 
     decision_type = normalize_action_id((state.get("decision") or {}).get("decision_type"))
     if decision_type == "tool":
@@ -1865,19 +2574,50 @@ def route_after_assess(state: HarnessState) -> str:
 def build_graph():
     graph = StateGraph(HarnessState)
     graph.add_node("bootstrap", node_bootstrap)
+    graph.add_node("load_workflow_state", node_load_workflow_state)
     graph.add_node("snapshot", node_snapshot)
+    graph.add_node("resolve_actor_workflows", node_resolve_actor_workflows)
+    graph.add_node("evaluate_triggers", node_evaluate_triggers)
+    graph.add_node("evaluate_stance_gate", node_evaluate_stance_gate)
     graph.add_node("scriptedtesting", node_scriptedtesting)
     graph.add_node("decide", node_decide)
     graph.add_node("execute_action", node_execute_action)
+    graph.add_node("verify_authoritative_result", node_verify_authoritative_result)
+    graph.add_node("commit_workflow_transition", node_commit_workflow_transition)
+    graph.add_node("close_vex_turn", node_close_vex_turn)
     graph.add_node("assess", node_assess)
     graph.add_node("notify_and_log_issue", node_notify_and_log_issue)
 
     graph.add_edge(START, "bootstrap")
-    graph.add_edge("bootstrap", "snapshot")
-    graph.add_edge("snapshot", "scriptedtesting")
+    graph.add_edge("bootstrap", "load_workflow_state")
+    graph.add_edge("load_workflow_state", "snapshot")
+    graph.add_edge("snapshot", "resolve_actor_workflows")
+    graph.add_edge("resolve_actor_workflows", "evaluate_triggers")
+    graph.add_edge("evaluate_triggers", "evaluate_stance_gate")
+    graph.add_edge("evaluate_stance_gate", "scriptedtesting")
     graph.add_conditional_edges("scriptedtesting", route_after_scriptedtesting)
     graph.add_conditional_edges("decide", route_after_decision)
-    graph.add_edge("execute_action", "assess")
+    graph.add_edge("execute_action", "verify_authoritative_result")
+    graph.add_edge("verify_authoritative_result", "commit_workflow_transition")
+    graph.add_conditional_edges(
+        "commit_workflow_transition",
+        lambda graph_state: (
+            "close_vex_turn"
+            if str(graph_state.get("run_status", "")).strip().lower() == "blocked"
+            else (
+                "close_vex_turn"
+                if bool(graph_state.get("verified_transition", {}).get("verified"))
+                and normalize_action_id((graph_state.get("decision") or {}).get("tool_name")) == "dismiss_spell"
+                else "assess"
+            )
+        ),
+    )
+    graph.add_conditional_edges(
+        "close_vex_turn",
+        lambda graph_state: "notify_and_log_issue"
+        if str(graph_state.get("run_status", "")).strip().lower() == "blocked"
+        else "assess",
+    )
     graph.add_conditional_edges("assess", route_after_assess)
     graph.add_edge("notify_and_log_issue", END)
     return graph.compile()
@@ -1892,7 +2632,11 @@ def main() -> int:
     parser.add_argument("--campaign-id", type=int, default=0, help="Optional existing campaign id.")
     parser.add_argument("--character-id", type=int, default=0, help="Required if --campaign-id is set.")
     parser.add_argument("--actor-id", default="", help="Required if --campaign-id is set.")
+    parser.add_argument("--flow-id", default="actor_runtime_flow", help="Registered actor LangGraph process flow.")
     parser.add_argument("--room-id", default="", help="Required if --campaign-id is set.")
+    parser.add_argument("--event-type", default="", help="Runtime trigger event type.")
+    parser.add_argument("--event-cursor", type=int, default=0, help="Runtime trigger event cursor.")
+    parser.add_argument("--event-parameters", default="{}", help="Runtime trigger event parameters as a JSON object.")
     parser.add_argument("--skip-scriptedtesting", action="store_true", help="Skip scripted testing pre-routine and start autonomous harness immediately.")
     parser.add_argument("--scenario", choices=("default", "island"), default="default", help="Select the Burasco testing scenario.")
     parser.add_argument("--module-release-id", default="", help="Pinned published Island module release (required for --scenario=island).")
@@ -1900,19 +2644,26 @@ def main() -> int:
     enforce_actor_runtime_secret_boundary()
 
     if args.campaign_id > 0:
-        if args.character_id <= 0 or args.actor_id.strip() == "" or args.room_id.strip() == "":
-            raise RuntimeError("--campaign-id requires --character-id, --actor-id, and --room-id.")
+        if args.actor_id.strip() == "" or args.room_id.strip() == "":
+            raise RuntimeError("--campaign-id requires --actor-id and --room-id.")
     elif args.uid <= 0:
         raise RuntimeError("Bootstrap mode requires --uid (or HARNESS_OWNER_UID).")
     if args.scenario == "island" and not args.module_release_id.strip():
         raise RuntimeError("Island scenario requires --module-release-id.")
     if args.scenario != "island" and args.module_release_id.strip():
         raise RuntimeError("--module-release-id requires --scenario=island.")
+    try:
+        event_parameters = json.loads(args.event_parameters)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"--event-parameters must be valid JSON: {exc}") from exc
+    if not isinstance(event_parameters, dict):
+        raise RuntimeError("--event-parameters must be a JSON object.")
 
     now_stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
     correlation_id = f"langgraph-harness-{now_stamp}"
     issue_key = f"harness-{now_stamp}"
     initial_state: HarnessState = {
+        "flow_id": args.flow_id.strip() or "actor_runtime_flow",
         "campaign_id": int(args.campaign_id),
         "campaign_name": args.campaign_name.strip(),
         "owner_uid": int(args.uid),
@@ -1930,6 +2681,10 @@ def main() -> int:
         "scripted_step_index": 0,
         "scripted_pending_step_id": "",
         "module_release_id": args.module_release_id.strip(),
+        "event_type": args.event_type.strip(),
+        "event_parameters": event_parameters,
+        "runtime_event_cursor": max(0, int(args.event_cursor)),
+        "last_event_cursor": max(0, int(args.event_cursor)),
     }
     if initial_state["character_name"] == "":
         raise RuntimeError("--character-name cannot be empty.")

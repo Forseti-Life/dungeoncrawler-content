@@ -19,7 +19,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolInterface;
  */
 final class PlanPortLinksTool implements EditorGmToolInterface {
 
-  private const KINDS = ['hallway', 'archway', 'door', 'hatch', 'portcullis', 'secret_door', 'magical_barrier', 'collapsed', 'bridge', 'one_way_drop'];
+  private const KINDS = ['hallway', 'archway', 'door', 'hatch', 'portcullis', 'secret_door', 'magical_barrier', 'collapsed', 'bridge', 'stairs', 'one_way_drop'];
   private const DIRECTIONS = ['bidirectional', 'one_way'];
   private const STATES = ['open', 'closed', 'locked', 'barred', 'trapped', 'triggered', 'destroyed'];
 

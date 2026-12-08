@@ -53,6 +53,39 @@ class UnifiedStateEffectEngine {
       ];
     if ($kind === 'condition_remove') {
       $removed = 0;
+      $maximum_source_rank = is_numeric(
+        $mutation['maximum_source_rank'] ?? NULL
+      ) ? (int) $mutation['maximum_source_rank'] : NULL;
+      $eligible_effects = [];
+      if ($maximum_source_rank !== NULL
+        && $this->effectInstances !== NULL) {
+        foreach ($this->effectInstances->listActiveTargetEffectInstances(
+          'participant',
+          (string) $target['id']
+        ) as $instance) {
+          if (strtolower((string) (
+            $instance['definition_id'] ?? ''
+          )) !== strtolower($condition)
+            || empty(
+              $instance['value_payload']['source_is_magical']
+            )
+            || !is_numeric(
+              $instance['value_payload']['source_rank'] ?? NULL
+            )
+            || (int) $instance['value_payload']['source_rank']
+              > $maximum_source_rank) {
+            continue;
+          }
+          $eligible_effects[] = $instance;
+        }
+        if ($eligible_effects === []) {
+          return [
+            'kind' => $kind,
+            'condition' => $condition,
+            'removed' => 0,
+          ];
+        }
+      }
       foreach ($this->conditionManager->getActiveConditions(
         $participant_id,
         $encounter_id
@@ -66,9 +99,15 @@ class UnifiedStateEffectEngine {
           (int) ($active['id'] ?? 0),
           $encounter_id
         );
+        foreach ($eligible_effects as $instance) {
+          $this->effectInstances?->cancelTargetEffectInstance(
+            (int) ($instance['id'] ?? 0)
+          );
+        }
         $removed++;
       }
-      if ($this->effectInstances !== NULL) {
+      if ($this->effectInstances !== NULL
+        && $maximum_source_rank === NULL) {
         $this->effectInstances->expireTargetEffectDefinition(
           'participant',
           (string) $target['id'],
@@ -234,6 +273,12 @@ class UnifiedStateEffectEngine {
     }
     return [
       'kind' => $kind,
+      'stock_phrases' => array_values(array_map(
+        'strval',
+        (array) (
+          $mutation['value_payload']['stock_phrases'] ?? []
+        )
+      )),
       'effect_instance' => $this->effectInstances
         ->upsertTargetEffectInstance(
           $target,

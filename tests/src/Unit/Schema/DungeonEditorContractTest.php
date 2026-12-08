@@ -129,6 +129,25 @@ class DungeonEditorContractTest extends TestCase {
   }
 
   /**
+   * District identity is canonical metadata, separate from geographic context.
+   */
+  public function testDistrictIdentityFieldsAreRequiredAndDefaultedInCanonicalMetadata(): void {
+    $schema = $this->schema('canonical_dungeon_aggregate.schema.json');
+    $metadata = $schema['properties']['metadata'];
+    $district_rule = $schema['allOf'][0];
+
+    $this->assertSame(
+      ['world_id', 'level_id'],
+      $district_rule['then']['properties']['metadata']['required'],
+    );
+    $this->assertSame('string', $metadata['properties']['world_id']['type']);
+    $this->assertSame('Forseti', $metadata['properties']['world_id']['default']);
+    $this->assertSame('integer', $metadata['properties']['level_id']['type']);
+    $this->assertSame(0, $metadata['properties']['level_id']['default']);
+    $this->assertArrayHasKey('map_context_id', $metadata['properties']);
+  }
+
+  /**
    * Link value sets are copied from the room exit port, not translated.
    */
   public function testPortLinkValueSetsMatchTheRoomExitPort(): void {

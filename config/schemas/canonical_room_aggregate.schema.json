@@ -69,7 +69,7 @@
         "r": {"type": "integer", "minimum": -1000, "maximum": 1000}
       }
     },
-    "terrain": {"enum": ["stone_floor", "rough_stone", "smooth_stone", "dirt", "mud", "sand", "snow", "water_shallow", "water_deep", "ice", "lava", "fungal_growth", "bone", "crystal", "metal_grate", "wooden_floor", "carpet", "rubble", "void", "wall"]},
+    "terrain": {"enum": ["stone_floor", "rough_stone", "smooth_stone", "dirt", "mud", "sand", "snow", "water_shallow", "water_deep", "ice", "lava", "fungal_growth", "bone", "crystal", "metal_grate", "wooden_floor", "carpet", "rubble", "stairs", "stairs_up", "stairs_down", "noplatform", "open_air", "void", "wall"]},
     "hex": {
       "type": "object",
       "additionalProperties": false,
@@ -79,6 +79,7 @@
         "r": {"type": "integer", "minimum": -1000, "maximum": 1000},
         "terrain_type": {"$ref": "#/$defs/terrain"},
         "elevation_ft": {"type": "integer", "minimum": -50, "maximum": 200},
+        "floor_bottom_elevation_ft": {"type": "integer", "minimum": -50, "maximum": 200, "description": "Bottom surface elevation of the floor; elevation_ft is its top surface."},
         "lighting": {"enum": ["bright_light", "dim_light", "darkness", "magical_darkness"]},
         "h3_index_res14": {"type": "string", "pattern": "^[a-f0-9]+$"},
         "metadata": {"type": "object"}
@@ -107,7 +108,7 @@
         "hex": {"$ref": "#/$defs/coordinate"},
         "edge": {"type": "integer", "minimum": 0, "maximum": 5},
         "label": {"type": "string", "minLength": 1, "maxLength": 200},
-        "kind": {"enum": ["hallway", "archway", "door", "hatch", "portcullis", "secret_door", "magical_barrier", "collapsed", "bridge", "one_way_drop"]},
+        "kind": {"enum": ["hallway", "archway", "door", "hatch", "portcullis", "secret_door", "magical_barrier", "collapsed", "bridge", "stairs", "one_way_drop"]},
         "direction": {"enum": ["bidirectional", "one_way"]},
         "default_state": {"enum": ["open", "closed", "locked", "barred", "trapped", "triggered", "destroyed"]},
         "destination_hint": {"type": ["string", "null"], "maxLength": 200},

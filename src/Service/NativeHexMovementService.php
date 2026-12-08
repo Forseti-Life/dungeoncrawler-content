@@ -9,6 +9,8 @@ use Drupal\Core\Database\Connection;
  */
 class NativeHexMovementService {
 
+  private const LAYER_SWITCH_THRESHOLD_FT = 10;
+
   public function __construct(
     private readonly Connection $database,
     private readonly NativeRoomPositionResolver $positions,
@@ -149,7 +151,81 @@ class NativeHexMovementService {
     if ($destination === NULL || !$destination['passable']) {
       throw new \RuntimeException('Native movement destination changed while planning.');
     }
+    $destination = $this->resolveElevationLayerTransition($campaign_id, $target_h3, $destination, $scope, $native_scope);
     return $route + ['destination' => $destination];
+  }
+
+  /**
+   * Transfer an elevated destination to its adjacent layer beyond threshold.
+   */
+  private function resolveElevationLayerTransition(
+    int $campaign_id,
+    string $target_h3,
+    array $destination,
+    array $movement_scope,
+    array $native_scope,
+  ): array {
+    $level_id = $native_scope['level_id'] ?? NULL;
+    $room_key = 'room:' . (string) $destination['room_id'];
+    $local_hex = $movement_scope['rooms'][$room_key]['movement']['hex_lookup']
+      [$destination['local_hex']['q'] . ':' . $destination['local_hex']['r']] ?? NULL;
+    $elevation = $local_hex['elevation_ft'] ?? NULL;
+    if (!is_numeric($elevation)) {
+      return $destination;
+    }
+
+    $elevation = (float) $elevation;
+    if ($elevation < -self::LAYER_SWITCH_THRESHOLD_FT
+      && is_int($level_id) && $level_id > PHP_INT_MIN) {
+      $target_level = $level_id - 1;
+    }
+    elseif ($elevation > self::LAYER_SWITCH_THRESHOLD_FT
+      && is_int($level_id) && $level_id < PHP_INT_MAX) {
+      $target_level = $level_id + 1;
+    }
+    else {
+      return $destination;
+    }
+
+    $target_dungeon_ids = $native_scope['adjacent_dungeon_ids'][$target_level] ?? [];
+    if (!is_array($target_dungeon_ids) || $target_dungeon_ids === []) {
+      return $destination;
+    }
+
+    $target_position = $this->positions->findH3($campaign_id, $target_h3, $target_dungeon_ids);
+    if ($target_position === NULL) {
+      return $destination;
+    }
+    $target_hexes = $this->positions->nativeRoomHexes($campaign_id, $target_position['room_id']);
+    if ($target_hexes === NULL) {
+      throw new \RuntimeException(sprintf('Adjacent-layer room %s has no native H3 floor layout.', $target_position['room_id']));
+    }
+    $matching_hexes = array_values(array_filter($target_hexes, static fn($hex): bool =>
+      is_array($hex)
+      && is_int($hex['q'] ?? NULL)
+      && is_int($hex['r'] ?? NULL)
+      && strtolower((string) ($hex['h3_index_res14'] ?? '')) === $target_h3
+    ));
+    if (count($matching_hexes) !== 1) {
+      throw new \RuntimeException(sprintf('Adjacent-layer room %s has no unique local floor for H3 cell %s.', $target_position['room_id'], $target_h3));
+    }
+    $target_hex = $matching_hexes[0];
+    $target_room_scope = $this->movement->buildMovementScope([
+      'active_room_id' => $target_position['room_id'],
+      'rooms' => [$target_position['room_id'] => ['hexes' => $target_hexes]],
+    ]);
+    if (!$this->movement->isPassable(['q' => $target_hex['q'], 'r' => $target_hex['r']], $target_room_scope)) {
+      return $destination;
+    }
+
+    return [
+      'room_id' => $target_position['room_id'],
+      'local_hex' => ['q' => $target_hex['q'], 'r' => $target_hex['r']],
+      'passable' => TRUE,
+      'h3_index_res14' => $target_h3,
+      'dungeon_id' => $target_position['dungeon_id'],
+      'level_id' => $target_level,
+    ];
   }
 
 }

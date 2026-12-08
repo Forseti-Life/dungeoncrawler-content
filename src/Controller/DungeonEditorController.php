@@ -174,11 +174,14 @@ class DungeonEditorController extends ControllerBase {
           throw new \InvalidArgumentException('new_district_request_invalid');
         }
         if (array_key_exists('h3_cell', $body)) {
-          if (!is_string($body['h3_cell']) || !is_string($body['map_context_id'] ?? NULL) || !is_string($body['name'] ?? NULL)) {
+          $world_id = $body['world_id'] ?? DungeonEditorService::DEFAULT_DISTRICT_WORLD_ID;
+          $level_id = $body['level_id'] ?? 0;
+          if (!is_string($body['h3_cell']) || !is_string($body['map_context_id'] ?? NULL)
+            || !is_string($body['name'] ?? NULL) || !is_string($world_id) || !is_int($level_id)) {
             throw new \InvalidArgumentException('district_location_invalid');
           }
           return new JsonResponse(['data' => $this->dungeonEditor->createLocatedDistrictDraft(
-            $body['h3_cell'], $body['map_context_id'], $body['name'],
+            $body['h3_cell'], $body['map_context_id'], $body['name'], $world_id, $level_id,
           )], 201);
         }
         return new JsonResponse(['data' => $this->dungeonEditor->createDistrictDraft()], 201);
@@ -216,21 +219,38 @@ class DungeonEditorController extends ControllerBase {
       $neighbors = [];
       $geometry = [];
       $districts = $this->dungeonEditor->districtLocationCatalog();
+      $visible_districts = $districts;
+      $world_id = $request->query->get('world_id');
+      $level_id = $request->query->get('level_id');
+      if ($world_id !== NULL || $level_id !== NULL) {
+        if (!is_string($world_id) || trim($world_id) === '' || trim($world_id) !== $world_id
+          || !is_string($level_id) || filter_var($level_id, FILTER_VALIDATE_INT) === FALSE) {
+          throw new \InvalidArgumentException('district_layer_identity_invalid');
+        }
+        $level_id = (int) $level_id;
+        $visible_districts = array_values(array_filter(
+          $districts,
+          static fn(array $district): bool => ($district['world_id'] ?? NULL) === $world_id
+            && ($district['level_id'] ?? NULL) === $level_id,
+        ));
+      }
       if ($request->query->get('explore', '0') === '1') {
         if ($resolution !== H3SpatialHelper::DISTRICT_RESOLUTION || $latitude === NULL || $longitude === NULL) {
           throw new \InvalidArgumentException('district_exploration_invalid');
         }
-        return $this->districtExploration($cell, $districts);
+        return $this->districtExploration($cell, $visible_districts);
       }
       $district_groups = [];
       if ($resolution <= H3SpatialHelper::DISTRICT_RESOLUTION) {
-        foreach ($districts as $district) {
+        foreach ($visible_districts as $district) {
           $district_groups[] = [
             'h3_cell' => H3SpatialHelper::h3CellParent($district['h3_cell'], $resolution),
             'district_h3_cell' => $district['h3_cell'],
             'dungeon_id' => $district['dungeon_id'],
             'name' => $district['name'],
             'map_context_id' => $district['map_context_id'],
+            'world_id' => $district['world_id'] ?? NULL,
+            'level_id' => $district['level_id'] ?? NULL,
           ];
         }
       }
@@ -269,10 +289,16 @@ class DungeonEditorController extends ControllerBase {
         }
         if ($resolution <= H3SpatialHelper::DISTRICT_RESOLUTION && ($overview_all === '1' || $overview_ids !== [])) {
           $seen = [];
-          foreach ($districts as $district) {
+          foreach ($visible_districts as $district) {
             $id = $district['dungeon_id'];
             $key = $overview_all === '1'
-              ? $id . ':' . $district['map_context_id'] . ':' . $district['h3_cell']
+              ? json_encode([
+                $id,
+                $district['map_context_id'],
+                $district['world_id'] ?? NULL,
+                $district['level_id'] ?? NULL,
+                $district['h3_cell'],
+              ], JSON_THROW_ON_ERROR)
               : $id;
             if (($overview_all !== '1' && (!in_array($id, $overview_ids, TRUE)
               || $district['map_context_id'] !== trim($context))) || isset($seen[$key])) {
@@ -288,12 +314,12 @@ class DungeonEditorController extends ControllerBase {
           }
           if ($overview_all === '1') {
             $published = [];
-            foreach ($districts as $district) {
+            foreach ($visible_districts as $district) {
               if ($district['status'] === 'published') {
                 $published[$district['dungeon_id']] = $district;
               }
             }
-            foreach ($this->dungeonEditor->districtSpatialCoverage($districts) as $coverage) {
+            foreach ($this->dungeonEditor->districtSpatialCoverage($visible_districts) as $coverage) {
               $district = $published[$coverage['dungeon_id']];
               $parent = H3SpatialHelper::h3CellParent($coverage['h3_cell'], $resolution);
               $district_groups[] = [
@@ -302,6 +328,8 @@ class DungeonEditorController extends ControllerBase {
                 'dungeon_id' => $district['dungeon_id'],
                 'name' => $district['name'],
                 'map_context_id' => $district['map_context_id'],
+                'world_id' => $district['world_id'] ?? NULL,
+                'level_id' => $district['level_id'] ?? NULL,
               ];
               if ($resolution < H3SpatialHelper::DISTRICT_RESOLUTION) {
                 foreach (H3SpatialHelper::h3GridDisk($parent, 1) as $index) {
@@ -320,7 +348,7 @@ class DungeonEditorController extends ControllerBase {
           ];
         }
         if ($resolution === H3SpatialHelper::TACTICAL_RESOLUTION && trim($context) !== '') {
-          $details = $this->dungeonEditor->districtTacticalDetails(trim($context), [$cell, ...$neighbors], $districts);
+          $details = $this->dungeonEditor->districtTacticalDetails(trim($context), [$cell, ...$neighbors], $visible_districts);
         }
       }
       $response = new JsonResponse([

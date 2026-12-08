@@ -17,6 +17,7 @@ class ActorAutoplayCoordinator {
   protected ?MovementResolverService $movementResolver;
   protected ConfigFactoryInterface $configFactory;
   protected LoggerInterface $logger;
+  protected ?ActorLangGraphRuntimeRequestService $runtimeRequestService;
 
   public function __construct(
     EncounterAiIntegrationService $encounter_ai_service,
@@ -24,12 +25,14 @@ class ActorAutoplayCoordinator {
     ?RoomChatService $room_chat_service,
     ConfigFactoryInterface $config_factory,
     LoggerChannelFactoryInterface $logger_factory,
-    ?MovementResolverService $movement_resolver = NULL
+    ?MovementResolverService $movement_resolver = NULL,
+    ?ActorLangGraphRuntimeRequestService $runtime_request_service = NULL
   ) {
     $this->encounterAiService = $encounter_ai_service;
     $this->hazardService = $hazard_service;
     $this->roomChatService = $room_chat_service;
     $this->movementResolver = $movement_resolver;
+    $this->runtimeRequestService = $runtime_request_service;
     $this->configFactory = $config_factory;
     $this->logger = $logger_factory->get('dungeoncrawler');
   }
@@ -67,7 +70,8 @@ class ActorAutoplayCoordinator {
     callable $check_entity_defeated,
     callable $find_nearest_alive_player,
     callable $build_choose_not_to_act_events,
-    callable $resolve_pending_dialogue_turn
+    callable $resolve_pending_dialogue_turn,
+    ?callable $process_dismiss_spell = NULL
   ): array {
     $events = [];
     $mutations = [];
@@ -132,6 +136,31 @@ class ActorAutoplayCoordinator {
       ];
     }
 
+    if ($this->runtimeRequestService instanceof ActorLangGraphRuntimeRequestService) {
+      $room_id = trim((string) ($resolved_room_id ?? ''));
+      $queued_requests = $this->runtimeRequestService->enqueueEncounterTurn(
+        $campaign_id,
+        $encounter_id,
+        $room_id,
+        $entity_id,
+        (int) ($game_state['round'] ?? 1),
+        (int) ($game_state['turn_index'] ?? 0)
+      );
+      if ($queued_requests !== []) {
+        return [
+          'runtime_workflow_pending' => TRUE,
+          'events' => [
+            GameEventLogger::buildEvent('actor_runtime_workflow_pending', 'encounter', $entity_id, [
+              'encounter_id' => $encounter_id,
+              'round' => (int) ($game_state['round'] ?? 1),
+              'request_id' => (string) ($queued_requests[0]['request_id'] ?? ''),
+            ]),
+          ],
+          'mutations' => [],
+        ];
+      }
+    }
+
     $context = $build_actor_context($entity_id, $game_state, $dungeon_data);
 
     $ai_enabled = (bool) $this->configFactory->get('dungeoncrawler_content.settings')
@@ -155,6 +184,9 @@ class ActorAutoplayCoordinator {
         'rationale' => is_string($rec['rationale'] ?? NULL) ? $rec['rationale'] : '',
         'decision_reason' => is_string($rec['decision_reason'] ?? NULL) ? $rec['decision_reason'] : '',
         'decision_basis' => is_array($rec['decision_basis'] ?? NULL) ? $rec['decision_basis'] : [],
+        'parameters' => is_array($action['parameters'] ?? NULL)
+          ? $action['parameters']
+          : [],
       ];
     }
 
@@ -172,6 +204,9 @@ class ActorAutoplayCoordinator {
       $narration = is_string($plan_step['narration'] ?? NULL) ? $plan_step['narration'] : NULL;
       $decision_reason = (string) ($plan_step['decision_reason'] ?? ($intent_contract['decision_reason'] ?? 'Intent-driven action.'));
       $decision_basis = is_array($plan_step['decision_basis'] ?? NULL) ? $plan_step['decision_basis'] : [];
+      $parameters = is_array($plan_step['parameters'] ?? NULL)
+        ? $plan_step['parameters']
+        : [];
       $decision_basis += [
         'intent' => (string) ($intent_contract['intent'] ?? 'unknown'),
       ];
@@ -189,6 +224,38 @@ class ActorAutoplayCoordinator {
       }
 
       switch ($action_type) {
+        case 'dismiss_spell':
+          if ($process_dismiss_spell === NULL) {
+            throw new \RuntimeException(
+              'NPC dismiss action requires the canonical spell dismissal executor.'
+            );
+          }
+          $dismiss_result = $process_dismiss_spell(
+            $entity_id,
+            $parameters,
+            $game_state,
+            $dungeon_data,
+            $campaign_id,
+            $encounter_id
+          );
+          if (empty($dismiss_result['result']['dismissed'])) {
+            throw new \RuntimeException(
+              'NPC dismiss action did not resolve a dismissible actor spell.'
+            );
+          }
+          $decision_basis['spell_id'] = (string) (
+            $parameters['spell_id'] ?? ''
+          );
+          $events = array_merge(
+            $events,
+            (array) ($dismiss_result['events'] ?? [])
+          );
+          $mutations = array_merge(
+            $mutations,
+            (array) ($dismiss_result['mutations'] ?? [])
+          );
+          break;
+
         case 'strike':
           if ($target) {
             $strike_result = $process_strike($encounter_id, $entity_id, $target, $game_state, $dungeon_data, $campaign_id);
@@ -419,6 +486,7 @@ class ActorAutoplayCoordinator {
         'target_strategy' => (string) ($intent_contract['target_strategy'] ?? 'nearest'),
       ] + (is_array($intent_contract['decision_basis'] ?? NULL) ? $intent_contract['decision_basis'] : []);
       $narration = NULL;
+      $parameters = [];
 
       if ($step_index === 0 && is_array($ai_seed_action) && $this->isAiSeedActionCompatibleWithIntent($ai_seed_action, $intent_contract)) {
         $action_type = (string) ($ai_seed_action['type'] ?? $action_type);
@@ -439,6 +507,9 @@ class ActorAutoplayCoordinator {
         $narration = isset($ai_seed_action['narration']) && is_string($ai_seed_action['narration'])
           ? $ai_seed_action['narration']
           : NULL;
+        $parameters = is_array($ai_seed_action['parameters'] ?? NULL)
+          ? $ai_seed_action['parameters']
+          : [];
       }
 
       if ($action_type === 'end_turn') {
@@ -458,6 +529,7 @@ class ActorAutoplayCoordinator {
         'narration' => $narration,
         'decision_reason' => $decision_reason,
         'decision_basis' => $decision_basis,
+        'parameters' => $parameters,
       ];
     }
 

@@ -5,11 +5,14 @@ namespace Drupal\dungeoncrawler_content\Commands;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Service\ActorProcessFlowPlanner;
+use Drupal\dungeoncrawler_content\Service\ActorContextProjectionService;
 use Drupal\dungeoncrawler_content\Service\CampaignCharacterRuntimeResolverService;
 use Drupal\dungeoncrawler_content\Service\CampaignInitializationService;
 use Drupal\dungeoncrawler_content\Service\CharacterManager;
 use Drupal\dungeoncrawler_content\Service\NavigationService;
 use Drupal\dungeoncrawler_content\Service\PlayerAgentRuntimeAdapterInterface;
+use Drupal\dungeoncrawler_content\Service\ProcessFlowEventStoreService;
+use Drupal\dungeoncrawler_content\Service\ProcessFlowStateStoreService;
 use Drupal\dungeoncrawler_content\Service\QuestTrackerService;
 use Drupal\dungeoncrawler_content\Service\RuntimeBootstrapService;
 use Drush\Commands\DrushCommands;
@@ -28,8 +31,12 @@ class ActorHarnessLangGraphCommands extends DrushCommands {
     protected PlayerAgentRuntimeAdapterInterface $runtimeAdapter,
     protected ?ActorProcessFlowPlanner $actorProcessFlowPlanner,
     protected RuntimeBootstrapService $runtimeBootstrap,
+    protected ProcessFlowStateStoreService $processFlowStateStore,
+    protected ProcessFlowEventStoreService $processFlowEventStore,
     protected Connection $database,
     protected AccountProxyInterface $currentUser,
+    protected ?object $processFlowRegistry = NULL,
+    protected ?ActorContextProjectionService $actorContextProjection = NULL,
   ) {
     parent::__construct();
   }
@@ -253,17 +260,21 @@ class ActorHarnessLangGraphCommands extends DrushCommands {
    *
    * @command dungeoncrawler_content:actor-harness-snapshot
    * @option character-id Canonical character ID for quest tracking context.
+   * @option event-cursor Last actor workflow event cursor.
    * @aliases dc:actor-harness-snapshot
    */
   public function snapshot(int $campaign_id, string $actor_id, array $options = [
     'character-id' => NULL,
+    'event-cursor' => 0,
   ]): int {
     if ($campaign_id <= 0 || trim($actor_id) === '') {
       $this->io()->error('campaign_id and actor_id are required.');
       return self::EXIT_FAILURE;
     }
 
-    $snapshot = $this->runtimeAdapter->buildSnapshot($campaign_id, trim($actor_id));
+    $snapshot = $this->runtimeAdapter->buildSnapshot($campaign_id, trim($actor_id), [
+      'event_cursor' => max(0, (int) ($options['event-cursor'] ?? 0)),
+    ]);
     if (empty($snapshot['success'])) {
       $this->io()->writeln(json_encode($snapshot, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
       return self::EXIT_FAILURE;
@@ -334,6 +345,26 @@ class ActorHarnessLangGraphCommands extends DrushCommands {
       trim($actor_id),
       $character_id
     );
+    $snapshot['actor_workflow_bindings'] = $this->resolveActorWorkflowBindings();
+    if (
+      $this->actorContextProjection instanceof ActorContextProjectionService
+      && is_array($snapshot['actor_entity'] ?? NULL)
+    ) {
+      $actor_entity = $snapshot['actor_entity'];
+      $character_data = is_array($actor_entity['state']['character_data'] ?? NULL)
+        ? $actor_entity['state']['character_data']
+        : [];
+      $resolved = $this->actorContextProjection->buildResolvedActorContext(
+        $campaign_id,
+        trim($actor_id),
+        $actor_entity,
+        $character_data
+      );
+      $snapshot['actor_entity']['resolved_actor_context'] = $resolved;
+      $snapshot['actor_entity']['stance_summary'] = $resolved['stance'];
+      $snapshot['actor_entity']['aggression_summary'] = $resolved['aggression'];
+      $snapshot['actor_entity']['disposition_summary'] = $resolved['disposition'];
+    }
 
     $this->io()->writeln(json_encode($snapshot, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
     return self::EXIT_SUCCESS;
@@ -370,6 +401,97 @@ class ActorHarnessLangGraphCommands extends DrushCommands {
     $this->io()->writeln(json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 
     return !empty($result['success']) ? self::EXIT_SUCCESS : self::EXIT_FAILURE;
+  }
+
+  /**
+   * Read or replace the latest durable LangGraph workflow state for one actor.
+   *
+   * @command dungeoncrawler_content:actor-harness-workflow-state
+   * @option flow-id Canonical LangGraph flow ID.
+   * @option payload JSON object containing the workflow state; omit to read.
+   * @option event JSON object for an optional transition event.
+   * @aliases dc:actor-harness-workflow-state
+   */
+  public function workflowState(
+    int $campaign_id,
+    string $actor_id,
+    array $options = [
+      'flow-id' => NULL,
+      'payload' => NULL,
+      'event' => NULL,
+    ]
+  ): int {
+    $actor_id = trim($actor_id);
+    $flow_id = trim((string) ($options['flow-id'] ?? ''));
+    if ($campaign_id <= 0 || $actor_id === '' || $flow_id === '') {
+      $this->io()->error('campaign_id, actor_id, and --flow-id are required.');
+      return self::EXIT_FAILURE;
+    }
+    $workflow_actor_ref = $this->buildWorkflowActorRef($flow_id, $actor_id);
+
+    $payload_raw = trim((string) ($options['payload'] ?? ''));
+    if ($payload_raw === '') {
+      $state = $this->processFlowStateStore->loadLatestState(
+        $campaign_id,
+        $workflow_actor_ref
+      );
+      if (
+        is_array($state)
+        && (string) (($state['summary']['flow_id'] ?? '')) !== $flow_id
+      ) {
+        $state = NULL;
+      }
+      $this->io()->writeln(json_encode(
+        $state ?? new \stdClass(),
+        JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES
+      ));
+      return self::EXIT_SUCCESS;
+    }
+
+    $payload = json_decode($payload_raw, TRUE);
+    if (!is_array($payload)) {
+      $this->io()->error('--payload must be a JSON object.');
+      return self::EXIT_FAILURE;
+    }
+    $payload['flow_id'] = $flow_id;
+    $payload['actor_ref'] = $actor_id;
+    $state = $this->processFlowStateStore->storeLatestState(
+      $campaign_id,
+      $workflow_actor_ref,
+      $payload,
+      [
+        'source_type' => 'langgraph_actor_runtime',
+        'source_id' => $flow_id,
+      ]
+    );
+
+    $event_raw = trim((string) ($options['event'] ?? ''));
+    if ($event_raw !== '') {
+      $event = json_decode($event_raw, TRUE);
+      if (!is_array($event)) {
+        $this->io()->error('--event must be a JSON object when provided.');
+        return self::EXIT_FAILURE;
+      }
+      $event['flow_id'] = $flow_id;
+      $this->processFlowEventStore->recordProcessFlowEvent(
+        $campaign_id,
+        $workflow_actor_ref,
+        $event
+      );
+    }
+
+    $this->io()->writeln(json_encode(
+      $state,
+      JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES
+    ));
+    return self::EXIT_SUCCESS;
+  }
+
+  /**
+   * Namespace one actor workflow checkpoint away from PHP process-flow state.
+   */
+  protected function buildWorkflowActorRef(string $flow_id, string $actor_id): string {
+    return 'langgraph:' . $flow_id . ':' . $actor_id;
   }
 
   /**
@@ -453,6 +575,30 @@ class ActorHarnessLangGraphCommands extends DrushCommands {
     }
 
     return $snapshot;
+  }
+
+  /**
+   * Load LangGraph workflow bindings from the canonical process-flow registry.
+   *
+   * @return array<int, array<string, mixed>>
+   *   Registered workflow bindings.
+   */
+  protected function resolveActorWorkflowBindings(): array {
+    if (!is_object($this->processFlowRegistry) || !method_exists($this->processFlowRegistry, 'allFlows')) {
+      return [];
+    }
+    $bindings = [];
+    foreach ($this->processFlowRegistry->allFlows() as $flow) {
+      if (!is_array($flow['workflow_bindings'] ?? NULL)) {
+        continue;
+      }
+      foreach ($flow['workflow_bindings'] as $binding) {
+        if (is_array($binding)) {
+          $bindings[] = $binding;
+        }
+      }
+    }
+    return $bindings;
   }
 
   /**

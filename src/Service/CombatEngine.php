@@ -2264,6 +2264,33 @@ class CombatEngine {
       else {
         $damage_dealt = $dice_total + $damage_static;
       }
+      $persistent_on_hit = is_array(
+        $weapon['persistent_on_hit'] ?? NULL
+      ) ? $weapon['persistent_on_hit'] : [];
+      if ($this->conditionManager
+        && preg_match(
+          '/^(?<count>\d+)d(?<size>\d+)$/',
+          (string) ($persistent_on_hit['formula'] ?? ''),
+          $persistent_match
+        ) === 1) {
+        $amount = 0;
+        for ($i = 0; $i < (int) $persistent_match['count']; $i++) {
+          $amount += $this->numberGeneration->rollPathfinderDie(
+            (int) $persistent_match['size']
+          );
+        }
+        $persistent_type = strtolower((string) (
+          $persistent_on_hit['damage_type'] ?? 'bleed'
+        ));
+        $effect_mutations[] = [
+          'kind' => 'persistent_damage',
+          'condition' => 'persistent_damage_' . $persistent_type,
+          'damage_type' => $persistent_type,
+          'amount' => $amount,
+          'duration' => 'persistent',
+          'source' => ['action_id' => 'morph-persistent-hit'],
+        ];
+      }
       $sword_and_pistol = $attacker_entity_data['features']['featEffects']['feat_overrides']['sword-and-pistol'] ?? NULL;
       if (is_array($sword_and_pistol)
         && (int) ($weapon['hands'] ?? 0) === 1) {
@@ -2499,6 +2526,80 @@ class CombatEngine {
             'additional_mutations' => $effect_mutations,
           ]
         );
+      }
+      if ($this->combatEffectModifier !== NULL
+        && $this->movementResolver !== NULL
+        && in_array($degree, ['success', 'critical_success'], TRUE)
+        && strtolower((string) ($weapon['type'] ?? 'melee')) === 'melee'
+        && empty($weapon['defer_damage'])) {
+        $attacker_hex = [
+          'q' => (int) ($attacker['position_q'] ?? 0),
+          'r' => (int) ($attacker['position_r'] ?? 0),
+        ];
+        $target_hex = [
+          'q' => (int) ($target['position_q'] ?? 0),
+          'r' => (int) ($target['position_r'] ?? 0),
+        ];
+        $contact = $this->combatEffectModifier
+          ->resolveContactDamagePolicy(
+            (string) ($target['entity_id'] ?? $target_id),
+            (int) (
+              $encounter['current_round']
+              ?? $encounter['round']
+              ?? 0
+            ),
+            !empty($weapon['is_unarmed'])
+              || in_array(
+                'unarmed',
+                array_map(
+                  'strtolower',
+                  array_map(
+                    'strval',
+                    (array) ($weapon['traits'] ?? [])
+                  )
+                ),
+                TRUE
+              ),
+            $this->movementResolver->distanceFeet(
+              $attacker_hex,
+              $target_hex
+            ) <= 5
+          );
+        if ($contact !== []) {
+          $formula = (string) ($contact['formula'] ?? '0');
+          $amount = ctype_digit($formula)
+            ? (int) $formula
+            : $this->rollInlineFormula($formula);
+          if ($amount > 0) {
+            $contact_result = $this->applyCanonicalDamageBatch(
+              $target_id,
+              $participant_id,
+              $amount,
+              (string) ($contact['damage_type'] ?? 'piercing'),
+              $encounter_id,
+              [
+                'action_id' => 'contact-damage',
+                'source' => [
+                  'attacker' => $target_id,
+                  'effect_definition_id' => (string) (
+                    $contact['definition_id'] ?? ''
+                  ),
+                ],
+              ]
+            );
+            $effect_mutations[] = [
+              'kind' => 'contact_damage',
+              'amount' => $amount,
+              'damage_type' => (string) (
+                $contact['damage_type'] ?? 'piercing'
+              ),
+              'target_entity_ref' => (string) (
+                $attacker['entity_id'] ?? $participant_id
+              ),
+              'damage_result' => $contact_result,
+            ];
+          }
+        }
       }
     }
     else {
@@ -2884,6 +2985,28 @@ class CombatEngine {
       'duration' => 'persistent',
       'source' => ['action_id' => 'brutal-critical'],
     ];
+  }
+
+  private function rollInlineFormula(string $formula): int {
+    if (ctype_digit($formula)) {
+      return (int) $formula;
+    }
+    if (preg_match(
+      '/^(?<count>\d+)d(?<size>\d+)(?:\+(?<bonus>\d+))?$/',
+      trim(strtolower($formula)),
+      $match
+    ) !== 1) {
+      throw new \InvalidArgumentException(
+        "Unsupported contact damage formula '{$formula}'."
+      );
+    }
+    $amount = (int) ($match['bonus'] ?? 0);
+    for ($index = 0; $index < (int) $match['count']; $index++) {
+      $amount += $this->numberGeneration->rollPathfinderDie(
+        (int) $match['size']
+      );
+    }
+    return $amount;
   }
 
   /**

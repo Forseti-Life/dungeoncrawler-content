@@ -29,6 +29,7 @@ class ConnectorDefinitionService {
     'magical_barrier',
     'collapsed',
     'bridge',
+    'stairs',
     'one_way_drop',
   ];
 

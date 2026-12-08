@@ -524,6 +524,22 @@ class NavigationService {
       'target_hex' => $target_hex,
       'travel_time_seconds' => $this->resolveTravelSeconds($connection),
     ];
+    $origin_h3 = $this->normalizeH3Index(
+      $travels_forward
+        ? ($connection['from_h3_index_res14'] ?? NULL)
+        : ($connection['to_h3_index_res14'] ?? NULL)
+    );
+    $target_h3 = $this->normalizeH3Index(
+      $travels_forward
+        ? ($connection['to_h3_index_res14'] ?? NULL)
+        : ($connection['from_h3_index_res14'] ?? NULL)
+    );
+    if ($origin_h3 !== NULL) {
+      $capability['origin_h3_index_res14'] = $origin_h3;
+    }
+    if ($target_h3 !== NULL) {
+      $capability['target_h3_index_res14'] = $target_h3;
+    }
     if ($destination_dungeon_id !== '' && $destination_dungeon_id !== $origin_dungeon_id) {
       $capability['destination_dungeon_id'] = $destination_dungeon_id;
       $capability['dungeon_switch'] = [
@@ -533,8 +549,24 @@ class NavigationService {
         'target_room_id' => $target_room_id,
         'next_room_id' => '',
       ];
+      if ($target_h3 !== NULL) {
+        $capability['dungeon_switch']['target_h3_index_res14'] = $target_h3;
+      }
     }
     return $capability;
+  }
+
+  /**
+   * Normalize an optional R14 H3 connector endpoint.
+   */
+  protected function normalizeH3Index(mixed $index): ?string {
+    if ($index === NULL || $index === '') {
+      return NULL;
+    }
+    if (!is_string($index) || !preg_match('/^[a-f0-9]{15}$/iD', $index)) {
+      throw new \UnexpectedValueException('Navigation connector has an invalid R14 H3 endpoint.');
+    }
+    return strtolower($index);
   }
 
   /**

@@ -1693,6 +1693,18 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
           $dc_tr = ($age_dc[$age_tr] ?? $age_dc['today'])
                  + ($terrain_mod[$terrain_tr] ?? $terrain_mod['default']);
         }
+        if ($this->combatEffectModifier !== NULL) {
+          $tracked_entity_id = (string) (
+            $params['tracked_entity_id']
+            ?? $params['trail_entity_id']
+            ?? $target_id
+            ?? $trail_id_tr
+          );
+          $dc_tr = $this->combatEffectModifier->resolveTrackingDc(
+            $tracked_entity_id,
+            $dc_tr
+          );
+        }
 
         $survival_tr = (int) ($params['survival_bonus'] ?? $params['skill_bonus'] ?? 0);
         $d20_tr      = $this->numberGenerationService->rollPathfinderDie(20);

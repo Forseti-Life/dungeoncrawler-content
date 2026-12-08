@@ -27,7 +27,7 @@ final class GenerationVocabulary {
 
   public const LIGHTING_LEVELS = ['bright_light', 'dim_light', 'darkness', 'magical_darkness'];
   public const PLACEABLE_FAMILIES = ['actor', 'item', 'obstacle', 'trap', 'hazard'];
-  public const LINK_KINDS = ['hallway', 'archway', 'door', 'hatch', 'portcullis', 'secret_door', 'magical_barrier', 'collapsed', 'bridge', 'one_way_drop'];
+  public const LINK_KINDS = ['hallway', 'archway', 'door', 'hatch', 'portcullis', 'secret_door', 'magical_barrier', 'collapsed', 'bridge', 'stairs', 'one_way_drop'];
   public const LINK_DIRECTIONS = ['bidirectional', 'one_way'];
   public const LINK_STATES = ['open', 'closed', 'locked', 'barred', 'trapped', 'triggered', 'destroyed'];
   public const ITEM_TYPES = ['weapon', 'armor', 'shield', 'consumable', 'potion', 'scroll', 'wand', 'talisman', 'worn_item', 'held_item', 'material', 'adventuring_gear', 'relic', 'artifact', 'magic_item', 'collectible_item', 'quest_item', 'vehicle'];

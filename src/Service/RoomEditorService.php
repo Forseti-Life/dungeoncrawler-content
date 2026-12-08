@@ -25,8 +25,12 @@ class RoomEditorService {
   private const TERRAIN_TYPES = [
     'stone_floor', 'rough_stone', 'smooth_stone', 'dirt', 'mud', 'sand', 'snow',
     'water_shallow', 'water_deep', 'ice', 'lava', 'fungal_growth', 'bone',
-    'crystal', 'metal_grate', 'wooden_floor', 'carpet', 'rubble', 'void', 'wall',
+    'crystal', 'metal_grate', 'wooden_floor', 'carpet', 'rubble', 'stairs',
+    // Keep legacy labels valid for already-published room aggregates.
+    'stairs_up', 'stairs_down', 'noplatform', 'open_air', 'void', 'wall',
   ];
+
+  private const FLOORLESS_TERRAINS = ['noplatform', 'open_air', 'void'];
 
   /**
    * Families an area shape may place; actors keep their own tools.
@@ -2056,6 +2060,12 @@ class RoomEditorService {
             throw new \DomainException('hex_not_found');
           }
           $room['hexes'][$index]['terrain_type'] = $terrain;
+          if (in_array($terrain, self::FLOORLESS_TERRAINS, TRUE)) {
+            unset($room['hexes'][$index]['floor_bottom_elevation_ft']);
+          }
+          else {
+            $room['hexes'][$index]['floor_bottom_elevation_ft'] ??= $room['hexes'][$index]['elevation_ft'];
+          }
         }
         break;
 
@@ -2067,9 +2077,17 @@ class RoomEditorService {
         if ($index === NULL) {
           throw new \DomainException('hex_not_found');
         }
+        $previous_elevation = $room['hexes'][$index]['elevation_ft'] ?? 0;
+        $previous_bottom = $room['hexes'][$index]['floor_bottom_elevation_ft'] ?? NULL;
         $room['hexes'][$index] = $this->mergeHexFixedData($room['hexes'][$index], $payload['hex']);
         if ($type === 'set_hex_terrain') {
           $room['hexes'][$index]['terrain_type'] = (string) ($payload['terrain_type'] ?? '');
+          if (in_array($room['hexes'][$index]['terrain_type'], self::FLOORLESS_TERRAINS, TRUE)) {
+            unset($room['hexes'][$index]['floor_bottom_elevation_ft']);
+          }
+          else {
+            $room['hexes'][$index]['floor_bottom_elevation_ft'] ??= $room['hexes'][$index]['elevation_ft'];
+          }
         }
         else {
           if (!isset($payload['elevation_ft'])
@@ -2079,6 +2097,17 @@ class RoomEditorService {
             throw new \InvalidArgumentException('hex_elevation_invalid');
           }
           $room['hexes'][$index]['elevation_ft'] = $payload['elevation_ft'];
+          if (!in_array($room['hexes'][$index]['terrain_type'], self::FLOORLESS_TERRAINS, TRUE)) {
+            if (array_key_exists('floor_bottom_elevation_ft', $payload)) {
+              $room['hexes'][$index]['floor_bottom_elevation_ft'] = $payload['floor_bottom_elevation_ft'];
+            }
+            elseif (is_int($previous_bottom)) {
+              $room['hexes'][$index]['floor_bottom_elevation_ft'] = $payload['elevation_ft'] - ($previous_elevation - $previous_bottom);
+            }
+            else {
+              $room['hexes'][$index]['floor_bottom_elevation_ft'] = $payload['elevation_ft'];
+            }
+          }
         }
         break;
 
@@ -3287,7 +3316,7 @@ class RoomEditorService {
         throw new \InvalidArgumentException('port_invalid');
       }
     }
-    elseif (!in_array($port['kind'], ['hallway', 'archway', 'door', 'hatch', 'portcullis', 'secret_door', 'magical_barrier', 'collapsed', 'bridge', 'one_way_drop'], TRUE)
+    elseif (!in_array($port['kind'], ['hallway', 'archway', 'door', 'hatch', 'portcullis', 'secret_door', 'magical_barrier', 'collapsed', 'bridge', 'stairs', 'one_way_drop'], TRUE)
       || !in_array($port['direction'], ['bidirectional', 'one_way'], TRUE)
       || !in_array($port['default_state'], ['open', 'closed', 'locked', 'barred', 'trapped', 'triggered', 'destroyed'], TRUE)
       || !is_array($port['requirements'])

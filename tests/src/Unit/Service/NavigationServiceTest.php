@@ -268,6 +268,55 @@ class NavigationServiceTest extends UnitTestCase {
   }
 
   /**
+   * Cross-district connectors emit the existing map-switch contract both ways.
+   */
+  public function testCrossDungeonConnectorSwitchesBetweenNorthPoleLayers(): void {
+    $connection = [
+      'connection_id' => 'north-pole-level-connector',
+      'dungeon_id' => 'new-dungeon-fc96cdcf',
+      'from_dungeon_id' => 'new-dungeon-fc96cdcf',
+      'to_dungeon_id' => 'new-dungeon-79c43765',
+      'from_room_id' => 'northpole_arrival',
+      'to_room_id' => 'new-room-3a187b44',
+      'from_hex_q' => 2,
+      'from_hex_r' => 0,
+      'to_hex_q' => -4,
+      'to_hex_r' => 4,
+      'from_h3_index_res14' => '8e0326233ab03a7',
+      'to_h3_index_res14' => '8e0326233ab03a7',
+      'kind' => 'stairs',
+      'direction' => 'bidirectional',
+      'default_state' => 'open',
+      'is_discovered_default' => 1,
+    ];
+    $connector_service = $this->getMockBuilder(ConnectorDefinitionService::class)
+      ->disableOriginalConstructor()
+      ->onlyMethods(['loadCanonicalConnectorsForDungeon'])
+      ->getMock();
+    $connector_service->method('loadCanonicalConnectorsForDungeon')
+      ->willReturnCallback(static fn(): array => [$connection]);
+    $service = new NavigationService(NULL, $connector_service);
+
+    $upper = $service->buildNavigationCapabilities(
+      ['dungeon_id' => 'new-dungeon-fc96cdcf'],
+      'northpole_arrival',
+    );
+    $lower = $service->buildNavigationCapabilities(
+      ['dungeon_id' => 'new-dungeon-79c43765'],
+      'new-room-3a187b44',
+    );
+
+    $this->assertSame('new-room-3a187b44', $upper[0]['target_room_id']);
+    $this->assertSame('new-dungeon-79c43765', $upper[0]['dungeon_switch']['map_id']);
+    $this->assertSame(['q' => -4, 'r' => 4], $upper[0]['target_hex']);
+    $this->assertSame('8e0326233ab03a7', $upper[0]['dungeon_switch']['target_h3_index_res14']);
+    $this->assertSame('northpole_arrival', $lower[0]['target_room_id']);
+    $this->assertSame('new-dungeon-fc96cdcf', $lower[0]['dungeon_switch']['map_id']);
+    $this->assertSame(['q' => 2, 'r' => 0], $lower[0]['target_hex']);
+    $this->assertSame('8e0326233ab03a7', $lower[0]['dungeon_switch']['target_h3_index_res14']);
+  }
+
+  /**
    * Verifies connector-table rows are authoritative over payload fallback arrays.
    */
   public function testBuildNavigationCapabilitiesPrefersConnectorTableRows(): void {

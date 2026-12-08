@@ -40,6 +40,16 @@ trait EncounterNpcTurnCoordinatorTrait {
       },
       function (string $actor_id, array $pending_dialogue, array &$state, array &$dungeon, int $cid, string $decision_intent): array {
         return $this->resolvePendingEncounterDialogueTurn($actor_id, $pending_dialogue, $state, $dungeon, $cid, $decision_intent);
+      },
+      function (string $actor_id, array $parameters, array &$state, array &$dungeon, int $cid, int $eid): array {
+        return $this->routeDismissSpellIntentExecution(
+          $actor_id,
+          $parameters,
+          $state,
+          $eid,
+          $cid,
+          $dungeon
+        );
       }
     );
   }

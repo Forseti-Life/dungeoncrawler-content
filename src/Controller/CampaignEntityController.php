@@ -697,6 +697,7 @@ class CampaignEntityController extends ControllerBase {
           'characterId' => (int) $entity['character_id'],
           'locationType' => $location_type,
           'locationRef' => $location_ref,
+          'mapId' => $native_position['dungeon_id'] ?? NULL,
           'stateData' => $state_data,
           'hazardEvents' => $hazard_events,
         ],

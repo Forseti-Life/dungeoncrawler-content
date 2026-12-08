@@ -136,6 +136,36 @@ class DungeonEditorStatusTest extends TestCase {
     }
   }
 
+  public function testWorldLocationFiltersVisibleMapByCanonicalWorldAndSignedLevel(): void {
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('districtLocationCatalog')->willReturn([
+      ['dungeon_id' => 'underworld-lower', 'name' => 'Lower', 'status' => 'published', 'map_context_id' => 'map', 'world_id' => 'Underdark', 'level_id' => -2, 'h3_cell' => '8a0326233ab7fff'],
+      ['dungeon_id' => 'underworld-baseline', 'name' => 'Baseline', 'status' => 'published', 'map_context_id' => 'map', 'world_id' => 'Underdark', 'level_id' => 0, 'h3_cell' => '8a0326233ab7fff'],
+      ['dungeon_id' => 'surface', 'name' => 'Surface', 'status' => 'published', 'map_context_id' => 'map', 'world_id' => 'Forseti', 'level_id' => -2, 'h3_cell' => '8a0326233ab7fff'],
+    ]);
+    $controller = new DungeonEditorController(
+      $editor,
+      $this->createMock(CsrfTokenGenerator::class),
+      $this->createMock(CacheBackendInterface::class),
+    );
+
+    $response = $controller->districtLocations(Request::create('/', 'GET', [
+      'cell' => '8a0326233ab7fff',
+      'world_id' => 'Underdark',
+      'level_id' => '-2',
+    ]));
+    $this->assertSame(200, $response->getStatusCode());
+    $data = json_decode($response->getContent(), TRUE, 512, JSON_THROW_ON_ERROR)['data'];
+    $this->assertCount(3, $data['districts']);
+    $this->assertSame(['underworld-lower'], array_column($data['district_groups'], 'dungeon_id'));
+
+    $invalid = $controller->districtLocations(Request::create('/', 'GET', [
+      'cell' => '8a0326233ab7fff',
+      'world_id' => 'Underdark',
+    ]));
+    $this->assertSame(400, $invalid->getStatusCode());
+  }
+
   public function testWorldOverviewIncludesNonAdjacentLinkedDistrictsAndTheirNeighbors(): void {
     $editor = $this->createMock(DungeonEditorService::class);
     $near = '8a0326233ab7fff';
@@ -194,7 +224,7 @@ class DungeonEditorStatusTest extends TestCase {
   /**
    * Preview includes occupancy from drafts hidden from the current user.
    */
-  public function testDistrictRelocationPreviewChecksAllDraftOccupancy(): void {
+  public function testDistrictRelocationPreviewChecksOccupancyAcrossMapContexts(): void {
     $source_anchor = H3SpatialHelper::latLngToH3Index(90.0, 0.0, 14);
     $source_cell = H3SpatialHelper::h3CellParent($source_anchor, 10);
     $target = '8a032623314ffff';
@@ -203,14 +233,46 @@ class DungeonEditorStatusTest extends TestCase {
       'h3_cell' => $source_cell,
       'h3_anchor' => $source_anchor,
       'map_context_id' => 'world',
+      'world_id' => 'Underdark',
+      'level_id' => -2,
     ];
     $service = $this->createPartialMock(DungeonEditorService::class, ['districtLocationCatalog']);
     $service->method('districtLocationCatalog')->willReturnCallback(static fn(bool $all = FALSE): array => $all
-      ? [$source, ['h3_cell' => $target, 'map_context_id' => 'world']]
+      ? [$source, ['h3_cell' => $target, 'map_context_id' => 'other-map', 'world_id' => 'Underdark', 'level_id' => -2]]
       : [$source]);
     $result = $service->districtRelocationPreview('north', $source_cell, 'world', $target);
     $this->assertTrue($result['target_occupied']);
+    $this->assertSame('Underdark', $result['world_id']);
+    $this->assertSame(-2, $result['level_id']);
     $this->assertTrue($result['geometry']['same_offsets']);
+  }
+
+  public function testDistrictRelocationPreviewIgnoresOtherWorldAndLevelOccupants(): void {
+    $source_anchor = H3SpatialHelper::latLngToH3Index(90.0, 0.0, 14);
+    $source_cell = H3SpatialHelper::h3CellParent($source_anchor, 10);
+    $target = '8a032623314ffff';
+    $source = [
+      'dungeon_id' => 'north',
+      'h3_cell' => $source_cell,
+      'h3_anchor' => $source_anchor,
+      'map_context_id' => 'world',
+      'world_id' => 'Underdark',
+      'level_id' => -2,
+    ];
+    $service = $this->createPartialMock(DungeonEditorService::class, ['districtLocationCatalog']);
+    $service->method('districtLocationCatalog')->willReturnCallback(static fn(bool $all = FALSE): array => $all
+      ? [$source, [
+        'h3_cell' => $target,
+        'map_context_id' => 'world',
+        'world_id' => 'Forseti',
+        'level_id' => -2,
+      ]]
+      : [$source]);
+
+    $result = $service->districtRelocationPreview('north', $source_cell, 'world', $target);
+    $this->assertFalse($result['target_occupied']);
+    $this->assertSame('Underdark', $result['world_id']);
+    $this->assertSame(-2, $result['level_id']);
   }
 
   /**
@@ -309,7 +371,13 @@ class DungeonEditorStatusTest extends TestCase {
         'room_placements' => $placements,
         'port_links' => [],
         'regions' => [],
-        'metadata' => ['tags' => [], 'provenance' => ['source' => 'test'], 'catalog_version' => str_repeat('a', 64)],
+        'metadata' => [
+          'tags' => [],
+          'provenance' => ['source' => 'test'],
+          'catalog_version' => str_repeat('a', 64),
+          'world_id' => 'Forseti',
+          'level_id' => 0,
+        ],
       ],
     ];
   }
@@ -337,7 +405,14 @@ class DungeonEditorStatusTest extends TestCase {
       'description' => 'A district at the pole.',
       'theme' => 'snow',
       'kind' => 'district',
-      'metadata' => ['tags' => [], 'provenance' => ['source' => 'test'], 'catalog_version' => str_repeat('a', 64), 'h3_origin' => ['latitude' => 90.0, 'longitude' => 0.0]],
+      'metadata' => [
+        'tags' => [],
+        'provenance' => ['source' => 'test'],
+        'catalog_version' => str_repeat('a', 64),
+        'world_id' => 'Forseti',
+        'level_id' => 0,
+        'h3_origin' => ['latitude' => 90.0, 'longitude' => 0.0],
+      ],
     ], [$placement]);
     $codes = array_column($service->validateAggregate($draft, 'publication')['findings'], 'code');
     $this->assertNotContains('district_footprint_origin_mismatch', $codes);
@@ -380,7 +455,12 @@ class DungeonEditorStatusTest extends TestCase {
             'name' => 'Pole',
             'kind' => 'district',
             'published_version_id' => 'published',
-            'metadata' => ['h3_origin' => ['latitude' => 90.0, 'longitude' => 0.0], 'map_context_id' => 'world'],
+            'metadata' => [
+              'h3_origin' => ['latitude' => 90.0, 'longitude' => 0.0],
+              'map_context_id' => 'world',
+              'world_id' => 'Underdark',
+              'level_id' => -2,
+            ],
           ],
           [
             'dungeon_id' => 'other',
@@ -403,7 +483,12 @@ class DungeonEditorStatusTest extends TestCase {
             'name' => 'Draft',
             'kind' => 'district',
             'status' => 'active',
-            'metadata' => ['h3_origin' => ['latitude' => 0.0, 'longitude' => 0.0], 'map_context_id' => 'other-world'],
+            'metadata' => [
+              'h3_origin' => ['latitude' => 0.0, 'longitude' => 0.0],
+              'map_context_id' => 'other-world',
+              'world_id' => 'Forseti',
+              'level_id' => 0,
+            ],
           ],
         ];
       }
@@ -413,10 +498,58 @@ class DungeonEditorStatusTest extends TestCase {
     $this->assertSame(42, $service->requestedAuthor);
     $this->assertCount(2, $catalog);
     $this->assertSame('world', $catalog[0]['map_context_id']);
+    $this->assertSame('Underdark', $catalog[0]['world_id']);
+    $this->assertSame(-2, $catalog[0]['level_id']);
     $anchor = H3SpatialHelper::latLngToH3Index(90.0, 0.0, 14);
     $this->assertSame(H3SpatialHelper::h3CellParent($anchor, 10), $catalog[0]['h3_cell']);
     $this->assertSame('other-world', $catalog[1]['map_context_id']);
     $this->assertSame('draft', $catalog[1]['status']);
+  }
+
+  public function testDistrictWorldPlacementReportsLayerAndConflictsAcrossMapContexts(): void {
+    $cell = H3SpatialHelper::h3CellParent(H3SpatialHelper::latLngToH3Index(90.0, 0.0, 14), 10);
+    $catalog = [
+      ['dungeon_id' => 'same-layer', 'map_context_id' => 'map-a', 'world_id' => 'Underdark', 'level_id' => -2, 'h3_cell' => $cell],
+      ['dungeon_id' => 'other-world', 'map_context_id' => 'map-a', 'world_id' => 'Forseti', 'level_id' => -2, 'h3_cell' => $cell],
+      ['dungeon_id' => 'other-level', 'map_context_id' => 'map-a', 'world_id' => 'Underdark', 'level_id' => -1, 'h3_cell' => $cell],
+      ['dungeon_id' => 'other-context', 'map_context_id' => 'map-b', 'world_id' => 'Underdark', 'level_id' => -2, 'h3_cell' => $cell],
+    ];
+    $service = $this->createPartialMock(DungeonEditorService::class, ['districtLocationCatalog']);
+    $service->method('districtLocationCatalog')->willReturn($catalog);
+    $aggregate = [
+      'kind' => 'district',
+      'metadata' => [
+        'h3_origin' => ['latitude' => 90.0, 'longitude' => 0.0],
+        'map_context_id' => 'map-a',
+        'world_id' => 'Underdark',
+        'level_id' => -2,
+      ],
+    ];
+
+    $placement = $service->districtWorldPlacement('candidate', $aggregate);
+    $this->assertSame('map-a', $placement['map_context_id']);
+    $this->assertSame('Underdark', $placement['world_id']);
+    $this->assertSame(-2, $placement['level_id']);
+    $this->assertSame(['same-layer', 'other-context'], $placement['conflicts']);
+  }
+
+  public function testDistrictWorldPlacementWithoutMapContextStillUsesWorldLayerIdentity(): void {
+    $cell = H3SpatialHelper::h3CellParent(H3SpatialHelper::latLngToH3Index(90.0, 0.0, 14), 10);
+    $service = $this->createPartialMock(DungeonEditorService::class, ['districtLocationCatalog']);
+    $service->method('districtLocationCatalog')->willReturn([]);
+    $placement = $service->districtWorldPlacement('ungrouped', [
+      'kind' => 'district',
+      'metadata' => [
+        'h3_origin' => ['latitude' => 90.0, 'longitude' => 0.0],
+        'world_id' => 'Underdark',
+        'level_id' => -2,
+      ],
+    ]);
+
+    $this->assertSame($cell, $placement['h3_cell']);
+    $this->assertNull($placement['map_context_id']);
+    $this->assertTrue($placement['placed']);
+    $this->assertTrue($placement['canonical_mapping']);
   }
 
   /**
@@ -430,10 +563,41 @@ class DungeonEditorStatusTest extends TestCase {
     $service->createLocatedDistrictDraft($cell, 'world', 'District');
   }
 
+  public function testLocatedDistrictEndpointPassesCanonicalLayerIdentity(): void {
+    $cell = H3SpatialHelper::h3CellParent(H3SpatialHelper::latLngToH3Index(90.0, 0.0, 14), 10);
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->expects($this->once())
+      ->method('createLocatedDistrictDraft')
+      ->with($cell, 'map-a', 'District', 'Underdark', -3)
+      ->willReturn(['dungeon' => ['dungeon_id' => 'district']]);
+    $csrf = $this->createMock(CsrfTokenGenerator::class);
+    $csrf->method('validate')->willReturn(TRUE);
+    $controller = new DungeonEditorController($editor, $csrf, $this->createMock(CacheBackendInterface::class));
+    $request = Request::create(
+      '/',
+      'POST',
+      [],
+      [],
+      [],
+      ['CONTENT_TYPE' => 'application/json', 'HTTP_X_CSRF_TOKEN' => 'valid'],
+      json_encode([
+        'kind' => 'district',
+        'h3_cell' => $cell,
+        'map_context_id' => 'map-a',
+        'world_id' => 'Underdark',
+        'level_id' => -3,
+        'name' => 'District',
+      ], JSON_THROW_ON_ERROR),
+    );
+
+    $response = $controller->createDraft($request);
+    $this->assertSame(201, $response->getStatusCode());
+  }
+
   /**
-   * A cell may be used in a different context, but not twice in one.
+   * A cell is occupied only within the same map context, world and level.
    */
-  public function testLocatedDistrictRejectsOccupiedWorldCells(): void {
+  public function testLocatedDistrictOccupancyIsScopedByContextWorldAndLevel(): void {
     $cell = H3SpatialHelper::h3CellParent(H3SpatialHelper::latLngToH3Index(90.0, 0.0, 14), 10);
     $service = new class(
       $this->createMock(Connection::class),
@@ -456,20 +620,37 @@ class DungeonEditorStatusTest extends TestCase {
        * {@inheritdoc}
        */
       public function districtLocationCatalog(bool $include_all_drafts = FALSE): array {
-        return [['h3_cell' => $this->cell, 'map_context_id' => 'world']];
+        return [[
+          'h3_cell' => $this->cell,
+          'map_context_id' => 'world',
+          'world_id' => 'Forseti',
+          'level_id' => 0,
+        ]];
       }
 
       /**
        * {@inheritdoc}
        */
-      public function createDistrictDraft(?array $origin = NULL, ?string $map_context_id = NULL, string $name = 'Untitled District'): array {
-        return ['origin' => $origin, 'context' => $map_context_id, 'name' => $name];
+      public function createDistrictDraft(
+        ?array $origin = NULL,
+        ?string $map_context_id = NULL,
+        string $name = 'Untitled District',
+        string $world_id = self::DEFAULT_DISTRICT_WORLD_ID,
+        int $level_id = 0,
+      ): array {
+        return [
+          'origin' => $origin,
+          'context' => $map_context_id,
+          'name' => $name,
+          'world_id' => $world_id,
+          'level_id' => $level_id,
+        ];
       }
 
     };
     $lock = $this->createMock(LockBackendInterface::class);
-    $lock->expects($this->exactly(2))->method('acquire')->willReturn(TRUE);
-    $lock->expects($this->exactly(2))->method('release');
+    $lock->expects($this->exactly(4))->method('acquire')->willReturn(TRUE);
+    $lock->expects($this->exactly(4))->method('release');
     $previous = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
     $container = new ContainerBuilder();
     $container->set('lock', $lock);
@@ -477,15 +658,24 @@ class DungeonEditorStatusTest extends TestCase {
     try {
       try {
         $service->createLocatedDistrictDraft($cell, 'world', 'Duplicate');
-        $this->fail('An occupied cell in the same world must be rejected.');
+        $this->fail('An occupied canonical world-layer cell must be rejected.');
       }
       catch (\DomainException $error) {
         $this->assertSame('district_location_occupied', $error->getMessage());
       }
-      $draft = $service->createLocatedDistrictDraft($cell, 'other-world', 'Other World');
-      $anchor = H3SpatialHelper::latLngToH3Index($draft['origin']['latitude'], $draft['origin']['longitude'], 14);
-      $this->assertSame($cell, H3SpatialHelper::h3CellParent($anchor, 10));
-      $this->assertSame('other-world', $draft['context']);
+      $other_world = $service->createLocatedDistrictDraft($cell, 'world', 'Other World', 'OtherWorld', 0);
+      $other_level = $service->createLocatedDistrictDraft($cell, 'world', 'Other Level', 'Forseti', -1);
+      $this->assertSame('OtherWorld', $other_world['world_id']);
+      $this->assertSame(0, $other_world['level_id']);
+      $this->assertSame('Forseti', $other_level['world_id']);
+      $this->assertSame(-1, $other_level['level_id']);
+      try {
+        $service->createLocatedDistrictDraft($cell, 'other-world', 'Other Context');
+        $this->fail('Changing map context must not bypass canonical world-layer cell uniqueness.');
+      }
+      catch (\DomainException $error) {
+        $this->assertSame('district_location_occupied', $error->getMessage());
+      }
     }
     finally {
       if ($previous !== NULL) {
@@ -568,6 +758,19 @@ class DungeonEditorStatusTest extends TestCase {
     $finding = array_values(array_filter($validation['findings'], static fn(array $item): bool => $item['code'] === 'placement_version_unresolved'));
     $this->assertCount(1, $finding);
     $this->assertStringContainsString('different room', $finding[0]['message']);
+  }
+
+  public function testDistrictPublicationRequiresCanonicalH3Identity(): void {
+    $method = new \ReflectionMethod(
+      DungeonEditorService::class,
+      'assertDistrictPublicationIdentity'
+    );
+    $this->expectException(\DomainException::class);
+    $this->expectExceptionMessage('district_h3_identity_invalid');
+    $method->invoke($this->service([]), [
+      'kind' => 'district',
+      'metadata' => ['map_context_id' => 'northpole'],
+    ]);
   }
 
   public function testStorylineEntranceCanDifferFromDungeonDefaultButMustBePlaced(): void {

@@ -78,6 +78,79 @@ class MovementResolverServiceTest extends UnitTestCase {
     $this->assertTrue($this->resolver->isPassable(['q' => 0, 'r' => 0], $this->dungeonWithHexes([$hex])));
   }
 
+  public function testMorphPolicySuppliesFlightSpeed(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'id' => 47,
+      'definition_id' => 'spell-wild-morph',
+      'value_payload' => [
+        'kind' => 'temporary_grant_set',
+        'condition_names' => ['Soaring Shape'],
+        'fly_speed_ft' => 30,
+      ],
+    ]]);
+    $modifier = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+    $resolver = new MovementResolverService(
+      new HexUtilityService(),
+      NULL,
+      $modifier
+    );
+
+    $this->assertSame(30, $resolver->getCreatureSpeed([
+      'entity_id' => 'druid',
+      'entity_ref' => json_encode([
+        'speeds' => [],
+      ]),
+    ], 'fly'));
+  }
+
+  public function testBelievedTerrainIllusionAddsDifficultTerrainCost(): void {
+    $lifecycle = $this->createMock(EffectLifecycleService::class);
+    $lifecycle->method('activeTargetEffects')->willReturn([[
+      'id' => 52,
+      'effect_instance_id' => 'eff_warped',
+      'value_payload' => [
+        'kind' => 'terrain_illusion',
+        'difficult_terrain' => TRUE,
+      ],
+    ]]);
+    $modifier = new CombatEffectModifierService(
+      $lifecycle,
+      new EffectRollModifierService(
+        new NumberGenerationService(),
+        new CombatCalculator()
+      )
+    );
+    $resolver = new MovementResolverService(
+      new HexUtilityService(),
+      NULL,
+      $modifier
+    );
+    $scope = $this->dungeonWithHexes([
+      $this->hex(1, 0),
+    ]);
+    $scope['participant'] = [
+      'entity_id' => 'observer',
+      'entity_ref' => '{}',
+    ];
+    $scope['game_state'] = [];
+
+    $cost = $resolver->calculateMovementCost(
+      ['q' => 0, 'r' => 0],
+      ['q' => 1, 'r' => 0],
+      $scope
+    );
+
+    $this->assertSame(10, $cost['cost']);
+    $this->assertSame('difficult', $cost['terrain_type']);
+  }
+
   /**
    * Selects the target or the nearest passable, unoccupied room hex.
    */
@@ -609,7 +682,27 @@ class MovementResolverServiceTest extends UnitTestCase {
       ['water'],
       ['packed_dirt'],
       ['lava_hazard'],
+      ['stairs'],
+      ['stairs_up'],
+      ['stairs_down'],
     ];
+  }
+
+  /**
+   * A three-cell stair run keeps the gap cell unavailable to movement.
+   *
+   * @covers ::isPassable
+   */
+  public function testThreeHexStairRunPassability(): void {
+    $dungeon = $this->dungeonWithHexes([
+      $this->hex(0, 0, 'stairs'),
+      $this->hex(1, 0, 'noplatform'),
+      $this->hex(2, 0, 'stairs'),
+    ]);
+
+    $this->assertTrue($this->resolver->isPassable(['q' => 0, 'r' => 0], $dungeon));
+    $this->assertFalse($this->resolver->isPassable(['q' => 1, 'r' => 0], $dungeon));
+    $this->assertTrue($this->resolver->isPassable(['q' => 2, 'r' => 0], $dungeon));
   }
 
   /**
@@ -629,6 +722,16 @@ class MovementResolverServiceTest extends UnitTestCase {
    */
   public function testSolidTerrainIsImpassable(): void {
     $dungeon = $this->dungeonWithHexes([$this->hex(0, 0, 'wall')]);
+    $this->assertFalse($this->resolver->isPassable(['q' => 0, 'r' => 0], $dungeon));
+  }
+
+  /**
+   * Open air marks a 20-foot-or-greater drop, not a walkable surface.
+   *
+   * @covers ::isPassable
+   */
+  public function testOpenAirIsImpassableToOrdinaryMovement(): void {
+    $dungeon = $this->dungeonWithHexes([$this->hex(0, 0, 'open_air')]);
     $this->assertFalse($this->resolver->isPassable(['q' => 0, 'r' => 0], $dungeon));
   }
 

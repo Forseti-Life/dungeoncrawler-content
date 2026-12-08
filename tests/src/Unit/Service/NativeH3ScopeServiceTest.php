@@ -306,7 +306,9 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
     $other = H3SpatialHelper::latLngToH3Index(45.0, 45.0, 14);
     $service = $this->createScopeService(0, '{}', [$cell], 1, 'world-a', [
       ['id' => 'same', 'campaign' => 7, 'context' => 'world-a', 'cell' => $neighbor, 'extra_cells' => [$outside_neighbor]],
-      ['id' => 'different', 'campaign' => 7, 'context' => 'world-b', 'cell' => $neighbor],
+      ['id' => 'different-world', 'campaign' => 7, 'context' => 'world-a', 'world_id' => 'world-b', 'cell' => $neighbor],
+      ['id' => 'different-level', 'campaign' => 7, 'context' => 'world-a', 'level_id' => -1, 'cell' => $neighbor],
+      ['id' => 'different-context', 'campaign' => 7, 'context' => 'world-b', 'cell' => $neighbor],
       ['id' => 'foreign', 'campaign' => 8, 'context' => 'world-a', 'cell' => $neighbor],
       ['id' => 'far', 'campaign' => 7, 'context' => 'world-a', 'cell' => $other],
     ]);
@@ -315,10 +317,20 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
     self::assertArrayHasKey('same-room', $scope['cells_by_room']);
     self::assertSame('district', $scope['room_dungeons']['room']);
     self::assertSame('same', $scope['room_dungeons']['same-room']);
+    self::assertSame([-1 => ['different-level']], $scope['adjacent_dungeon_ids']);
     self::assertArrayNotHasKey($outside_neighbor, $scope['cells_by_room']['same-room']);
-    self::assertArrayNotHasKey('different-room', $scope['cells_by_room']);
+    self::assertArrayNotHasKey('different-world-room', $scope['cells_by_room']);
+    self::assertArrayNotHasKey('different-level-room', $scope['cells_by_room']);
+    self::assertArrayNotHasKey('different-context-room', $scope['cells_by_room']);
     self::assertArrayNotHasKey('foreign-room', $scope['cells_by_room']);
     self::assertArrayNotHasKey('far-room', $scope['cells_by_room']);
+  }
+
+  public function testScopeLoadsOnlyImmediateAdjacentLayers(): void {
+    $method = new \ReflectionMethod(NativeH3ScopeService::class, 'adjacentLayerLevels');
+    self::assertSame([-1, 0, 1], $method->invoke(NULL, 0));
+    self::assertSame([-2, -1, 0], $method->invoke(NULL, -1));
+    self::assertSame([PHP_INT_MAX - 1, PHP_INT_MAX], $method->invoke(NULL, PHP_INT_MAX));
   }
 
   public function testScopeWithoutAuthoredContextDoesNotJoinNearbyDistricts(): void {
@@ -360,6 +372,7 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
     array $additional_dungeons = [],
     string $actor_type = 'pc',
     ?string $indexed_chunk_override = NULL,
+    ?NativeH3DistrictLoader $district_loader = NULL,
   ): NativeH3ScopeService {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
@@ -367,10 +380,17 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, location_type TEXT, location_ref TEXT, last_room_id TEXT, position_q INTEGER, position_r INTEGER, is_active INTEGER, type TEXT)');
     $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT)');
     $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (id INTEGER PRIMARY KEY, dungeon_id TEXT, room_id TEXT, h3_index TEXT, h3_chunk_res11 TEXT, source_q INTEGER, source_r INTEGER, cell_role TEXT, h3_resolution INTEGER, metadata TEXT)');
+    $canonical_metadata = [
+      'world_id' => 'world-a',
+      'level_id' => 0,
+    ];
+    if ($context !== NULL) {
+      $canonical_metadata['map_context_id'] = $context;
+    }
     $database->insert('dc_campaign_maps')->fields([
       'campaign_id' => 7,
       'dungeon_id' => 'district',
-      'dungeon_data' => json_encode(['hex_map' => ['metadata' => ['canonical_metadata' => ['map_context_id' => $context]]]], JSON_THROW_ON_ERROR),
+      'dungeon_data' => json_encode(['hex_map' => ['metadata' => ['canonical_metadata' => $canonical_metadata]]], JSON_THROW_ON_ERROR),
     ])->execute();
     $database->insert('dc_campaign_characters')->fields([
       'id' => 8,
@@ -410,7 +430,11 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
       $database->insert('dc_campaign_maps')->fields([
         'campaign_id' => $district['campaign'],
         'dungeon_id' => $district['id'],
-        'dungeon_data' => json_encode(['hex_map' => ['metadata' => ['canonical_metadata' => ['map_context_id' => $district['context']]]]], JSON_THROW_ON_ERROR),
+        'dungeon_data' => json_encode(['hex_map' => ['metadata' => ['canonical_metadata' => [
+          'world_id' => $district['world_id'] ?? 'world-a',
+          'level_id' => $district['level_id'] ?? 0,
+          'map_context_id' => $district['context'],
+        ]]]], JSON_THROW_ON_ERROR),
       ])->execute();
       $database->insert('dc_campaign_districts')->fields([
         'campaign_id' => $district['campaign'],
@@ -452,7 +476,7 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
       $this->createMock(EncounterStateService::class),
       $this->createMock(CanonicalProjectionService::class),
       $positions,
-      $this->createMock(NativeH3DistrictLoader::class),
+      $district_loader ?? $this->createMock(NativeH3DistrictLoader::class),
     );
     return $service;
   }

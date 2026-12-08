@@ -47,6 +47,31 @@ class DungeonEditorGmContractTest extends TestCase {
     $this->assertSame(['changes' => ['name' => 'District', 'metadata' => ['map_context_id' => 'world-a']]], $result['command_plan']['steps'][0]['payload']);
   }
 
+  public function testSetMetadataPlansCanonicalWorldAndSignedLevelSeparatelyFromMapContext(): void {
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('describe')->willReturn([]);
+    $editor->method('getDraft')->willReturn(['revision' => 3]);
+    $context = new DungeonEditorGmToolContext('draft', 'editing', $editor, $this->createMock(CanonicalDefinitionService::class));
+    $result = (new PlanDungeonCommandsTool())->execute([
+      'goal' => 'set_metadata',
+      'parameters' => [
+        'world_id' => 'Underdark',
+        'level_id' => -2,
+        'map_context_id' => 'continental-map',
+      ],
+    ], $context);
+
+    $this->assertSame([
+      'changes' => [
+        'metadata' => [
+          'map_context_id' => 'continental-map',
+          'world_id' => 'Underdark',
+          'level_id' => -2,
+        ],
+      ],
+    ], $result['command_plan']['steps'][0]['payload']);
+  }
+
   private const DUNGEON_TOOLS = [
     'load_dungeon_draft',
     'describe_validation_troubleshooting',
@@ -74,6 +99,7 @@ class DungeonEditorGmContractTest extends TestCase {
     'plan_canonical_definition_patch',
     'apply_dungeon_commands',
     'publish_dungeon_version',
+    'decide_dungeon_warnings',
   ];
 
   private function root(): string {
@@ -168,6 +194,9 @@ class DungeonEditorGmContractTest extends TestCase {
     $this->assertFalse($street['background_url']['required'], 'The GM may generate original district ground artwork.');
     $this->assertArrayHasKey('resize_room', $by_name, 'The GM can grow district ground for future rooms.');
     $this->assertArrayHasKey('prepare_district_navigation', $by_name, 'The GM can carve district access and block remaining ground in one operation.');
+    $this->assertArrayHasKey('create_district_slope_set', $by_name, 'The GM can author a connected stair profile on district ground.');
+    $slope_arguments = array_column($by_name['create_district_slope_set']['arguments'], NULL, 'name');
+    $this->assertTrue($slope_arguments['profile']['required']);
     $this->assertStringContainsString('never return only the last room as a proposal', $this->source('src/Service/EditorGm/EditorGmIntentParser.php'));
   }
 
