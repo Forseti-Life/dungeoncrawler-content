@@ -384,7 +384,7 @@ class InventoryContainerGuardTest extends TestCase {
     $db = new Connection(Connection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, uuid TEXT, instance_id TEXT, source_character_id INTEGER, state_data TEXT)');
     $db->query('CREATE TABLE {dc_storyline_actor_source_bindings} (campaign_character_id INTEGER PRIMARY KEY, actor_uuid TEXT, campaign_id INTEGER, instance_id TEXT, actor_id TEXT, source_character_id INTEGER, source_hash TEXT)');
-    $db->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT, item_id TEXT, location_type TEXT, location_ref TEXT, quantity INTEGER, state_data TEXT)');
+    $db->query("CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT, item_id TEXT, location_type TEXT, location_ref TEXT, position_world_id TEXT DEFAULT '', position_level_id INTEGER DEFAULT 0, position_h3 TEXT DEFAULT '', quantity INTEGER, state_data TEXT)");
     $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, source_content_id TEXT, source_version TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, content_type, content_id))');
     foreach ([1, 2] as $campaign) {
       $db->insert('dc_campaign_content_registry')->fields([

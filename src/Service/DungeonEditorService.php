@@ -6,6 +6,7 @@ use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\dungeoncrawler_content\Geometry\DistrictInfillPlanner;
+use Drupal\dungeoncrawler_content\Geometry\DistrictLevelTransition;
 use Drupal\dungeoncrawler_content\Geometry\PlacementRules;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementContainment;
@@ -109,6 +110,8 @@ class DungeonEditorService {
     'district_r10_id_conflict' => 'draft_command',
     'district_r10_id_missing' => 'draft_command',
     'district_r10_parent_mismatch' => 'draft_command',
+    'district_level_transition_missing' => 'room_editor',
+    'district_level_transition_endpoint_missing' => 'room_editor',
     'district_surface_not_compiled' => 'outside_editor',
     'district_surface_not_published' => 'outside_editor',
     'district_surface_compile_failed' => 'draft_command',
@@ -2522,6 +2525,7 @@ class DungeonEditorService {
 
       $this->database->delete('dungeoncrawler_content_connections')
         ->condition('dungeon_id', $dungeon_id)
+        ->isNull('to_dungeon_id')
         ->execute();
       foreach ($projected_rows as $projected_row) {
         $this->database->insert('dungeoncrawler_content_connections')
@@ -4185,6 +4189,240 @@ class DungeonEditorService {
   }
 
   /**
+   * Finds the authored aggregate on each adjacent canonical district level.
+   *
+   * @return list<array{draft_id:?string,dungeon_id:string,dungeon:array}>
+   */
+  protected function adjacentDistrictAggregates(array $dungeon): array {
+    if (($dungeon['kind'] ?? NULL) !== 'district') {
+      return [];
+    }
+    $origin = H3SpatialHelper::districtOrigin($dungeon);
+    $world_id = $dungeon['metadata']['world_id'] ?? NULL;
+    $level_id = $dungeon['metadata']['level_id'] ?? NULL;
+    if ($origin === NULL || !is_string($world_id) || !is_int($level_id)) {
+      return [];
+    }
+    $cell = H3SpatialHelper::h3CellParent(
+      H3SpatialHelper::latLngToH3Index(
+        (float) $origin['latitude'],
+        (float) $origin['longitude'],
+        H3SpatialHelper::TACTICAL_RESOLUTION,
+      ),
+      H3SpatialHelper::DISTRICT_RESOLUTION,
+    );
+    $candidate_ids = [];
+    foreach ($this->districtLocationCatalog(TRUE) as $location) {
+      $other_id = trim((string) ($location['dungeon_id'] ?? ''));
+      if ($other_id !== ''
+        && $other_id !== (string) ($dungeon['dungeon_id'] ?? '')
+        && ($location['world_id'] ?? NULL) === $world_id
+        && is_int($location['level_id'] ?? NULL)
+        && abs($location['level_id'] - $level_id) === 1
+        && strtolower(trim((string) ($location['h3_cell'] ?? ''))) === $cell) {
+        $candidate_ids[$other_id] = TRUE;
+      }
+    }
+    if ($candidate_ids === []) {
+      return [];
+    }
+    $drafts = [];
+    foreach ($this->listDrafts(NULL) as $draft) {
+      $id = (string) ($draft['dungeon_id'] ?? '');
+      if (isset($candidate_ids[$id]) && !isset($drafts[$id])) {
+        $drafts[$id] = $draft;
+      }
+    }
+    $result = [];
+    foreach (array_keys($candidate_ids) as $dungeon_id) {
+      if (isset($drafts[$dungeon_id])) {
+        $draft = $this->getDraft((string) $drafts[$dungeon_id]['draft_id']);
+        $result[] = [
+          'draft_id' => (string) $draft['draft_id'],
+          'dungeon_id' => $dungeon_id,
+          'dungeon' => $draft['dungeon'],
+        ];
+        continue;
+      }
+      $published = $this->openDungeon($dungeon_id, TRUE);
+      $result[] = [
+        'draft_id' => NULL,
+        'dungeon_id' => $dungeon_id,
+        'dungeon' => $published['dungeon'],
+      ];
+    }
+    return $result;
+  }
+
+  /**
+   * Errors on the level missing the reciprocal vertical transition.
+   */
+  protected function districtLevelTransitionFindings(array $dungeon): array {
+    if (($dungeon['kind'] ?? NULL) !== 'district') {
+      return [];
+    }
+    $origin = H3SpatialHelper::districtOrigin($dungeon);
+    if ($origin === NULL) {
+      return [];
+    }
+    $current = DistrictLevelTransition::hexes(
+      $dungeon,
+      fn(string $version_id): ?array => $this->roomVersion($version_id),
+    );
+    $findings = [];
+    foreach ($this->adjacentDistrictAggregates($dungeon) as $adjacent) {
+      $other = DistrictLevelTransition::hexes(
+        $adjacent['dungeon'],
+        fn(string $version_id): ?array => $this->roomVersion($version_id),
+      );
+      $current_dungeon_id = (string) $dungeon['dungeon_id'];
+      $other_dungeon_id = (string) $adjacent['dungeon_id'];
+      $world_id = (string) ($dungeon['metadata']['world_id'] ?? '');
+      $current_level = (int) ($dungeon['metadata']['level_id'] ?? 0);
+      $other_level = (int) ($adjacent['dungeon']['metadata']['level_id'] ?? 0);
+      $connectors = $this->levelTransitionConnectorRows(
+        $world_id,
+        $current_dungeon_id,
+        $other_dungeon_id,
+        $current_level,
+        $other_level,
+      );
+      $outgoing_current = $this->outgoingLevelTransitionH3(
+        $connectors,
+        $current_dungeon_id,
+        $current_level,
+        $other_dungeon_id,
+        $other_level,
+      );
+      $outgoing_other = $this->outgoingLevelTransitionH3(
+        $connectors,
+        $other_dungeon_id,
+        $other_level,
+        $current_dungeon_id,
+        $current_level,
+      );
+      foreach ([
+        [$current, $other, $outgoing_current, $current_dungeon_id, $current_level],
+        [$other, $current, $outgoing_other, $other_dungeon_id, $other_level],
+      ] as [$source_markers, $target_markers, $outgoing, $source_dungeon_id, $source_level]) {
+        if ($source_markers === []) {
+          continue;
+        }
+        if ($outgoing === []) {
+          $first = (string) array_key_first($source_markers);
+          $findings[] = $this->finding(
+            'error',
+            'district_level_transition_missing',
+            sprintf(
+              'District "%s" level %d has vertical stair geometry but no level-qualified connector to adjacent level %d.',
+              $source_dungeon_id,
+              $source_level,
+              $source_dungeon_id === $current_dungeon_id ? $other_level : $current_level,
+            ),
+            [[
+              'dungeon_id' => $source_dungeon_id,
+              'h3_index_res14' => $first,
+              'source_level_id' => $source_level,
+            ]],
+            H3SpatialHelper::h3CellOffset(
+              (string) H3SpatialHelper::latLngToH3Index(
+                (float) $origin['latitude'],
+                (float) $origin['longitude'],
+                H3SpatialHelper::TACTICAL_RESOLUTION,
+              ),
+              $first,
+            ),
+          );
+          continue;
+        }
+        foreach ($outgoing as $from_h3 => $to_h3) {
+          if (isset($source_markers[$from_h3]) && isset($target_markers[$to_h3])) {
+            continue;
+          }
+          $findings[] = $this->finding(
+            'error',
+            'district_level_transition_endpoint_missing',
+            sprintf(
+              'Level connector %s -> %s is not backed by vertical transition geometry on both district layers.',
+              $from_h3,
+              $to_h3,
+            ),
+            [[
+              'dungeon_id' => $source_dungeon_id,
+              'h3_index_res14' => $from_h3,
+              'target_h3_index_res14' => $to_h3,
+              'source_level_id' => $source_level,
+            ]],
+            H3SpatialHelper::h3CellOffset(
+              H3SpatialHelper::latLngToH3Index(
+                (float) $origin['latitude'],
+                (float) $origin['longitude'],
+                H3SpatialHelper::TACTICAL_RESOLUTION,
+              ),
+              $from_h3,
+            ),
+          );
+        }
+      }
+    }
+    return $findings;
+  }
+
+  protected function levelTransitionConnectorRows(
+    string $world_id,
+    string $current_dungeon_id,
+    string $other_dungeon_id,
+    int $current_level,
+    int $other_level,
+  ): array {
+    $query = $this->database->select('dungeoncrawler_content_connections', 'c');
+    $or = $query->orConditionGroup()
+      ->condition('dungeon_id', $current_dungeon_id)
+      ->condition('to_dungeon_id', $current_dungeon_id);
+    $result = $query->fields('c')
+      ->condition('world_id', $world_id)
+      ->condition('kind', 'stairs')
+      ->condition($or)
+      ->execute();
+    $rows = [];
+    while (($row = $result->fetchAssoc()) !== FALSE) {
+      if (in_array((string) $row['dungeon_id'], [$current_dungeon_id, $other_dungeon_id], TRUE)
+        && in_array((string) $row['to_dungeon_id'], [$current_dungeon_id, $other_dungeon_id], TRUE)
+        && (((int) $row['from_level_id'] === $current_level && (int) $row['to_level_id'] === $other_level)
+          || ((int) $row['from_level_id'] === $other_level && (int) $row['to_level_id'] === $current_level))) {
+        $rows[] = $row;
+      }
+    }
+    return $rows;
+  }
+
+  private function outgoingLevelTransitionH3(
+    array $connectors,
+    string $source_dungeon_id,
+    int $source_level,
+    string $target_dungeon_id,
+    int $target_level,
+  ): array {
+    $outgoing = [];
+    foreach ($connectors as $row) {
+      if ((string) $row['dungeon_id'] === $source_dungeon_id
+        && (string) $row['to_dungeon_id'] === $target_dungeon_id
+        && (int) $row['from_level_id'] === $source_level
+        && (int) $row['to_level_id'] === $target_level) {
+        $outgoing[(string) $row['from_h3_index_res14']] = (string) $row['to_h3_index_res14'];
+      }
+      elseif ((string) $row['to_dungeon_id'] === $source_dungeon_id
+        && (string) $row['dungeon_id'] === $target_dungeon_id
+        && (int) $row['to_level_id'] === $source_level
+        && (int) $row['from_level_id'] === $target_level
+        && (string) $row['direction'] === 'bidirectional') {
+        $outgoing[(string) $row['to_h3_index_res14']] = (string) $row['from_h3_index_res14'];
+      }
+    }
+    return $outgoing;
+  }
+
+  /**
    * Checks compilation without storing it, and published readiness for readers.
    */
   private function districtSurfaceFindings(array $draft, bool $require_publication, bool $placements_resolved): array {
@@ -4299,6 +4537,9 @@ class DungeonEditorService {
         ),
         [],
       );
+    }
+    if ($placements_resolved) {
+      $findings = [...$findings, ...$this->districtLevelTransitionFindings($dungeon)];
     }
     if ($require_publication) {
       if (($draft['status'] ?? '') === 'published') {

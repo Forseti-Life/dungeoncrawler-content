@@ -4,6 +4,7 @@ namespace Drupal\dungeoncrawler_content\Service\EditorGm;
 
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
+use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\BuildSiteFromStoryBriefTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\CreateLocatedDistrictTool;
@@ -30,6 +31,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\CarveDistrictCor
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\CreateDistrictSlopeSetTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\RingDistrictTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\PrepareDistrictNavigationTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\RepairDistrictLevelTransitionTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ResizeRoomTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ReflowDungeonTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\InspectDistrictTool;
@@ -87,6 +89,7 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
     ?CanonicalRoomBuildService $roomBuild = NULL,
     ?EditorSuiteService $suite = NULL,
     ?DistrictInstantiationService $districtInstantiation = NULL,
+    ?ConnectorDefinitionService $connectors = NULL,
   ) {
     $tools = [
       new LoadDungeonDraftTool(),
@@ -135,7 +138,11 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
       $tools[] = new MoveRoomPortTool($roomBuild);
       $tools[] = new PaintDistrictTerrainTool($roomBuild);
       $tools[] = new CreateDistrictSlopeSetTool($roomBuild);
-      $tools[] = new CreatePairedDistrictStairsTool($roomBuild);
+      if ($connectors === NULL) {
+        throw new \LogicException('Paired district stair authoring requires the canonical connector authority.');
+      }
+      $tools[] = new CreatePairedDistrictStairsTool($roomBuild, $connectors);
+      $tools[] = new RepairDistrictLevelTransitionTool($roomBuild, $uuid);
       $tools[] = new CarveDistrictCorridorTool($roomBuild);
       $tools[] = new PrepareDistrictNavigationTool($roomBuild);
       $tools[] = new RingDistrictTool($roomBuild);

@@ -420,8 +420,34 @@ class CanonicalRoomBuildService {
     if (!array_is_list($profile) || count($profile) < 3 || count($profile) > 100) {
       throw new \InvalidArgumentException('canonical_room_slope_profile_size_invalid');
     }
+    return $this->publishStairProfile($room_id, $profile, $publication_note, TRUE);
+  }
 
-    $result = $this->editPublishedRoom($room_id, $publication_note, function (array $draft, callable $command) use ($room_id, $profile): void {
+  /**
+   * Publishes the missing canonical side of one or more level-transition hexes.
+   *
+   * Unlike a room-local slope, a reciprocal landing may consist of a single
+   * hex. The district-level caller supplies the exact reciprocal elevation;
+   * local slope connectivity is not a requirement for a landing.
+   *
+   * @param list<array{q: int, r: int, elevation_ft: int}> $profile
+   *
+   * @return array<string, mixed>
+   */
+  public function createLevelTransitionSet(string $room_id, array $profile, string $publication_note): array {
+    if (!array_is_list($profile) || count($profile) < 1 || count($profile) > 100) {
+      throw new \InvalidArgumentException('canonical_room_level_transition_size_invalid');
+    }
+    return $this->publishStairProfile($room_id, $profile, $publication_note, FALSE);
+  }
+
+  private function publishStairProfile(
+    string $room_id,
+    array $profile,
+    string $publication_note,
+    bool $require_monotonic_slope,
+  ): array {
+    $result = $this->editPublishedRoom($room_id, $publication_note, function (array $draft, callable $command) use ($room_id, $profile, $require_monotonic_slope): void {
       $room_hexes = [];
       foreach ($draft['room']['hexes'] as $hex) {
         $room_hexes[RoomPlacementTransformer::hexKey($hex)] = $hex;
@@ -449,7 +475,7 @@ class CanonicalRoomBuildService {
         if (!isset($room_hexes[$key])) {
           throw new \DomainException(sprintf('canonical_room_hex_not_in_room:%s:%d,%d', $room_id, $point['q'], $point['r']));
         }
-        if ($previous !== NULL) {
+        if ($require_monotonic_slope && $previous !== NULL) {
           if (RoomPortEdgePolicy::hexDistance($previous, $coordinate) !== 1) {
             throw new \InvalidArgumentException('canonical_room_slope_profile_disconnected');
           }
@@ -481,14 +507,15 @@ class CanonicalRoomBuildService {
       }
     });
 
+    $elevations = array_column($profile, 'elevation_ft');
+    $minimum = min($elevations);
+    $maximum = max($elevations);
+    $lower = array_values(array_filter($profile, static fn(array $point): bool => $point['elevation_ft'] === $minimum))[0];
+    $higher = array_values(array_filter($profile, static fn(array $point): bool => $point['elevation_ft'] === $maximum))[0];
     return $result + [
       'slope_hexes' => count($profile),
-      'lower_endpoint' => $profile[0]['elevation_ft'] < $profile[array_key_last($profile)]['elevation_ft']
-        ? ['q' => $profile[0]['q'], 'r' => $profile[0]['r']]
-        : ['q' => $profile[array_key_last($profile)]['q'], 'r' => $profile[array_key_last($profile)]['r']],
-      'higher_endpoint' => $profile[0]['elevation_ft'] > $profile[array_key_last($profile)]['elevation_ft']
-        ? ['q' => $profile[0]['q'], 'r' => $profile[0]['r']]
-        : ['q' => $profile[array_key_last($profile)]['q'], 'r' => $profile[array_key_last($profile)]['r']],
+      'lower_endpoint' => ['q' => $lower['q'], 'r' => $lower['r']],
+      'higher_endpoint' => ['q' => $higher['q'], 'r' => $higher['r']],
     ];
   }
 

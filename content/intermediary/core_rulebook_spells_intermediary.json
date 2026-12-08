@@ -6954,6 +6954,23 @@
                 ],
                 "range": "none",
                 "area": "15-foot cone",
+                "area_options": [
+                    {
+                        "shape": "cone",
+                        "size_ft": 15
+                    }
+                ],
+                "targeting": "self_area",
+                "target_selection_policy": {
+                    "mode": "automatic",
+                    "target_filter": "all",
+                    "allowed_scopes": [
+                        "participant",
+                        "item",
+                        "object"
+                    ],
+                    "allow_empty": true
+                },
                 "targets": "none",
                 "duration": "none",
                 "save": "basic Fortitude",
@@ -6963,6 +6980,7 @@
                 "cost": "none",
                 "primary_check": "none",
                 "secondary_casters": "none",
+                "upgrade_damage_dice_after_enemy_damage": true,
                 "description": "Your voice booms, smashing what's in front of you. Each creature and unattended object in the area takes 1d8 sonic damage. If you already dealt damage to an enemy this turn with a Strike or spell, increase the damage dice from this spell to d12s.",
                 "description_snippet": "Your voice booms, smashing what's in front of you. Each creature and unattended object in the area takes 1d8 sonic damage. If you already dealt damage to an enemy this turn with a ",
                 "heightened": [
@@ -6997,6 +7015,18 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "damage",
+                        "target_scopes": [
+                            "item",
+                            "object"
+                        ],
+                        "damage_formula": "1d8",
+                        "damage_type": "sonic",
+                        "delivery": "spell"
+                    }
                 ],
                 "focus_class": "cleric",
                 "focus_domain": "destruction",
@@ -8723,6 +8753,67 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "temporary_immunity_definition_id": "spell-forced-quiet-immunity",
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "success",
+                        "target_scopes": ["participant"],
+                        "definition_id": "spell-forced-quiet",
+                        "effect_name": "Forced Quiet",
+                        "duration": {"type": "rounds", "remaining": 1},
+                        "application_policy": {"replace_target_definition": true},
+                        "value_payload": {
+                            "kind": "speech_restriction",
+                            "range_without_check_ft": 10,
+                            "bind_spell_dc": true,
+                            "use_spell_dc_for_perception": true
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "failure",
+                        "target_scopes": ["participant"],
+                        "definition_id": "spell-forced-quiet",
+                        "effect_name": "Forced Quiet",
+                        "duration": {"type": "fixed_seconds", "seconds": 60},
+                        "application_policy": {"replace_target_definition": true},
+                        "value_payload": {
+                            "kind": "speech_restriction",
+                            "range_without_check_ft": 10,
+                            "bind_spell_dc": true,
+                            "use_spell_dc_for_perception": true
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "critical_failure",
+                        "target_scopes": ["participant"],
+                        "definition_id": "spell-forced-quiet",
+                        "effect_name": "Forced Quiet",
+                        "duration": {"type": "fixed_seconds", "seconds": 600},
+                        "application_policy": {"replace_target_definition": true},
+                        "value_payload": {
+                            "kind": "speech_restriction",
+                            "range_without_check_ft": 10,
+                            "bind_spell_dc": true,
+                            "use_spell_dc_for_perception": true
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "degree": "automatic",
+                        "target_scopes": ["participant"],
+                        "definition_id": "spell-forced-quiet-immunity",
+                        "effect_name": "Forced Quiet temporary immunity",
+                        "duration": {"type": "fixed_seconds", "seconds": 86400},
+                        "application_policy": {"replace_target_definition": true},
+                        "value_payload": {
+                            "kind": "temporary_immunity",
+                            "immunity_to": "forced-quiet"
+                        }
+                    }
+                ],
                 "focus_class": "cleric",
                 "focus_domain": "secrecy",
                 "summon_level_cap_table": "none",
@@ -9416,7 +9507,10 @@
                     {
                         "formula": "2d6",
                         "type": "bludgeoning",
-                        "persistent": false
+                        "persistent": false,
+                        "degrees": [
+                            "critical_failure"
+                        ]
                     }
                 ],
                 "damage_type": [
@@ -9433,6 +9527,47 @@
                 },
                 "conditions_caused": [
                     "prone"
+                ],
+                "area_options": [
+                    {
+                        "shape": "line",
+                        "size_ft": 60
+                    }
+                ],
+                "targeting": "self_area",
+                "target_selection_policy": {
+                    "mode": "automatic",
+                    "target_filter": "all",
+                    "allowed_scopes": [
+                        "participant"
+                    ],
+                    "allow_empty": true
+                },
+                "mutations": [
+                    {
+                        "kind": "condition_apply",
+                        "degree": "failure",
+                        "target_scopes": ["participant"],
+                        "condition": "prone",
+                        "value": 0,
+                        "duration": {"type": "until_removed"}
+                    },
+                    {
+                        "kind": "condition_apply",
+                        "degree": "critical_failure",
+                        "target_scopes": ["participant"],
+                        "condition": "prone",
+                        "value": 0,
+                        "duration": {"type": "until_removed"}
+                    },
+                    {
+                        "kind": "forced_movement",
+                        "degree": "critical_failure",
+                        "target_scopes": ["participant"],
+                        "direction": "away_from_source",
+                        "distance_ft": 30,
+                        "max_distance_ft": 30
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -12620,6 +12755,30 @@
                 ],
                 "range": "none",
                 "area": "none",
+                "area_rank_overrides": [
+                    {
+                        "minimum_rank": 4,
+                        "area": "20-foot emanation",
+                        "area_options": [
+                            {
+                                "shape": "emanation",
+                                "size_ft": 20,
+                                "include_origin": true
+                            }
+                        ]
+                    }
+                ],
+                "target_rank_overrides": [
+                    {
+                        "minimum_rank": 4,
+                        "range": "20 feet",
+                        "targets": "up to 10 creatures of your choice",
+                        "target_selection_policy": {
+                            "minimum": 1,
+                            "maximum": 10
+                        }
+                    }
+                ],
                 "targets": "none",
                 "duration": "1 hour",
                 "save": "none",
@@ -12673,6 +12832,60 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-pass-without-trace",
+                        "maximum_cast_rank": 3,
+                        "effect_name": "Pass Without Trace",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 3600
+                        },
+                        "rank_overrides": [
+                            {
+                                "minimum_rank": 2,
+                                "duration": {
+                                    "type": "fixed_seconds",
+                                    "seconds": 28800
+                                }
+                            }
+                        ],
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_target_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "tracking_policy",
+                            "status_bonus": 4,
+                            "bind_spell_dc": true
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "minimum_cast_rank": 4,
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-pass-without-trace",
+                        "effect_name": "Pass Without Trace",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 28800
+                        },
+                        "application_policy": {
+                            "replace_target_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "tracking_policy",
+                            "status_bonus": 4,
+                            "bind_spell_dc": true
+                        }
+                    }
                 ],
                 "focus_class": "none",
                 "focus_domain": "none",
@@ -15796,6 +16009,60 @@
                 "conditions_caused": [
                     "unconscious"
                 ],
+                "mutations": [
+                    {
+                        "kind": "condition_apply",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "unconscious",
+                        "value": 0,
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 600
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        }
+                    },
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-sweet-dream-benefit",
+                        "effect_name": "Sweet Dream benefit",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 600
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true,
+                            "activation_delay": {
+                                "seconds": 60,
+                                "requires_target_conditions": [
+                                    "unconscious"
+                                ],
+                                "on_requirement_break": "cancel"
+                            }
+                        },
+                        "value_payload": {
+                            "kind": "modifier_effect",
+                            "stats": [],
+                            "allowed_stats": [
+                                "intelligence_skill",
+                                "charisma_skill",
+                                "speed"
+                            ],
+                            "values_by_stat": {
+                                "intelligence_skill": 1,
+                                "charisma_skill": 1,
+                                "speed": 5
+                            },
+                            "modifier_type": "status"
+                        }
+                    }
+                ],
                 "focus_class": "cleric",
                 "focus_domain": "dreams",
                 "summon_level_cap_table": "none",
@@ -16034,6 +16301,35 @@
                 },
                 "conditions_caused": [
                     "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-tentacular-limbs",
+                        "effect_name": "Tentacular Limbs",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true,
+                            "apply_to_source": true
+                        },
+                        "value_payload": {
+                            "kind": "reach_policy",
+                            "unarmed_reach_ft": 10,
+                            "touch_spell_reach_ft": 10,
+                            "ranked_reach_scaling": {
+                                "base_reach_ft": 20,
+                                "every_ranks": 2,
+                                "additional_reach_ft": 10
+                            },
+                            "weapon_attacks_excluded": true
+                        }
+                    }
                 ],
                 "focus_class": "sorcerer",
                 "focus_domain": "none",
@@ -16488,8 +16784,44 @@
                     "outcomes": []
                 },
                 "conditions_caused": [
-                    "grabbed",
-                    "immobilized"
+                    "none"
+                ],
+                "mutations": [
+                    {
+                        "kind": "condition_remove",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "grabbed",
+                        "maximum_source_rank_formula": "cast_rank",
+                        "application_policy": {
+                            "apply_to_source": true
+                        }
+                    },
+                    {
+                        "kind": "condition_remove",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "condition": "immobilized",
+                        "maximum_source_rank_formula": "cast_rank",
+                        "application_policy": {
+                            "apply_to_source": true
+                        }
+                    },
+                    {
+                        "kind": "movement",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "application_policy": {
+                            "apply_to_source": true
+                        },
+                        "movement_type": "land",
+                        "use_actor_speed_as_max_distance": true,
+                        "ignore_difficult_terrain": true,
+                        "ignore_speed_penalties": true
+                    }
                 ],
                 "focus_class": "cleric",
                 "focus_domain": "freedom",
@@ -16946,6 +17278,31 @@
                 "conditions_caused": [
                     "none"
                 ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-vibrant-thorns",
+                        "effect_name": "Vibrant Thorns",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "contact_damage_policy",
+                            "damage_type": "piercing",
+                            "formula_pattern": "cast_rank_flat",
+                            "boosted_formula_pattern": "cast_rank_d6",
+                            "boost_expires_round": 0
+                        }
+                    }
+                ],
                 "focus_class": "cleric",
                 "focus_domain": "nature",
                 "summon_level_cap_table": "none",
@@ -17244,7 +17601,97 @@
                     "outcomes": []
                 },
                 "conditions_caused": [
-                    "persistent bleed"
+                    "untamed-form",
+                    "insect-shape",
+                    "elemental-shape",
+                    "plant-shape",
+                    "soaring-shape"
+                ],
+                "mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "participant"
+                        ],
+                        "definition_id": "spell-wild-morph",
+                        "effect_name": "Wild Morph",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "apply_to_source": true,
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "temporary_grant_set",
+                            "runtime_selection_input": "wild_morph_choices",
+                            "morph_options": {
+                                "untamed-form": {
+                                    "condition_name": "Untamed Form",
+                                    "stock_phrase": "Untamed claws lengthen from the character's hands, ready as an agile, finesse unarmed attack.",
+                                    "attack_profile": {
+                                        "id": "untamed-claws",
+                                        "damage": "1d6",
+                                        "damage_type": "slashing",
+                                        "group": "brawling",
+                                        "traits": [
+                                            "agile",
+                                            "finesse",
+                                            "unarmed"
+                                        ],
+                                        "requires_free_hand": true
+                                    },
+                                    "rank_6_persistent_damage": {
+                                        "formula": "2d6",
+                                        "damage_type": "bleed"
+                                    },
+                                    "rank_10_persistent_damage": {
+                                        "formula": "4d6",
+                                        "damage_type": "bleed"
+                                    }
+                                },
+                                "insect-shape": {
+                                    "condition_name": "Insect Shape",
+                                    "stock_phrase": "The character's mouth reshapes into powerful untamed jaws.",
+                                    "attack_profile": {
+                                        "id": "untamed-jaws",
+                                        "damage": "1d8",
+                                        "damage_type": "piercing",
+                                        "group": "brawling",
+                                        "traits": [
+                                            "unarmed"
+                                        ]
+                                    },
+                                    "rank_6_persistent_damage": {
+                                        "formula": "2d6",
+                                        "damage_type": "poison"
+                                    },
+                                    "rank_10_persistent_damage": {
+                                        "formula": "4d6",
+                                        "damage_type": "poison"
+                                    }
+                                },
+                                "elemental-shape": {
+                                    "condition_name": "Elemental Shape",
+                                    "stock_phrase": "Elemental matter ripples through the character's form, warding off precise and critical strikes.",
+                                    "critical_precision_resistance": 5
+                                },
+                                "plant-shape": {
+                                    "condition_name": "Plant Shape",
+                                    "stock_phrase": "The character's arms stretch into grasping vines with extended reach.",
+                                    "unarmed_reach_ft": 10,
+                                    "weapon_reach_ft": 15
+                                },
+                                "soaring-shape": {
+                                    "condition_name": "Soaring Shape",
+                                    "stock_phrase": "Wings unfold from the character's back and bear them aloft.",
+                                    "fly_speed_ft": 30,
+                                    "action_cost": 2
+                                }
+                            }
+                        }
+                    }
                 ],
                 "focus_class": "druid",
                 "focus_domain": "none",
@@ -17308,6 +17755,7 @@
                 "cost": "none",
                 "primary_check": "none",
                 "secondary_casters": "none",
+                "requires_attack_roll": true,
                 "description": "You conjure an arrow of acid that keeps corroding the target after it hits. Make a spell attack against the target. On a hit, you deal 3d8 acid damage plus 1d6 persistent acid damage. On a critical hit, double the initial damage, but not the persistent damage.",
                 "description_snippet": "You conjure an arrow of acid that keeps corroding the target after it hits. Make a spell attack against the target. On a hit, you deal 3d8 acid damage plus 1d6 persistent acid dama",
                 "heightened": [
@@ -17336,11 +17784,6 @@
                         "formula": "1d6",
                         "type": "acid",
                         "persistent": true
-                    },
-                    {
-                        "formula": "1d6",
-                        "type": "acid",
-                        "persistent": false
                     }
                 ],
                 "damage_type": [

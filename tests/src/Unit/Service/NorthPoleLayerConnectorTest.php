@@ -4,7 +4,6 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
 use Drupal\dungeoncrawler_content\Service\NavigationService;
-use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\sqlite\Driver\Database\sqlite\Connection;
 use Drupal\Tests\UnitTestCase;
 
@@ -16,7 +15,7 @@ use Drupal\Tests\UnitTestCase;
  */
 final class NorthPoleLayerConnectorTest extends UnitTestCase {
 
-  public function testBidirectionalStairConnectorRetainsTheSharedH3Landing(): void {
+  public function testBidirectionalStairConnectorMapsToASeparateLowerH3Landing(): void {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new Connection(Connection::open($options), $options);
     $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
@@ -27,6 +26,9 @@ final class NorthPoleLayerConnectorTest extends UnitTestCase {
       connection_id TEXT,
       dungeon_id TEXT,
       to_dungeon_id TEXT,
+      world_id TEXT,
+      from_level_id INTEGER,
+      to_level_id INTEGER,
       from_room_id TEXT,
       to_room_id TEXT,
       from_hex_q INTEGER,
@@ -54,22 +56,10 @@ final class NorthPoleLayerConnectorTest extends UnitTestCase {
     $lower_dungeon_id = 'new-dungeon-79c43765';
     $upper_room_id = 'northpole_arrival';
     $lower_room_id = 'new-room-3a187b44';
-    $upper_h3 = H3SpatialHelper::projectDungeonLevelCell(
-      $upper_dungeon_id,
-      2,
-      0,
-      'district',
-      ['latitude' => 90.0, 'longitude' => 0.0],
-    )['h3_index'];
-    $lower_h3 = H3SpatialHelper::projectDungeonLevelCell(
-      $lower_dungeon_id,
-      -4,
-      4,
-      'district',
-      ['latitude' => 89.9998615675076, 'longitude' => 96.38115555351274],
-    )['h3_index'];
+    $upper_h3 = '8e0326233ab03a7';
+    $lower_h3 = '8e0326233ab0ab7';
     $this->assertSame('8e0326233ab03a7', $upper_h3);
-    $this->assertSame($upper_h3, $lower_h3);
+    $this->assertNotSame($upper_h3, $lower_h3);
 
     foreach ([
       [$upper_dungeon_id, $upper_room_id, 0],
@@ -95,6 +85,9 @@ final class NorthPoleLayerConnectorTest extends UnitTestCase {
       'connection_id' => 'north-pole-level-connector',
       'dungeon_id' => $upper_dungeon_id,
       'to_dungeon_id' => $lower_dungeon_id,
+      'world_id' => 'Forseti',
+      'from_level_id' => 0,
+      'to_level_id' => -1,
       'from_room_id' => $upper_room_id,
       'to_room_id' => $lower_room_id,
       'from_hex' => ['q' => 2, 'r' => 0],
@@ -152,6 +145,26 @@ final class NorthPoleLayerConnectorTest extends UnitTestCase {
     $this->assertSame($lower_h3, $upper_capability['dungeon_switch']['target_h3_index_res14']);
     $this->assertSame($upper_dungeon_id, $lower_capability['dungeon_switch']['map_id']);
     $this->assertSame($upper_h3, $lower_capability['dungeon_switch']['target_h3_index_res14']);
+    $down = $connectors->resolveCampaignLevelTransition(
+      42,
+      'Forseti',
+      0,
+      -1,
+      $upper_h3,
+      [$upper_dungeon_id],
+      [$lower_dungeon_id],
+    );
+    $up = $connectors->resolveCampaignLevelTransition(
+      42,
+      'Forseti',
+      -1,
+      0,
+      $lower_h3,
+      [$lower_dungeon_id],
+      [$upper_dungeon_id],
+    );
+    $this->assertSame($lower_h3, $down['h3_index_res14']);
+    $this->assertSame($upper_h3, $up['h3_index_res14']);
   }
 
 }

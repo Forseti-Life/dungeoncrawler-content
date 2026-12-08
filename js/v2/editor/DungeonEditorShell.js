@@ -46,7 +46,7 @@ import {
   selectEditorGmTool,
   shouldSubmitEditorGmKey,
 } from './EditorGmChatClient.js?v=20261129-terrain-texture-wire-1';
-import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261207-district-tab-findings-1';
+import { renderEditorDraftStatus, setInlineWarningAvailability } from './EditorDraftStatusCard.js?v=20261208-validation-report-gm-2';
 
 const transform = globalThis.DungeonCrawlerPlacementTransform;
 if (!transform) {
@@ -1638,10 +1638,10 @@ export class DungeonEditorShell {
     if (!form) {
       return;
     }
-    const districtIdentity = form.querySelector('[data-dungeon-editor-district-identity]');
-    if (districtIdentity) {
-      districtIdentity.hidden = this.model?.kind !== 'district';
-    }
+    form.querySelectorAll('[data-dungeon-editor-district-identity]').forEach((field) => {
+      const label = field.closest('label');
+      if (label) label.hidden = this.model?.kind !== 'district';
+    });
     form.querySelectorAll('[data-dungeon-editor-meta]').forEach((field) => {
       const key = field.getAttribute('data-dungeon-editor-meta');
       const metadataField = ['map_context_id', 'world_id', 'level_id', 'ceiling_height_ft'].includes(key);
@@ -1678,7 +1678,7 @@ export class DungeonEditorShell {
       this._setStatus('The selected authoring section is unavailable.', 'error');
       return;
     }
-    this._setAuthorDrawerOpen(true);
+    if (stage !== 1) this._setAuthorDrawerOpen(true);
     section.scrollIntoView({ block: 'center', behavior: 'smooth' });
     const target = field ? section.querySelector(`[data-dungeon-editor-meta="${field}"]`) : section;
     if (target) {
@@ -2518,13 +2518,51 @@ export class DungeonEditorShell {
       return;
     }
     findings.forEach((finding) => {
-      const where = finding.hex ? ` @ (${finding.hex.q}, ${finding.hex.r})` : '';
-      list.appendChild(makeEl(
-        'li',
-        `room-editor__validation-item room-editor__validation-item--${finding.severity}`,
-        `[${finding.severity}] ${finding.message}${where} (${finding.code})`,
-      ));
+      list.appendChild(this._validationFindingItem(finding));
     });
+  }
+
+  _validationFindingItem(finding) {
+    const where = finding.hex ? ` @ (${finding.hex.q}, ${finding.hex.r})` : (finding.pointer ? ` at ${finding.pointer}` : '');
+    const severity = finding.severity || 'error';
+    const item = makeEl(
+      'li',
+      `room-editor__validation-item room-editor__validation-item--${severity}`,
+    );
+    item.appendChild(makeEl(
+      'span',
+      null,
+      `${finding.message}${where} (${finding.code})`,
+    ));
+    const report = makeEl(
+      'button',
+      'btn btn-secondary btn-sm',
+      severity === 'warning'
+        ? 'Report this warning to the GM'
+        : 'Report this error to the GM',
+    );
+    report.type = 'button';
+    report.dataset.editorFindingReport = '';
+    report.disabled = this._busy;
+    report.addEventListener('click', () => this._reportFinding(finding));
+    item.appendChild(report);
+    return item;
+  }
+
+  _reportFinding(finding) {
+    const severity = finding?.severity === 'warning' ? 'warning' : 'error';
+    const details = {
+      code: finding?.code || 'unknown',
+      severity,
+      message: finding?.message || 'Unknown district validation finding.',
+      route: finding?.route || null,
+      subjects: Array.isArray(finding?.subjects) ? finding.subjects : [],
+      hex: finding?.hex || null,
+      pointer: finding?.pointer || null,
+    };
+    return this._submitNaturalLanguageMessage(
+      `Fix this district validation ${severity}. Finding details: ${JSON.stringify(details)}`,
+    );
   }
 
   _renderPublicationReadiness(err = null) {
@@ -2553,12 +2591,7 @@ export class DungeonEditorShell {
       }
     } else {
       (this.publicationReadiness.blockers || []).forEach((finding) => {
-        const where = finding.hex ? ` @ (${finding.hex.q}, ${finding.hex.r})` : (finding.pointer ? ` at ${finding.pointer}` : '');
-        list.appendChild(makeEl(
-          'li',
-          `room-editor__validation-item room-editor__validation-item--${finding.severity || 'error'}`,
-          `${finding.message}${where} (${finding.code})`,
-        ));
+        list.appendChild(this._validationFindingItem(finding));
       });
     }
     if (this._dom.publishButton) {
@@ -2642,7 +2675,7 @@ export class DungeonEditorShell {
           : ''),
       pendingWarningIds: this._pendingWarningIds,
       onWarningDecision: (id, accepted, snapshot) => this._decideWarning(id, accepted, snapshot),
-      onReportFinding: (message) => this._submitNaturalLanguageMessage(`Fix this district validation error: ${message}`),
+      onReportFinding: (finding) => this._reportFinding(finding),
       onRevalidate: async (kind, id) => {
         if (kind !== 'room') {
           return null;
@@ -3074,6 +3107,9 @@ export class DungeonEditorShell {
       }
     });
     if (this._dom.placeImageBtn) this._dom.placeImageBtn.disabled = busy || !this.model;
+    this.container.querySelectorAll('[data-editor-finding-report]').forEach((button) => {
+      button.disabled = busy;
+    });
     setInlineWarningAvailability(
       this.container.querySelector('[data-editor-warning-review]'),
       busy && !this._warningQueueActive,

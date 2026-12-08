@@ -144,9 +144,12 @@ function districtFindingStage(finding) {
   const code = String(finding?.code || '');
   const path = String(finding?.path || '');
   if (/identity|description|theme|name/.test(code) || /\/(?:name|description|theme)/.test(path)) return 1;
-  if (/placement|room.*missing|room.*unresolved|overlap|bounds/.test(code)) return 2;
-  if (/entrance|exit|port|link|reach/.test(code)) return 3;
+  if (/level_transition|stair/.test(code)) return 3;
+  if (/placement|room.*missing|room.*unresolved|room_validation|overlap|bounds|district_(?:street|building|infill|footprint|standard|r10|h3)/.test(code)) return 2;
+  if (/entrance|exit|port|link|reach|connector/.test(code)) return 3;
   if (/contents|encounter|empty/.test(code)) return 4;
+  if (/story_room_not_placed/.test(code)) return 2;
+  if (/story_entrance/.test(code)) return 3;
   if (/publish|surface/.test(code)) return 6;
   return 5;
 }
@@ -187,10 +190,19 @@ function renderStageFindings(page, status, options) {
         action.addEventListener('click', () => options.onWarningDecision?.(id, row.accepted, status));
         item.appendChild(action);
       }
-      else if (finding.severity === 'error') {
-        action.textContent = 'Report to GM';
-        action.addEventListener('click', () => options.onReportFinding?.(finding.message));
-        item.appendChild(action);
+      if (options.onReportFinding
+        && (finding.severity === 'error' || finding.severity === 'warning')) {
+        const report = document.createElement('button');
+        report.type = 'button';
+        report.className = 'btn btn-secondary btn-sm';
+        report.dataset.editorFindingReport = '';
+        report.disabled = !!options.warningBusy;
+        report.textContent = finding.severity === 'error'
+          ? 'Report this error to the GM'
+          : 'Report this warning to the GM';
+        report.addEventListener('click', () => options.onReportFinding?.(finding));
+        item.appendChild(document.createTextNode(' '));
+        item.appendChild(report);
       }
       list.appendChild(item);
     });
@@ -217,7 +229,7 @@ export function renderWarningReview(link, status) {
 export function setInlineWarningAvailability(link, disabled, notice) {
   const section = link?.parentElement?.nextElementSibling;
   if (!section?.hasAttribute('data-editor-inline-warnings')) return;
-  section.querySelectorAll('[data-editor-warning-action]').forEach((button) => {
+  section.querySelectorAll('[data-editor-warning-action], [data-editor-finding-report]').forEach((button) => {
     button.disabled = disabled;
   });
   const message = section.querySelector('[data-editor-warning-notice]');
@@ -256,6 +268,18 @@ export function renderInlineWarningReview(reviewLink, status, options = {}) {
     button.textContent = warning.accepted ? 'Reopen warning' : 'Accept warning';
     button.addEventListener('click', () => options.onWarningDecision(id, warning.accepted, status));
     item.append(message, document.createTextNode(' '), button);
+    if (options.onReportFinding) {
+      const finding = (options.findings || []).find((row) => (
+        row?.severity === 'warning' && row.message === warning.message
+      )) || { severity: 'warning', message: warning.message };
+      const report = document.createElement('button');
+      report.type = 'button';
+      report.className = 'btn btn-secondary btn-sm';
+      report.dataset.editorFindingReport = '';
+      report.textContent = 'Report this warning to the GM';
+      report.addEventListener('click', () => options.onReportFinding(finding));
+      item.append(document.createTextNode(' '), report);
+    }
     list.appendChild(item);
   });
   inlineWarnings.append(heading, notice, list);
@@ -295,6 +319,8 @@ export function renderEditorDraftStatus(card, status, options = {}) {
         ? 'Waiting on the district editor to finish its current operation.'
         : ''),
       pendingWarningIds: options.pendingWarningIds,
+      onReportFinding: options.onReportFinding,
+      findings: options.findings,
     });
   }
 

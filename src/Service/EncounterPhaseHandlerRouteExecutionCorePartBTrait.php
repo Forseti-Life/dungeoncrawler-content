@@ -2309,8 +2309,37 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
           ],
         ];
       }
-      $repeat_result = $this->encounterActionExecutor
-        ->repeatCanonicalAoeAction(
+      $remaining = max(0, (int) (
+        $sustained['repeat_uses_remaining'] ?? PHP_INT_MAX
+      ));
+      if ($remaining <= 0) {
+        return [
+          'abort_response' => [
+            'success' => FALSE,
+            'result' => [
+              'error' => 'Repeat spell attack uses are exhausted.',
+            ],
+            'mutations' => [],
+            'events' => [],
+            'phase_transition' => NULL,
+            'narration' => NULL,
+          ],
+        ];
+      }
+      $repeat_result = strtolower((string) (
+        $repeat_action['type'] ?? 'aoe'
+      )) === 'spell_attack'
+        ? $this->encounterActionExecutor->repeatCanonicalSpellAttack(
+          $encounter_id,
+          (string) $actor_id,
+          (string) (
+            $params['target_id'] ?? $target_id ?? ''
+          ),
+          $repeat_action,
+          (int) ($sustained['cast_rank'] ?? 1),
+          (array) ($sustained['runtime_context'] ?? [])
+        )
+        : $this->encounterActionExecutor->repeatCanonicalAoeAction(
           $encounter_id,
           (string) $actor_id,
           $repeat_action
@@ -2321,6 +2350,19 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
         0,
         ($game_state['turn']['actions_remaining'] ?? 0) - 1
       );
+      $remaining--;
+      if (isset(
+        $game_state['spells']['sustained'][$actor_id][$spell_id]
+          ['repeat_uses_remaining']
+      )) {
+        $game_state['spells']['sustained'][$actor_id][$spell_id]
+          ['repeat_uses_remaining'] = $remaining;
+        if ($remaining <= 0) {
+          unset(
+            $game_state['spells']['sustained'][$actor_id][$spell_id]
+          );
+        }
+      }
       return [
         'result' => [
           'repeat_aoe_action' => TRUE,

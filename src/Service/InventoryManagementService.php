@@ -1836,9 +1836,38 @@ class InventoryManagementService {
         unset($state['equipped_slot_key'], $state['equipped_slot_index']);
       }
 
+      $position_fields = [
+        'position_world_id' => '',
+        'position_level_id' => 0,
+        'position_h3' => '',
+      ];
+      if ($new_location === 'dropped') {
+        $actor = $this->database->select('dc_campaign_characters', 'c')
+          ->fields('c', ['position_world_id', 'position_level_id', 'position_h3'])
+          ->condition('campaign_id', (int) $row['campaign_id'])
+          ->condition('instance_id', $owner_id)
+          ->range(0, 2)
+          ->execute()
+          ->fetchAll(\PDO::FETCH_ASSOC);
+        if (count($actor) !== 1
+          || trim((string) $actor[0]['position_world_id']) === ''
+          || trim((string) $actor[0]['position_h3']) === '') {
+          throw new \RuntimeException(sprintf(
+            'Dropped item %s cannot inherit a complete H3 location from actor %s.',
+            $item_instance_id,
+            $owner_id,
+          ));
+        }
+        $position_fields = [
+          'position_world_id' => (string) $actor[0]['position_world_id'],
+          'position_level_id' => (int) $actor[0]['position_level_id'],
+          'position_h3' => strtolower(trim((string) $actor[0]['position_h3'])),
+        ];
+      }
+
       // Update location in item instance
       $updated = $this->database->update('dc_campaign_item_instances')
-        ->fields([
+        ->fields($position_fields + [
           'location_type' => $new_location,
           'state_data' => json_encode($state),
           'updated' => time(),

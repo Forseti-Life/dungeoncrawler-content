@@ -1355,6 +1355,10 @@ class MapVisualStateProjector {
       foreach ($covered['hexes'] as $hex) {
         $q = (int) $hex['q'];
         $r = (int) $hex['r'];
+        if (isset($native_hex_ids[$room_id])
+          && !isset($native_hex_ids[$room_id]['coordinates'][$q . ':' . $r])) {
+          continue;
+        }
         $index["{$q}:{$r}"][] = [
           'object_id' => $object_id,
           'object_instance_id' => $instance_id,

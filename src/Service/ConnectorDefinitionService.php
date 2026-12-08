@@ -64,6 +64,9 @@ class ConnectorDefinitionService {
   public function saveCanonicalConnector(array $data): string {
     $this->validateConnectorData($data);
     $this->assertConnectorEndpointColumnsPresent('dungeoncrawler_content_connections');
+    if (($data['kind'] ?? NULL) === 'stairs') {
+      $this->assertConnectorLayerFieldsPresent('dungeoncrawler_content_connections');
+    }
     $endpoint_hexes = $this->requireConnectorEndpointHexes($data);
     $endpoint_h3 = $this->resolveConnectorEndpointH3Indexes($data, $endpoint_hexes);
     $connection_id = $this->deriveConnectionId($data);
@@ -71,6 +74,10 @@ class ConnectorDefinitionService {
 
     $fields = [
       'dungeon_id' => (string) $data['dungeon_id'],
+      'to_dungeon_id' => trim((string) ($data['to_dungeon_id'] ?? '')) ?: NULL,
+      'world_id' => $this->optionalString($data, 'world_id'),
+      'from_level_id' => $this->optionalInteger($data, 'from_level_id'),
+      'to_level_id' => $this->optionalInteger($data, 'to_level_id'),
       'from_room_id' => (string) $data['from_room_id'],
       'to_room_id' => (string) $data['to_room_id'],
       'from_hex_q' => $endpoint_hexes['from_hex']['q'],
@@ -104,6 +111,23 @@ class ConnectorDefinitionService {
     }
 
     return $connection_id;
+  }
+
+  /**
+   * Atomically save a connector edge set through the same canonical authority.
+   *
+   * @return list<string>
+   */
+  public function saveCanonicalConnectors(array $connectors): array {
+    $transaction = $this->database->startTransaction();
+    try {
+      $ids = array_map(fn(array $connector): string => $this->saveCanonicalConnector($connector), $connectors);
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+    return $ids;
   }
 
   /**
@@ -379,6 +403,9 @@ class ConnectorDefinitionService {
   public function saveCampaignConnector(int $campaign_id, array $data): string {
     $this->validateConnectorData($data);
     $this->assertConnectorEndpointColumnsPresent('dc_campaign_connections');
+    if (($data['kind'] ?? NULL) === 'stairs') {
+      $this->assertConnectorLayerFieldsPresent('dc_campaign_connections');
+    }
     $to_dungeon_id = trim((string) ($data['to_dungeon_id'] ?? ''));
     if ($to_dungeon_id !== '') {
       $this->assertCampaignGatewayColumnPresent();
@@ -392,6 +419,9 @@ class ConnectorDefinitionService {
     $fields = [
       'dungeon_id' => (string) $data['dungeon_id'],
       'to_dungeon_id' => $to_dungeon_id !== '' ? $to_dungeon_id : NULL,
+      'world_id' => $this->optionalString($data, 'world_id'),
+      'from_level_id' => $this->optionalInteger($data, 'from_level_id'),
+      'to_level_id' => $this->optionalInteger($data, 'to_level_id'),
       'from_room_id' => (string) $data['from_room_id'],
       'to_room_id' => (string) $data['to_room_id'],
       'from_hex_q' => $endpoint_hexes['from_hex']['q'],
@@ -450,6 +480,90 @@ class ConnectorDefinitionService {
     }
 
     return $this->loadCanonicalConnector($connection_id);
+  }
+
+  /**
+   * Resolve one connector-authorized move between adjacent H3 layers.
+   */
+  public function resolveCampaignLevelTransition(
+      int $campaign_id,
+      string $world_id,
+      int $from_level_id,
+      int $to_level_id,
+      string $from_h3,
+      array $from_dungeon_ids,
+      array $to_dungeon_ids,
+    ): array {
+      $from_h3 = strtolower(trim($from_h3));
+      $world_id = trim($world_id);
+      if ($campaign_id <= 0 || $world_id === '' || $from_h3 === ''
+        || $from_dungeon_ids === [] || $to_dungeon_ids === []) {
+        throw new \InvalidArgumentException('Level transition resolution requires campaign, world, cell, and dungeon scopes.');
+      }
+      $result = $this->database->select('dc_campaign_connections', 'c')
+        ->fields('c')
+        ->condition('campaign_id', $campaign_id)
+        ->execute();
+      $rows = [];
+      while (($row = $result->fetchAssoc()) !== FALSE) {
+        $rows[] = $row;
+      }
+      $matches = [];
+      foreach ($rows as $row) {
+        if ((string) ($row['world_id'] ?? '') !== $world_id) {
+          continue;
+        }
+        if ((string) ($row['kind'] ?? '') !== 'stairs'
+          || empty($row['is_passable'])
+          || (string) ($row['state'] ?? 'open') === 'destroyed') {
+          continue;
+        }
+        $bidirectional = strtolower(trim((string) ($row['direction'] ?? 'bidirectional'))) === 'bidirectional';
+        if ((int) ($row['from_level_id'] ?? PHP_INT_MIN) === $from_level_id
+          && (int) ($row['to_level_id'] ?? PHP_INT_MAX) === $to_level_id
+          && strtolower(trim((string) ($row['from_h3_index_res14'] ?? ''))) === $from_h3
+          && in_array((string) $row['dungeon_id'], $from_dungeon_ids, TRUE)
+          && in_array((string) $row['to_dungeon_id'], $to_dungeon_ids, TRUE)) {
+          $matches[] = [
+            'connection_id' => (string) $row['connection_id'],
+            'world_id' => $world_id,
+            'level_id' => $to_level_id,
+            'dungeon_id' => (string) $row['to_dungeon_id'],
+            'room_id' => (string) $row['to_room_id'],
+            'local_hex' => ['q' => (int) $row['to_hex_q'], 'r' => (int) $row['to_hex_r']],
+            'h3_index_res14' => strtolower(trim((string) $row['to_h3_index_res14'])),
+          ];
+          continue;
+        }
+        if ($bidirectional
+          && (int) ($row['to_level_id'] ?? PHP_INT_MIN) === $from_level_id
+          && (int) ($row['from_level_id'] ?? PHP_INT_MAX) === $to_level_id
+          && strtolower(trim((string) ($row['to_h3_index_res14'] ?? ''))) === $from_h3
+          && in_array((string) $row['to_dungeon_id'], $from_dungeon_ids, TRUE)
+          && in_array((string) $row['dungeon_id'], $to_dungeon_ids, TRUE)) {
+          $matches[] = [
+            'connection_id' => (string) $row['connection_id'],
+            'world_id' => $world_id,
+            'level_id' => $to_level_id,
+            'dungeon_id' => (string) $row['dungeon_id'],
+            'room_id' => (string) $row['from_room_id'],
+            'local_hex' => ['q' => (int) $row['from_hex_q'], 'r' => (int) $row['from_hex_r']],
+            'h3_index_res14' => strtolower(trim((string) $row['from_h3_index_res14'])),
+          ];
+        }
+      }
+      if (count($matches) !== 1) {
+        throw new \RuntimeException(sprintf(
+          'Campaign %d has %d valid stair connectors for world %s level %d H3 %s to level %d; expected exactly one.',
+          $campaign_id,
+          count($matches),
+          $world_id,
+          $from_level_id,
+          $from_h3,
+          $to_level_id,
+        ));
+      }
+      return $matches[0];
   }
 
   /**
@@ -864,7 +978,18 @@ class ConnectorDefinitionService {
           }
         }
       }
-      if (!isset($room_ids[$room_id])) {
+      $native_query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'h');
+      $native_query->innerJoin('dc_campaign_maps', 'm', 'm.dungeon_id = h.dungeon_id');
+      $native_owned = (int) $native_query
+        ->condition('m.campaign_id', $campaign_id)
+        ->condition('h.dungeon_id', $dungeon_id)
+        ->condition('h.room_id', $room_id)
+        ->condition('h.h3_resolution', 14)
+        ->condition('h.cell_role', ['room_hex', 'exit_gateway'], 'IN')
+        ->countQuery()
+        ->execute()
+        ->fetchField();
+      if ($native_owned === 0 && !isset($room_ids[$room_id])) {
         throw new \InvalidArgumentException(sprintf(
           'ConnectorDefinitionService: gateway %s room %s is not owned by campaign dungeon %s.',
           $endpoint,
@@ -901,11 +1026,45 @@ class ConnectorDefinitionService {
     if (isset($data['direction']) && !in_array($data['direction'], self::DIRECTIONS, TRUE)) {
       throw new \InvalidArgumentException("ConnectorDefinitionService: invalid direction '{$data['direction']}'.");
     }
+    if (($data['kind'] ?? NULL) === 'stairs'
+      && (($this->optionalString($data, 'world_id') === NULL)
+        || !array_key_exists('from_level_id', $data)
+        || !is_int($data['from_level_id'])
+        || !array_key_exists('to_level_id', $data)
+        || !is_int($data['to_level_id']))) {
+      throw new \InvalidArgumentException('ConnectorDefinitionService: stairs require world_id and integer endpoint level ids.');
+    }
+    if (($data['kind'] ?? NULL) === 'stairs'
+      && (trim((string) ($data['to_dungeon_id'] ?? '')) === ''
+        || abs((int) $data['from_level_id'] - (int) $data['to_level_id']) !== 1)) {
+      throw new \InvalidArgumentException('ConnectorDefinitionService: stairs require a destination dungeon and adjacent signed levels.');
+    }
 
     $state_key = $data['state'] ?? $data['default_state'] ?? NULL;
     if ($state_key !== NULL && !in_array($state_key, self::STATES, TRUE)) {
       throw new \InvalidArgumentException("ConnectorDefinitionService: invalid state '{$state_key}'.");
     }
+  }
+
+  protected function optionalString(array $data, string $key): ?string {
+    if (!array_key_exists($key, $data)) {
+      return NULL;
+    }
+    $value = trim((string) $data[$key]);
+    if ($value === '') {
+      throw new \InvalidArgumentException(sprintf('ConnectorDefinitionService: "%s" must be non-empty when supplied.', $key));
+    }
+    return $value;
+  }
+
+  protected function optionalInteger(array $data, string $key): ?int {
+    if (!array_key_exists($key, $data)) {
+      return NULL;
+    }
+    if (!is_int($data[$key])) {
+      throw new \InvalidArgumentException(sprintf('ConnectorDefinitionService: "%s" must be an integer when supplied.', $key));
+    }
+    return $data[$key];
   }
 
   /**
@@ -1205,6 +1364,19 @@ class ConnectorDefinitionService {
           'ConnectorDefinitionService: table "%s" is missing required field "%s". Run update hooks 10159 and 10177.',
           $table_name,
           $field_name
+        ));
+      }
+    }
+  }
+
+  protected function assertConnectorLayerFieldsPresent(string $table_name): void {
+    $schema = $this->database->schema();
+    foreach (['to_dungeon_id', 'world_id', 'from_level_id', 'to_level_id'] as $field_name) {
+      if (!$schema->fieldExists($table_name, $field_name)) {
+        throw new \RuntimeException(sprintf(
+          'ConnectorDefinitionService: table "%s" is missing level endpoint field "%s". Run update hook 10281.',
+          $table_name,
+          $field_name,
         ));
       }
     }

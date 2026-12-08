@@ -441,10 +441,11 @@ services:
       - '@dungeoncrawler_content.native_room_position_resolver'
       - '@dungeoncrawler_content.native_h3_scope'
       - '@dungeoncrawler_content.movement_resolver'
+      - '@dungeoncrawler_content.connector_definition_service'
 
   dungeoncrawler_content.native_h3_district_loader:
     class: Drupal\dungeoncrawler_content\Service\NativeH3DistrictLoader
-    arguments: ['@database', '@dungeoncrawler_content.campaign_initialization']
+    arguments: ['@database', '@dungeoncrawler_content.campaign_initialization', '@dungeoncrawler_content.connector_definition_service']
 
   dungeoncrawler_content.campaign_runtime_mutation_service:
     class: Drupal\dungeoncrawler_content\Service\CampaignRuntimeMutationService
@@ -910,6 +911,7 @@ services:
       - '@dungeoncrawler_content.canonical_room_build'
       - '@dungeoncrawler_content.editor_suite'
       - '@dungeoncrawler_content.district_instantiation'
+      - '@dungeoncrawler_content.connector_definition_service'
 
   dungeoncrawler_content.editor_gm_surface.definition_editor:
     class: Drupal\dungeoncrawler_content\Service\EditorGm\DefinitionEditorGmSurface

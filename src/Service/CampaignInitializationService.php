@@ -1274,6 +1274,7 @@ class CampaignInitializationService {
     $rows = $connector_rows ?? $this->database->select('dungeoncrawler_content_connections', 'c')
       ->fields('c')
       ->condition('dungeon_id', $source_dungeon_id)
+      ->isNull('to_dungeon_id')
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
     $connections = [];
@@ -1511,6 +1512,15 @@ class CampaignInitializationService {
         'theme' => $theme,
         'dungeon_data' => $encoded,
         'source_dungeon_id' => (string) $published['source']['dungeon_id'],
+        'world_id' => is_string($aggregate['metadata']['world_id'] ?? NULL)
+          ? $aggregate['metadata']['world_id']
+          : NULL,
+        'level_id' => is_int($aggregate['metadata']['level_id'] ?? NULL)
+          ? $aggregate['metadata']['level_id']
+          : NULL,
+        'map_context_id' => is_string($aggregate['metadata']['map_context_id'] ?? NULL)
+          ? $aggregate['metadata']['map_context_id']
+          : NULL,
         'created' => $now,
         'updated' => $now,
       ])
@@ -3574,6 +3584,8 @@ class CampaignInitializationService {
           'position_q' => $npc_position_q,
           'position_r' => $npc_position_r,
           'position_h3' => $npc_position_h3,
+          'position_world_id' => (string) ($published['aggregate']['metadata']['world_id'] ?? ''),
+          'position_level_id' => (int) ($published['aggregate']['metadata']['level_id'] ?? 0),
           'last_room_id' => $runtime_room_id,
           'instance_id' => $instance_id,
           'type' => 'npc',

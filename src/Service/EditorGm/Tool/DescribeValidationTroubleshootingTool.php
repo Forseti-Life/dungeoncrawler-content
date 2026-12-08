@@ -22,14 +22,19 @@ final class DescribeValidationTroubleshootingTool implements EditorGmToolInterfa
       'Describe the current validation problem as one scoped, surface-specific troubleshooting workflow with its owner, native tool, prerequisite and verification rule.',
       FALSE,
       'DungeonValidationTroubleshootingGuide or RoomValidationTroubleshootingGuide',
-      [],
+      [
+        EditorGmToolDefinition::argument('finding_code', 'string', FALSE, 'Dungeon or Room validation code to troubleshoot instead of selecting the highest-priority finding.'),
+      ],
     );
   }
 
   public function execute(array $arguments, EditorGmToolContext $context): array {
     return [
       'troubleshooting' => match ($context->surfaceId()) {
-        'dungeon_editor' => DungeonValidationTroubleshootingGuide::packet(DungeonEditorGmToolContext::of($context)),
+        'dungeon_editor' => DungeonValidationTroubleshootingGuide::packet(
+          DungeonEditorGmToolContext::of($context),
+          isset($arguments['finding_code']) ? (string) $arguments['finding_code'] : NULL,
+        ),
         'room_editor' => RoomValidationTroubleshootingGuide::packet(RoomEditorGmToolContext::of($context)),
         default => throw new \LogicException('validation_troubleshooting_surface_unsupported'),
       },

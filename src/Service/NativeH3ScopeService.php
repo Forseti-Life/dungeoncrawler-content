@@ -88,7 +88,7 @@ class NativeH3ScopeService {
     bool $follow_actor_dungeon,
   ): ?array {
     $dungeons = $this->database->select('dc_campaign_maps', 'd')
-      ->fields('d', ['campaign_id', 'dungeon_id', 'dungeon_data'])
+      ->fields('d', ['campaign_id', 'dungeon_id', 'world_id', 'level_id', 'map_context_id'])
       ->condition('dungeon_id', $dungeon_id)
       ->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
     if (count($dungeons) !== 1 || ($dungeons[0]['dungeon_id'] ?? NULL) !== $dungeon_id
@@ -156,14 +156,15 @@ class NativeH3ScopeService {
         throw new \RuntimeException(sprintf('Campaign %d actor %d has a combat position outside encounter map %s.', $campaign_id, $actor_id, $dungeon_id));
       }
       $actor_dungeons = $this->database->select('dc_campaign_maps', 'd')
-        ->fields('d', ['campaign_id', 'dungeon_id', 'dungeon_data'])
+        ->fields('d', ['campaign_id', 'dungeon_id', 'world_id', 'level_id', 'map_context_id'])
         ->condition('dungeon_id', $position['dungeon_id'])
         ->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
       if (count($actor_dungeons) !== 1 || (int) $actor_dungeons[0]['campaign_id'] !== $campaign_id) {
         throw new \RuntimeException(sprintf('Campaign %d actor dungeon %s is missing or ambiguous.', $campaign_id, $position['dungeon_id']));
       }
-      $requested_context = self::mapContextId($dungeons[0]['dungeon_data']);
-      if ($requested_context === NULL || $requested_context !== self::mapContextId($actor_dungeons[0]['dungeon_data'])) {
+      $requested_context = trim((string) ($dungeons[0]['map_context_id'] ?? ''));
+      if ($requested_context === ''
+        || $requested_context !== trim((string) ($actor_dungeons[0]['map_context_id'] ?? ''))) {
         throw new AccessDeniedHttpException('The actor is not in the requested map context.');
       }
       $dungeon_id = $position['dungeon_id'];
@@ -174,7 +175,12 @@ class NativeH3ScopeService {
     $center = H3SpatialHelper::h3CellCenterIndex($cell, 11);
     $chunks = H3SpatialHelper::r11ChunkAndNeighbors($center);
     $budget ??= new H3ScopeBudget();
-    $scoped_dungeons = $this->scopedDungeonIds($campaign_id, $dungeon_id, $dungeons[0]['dungeon_data'], $chunks);
+    $scoped_dungeons = $this->scopedDungeonIds(
+      $campaign_id,
+      $dungeon_id,
+      $dungeons[0],
+      $chunks,
+    );
     $dungeon_ids = $scoped_dungeons['current'];
     $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
       ->fields('c', ['dungeon_id', 'room_id', 'h3_index', 'h3_chunk_res11', 'source_q', 'source_r'])
@@ -245,6 +251,8 @@ class NativeH3ScopeService {
       'h3_chunk_res11' => $center,
       'chunks' => $chunks,
       'level_id' => $scoped_dungeons['level_id'],
+      'world_id' => $scoped_dungeons['world_id'],
+      'map_context_id' => $scoped_dungeons['map_context_id'],
       'dungeon_ids' => $dungeon_ids,
       'adjacent_dungeon_ids' => $scoped_dungeons['adjacent'],
       'display_resolution' => $display_resolution,
@@ -279,10 +287,10 @@ class NativeH3ScopeService {
    * }
    *   Current-level districts and immediate neighboring layer districts.
    */
-  private function scopedDungeonIds(int $campaign_id, string $dungeon_id, string $dungeon_data, array $chunks): array {
-    $identity = self::mapIdentity($dungeon_data);
+  private function scopedDungeonIds(int $campaign_id, string $dungeon_id, array $map, array $chunks): array {
+    $identity = $this->mapRowIdentity($map);
     if ($identity === NULL) {
-      return ['level_id' => 0, 'current' => [$dungeon_id], 'adjacent' => []];
+      return ['level_id' => 0, 'world_id' => NULL, 'map_context_id' => NULL, 'current' => [$dungeon_id], 'adjacent' => []];
     }
 
     $levels = self::adjacentLayerLevels($identity['level_id']);
@@ -309,12 +317,14 @@ class NativeH3ScopeService {
     if ($candidate_ids === []) {
       return [
         'level_id' => $identity['level_id'],
+        'world_id' => $identity['world_id'],
+        'map_context_id' => $identity['map_context_id'],
         'current' => [$dungeon_id],
         'adjacent' => [],
       ];
     }
     $rows = $this->database->select('dc_campaign_maps', 'd')
-      ->fields('d', ['campaign_id', 'dungeon_id', 'dungeon_data'])
+      ->fields('d', ['campaign_id', 'dungeon_id', 'world_id', 'level_id', 'map_context_id'])
       ->condition('dungeon_id', $candidate_ids, 'IN')
       ->execute()->fetchAll(\PDO::FETCH_ASSOC);
     $counts = array_count_values(array_column($rows, 'dungeon_id'));
@@ -322,7 +332,7 @@ class NativeH3ScopeService {
       if ((int) $row['campaign_id'] !== $campaign_id) {
         continue;
       }
-      $candidate_identity = self::mapIdentity((string) $row['dungeon_data']);
+      $candidate_identity = $this->mapRowIdentity($row);
       if ($candidate_identity !== NULL
         && $candidate_identity['world_id'] === $identity['world_id']
         && in_array($candidate_identity['level_id'], $levels, TRUE)
@@ -343,6 +353,8 @@ class NativeH3ScopeService {
     ksort($adjacent, SORT_NUMERIC);
     return [
       'level_id' => $identity['level_id'],
+      'world_id' => $identity['world_id'],
+      'map_context_id' => $identity['map_context_id'],
       'current' => $current,
       'adjacent' => $adjacent,
     ];
@@ -390,6 +402,7 @@ class NativeH3ScopeService {
     if (!is_array($metadata)) {
       return NULL;
     }
+
     $has_world = array_key_exists('world_id', $metadata);
     $has_level = array_key_exists('level_id', $metadata);
     $has_context = array_key_exists('map_context_id', $metadata);
@@ -415,6 +428,22 @@ class NativeH3ScopeService {
       'world_id' => $world_id,
       'level_id' => $level_id,
       'map_context_id' => $context,
+    ];
+  }
+
+  private function mapRowIdentity(array $map): ?array {
+    $world_id = $map['world_id'] ?? NULL;
+    $level_id = $map['level_id'] ?? NULL;
+    $map_context_id = $map['map_context_id'] ?? NULL;
+    if (!is_string($world_id) || trim($world_id) !== $world_id || $world_id === ''
+      || (!is_int($level_id) && !is_numeric($level_id))
+      || !is_string($map_context_id) || trim($map_context_id) !== $map_context_id || $map_context_id === '') {
+      return NULL;
+    }
+    return [
+      'world_id' => $world_id,
+      'level_id' => (int) $level_id,
+      'map_context_id' => $map_context_id,
     ];
   }
 

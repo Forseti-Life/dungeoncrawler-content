@@ -2563,7 +2563,15 @@ class CombatEngine {
             $this->movementResolver->distanceFeet(
               $attacker_hex,
               $target_hex
-            ) <= 5
+            ) <= 5,
+            in_array(
+              'reach',
+              array_map(
+                'strtolower',
+                array_map('strval', (array) ($weapon['traits'] ?? []))
+              ),
+              TRUE
+            )
           );
         if ($contact !== []) {
           $formula = (string) ($contact['formula'] ?? '0');

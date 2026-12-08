@@ -376,7 +376,7 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
   ): NativeH3ScopeService {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
-    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, world_id TEXT, level_id INTEGER, map_context_id TEXT)');
     $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, location_type TEXT, location_ref TEXT, last_room_id TEXT, position_q INTEGER, position_r INTEGER, is_active INTEGER, type TEXT)');
     $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT)');
     $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (id INTEGER PRIMARY KEY, dungeon_id TEXT, room_id TEXT, h3_index TEXT, h3_chunk_res11 TEXT, source_q INTEGER, source_r INTEGER, cell_role TEXT, h3_resolution INTEGER, metadata TEXT)');
@@ -391,6 +391,9 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
       'campaign_id' => 7,
       'dungeon_id' => 'district',
       'dungeon_data' => json_encode(['hex_map' => ['metadata' => ['canonical_metadata' => $canonical_metadata]]], JSON_THROW_ON_ERROR),
+      'world_id' => $canonical_metadata['world_id'],
+      'level_id' => $canonical_metadata['level_id'],
+      'map_context_id' => $context,
     ])->execute();
     $database->insert('dc_campaign_characters')->fields([
       'id' => 8,
@@ -435,6 +438,9 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
           'level_id' => $district['level_id'] ?? 0,
           'map_context_id' => $district['context'],
         ]]]], JSON_THROW_ON_ERROR),
+        'world_id' => $district['world_id'] ?? 'world-a',
+        'level_id' => $district['level_id'] ?? 0,
+        'map_context_id' => $district['context'],
       ])->execute();
       $database->insert('dc_campaign_districts')->fields([
         'campaign_id' => $district['campaign'],

@@ -1964,11 +1964,47 @@ class CampaignCharacterRuntimeSyncService {
         $record_id
       ));
     }
+    $layer_rows = [];
+    $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'h');
+    $query->innerJoin('dc_campaign_maps', 'd', 'd.dungeon_id = h.dungeon_id');
+    $result = $query->fields('d', ['dungeon_data'])
+      ->condition('d.campaign_id', $campaign_id)
+      ->condition('h.room_id', $room_id)
+      ->condition('h.h3_index', $position_h3)
+      ->condition('h.h3_resolution', 14)
+      ->condition('h.cell_role', 'room_hex')
+      ->range(0, 2)
+      ->execute();
+    while (($row = $result->fetchAssoc()) !== FALSE) {
+      $layer_rows[] = $row;
+    }
+    if (count($layer_rows) !== 1) {
+      throw new \RuntimeException(sprintf(
+        'Campaign %d room %s H3 %s has no unique world/level projection.',
+        $campaign_id,
+        $room_id,
+        $position_h3,
+      ));
+    }
+    $map = json_decode((string) $layer_rows[0]['dungeon_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $metadata = $map['hex_map']['metadata']['canonical_metadata'] ?? NULL;
+    if (!is_array($metadata)
+      || !is_string($metadata['world_id'] ?? NULL)
+      || !is_int($metadata['level_id'] ?? NULL)) {
+      throw new \RuntimeException(sprintf(
+        'Campaign %d room %s H3 %s is missing canonical world/level identity.',
+        $campaign_id,
+        $room_id,
+        $position_h3,
+      ));
+    }
     $this->database->update('dc_campaign_characters')
       ->fields([
         'position_q' => (int) ($placement['q'] ?? 0),
         'position_r' => (int) ($placement['r'] ?? 0),
         'position_h3' => $position_h3,
+        'position_world_id' => $metadata['world_id'],
+        'position_level_id' => $metadata['level_id'],
         'last_room_id' => $room_id,
         'location_type' => 'room',
         'location_ref' => $room_id,

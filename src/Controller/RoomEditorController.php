@@ -6,6 +6,7 @@ use Drupal\Core\Access\CsrfRequestHeaderAccessCheck;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Url;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
+use Drupal\dungeoncrawler_content\Service\DungeonEditorFindingsInterface;
 use Drupal\dungeoncrawler_content\Service\RoomEditorService;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -329,12 +330,14 @@ class RoomEditorController extends ControllerBase {
       ]);
       $code = 'room_editor_internal_error';
     }
-    return new JsonResponse([
-      'error' => [
-        'code' => $code,
-        'message' => str_replace('_', ' ', ucfirst($code)),
-      ],
-    ], $status);
+    $error = [
+      'code' => $code,
+      'message' => str_replace('_', ' ', ucfirst($code)),
+    ];
+    if ($exception instanceof DungeonEditorFindingsInterface) {
+      $error['findings'] = $exception->getFindings();
+    }
+    return new JsonResponse(['error' => $error], $status);
   }
 
 }

@@ -484,6 +484,19 @@
                 ],
                 "range": "60 feet",
                 "area": "5-foot burst or more",
+                "area_options": [
+                    {
+                        "shape": "burst",
+                        "size_ft": 5
+                    }
+                ],
+                "area_action_increment_ft": 5,
+                "targeting": "area_origin",
+                "target_selection_policy": {
+                    "mode": "automatic",
+                    "target_filter": "none",
+                    "allow_empty": true
+                },
                 "targets": "none",
                 "duration": "1 minute",
                 "save": "none",
@@ -520,6 +533,31 @@
                 "effects": [],
                 "conditions_caused": [
                     "none"
+                ],
+                "area_mutations": [
+                    {
+                        "kind": "effect_instance_upsert",
+                        "target_scopes": [
+                            "hex"
+                        ],
+                        "definition_id": "spell-warped-terrain",
+                        "effect_name": "Warped Terrain illusion",
+                        "duration": {
+                            "type": "fixed_seconds",
+                            "seconds": 60
+                        },
+                        "application_policy": {
+                            "replace_source_definition": true
+                        },
+                        "value_payload": {
+                            "kind": "terrain_illusion",
+                            "sense": "sight",
+                            "visual_description": "The selected ground looks treacherous and unstable.",
+                            "difficult_terrain": true,
+                            "bind_spell_dc": true,
+                            "use_spell_dc_for_disbelief": true
+                        }
+                    }
                 ],
                 "focus_class": "wizard",
                 "focus_domain": "illusion",

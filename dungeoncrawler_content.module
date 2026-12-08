@@ -476,6 +476,7 @@ function dungeoncrawler_content_theme(array $existing, string $type, string $the
       'variables' => [
         'dungeons' => [],
         'selected_dungeon_id' => NULL,
+        'story_scoped' => FALSE,
         'back_url' => NULL,
         'back_label' => NULL,
       ],

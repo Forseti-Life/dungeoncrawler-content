@@ -727,7 +727,7 @@ final class SensoryPerceptionService {
       'utterance' => $utterance,
       'uses_bullhorn' => !empty($parameters['uses_bullhorn']),
       'perception_total' => (int) (
-        $parameters['perception_totals'][$ref] ?? 0
+        $parameters['perception_totals'][$speaker_ref] ?? 0
       ),
     ]);
     $audience_refs = [];

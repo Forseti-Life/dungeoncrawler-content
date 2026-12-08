@@ -56,6 +56,7 @@
 
         <header class="room-editor__header">
           <div class="room-editor__header-row">
+            {% if not story_scoped %}
             <div class="room-editor__field room-editor__field--inline">
               <label for="dungeon-editor-dungeon-select">{{ 'District / dungeon'|t }}</label>
               <select id="dungeon-editor-dungeon-select" data-dungeon-editor-dungeon-select>
@@ -79,6 +80,11 @@
             </div>
             <button type="button" class="room-editor__button" data-dungeon-editor-action="load-history">{{ 'Open'|t }}</button>
             <button type="button" class="room-editor__button" data-dungeon-editor-action="new-dungeon">{{ 'New site'|t }}</button>
+            {% else %}
+            <span class="dungeon-editor__story-context">
+              {{ 'Current draft for this storyline'|t }}
+            </span>
+            {% endif %}
 
             <span class="room-editor__spacer"></span>
             <button type="button" class="room-editor__button room-editor__button--primary" data-dungeon-editor-action="open-publication" disabled title="{{ 'Open the publication form and review its readiness checks'|t }}">{{ 'Publish layout'|t }}</button>
@@ -104,6 +110,27 @@
             {{ 'Loading canonical District Editor...'|t }}
           </div>
         </header>
+
+        <section class="room-editor__metadata-panel dungeon-editor__metadata-panel" data-dungeon-editor-metadata aria-label="{{ 'District metadata'|t }}">
+          <div class="room-editor__drawer-section">
+            <div class="dungeon-editor__metadata-heading">
+              <p class="room-editor__eyebrow">{{ 'District metadata'|t }}</p>
+              <p class="room-editor__hint">{{ 'Saved to the current draft when a field changes.'|t }}</p>
+            </div>
+            <form class="dungeon-editor__metadata" data-dungeon-editor-metadata-form>
+              <div class="room-editor__metadata-grid dungeon-editor__metadata-grid">
+                <label class="room-editor__field">{{ 'Name'|t }}<input type="text" name="name" maxlength="200" required data-dungeon-editor-meta="name"></label>
+                <label class="room-editor__field">{{ 'Theme'|t }}<input type="text" name="theme" maxlength="100" data-dungeon-editor-meta="theme"></label>
+                <label class="room-editor__field">{{ 'Depth'|t }}<input type="number" name="depth" min="0" max="100" step="1" data-dungeon-editor-meta="depth"></label>
+                <label class="room-editor__field room-editor__field--wide">{{ 'Description'|t }}<textarea name="description" rows="3" maxlength="8000" data-dungeon-editor-meta="description"></textarea></label>
+                <label class="room-editor__field">{{ 'Shared map context'|t }}<input type="text" name="map_context_id" data-dungeon-editor-meta="map_context_id"></label>
+                <label class="room-editor__field">{{ 'World ID'|t }}<input type="text" name="world_id" required data-dungeon-editor-meta="world_id" data-dungeon-editor-district-identity></label>
+                <label class="room-editor__field">{{ 'Level ID'|t }}<input type="number" name="level_id" step="1" required data-dungeon-editor-meta="level_id" data-dungeon-editor-district-identity></label>
+                <label class="room-editor__field">{{ 'Ceiling height (ft)'|t }}<input type="number" name="ceiling_height_ft" min="2" step="1" required data-dungeon-editor-meta="ceiling_height_ft" data-dungeon-editor-district-identity></label>
+              </div>
+            </form>
+          </div>
+        </section>
 
         <section class="room-editor__place-preview" data-dungeon-editor-place-preview aria-label="{{ 'Site image'|t }}">
           <div class="room-editor__place-image">
@@ -133,25 +160,6 @@
                  data-dungeon-editor-author-drawer
                  aria-label="{{ 'Manual authoring tools'|t }}"
                  hidden>
-
-            <section class="room-editor__drawer-section" data-dungeon-editor-metadata aria-label="{{ 'Site metadata'|t }}">
-              <p class="room-editor__eyebrow">{{ 'Site'|t }}</p>
-              <p class="room-editor__hint">{{ 'Changes are saved to an editable site draft when you leave a field.'|t }}</p>
-              <form class="dungeon-editor__metadata" data-dungeon-editor-metadata-form>
-                <label class="room-editor__field">{{ 'Name'|t }}<input type="text" name="name" maxlength="200" required data-dungeon-editor-meta="name"></label>
-                <label class="room-editor__field">{{ 'Theme'|t }}<input type="text" name="theme" maxlength="100" data-dungeon-editor-meta="theme"></label>
-                <label class="room-editor__field">{{ 'Depth'|t }}<input type="number" name="depth" min="0" max="100" step="1" data-dungeon-editor-meta="depth"></label>
-                <label class="room-editor__field">{{ 'Description'|t }}<textarea name="description" rows="3" maxlength="8000" data-dungeon-editor-meta="description"></textarea></label>
-                <label class="room-editor__field">{{ 'Shared map context'|t }}<input type="text" name="map_context_id" data-dungeon-editor-meta="map_context_id"></label>
-                <p class="room-editor__hint">{{ 'Districts with the same context share a map. Leave blank for an independent map.'|t }}</p>
-                <div data-dungeon-editor-district-identity hidden>
-                  <label class="room-editor__field">{{ 'World ID'|t }}<input type="text" name="world_id" required data-dungeon-editor-meta="world_id"></label>
-                  <label class="room-editor__field">{{ 'Level ID'|t }}<input type="number" name="level_id" step="1" required data-dungeon-editor-meta="level_id"></label>
-                  <label class="room-editor__field">{{ 'Ceiling height (ft)'|t }}<input type="number" name="ceiling_height_ft" min="2" step="1" required data-dungeon-editor-meta="ceiling_height_ft"></label>
-                  <p class="room-editor__hint">{{ 'Below level 0: 1–20 ft. Above level 0: 2–20 ft. Level 0: 2 ft or more; defaults to 1000 ft.'|t }}</p>
-                </div>
-              </form>
-            </section>
 
             <section class="room-editor__drawer-section" data-dungeon-editor-room-library aria-label="{{ 'Room library'|t }}">
               <p class="room-editor__eyebrow">{{ 'Room Library'|t }}</p>

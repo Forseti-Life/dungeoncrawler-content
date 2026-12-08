@@ -523,24 +523,6 @@ class CampaignEntityController extends ControllerBase {
           }
           $native_position = (new NativeRoomPositionResolver($this->database))->resolveWithDungeon($campaign_id, $location_ref, $position['q'], $position['r']);
           if ($native_position !== NULL) {
-            $room_state = $this->roomState->getState($campaign_id, $location_ref, FALSE);
-            $layout_data = $this->database->select('dc_campaign_districts', 'r')
-              ->fields('r', ['layout_data'])
-              ->condition('campaign_id', $campaign_id)
-              ->condition('room_id', $location_ref)
-              ->execute()->fetchField();
-            $layout = json_decode((string) $layout_data, TRUE, 512, JSON_THROW_ON_ERROR);
-            $hexes = array_values(array_filter((array) ($layout['hexes'] ?? []), static fn($hex): bool =>
-              is_array($hex) && ($hex['q'] ?? NULL) === $position['q'] && ($hex['r'] ?? NULL) === $position['r']));
-            if (count($hexes) !== 1 || !RoomStateService::isHexVisible(
-              $room_state['state'],
-              $location_ref,
-              $location_ref === (string) $entity['location_ref'],
-              $hexes[0]
-            )) {
-              $transaction->rollBack();
-              return new JsonResponse(['success' => FALSE, 'error' => 'The destination hex is not visible.'], 422);
-            }
             $route = $planned_route ?? $this->nativeMovement->planMove($campaign_id, $instance_id, $native_position['h3_index'], PHP_INT_MAX);
             if (isset($route['error'])) {
               $transaction->rollBack();
@@ -558,10 +540,15 @@ class CampaignEntityController extends ControllerBase {
             $update_fields['position_q'] = $position['q'];
             $update_fields['position_r'] = $position['r'];
             $update_fields['position_h3'] = $native_h3;
+            $update_fields['position_world_id'] = (string) ($destination['world_id'] ?? '');
+            $update_fields['position_level_id'] = (int) ($destination['level_id'] ?? 0);
             $update_fields['last_room_id'] = $location_ref;
             if (isset($merged_state['placement']) && is_array($merged_state['placement'])) {
               $merged_state['placement']['room_id'] = $location_ref;
               $merged_state['placement']['h3_index_res14'] = $native_h3;
+              $merged_state['placement']['dungeon_id'] = $destination['dungeon_id'];
+              $merged_state['placement']['level_id'] = $destination['level_id'] ?? NULL;
+              $merged_state['placement']['world_id'] = $destination['world_id'] ?? NULL;
               if (array_key_exists('h3_index', $merged_state['placement'])) {
                 $merged_state['placement']['h3_index'] = $native_h3;
               }

@@ -9,6 +9,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolContext;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolDefinition;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolInterface;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomBuildService;
+use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
@@ -18,13 +19,14 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
 
   public function __construct(
     private readonly CanonicalRoomBuildService $rooms,
+    private readonly ConnectorDefinitionService $connectors,
   ) {}
 
   public function definition(): EditorGmToolDefinition {
     return new EditorGmToolDefinition(
       'create_paired_district_stairs',
       EditorGmToolDefinition::FAMILY_EXECUTION,
-      'Create a matching five-hex stair run on this district and one adjacent-level district. Supply the same five H3 R14 cell IDs in order from the higher level down; all five must be adjacent, in the same R10 district cell, and clear ground on both layers. The higher level receives elevations 0,-5,-10,-15,-20 ft and the lower level receives +20,+15,+10,+5,0 ft. Publishes both stair-room versions and returns a repin plan for each district; it does not apply those plans or create a separate campaign connector.',
+      'Create matching five-hex stair runs on this district and one adjacent-level district. Supply five H3 R14 cells for the current district and, optionally, five differently mapped cells for the other district. Cells are ordered downhill and must be adjacent, in each district R10 cell, and clear ground. Publishes both stair-room versions and creates the two directional H3-to-H3 stair connectors used at the elevation thresholds.',
       TRUE,
       'CanonicalRoomBuildService::createSlopeSet() on both district ground rooms',
       [
@@ -32,6 +34,7 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
         EditorGmToolDefinition::argument('current_ground_placement_id', 'string', TRUE, 'Ground placement ID in the current district draft.'),
         EditorGmToolDefinition::argument('other_ground_placement_id', 'string', TRUE, 'Ground placement ID in the other district draft.'),
         EditorGmToolDefinition::argument('h3_cells', 'array', TRUE, 'Exactly five distinct H3 R14 cell IDs, ordered from the higher-level landing down to the lower-level landing.'),
+        EditorGmToolDefinition::argument('other_h3_cells', 'array', FALSE, 'Optional five H3 R14 cells on the other district, in corresponding order. Defaults to h3_cells only for an explicit same-H3 mapping.'),
       ],
     );
   }
@@ -59,25 +62,20 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
       throw new \DomainException('paired_stair_district_identity_invalid');
     }
 
-    $path = $this->requireH3Path($arguments);
-    $parent = H3SpatialHelper::h3CellParent($path[0], H3SpatialHelper::DISTRICT_RESOLUTION);
-    foreach ($path as $index => $cell) {
-      if (H3SpatialHelper::h3CellParent($cell, H3SpatialHelper::DISTRICT_RESOLUTION) !== $parent) {
-        throw new \InvalidArgumentException('paired_stair_path_must_stay_in_one_district_cell');
-      }
-      if ($index > 0) {
-        $previous = H3SpatialHelper::h3CellOffset($path[0], $path[$index - 1]);
-        $current = H3SpatialHelper::h3CellOffset($path[0], $cell);
-        if (RoomPortEdgePolicy::hexDistance($previous, $current) !== 1) {
-          throw new \InvalidArgumentException('paired_stair_path_must_be_contiguous');
-        }
-      }
+    $current_path = $this->requireH3Path($arguments, 'h3_cells');
+    $other_path = array_key_exists('other_h3_cells', $arguments)
+      ? $this->requireH3Path($arguments, 'other_h3_cells')
+      : $current_path;
+    $current_parent = $this->assertH3Path($current_path);
+    $other_parent = $this->assertH3Path($other_path);
+    if ($current_parent !== $other_parent) {
+      throw new \DomainException('paired_stair_district_cell_mismatch');
     }
 
     $current_ground_id = EditorGmToolContext::requireString($arguments, 'current_ground_placement_id');
     $other_ground_id = EditorGmToolContext::requireString($arguments, 'other_ground_placement_id');
-    $current = $this->prepareLayer($context, $current_ground_id, $path, $parent);
-    $other = $this->prepareLayer($other_context, $other_ground_id, $path, $parent);
+    $current = $this->prepareLayer($context, $current_ground_id, $current_path, $current_parent);
+    $other = $this->prepareLayer($other_context, $other_ground_id, $other_path, $other_parent);
     if ($current_level > $other_level) {
       $upper = $current;
       $upper_context = $context;
@@ -105,13 +103,32 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
     );
     $upper_result = $this->repinPlan($upper_context, $upper, $built['upper']);
     $lower_result = $this->repinPlan($lower_context, $lower, $built['lower']);
+    $world_id = (string) ($upper_context->dungeon()['metadata']['world_id'] ?? '');
+    $connector_ids = $this->connectors->saveCanonicalConnectors([
+      $this->transitionConnector(
+        $world_id,
+        $upper,
+        3,
+        $lower,
+        3,
+      ),
+      $this->transitionConnector(
+        $world_id,
+        $lower,
+        1,
+        $upper,
+        1,
+      ),
+    ]);
 
     return [
       'state' => 'paired_stair_room_versions_created',
-      'h3_cells' => $path,
+      'h3_cells' => $current_path,
+      'other_h3_cells' => $other_path,
       'step_elevation_ft' => 5,
       'upper' => $upper_result,
       'lower' => $lower_result,
+      'connector_ids' => $connector_ids,
       'next_step' => 'Apply both returned repin plans, then validate both district drafts.',
     ];
   }
@@ -127,8 +144,8 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
   /**
    * @return list<string>
    */
-  private function requireH3Path(array $arguments): array {
-    $path = $arguments['h3_cells'] ?? NULL;
+  private function requireH3Path(array $arguments, string $key = 'h3_cells'): array {
+    $path = $arguments[$key] ?? NULL;
     if (!is_array($path) || !array_is_list($path) || count($path) !== 5) {
       throw new \InvalidArgumentException('paired_stair_path_must_have_five_h3_cells');
     }
@@ -144,6 +161,23 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
       $normalized[$cell] = $cell;
     }
     return array_values($normalized);
+  }
+
+  private function assertH3Path(array $path): string {
+    $parent = H3SpatialHelper::h3CellParent($path[0], H3SpatialHelper::DISTRICT_RESOLUTION);
+    foreach ($path as $index => $cell) {
+      if (H3SpatialHelper::h3CellParent($cell, H3SpatialHelper::DISTRICT_RESOLUTION) !== $parent) {
+        throw new \InvalidArgumentException('paired_stair_path_must_stay_in_one_district_cell');
+      }
+      if ($index > 0
+        && RoomPortEdgePolicy::hexDistance(
+          H3SpatialHelper::h3CellOffset($path[0], $path[$index - 1]),
+          H3SpatialHelper::h3CellOffset($path[0], $cell),
+        ) !== 1) {
+        throw new \InvalidArgumentException('paired_stair_path_must_be_contiguous');
+      }
+    }
+    return $parent;
   }
 
   /**
@@ -209,6 +243,50 @@ final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
       'room' => $room,
       'room_id' => (string) $placement['room_id'],
       'local_hexes' => $local_hexes,
+      'level_hexes' => $level_hexes,
+      'h3_cells' => $path,
+    ];
+  }
+
+  private function transitionConnector(
+    string $world_id,
+    array $from,
+    int $from_index,
+    array $to,
+    int $to_index,
+  ): array {
+    $from_h3 = (string) $from['h3_cells'][$from_index];
+    $to_h3 = (string) $to['h3_cells'][$to_index];
+    return [
+      'connection_id' => 'stair-level-' . substr(hash('sha256', implode('|', [
+        $world_id,
+        (string) $from['level_id'],
+        $from_h3,
+        (string) $to['level_id'],
+        $to_h3,
+      ])), 0, 32),
+      'dungeon_id' => (string) $from['dungeon_id'],
+      'to_dungeon_id' => (string) $to['dungeon_id'],
+      'world_id' => $world_id,
+      'from_level_id' => (int) $from['level_id'],
+      'to_level_id' => (int) $to['level_id'],
+      'from_room_id' => (string) $from['room_id'],
+      'to_room_id' => (string) $to['room_id'],
+      'from_hex' => (array) $from['level_hexes'][$from_index],
+      'to_hex' => (array) $to['level_hexes'][$to_index],
+      'from_h3_index_res14' => $from_h3,
+      'to_h3_index_res14' => $to_h3,
+      'kind' => 'stairs',
+      'direction' => 'one_way',
+      'default_state' => 'open',
+      'is_discovered_default' => 1,
+      'description' => sprintf(
+        'Canonical level %d H3 %s to level %d H3 %s stair transition.',
+        (int) $from['level_id'],
+        $from_h3,
+        (int) $to['level_id'],
+        $to_h3,
+      ),
     ];
   }
 

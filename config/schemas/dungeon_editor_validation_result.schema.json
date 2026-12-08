@@ -60,7 +60,8 @@
             "district_building_no_street_access",
             "district_infill_overlap",
             "district_infill_disconnected",
-            "district_infill_port_blocked"
+            "district_infill_port_blocked",
+            "district_level_transition_missing"
           ]
         },
         "message": {"type": "string", "minLength": 1, "maxLength": 2000},
@@ -80,6 +81,9 @@
               "port_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"},
               "room_id": {"type": "string", "minLength": 1, "maxLength": 100},
               "version_id": {"type": "string", "format": "uuid"},
+              "dungeon_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"},
+              "h3_index_res14": {"type": "string", "pattern": "^[a-f0-9]+$"},
+              "adjacent_level_id": {"type": "integer"},
               "completion_percent": {"type": "integer", "minimum": 0, "maximum": 100}
             }
           }

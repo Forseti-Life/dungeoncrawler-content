@@ -170,6 +170,42 @@ class SpellEffectResolverService {
     $spell_id = trim((string) ($spell['id'] ?? ''));
     $spell_name = trim((string) ($spell['name'] ?? $spell_id));
     $spell = $this->materializeRuntimeTraits($spell, $runtime_context);
+    if (!empty(
+      $runtime_context['actor_dealt_enemy_damage_this_turn']
+    ) && !empty($spell['upgrade_damage_dice_after_enemy_damage'])) {
+      foreach (array_keys((array) ($spell['damage'] ?? [])) as $index) {
+        $damage_entry = $spell['damage'][$index] ?? NULL;
+        if (!is_array($damage_entry)
+          || !empty($damage_entry['persistent'])) {
+          continue;
+        }
+        $damage_entry['formula'] = preg_replace(
+          '/d8\b/',
+          'd12',
+          (string) ($damage_entry['formula'] ?? '')
+        ) ?? (string) ($damage_entry['formula'] ?? '');
+        $spell['damage'][$index] = $damage_entry;
+      }
+      foreach ([
+        'heightened',
+        'heightened_scaling',
+      ] as $heightening_key) {
+        if (!is_array($spell[$heightening_key] ?? NULL)) {
+          continue;
+        }
+        foreach ($spell[$heightening_key] as &$heightening) {
+          if (!is_array($heightening)) {
+            continue;
+          }
+          $heightening['text'] = preg_replace(
+            '/d8\b/',
+            'd12',
+            (string) ($heightening['text'] ?? '')
+          ) ?? (string) ($heightening['text'] ?? '');
+        }
+        unset($heightening);
+      }
+    }
     $this->assertExecutableMechanics($spell_id, $spell);
     $targets = [];
     $normalized_target_refs = [];
@@ -628,6 +664,30 @@ class SpellEffectResolverService {
           $spell_id,
           $cast_rank
         );
+        if (($materialized['kind'] ?? '') === 'damage'
+          && is_string($materialized['damage_formula'] ?? NULL)) {
+          $formula = (string) $materialized['damage_formula'];
+          if (!empty(
+            $runtime_context['actor_dealt_enemy_damage_this_turn']
+          )) {
+            $formula = preg_replace(
+              '/d8\b/',
+              'd12',
+              $formula
+            ) ?? $formula;
+          }
+          $materialized['components'] = [[
+            'amount' => $this->rollHeightenedFormula(
+              $formula,
+              $spell,
+              $cast_rank
+            ),
+            'damage_type' => (string) (
+              $materialized['damage_type'] ?? 'physical'
+            ),
+          ]];
+          unset($materialized['damage_formula']);
+        }
         if (($materialized['kind'] ?? '') === 'movement'
           && !is_array($materialized['to'] ?? NULL)
           && is_array($runtime_context['destination_hex'] ?? NULL)) {
@@ -1150,6 +1210,10 @@ class SpellEffectResolverService {
       if (!is_array($damage)) {
         continue;
       }
+      if (!empty($damage['burst_only'])
+        && empty($runtime_context['resolve_burst_damage'])) {
+        continue;
+      }
       $damage_degrees = array_map(
         'strtolower',
         array_map('strval', (array) ($damage['degrees'] ?? []))
@@ -1242,6 +1306,18 @@ class SpellEffectResolverService {
         $damage_type = $selected_type;
       }
       if (!$this->isDiceFormula($formula) || $damage_type === '' || $damage_type === 'none') {
+        continue;
+      }
+      $damage_degrees = array_map(
+        'strtolower',
+        array_map('strval', (array) ($damage['degrees'] ?? []))
+      );
+      if ($damage_degrees !== []
+        && !in_array(
+          strtolower($degree),
+          $damage_degrees,
+          TRUE
+        )) {
         continue;
       }
       if (!empty($damage['persistent'])) {
@@ -1346,6 +1422,7 @@ class SpellEffectResolverService {
       }
       if ($monk_legendary_failure || (
         $degree === 'failure'
+        && $monk_legendary !== ''
         && $monk_legendary === ($base_save_type ?? '')
       )) {
         $amount = (int) floor($amount / 2);
@@ -1563,6 +1640,30 @@ class SpellEffectResolverService {
         (string) ($spell['id'] ?? ''),
         $cast_rank
       );
+      if (($materialized['kind'] ?? '') === 'damage'
+        && is_string($materialized['damage_formula'] ?? NULL)) {
+        $formula = (string) $materialized['damage_formula'];
+        if (!empty(
+          $runtime_context['actor_dealt_enemy_damage_this_turn']
+        )) {
+          $formula = preg_replace(
+            '/d8\b/',
+            'd12',
+            $formula
+          ) ?? $formula;
+        }
+        $materialized['components'] = [[
+          'amount' => $this->rollHeightenedFormula(
+            $formula,
+            $spell,
+            $cast_rank
+          ),
+          'damage_type' => (string) (
+            $materialized['damage_type'] ?? 'physical'
+          ),
+        ]];
+        unset($materialized['damage_formula']);
+      }
       if (($materialized['kind'] ?? '') === 'movement'
         && !is_array($materialized['to'] ?? NULL)
         && is_array($runtime_context['destination_hex'] ?? NULL)) {
@@ -2477,6 +2578,14 @@ class SpellEffectResolverService {
       return match ($degree) {
         'critical_success' => $amount * max(1, $critical_multiplier),
         'success' => $amount,
+        'failure' => (int) floor(
+          $amount * max(
+            0,
+            min(1, (float) (
+              $spell['attack_failure_damage_multiplier'] ?? 0
+            ))
+          )
+        ),
         default => 0,
       };
     }
@@ -2809,8 +2918,14 @@ class SpellEffectResolverService {
       $step = max(1, (int) ($heightening['step'] ?? 1));
       $applications = (int) floor($rank_increase / $step);
       $text = (string) ($heightening['text'] ?? '');
-      if ($applications > 0 && preg_match('/damage increases? by\s+(\d+d\d+(?:\+\d+)?|\d+)|increases? the damage by\s+(\d+d\d+(?:\+\d+)?|\d+)/i', $text, $match) === 1) {
-        $increase = $match[1] !== '' ? $match[1] : $match[2];
+      if ($applications > 0 && preg_match(
+        '/damage(?: on a hit)?(?:[^.]*?)\bincreases? by\s+(\d+d\d+(?:\+\d+)?|\d+)|increases? the damage by\s+(\d+d\d+(?:\+\d+)?|\d+)|damage(?:[^.]*?)\bincrease by\s+(\d+d\d+(?:\+\d+)?|\d+)/i',
+        $text,
+        $match
+      ) === 1) {
+        $increase = $match[1] !== ''
+          ? $match[1]
+          : ($match[2] !== '' ? $match[2] : $match[3]);
         for ($i = 0; $i < $applications; $i++) {
           $amount += $this->rollFormula($increase);
         }

@@ -19,7 +19,8 @@ final class CampaignActorLock {
     return $database->select('dc_campaign_characters', 'c')
       ->fields('c', [
         'id', 'instance_id', 'location_type', 'location_ref',
-        'position_q', 'position_r', 'position_h3', 'is_active',
+        'position_q', 'position_r', 'position_h3', 'position_world_id',
+        'position_level_id', 'is_active',
       ])
       ->condition('campaign_id', $campaign_id)
       ->condition('is_active', 1)

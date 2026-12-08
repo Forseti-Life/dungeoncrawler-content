@@ -12,6 +12,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\DefinitionEditorGmSurface;
 use Drupal\dungeoncrawler_content\Service\EditorGm\DistrictInstantiationService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\DungeonEditorGmSurface;
 use Drupal\dungeoncrawler_content\Service\EditorGm\DungeonEditorGmToolContext;
+use Drupal\dungeoncrawler_content\Service\EditorGm\DungeonValidationTroubleshootingGuide;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmHarnessService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorCanonicalGenerationPlanService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorSuiteGmSurface;
@@ -181,10 +182,11 @@ class DungeonEditorGmContractTest extends TestCase {
   }
 
   public function testDungeonGmCanGenerateAndResizeDistrictGround(): void {
+    $parser = $this->parser();
     $surface = new DungeonEditorGmSurface(
       $this->createMock(DungeonEditorService::class),
       $this->createMock(CanonicalDefinitionService::class),
-      $this->parser(),
+      $parser,
       new Php(),
       NULL,
       $this->createMock(StorylineAuthoringDraftService::class),
@@ -196,6 +198,7 @@ class DungeonEditorGmContractTest extends TestCase {
         $this->createMock(StorylineAuthoringDraftService::class),
         new Php(),
       ),
+      $this->createMock(\Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService::class),
     );
     $tools = array_merge(...array_values($surface->registry()->manifest()['families']));
     $by_name = array_column($tools, NULL, 'name');
@@ -207,8 +210,26 @@ class DungeonEditorGmContractTest extends TestCase {
     $this->assertArrayHasKey('create_district_slope_set', $by_name, 'The GM can author a connected stair profile on district ground.');
     $this->assertArrayHasKey('create_located_district', $by_name, 'The GM can claim a free canonical world-layer cell and attach its district to a storyline.');
     $this->assertArrayHasKey('create_paired_district_stairs', $by_name, 'The GM can author matching five-cell stairs between adjacent district layers.');
+    $this->assertArrayHasKey('repair_district_level_transition', $by_name, 'The GM can repair the level missing canonical stairs.');
     $slope_arguments = array_column($by_name['create_district_slope_set']['arguments'], NULL, 'name');
     $this->assertTrue($slope_arguments['profile']['required']);
+    foreach (DungeonEditorService::FINDING_ROUTES as $code => $route) {
+      $this->assertArrayHasKey($code, DungeonValidationTroubleshootingGuide::REQUIRED_TOOLS, $route . ' finding ' . $code . ' needs a GM repair route.');
+      $this->assertArrayHasKey(
+        DungeonValidationTroubleshootingGuide::REQUIRED_TOOLS[$code],
+        $by_name,
+        'The GM manifest must expose the tool assigned to ' . $code . '.',
+      );
+    }
+    $intent = $parser->parse(
+      'Fix this district validation error. Finding details: {"code":"district_level_transition_missing","severity":"error","message":"missing","route":"room_editor","subjects":[{"dungeon_id":"upper-district","h3_index_res14":"8e0326233ab03a7","adjacent_level_id":0}],"hex":{"q":2,"r":0},"pointer":null}',
+      [],
+      $surface->registry(),
+      'District Editor',
+    );
+    $this->assertSame('repair_district_level_transition', $intent['tool_name']);
+    $this->assertSame('upper-district', $intent['arguments']['other_district_id']);
+    $this->assertSame(['8e0326233ab03a7'], $intent['arguments']['h3_cells']);
     $this->assertStringContainsString('never return only the last room as a proposal', $this->source('src/Service/EditorGm/EditorGmIntentParser.php'));
   }
 

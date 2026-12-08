@@ -522,6 +522,13 @@ class NavigationService {
       'distance' => $distance,
       'origin_hex' => $origin_hex,
       'target_hex' => $target_hex,
+      'world_id' => is_string($connection['world_id'] ?? NULL) ? $connection['world_id'] : NULL,
+      'origin_level_id' => is_numeric($travels_forward ? ($connection['from_level_id'] ?? NULL) : ($connection['to_level_id'] ?? NULL))
+        ? (int) ($travels_forward ? $connection['from_level_id'] : $connection['to_level_id'])
+        : NULL,
+      'target_level_id' => is_numeric($travels_forward ? ($connection['to_level_id'] ?? NULL) : ($connection['from_level_id'] ?? NULL))
+        ? (int) ($travels_forward ? $connection['to_level_id'] : $connection['from_level_id'])
+        : NULL,
       'travel_time_seconds' => $this->resolveTravelSeconds($connection),
     ];
     $origin_h3 = $this->normalizeH3Index(

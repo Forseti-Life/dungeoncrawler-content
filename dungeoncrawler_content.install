@@ -826,6 +826,20 @@ function dungeoncrawler_content_schema() {
         'length' => 100,
         'not null' => FALSE,
       ],
+      'world_id' => [
+        'type' => 'varchar',
+        'length' => 128,
+        'not null' => FALSE,
+      ],
+      'level_id' => [
+        'type' => 'int',
+        'not null' => FALSE,
+      ],
+      'map_context_id' => [
+        'type' => 'varchar',
+        'length' => 191,
+        'not null' => FALSE,
+      ],
       'created' => [
         'type' => 'int',
         'not null' => TRUE,
@@ -843,6 +857,7 @@ function dungeoncrawler_content_schema() {
     ],
     'indexes' => [
       'campaign_id' => ['campaign_id'],
+      'campaign_world_level_context' => ['campaign_id', 'world_id', 'level_id', 'map_context_id'],
       'source_dungeon_id' => ['source_dungeon_id'],
       'theme' => ['theme'],
     ],
@@ -1059,6 +1074,9 @@ function dungeoncrawler_content_schema() {
       'connection_id' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE],
       'dungeon_id' => ['type' => 'varchar', 'length' => 100, 'not null' => TRUE],
       'to_dungeon_id' => ['type' => 'varchar', 'length' => 100, 'not null' => FALSE],
+      'world_id' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
+      'from_level_id' => ['type' => 'int', 'not null' => FALSE],
+      'to_level_id' => ['type' => 'int', 'not null' => FALSE],
       'from_room_id' => ['type' => 'varchar', 'length' => 100, 'not null' => TRUE],
       'to_room_id' => ['type' => 'varchar', 'length' => 100, 'not null' => TRUE],
       'from_hex_q' => ['type' => 'int', 'not null' => FALSE],
@@ -1089,6 +1107,7 @@ function dungeoncrawler_content_schema() {
       'campaign_id' => ['campaign_id'],
       'campaign_dungeon' => ['campaign_id', 'dungeon_id'],
       'campaign_target_dungeon' => ['campaign_id', 'to_dungeon_id'],
+      'campaign_world_levels' => ['campaign_id', 'world_id', 'from_level_id', 'to_level_id'],
       'from_room' => ['from_room_id'],
       'to_room' => ['to_room_id'],
       'source_connection_id' => ['source_connection_id'],
@@ -1381,6 +1400,17 @@ function dungeoncrawler_content_schema() {
         'not null' => TRUE,
         'default' => '',
       ],
+      'position_world_id' => [
+        'type' => 'varchar',
+        'length' => 128,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+      'position_level_id' => [
+        'type' => 'int',
+        'not null' => TRUE,
+        'default' => 0,
+      ],
       'facing' => [
         'type' => 'int',
         'size' => 'tiny',
@@ -1527,6 +1557,7 @@ function dungeoncrawler_content_schema() {
       'location_type' => ['location_type'],
       'location_ref' => ['location_ref'],
       'position_h3' => ['position_h3'],
+      'position_layer' => ['position_world_id', 'position_level_id', 'position_h3'],
       'facing' => ['facing'],
     ],
   ];
@@ -1842,6 +1873,23 @@ function dungeoncrawler_content_schema() {
         'not null' => TRUE,
         'default' => '',
       ],
+      'position_world_id' => [
+        'type' => 'varchar',
+        'length' => 128,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+      'position_level_id' => [
+        'type' => 'int',
+        'not null' => TRUE,
+        'default' => 0,
+      ],
+      'position_h3' => [
+        'type' => 'varchar',
+        'length' => 32,
+        'not null' => TRUE,
+        'default' => '',
+      ],
       'quantity' => [
         'type' => 'int',
         'unsigned' => TRUE,
@@ -1871,6 +1919,7 @@ function dungeoncrawler_content_schema() {
     'indexes' => [
       'campaign_item' => ['campaign_id', 'item_id'],
       'location' => ['campaign_id', 'location_type', 'location_ref'],
+      'position_layer' => ['campaign_id', 'position_world_id', 'position_level_id', 'position_h3'],
     ],
   ];
   $schema['dc_campaign_log'] = [
@@ -2775,6 +2824,10 @@ function dungeoncrawler_content_schema() {
       'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
       'connection_id' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE],
       'dungeon_id' => ['type' => 'varchar', 'length' => 100, 'not null' => TRUE],
+      'to_dungeon_id' => ['type' => 'varchar', 'length' => 100, 'not null' => FALSE],
+      'world_id' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
+      'from_level_id' => ['type' => 'int', 'not null' => FALSE],
+      'to_level_id' => ['type' => 'int', 'not null' => FALSE],
       'from_room_id' => ['type' => 'varchar', 'length' => 100, 'not null' => TRUE],
       'to_room_id' => ['type' => 'varchar', 'length' => 100, 'not null' => TRUE],
       'from_hex_q' => ['type' => 'int', 'not null' => FALSE],
@@ -2801,6 +2854,8 @@ function dungeoncrawler_content_schema() {
     ],
     'indexes' => [
       'dungeon_id' => ['dungeon_id'],
+      'to_dungeon_id' => ['to_dungeon_id'],
+      'world_levels' => ['world_id', 'from_level_id', 'to_level_id'],
       'from_room_id' => ['from_room_id'],
       'to_room_id' => ['to_room_id'],
       'from_h3_index_res14' => ['from_h3_index_res14'],
@@ -4795,6 +4850,233 @@ function dungeoncrawler_content_update_10265(): string {
     $schema->addIndex($table, 'dungeon_chunk_role_res', $definition['indexes']['dungeon_chunk_role_res'], $definition);
   }
   return 'Installed the scoped H3 room-cell chunk query index.';
+}
+
+/**
+ * Adds level-qualified endpoints to canonical and campaign connector edges.
+ */
+function dungeoncrawler_content_update_10281(): string {
+  $database = \Drupal::database();
+  $schema = $database->schema();
+  foreach (['dungeoncrawler_content_connections', 'dc_campaign_connections'] as $table) {
+    if (!$schema->tableExists($table)) {
+      throw new \RuntimeException(sprintf('Connector endpoint identity requires table %s.', $table));
+    }
+
+    $definition = dungeoncrawler_content_schema()[$table];
+    foreach (['to_dungeon_id', 'world_id', 'from_level_id', 'to_level_id'] as $field) {
+      if (!$schema->fieldExists($table, $field)) {
+        $schema->addField($table, $field, $definition['fields'][$field]);
+      }
+    }
+    $index = $table === 'dc_campaign_connections'
+      ? ['campaign_world_levels', ['campaign_id', 'world_id', 'from_level_id', 'to_level_id']]
+      : ['world_levels', ['world_id', 'from_level_id', 'to_level_id']];
+    if (!$schema->indexExists($table, $index[0])) {
+      $schema->addIndex($table, $index[0], $index[1], $definition);
+    }
+    if ($table === 'dungeoncrawler_content_connections'
+      && !$schema->indexExists($table, 'to_dungeon_id')) {
+      $schema->addIndex($table, 'to_dungeon_id', ['to_dungeon_id'], $definition);
+    }
+  }
+  foreach (['dc_campaign_characters', 'dc_campaign_item_instances'] as $table) {
+    $definition = dungeoncrawler_content_schema()[$table];
+    foreach (['position_world_id', 'position_level_id', 'position_h3'] as $field) {
+      if ($table === 'dc_campaign_characters' && $field === 'position_h3') {
+        continue;
+      }
+      if (!$schema->fieldExists($table, $field)) {
+        $schema->addField($table, $field, $definition['fields'][$field]);
+      }
+    }
+    if (!$schema->indexExists($table, 'position_layer')) {
+      $position_index = $table === 'dc_campaign_characters'
+        ? ['position_world_id', 'position_level_id', 'position_h3']
+        : ['campaign_id', 'position_world_id', 'position_level_id', 'position_h3'];
+      $schema->addIndex($table, 'position_layer', $position_index, $definition);
+    }
+  }
+  $actors = $database->select('dc_campaign_characters', 'c')
+    ->fields('c', ['id', 'campaign_id', 'location_type', 'location_ref', 'position_q', 'position_r', 'position_h3'])
+    ->execute();
+  while (($actor = $actors->fetchAssoc()) !== FALSE) {
+    if ((int) $actor['campaign_id'] <= 0 || (string) $actor['location_type'] !== 'room') {
+      continue;
+    }
+    $campaign_exists = (int) $database->select('dc_campaigns', 'campaign')
+      ->condition('id', (int) $actor['campaign_id'])
+      ->countQuery()
+      ->execute()
+      ->fetchField();
+    if ($campaign_exists === 0) {
+      continue;
+    }
+    $h3 = strtolower(trim((string) $actor['position_h3']));
+    if ($h3 === '') {
+      $layout = $database->select('dc_campaign_districts', 'r')
+        ->fields('r', ['layout_data'])
+        ->condition('campaign_id', (int) $actor['campaign_id'])
+        ->condition('room_id', (string) $actor['location_ref'])
+        ->range(0, 2)
+        ->execute()
+        ->fetchCol();
+      if (count($layout) !== 1) {
+        throw new \RuntimeException(sprintf(
+          'Campaign actor %s has no unique room layout for H3 repair.',
+          (string) $actor['id'],
+        ));
+      }
+      $decoded = json_decode((string) $layout[0], TRUE, 512, JSON_THROW_ON_ERROR);
+      $matches = array_values(array_filter((array) ($decoded['hexes'] ?? []), static fn($hex): bool =>
+        is_array($hex)
+        && (int) ($hex['q'] ?? PHP_INT_MIN) === (int) $actor['position_q']
+        && (int) ($hex['r'] ?? PHP_INT_MIN) === (int) $actor['position_r']
+      ));
+      if (count($matches) !== 1
+        || !is_string($matches[0]['h3_index_res14'] ?? NULL)
+        || trim((string) $matches[0]['h3_index_res14']) === '') {
+        throw new \RuntimeException(sprintf(
+          'Campaign actor %s room coordinates do not resolve to one H3 floor.',
+          (string) $actor['id'],
+        ));
+      }
+      $h3 = strtolower(trim((string) $matches[0]['h3_index_res14']));
+      $database->update('dc_campaign_characters')
+        ->fields(['position_h3' => $h3])
+        ->condition('id', $actor['id'])
+        ->execute();
+    }
+    $campaign_map_count = (int) $database->select('dc_campaign_maps', 'd')
+      ->condition('campaign_id', (int) $actor['campaign_id'])
+      ->countQuery()
+      ->execute()
+      ->fetchField();
+    if ($campaign_map_count === 0) {
+      continue;
+    }
+    $maps = $database->select('dungeoncrawler_content_h3_room_cells', 'h')
+      ->addTag('dungeoncrawler_content_update_10281');
+    $maps->innerJoin('dc_campaign_maps', 'd', 'd.dungeon_id = h.dungeon_id');
+    $maps = $maps->fields('d', ['source_dungeon_id', 'dungeon_data'])
+      ->condition('d.campaign_id', (int) $actor['campaign_id'])
+      ->condition('h.room_id', (string) $actor['location_ref'])
+      ->condition('h.h3_index', $h3)
+      ->condition('h.h3_resolution', 14)
+      ->condition('h.cell_role', 'room_hex')
+      ->range(0, 2)
+      ->execute();
+    $payloads = [];
+    while (($row = $maps->fetchAssoc()) !== FALSE) {
+      $payloads[] = $row;
+    }
+    if (count($payloads) !== 1) {
+      throw new \RuntimeException(sprintf(
+        'Campaign actor %s H3 location %s is not uniquely owned by runtime room %s.',
+        (string) $actor['id'],
+        $h3,
+        (string) $actor['location_ref'],
+      ));
+    }
+    $map = json_decode((string) $payloads[0]['dungeon_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $metadata = $map['hex_map']['metadata']['canonical_metadata'] ?? NULL;
+    if (!is_array($metadata)
+      || !is_string($metadata['world_id'] ?? NULL)
+      || !is_int($metadata['level_id'] ?? NULL)) {
+      $source_id = trim((string) ($payloads[0]['source_dungeon_id'] ?? ''));
+      $source_payload = $source_id === ''
+        ? FALSE
+        : $database->select('dungeoncrawler_content_dungeons', 'source')
+          ->fields('source', ['dungeon_data'])
+          ->condition('source.dungeon_id', $source_id)
+          ->range(0, 2)
+          ->execute()
+          ->fetchAll(\PDO::FETCH_ASSOC);
+      if (is_array($source_payload) && count($source_payload) === 1) {
+        $source = json_decode((string) $source_payload[0]['dungeon_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+        $metadata = $source['metadata'] ?? NULL;
+      }
+    }
+    if (!is_array($metadata)
+      || !is_string($metadata['world_id'] ?? NULL)
+      || !is_int($metadata['level_id'] ?? NULL)) {
+      throw new \RuntimeException(sprintf(
+        'Campaign actor %s H3 location %s has no canonical world/level map identity.',
+        (string) $actor['id'],
+        $h3,
+      ));
+    }
+    $database->update('dc_campaign_characters')
+      ->fields([
+        'position_world_id' => $metadata['world_id'],
+        'position_level_id' => $metadata['level_id'],
+      ])
+      ->condition('id', $actor['id'])
+      ->execute();
+  }
+  return 'Installed level-qualified connector and campaign-object H3 location identity.';
+}
+
+/**
+ * Adds indexed H3 identity columns to avoid decoding full campaign map blobs.
+ */
+function dungeoncrawler_content_update_10282(): string {
+  $database = \Drupal::database();
+  $schema = $database->schema();
+  $definition = dungeoncrawler_content_schema()['dc_campaign_maps'];
+  foreach (['world_id', 'level_id', 'map_context_id'] as $field) {
+    if (!$schema->fieldExists('dc_campaign_maps', $field)) {
+      $schema->addField('dc_campaign_maps', $field, $definition['fields'][$field]);
+    }
+  }
+  if (!$schema->indexExists('dc_campaign_maps', 'campaign_world_level_context')) {
+    $schema->addIndex(
+      'dc_campaign_maps',
+      'campaign_world_level_context',
+      ['campaign_id', 'world_id', 'level_id', 'map_context_id'],
+      $definition,
+    );
+  }
+  $rows = $database->select('dc_campaign_maps', 'd')
+    ->fields('d', ['id', 'dungeon_data', 'source_dungeon_id'])
+    ->execute();
+  while (($row = $rows->fetchAssoc()) !== FALSE) {
+    $data = json_decode((string) $row['dungeon_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+    $metadata = $data['hex_map']['metadata']['canonical_metadata'] ?? NULL;
+    if (!is_array($metadata)
+      || !is_string($metadata['world_id'] ?? NULL)
+      || !is_int($metadata['level_id'] ?? NULL)
+      || !is_string($metadata['map_context_id'] ?? NULL)) {
+      $source_id = trim((string) ($row['source_dungeon_id'] ?? ''));
+      $source_payload = $source_id === ''
+        ? FALSE
+        : $database->select('dungeoncrawler_content_dungeons', 'source')
+          ->fields('source', ['dungeon_data'])
+          ->condition('source.dungeon_id', $source_id)
+          ->range(0, 2)
+          ->execute()
+          ->fetchAssoc();
+      if (is_array($source_payload)) {
+        $source = json_decode((string) $source_payload['dungeon_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+        $metadata = $source['metadata'] ?? NULL;
+      }
+    }
+    if (!is_array($metadata)
+      || !is_string($metadata['world_id'] ?? NULL)
+      || !is_int($metadata['level_id'] ?? NULL)
+      || !is_string($metadata['map_context_id'] ?? NULL)) {
+      continue;
+    }
+    $database->update('dc_campaign_maps')
+      ->fields([
+        'world_id' => $metadata['world_id'],
+        'level_id' => $metadata['level_id'],
+        'map_context_id' => $metadata['map_context_id'],
+      ])
+      ->condition('id', $row['id'])
+      ->execute();
+  }
+  return 'Installed indexed campaign map H3 world, level, and context identity.';
 }
 
 /**

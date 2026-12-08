@@ -3,6 +3,7 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\CampaignInitializationService;
+use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
 use Drupal\dungeoncrawler_content\Service\Generation\RuntimeCanonicalContentResolver;
 use Drupal\dungeoncrawler_content\Service\NativeH3DistrictLoader;
 use Drupal\sqlite\Driver\Database\sqlite\Connection;
@@ -40,7 +41,11 @@ class NativeH3DistrictLoaderTest extends UnitTestCase {
     $this->source($db, 'far', 'near', 'far');
     $this->source($db, 'not-district', 'near', 'near', 'dungeon');
     $db->insert('dc_campaign_maps')->fields([
-      'campaign_id' => 1, 'source_dungeon_id' => 'existing', 'dungeon_id' => 'existing-instance',
+      'campaign_id' => 1,
+      'source_dungeon_id' => 'existing',
+      'dungeon_id' => 'existing-instance',
+      'dungeon_data' => $this->runtimeMapData('world', 0, 'near'),
+      'world_id' => 'world',
     ])->execute();
     $initialization = $this->createMock(CampaignInitializationService::class);
     $initialization->expects($this->exactly(4))->method('instantiateOrReusePublishedDistrictIntoCampaign')
@@ -56,13 +61,13 @@ class NativeH3DistrictLoaderTest extends UnitTestCase {
           return $existing;
         }
         $db->insert('dc_campaign_maps')->fields([
-          'campaign_id' => $campaign,
-          'source_dungeon_id' => $id,
-          'dungeon_id' => 'new-instance',
+          'campaign_id' => $campaign, 'source_dungeon_id' => $id, 'dungeon_id' => 'new-instance',
+          'dungeon_data' => $this->runtimeMapData('world', 0, 'near'),
+          'world_id' => 'world',
         ])->execute();
         return 'new-instance';
       });
-    $loader = new NativeH3DistrictLoader($db, $initialization);
+    $loader = new NativeH3DistrictLoader($db, $initialization, $this->createMock(ConnectorDefinitionService::class));
     $loader->load(1, 'world', 0, 'near', ['near']);
     $loader->load(1, 'world', 0, 'near', ['near']);
     $this->assertSame(2, (int) $db->query('SELECT COUNT(*) FROM {dc_campaign_maps}')->fetchField());
@@ -86,7 +91,8 @@ class NativeH3DistrictLoaderTest extends UnitTestCase {
         return 'first-instance';
       });
     try {
-      (new NativeH3DistrictLoader($db, $initialization))->load(1, 'world', 0, 'near', ['near']);
+      (new NativeH3DistrictLoader($db, $initialization, $this->createMock(ConnectorDefinitionService::class)))
+        ->load(1, 'world', 0, 'near', ['near']);
       $this->fail('A failed district load must roll back earlier instances.');
     }
     catch (\RuntimeException $exception) {
@@ -107,7 +113,11 @@ class NativeH3DistrictLoaderTest extends UnitTestCase {
 
     $this->expectException(\RuntimeException::class);
     $this->expectExceptionMessage('invalid canonical H3 world, level, or map context identity');
-    (new NativeH3DistrictLoader($db, $this->createMock(CampaignInitializationService::class)))
+    (new NativeH3DistrictLoader(
+      $db,
+      $this->createMock(CampaignInitializationService::class),
+      $this->createMock(ConnectorDefinitionService::class),
+    ))
       ->load(1, 'world', 0, 'near', ['near']);
   }
 
@@ -117,7 +127,8 @@ class NativeH3DistrictLoaderTest extends UnitTestCase {
     $initialization = $this->createMock(CampaignInitializationService::class);
     $initialization->expects($this->never())->method('instantiateOrReusePublishedDistrictIntoCampaign');
 
-    (new NativeH3DistrictLoader($db, $initialization))->load(1, 'world', 0, 'near', ['near']);
+    (new NativeH3DistrictLoader($db, $initialization, $this->createMock(ConnectorDefinitionService::class)))
+      ->load(1, 'world', 0, 'near', ['near']);
   }
 
   /**
@@ -136,19 +147,36 @@ class NativeH3DistrictLoaderTest extends UnitTestCase {
         }
         return $source['dungeon_id'] . '-instance';
       });
-    (new NativeH3DistrictLoader($db, $initialization))->load(1, 'world', 0, 'near', ['near']);
+    (new NativeH3DistrictLoader($db, $initialization, $this->createMock(ConnectorDefinitionService::class)))
+      ->load(1, 'world', 0, 'near', ['near']);
   }
 
   private function database(): Connection {
     $options = ['database' => ':memory:'];
     $db = new Connection(Connection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaigns} (id INTEGER PRIMARY KEY)');
-    $db->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, source_dungeon_id TEXT, dungeon_id TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, source_dungeon_id TEXT, dungeon_id TEXT, dungeon_data TEXT, world_id TEXT)');
+    $db->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, source_room_id TEXT)');
+    $db->query('CREATE TABLE {dungeoncrawler_content_connections} (connection_id TEXT, dungeon_id TEXT, to_dungeon_id TEXT, world_id TEXT, from_level_id INTEGER, to_level_id INTEGER, from_room_id TEXT, to_room_id TEXT, from_hex_q INTEGER, from_hex_r INTEGER, to_hex_q INTEGER, to_hex_r INTEGER, from_h3_index_res14 TEXT, to_h3_index_res14 TEXT, direction TEXT, kind TEXT, default_state TEXT, description TEXT, travel_cost INTEGER, is_discovered_default INTEGER)');
     $db->query('CREATE TABLE {dungeoncrawler_content_dungeons} (dungeon_id TEXT, published_version_id TEXT)');
     $db->query('CREATE TABLE {dungeoncrawler_content_dungeon_versions} (version_id TEXT, dungeon_payload TEXT)');
     $db->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, h3_chunk_res11 TEXT, cell_role TEXT, h3_resolution INTEGER)');
     $db->insert('dc_campaigns')->fields(['id' => 1])->execute();
     return $db;
+  }
+
+  private function runtimeMapData(string $world, int $level, string $context): string {
+    return json_encode([
+      'hex_map' => [
+        'metadata' => [
+          'canonical_metadata' => [
+            'world_id' => $world,
+            'level_id' => $level,
+            'map_context_id' => $context,
+          ],
+        ],
+      ],
+    ], JSON_THROW_ON_ERROR);
   }
 
   private function source(

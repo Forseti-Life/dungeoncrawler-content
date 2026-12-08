@@ -25,6 +25,20 @@ Primary action entry point:
 
 Legacy combat mutation endpoints under `/api/combat/*` are non-canonical support surfaces; player action flow is coordinator-driven.
 
+### Native H3 Location and Layer Edges
+
+Every map-placed campaign object is keyed by campaign/world, signed level, and
+H3 R14 cell. Room IDs and local q/r values are projections used for content and
+rendering, not movement identity. Runtime streaming remains an actor-centered
+R11 chunk plus its actual neighboring chunks.
+
+Cross-layer stairs are explicit connector edges. A connector maps one
+level-qualified H3 endpoint to another, so source A and destination B may be
+different H3 cells. Elevation identifies when a stair threshold is crossed;
+the connector supplies the exact target world, level, H3, direction, state, and
+passability. The destination chunk neighborhood is then loaded around B.
+Neither transition nor occupancy may be authorized from a destination room.
+
 Client/server resynchronization is visible in the shared map/chat waiting
 status and shell sync banner, including action retries and delayed actor/event
 updates. Sync notices take priority over ordinary loading, remain until the

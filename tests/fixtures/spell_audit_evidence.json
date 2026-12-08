@@ -3043,6 +3043,447 @@
         "action_rail_spell_targeting_contract_test.js"
       ]
     },
+    "spell-1550": {
+      "disposition": "mechanics_pending",
+      "blocked_mechanic": "Later entry into the line, wind-driven object/fire/fog interactions, size/flying outcome branch, and one-round area-entry lifecycle remain canonical consumers; damage and immediate save mutations are compiled.",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": true,
+        "resource_cost": true,
+        "check_save": true,
+        "damage": true,
+        "healing": "not_applicable",
+        "conditions": true,
+        "heightening": "not_applicable",
+        "lifecycle": false,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": false
+      },
+      "focused_test_ids": [
+        "GustOfWindDamageExecutionTest::testCriticalFailureOwnsTheBludgeoningDamage"
+      ]
+    },
+    "spell-1794": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": true,
+        "resource_cost": true,
+        "check_save": true,
+        "damage": true,
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "CryOfDestructionExecutionTest::testPriorEnemyDamageUpgradesD8sToD12s",
+        "CryOfDestructionExecutionTest::testUnattendedObjectUsesSameSonicFormula"
+      ]
+    },
+    "spell-2732": {
+      "disposition": "mechanics_pending",
+      "blocked_mechanic": "Two-round empowered continuation, 10-foot secondary burst, and sparking contact damage/state remain canonical consumers; primary 2/3-action attack and dazzled result are compiled.",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": false,
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": true,
+        "healing": "not_applicable",
+        "conditions": true,
+        "heightening": true,
+        "lifecycle": false,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": false
+      },
+      "focused_test_ids": [
+        "HorizonThunderSpherePrimaryExecutionTest::testPrimaryHitCriticalAndThreeActionFailure",
+        "HorizonThunderSpherePrimaryExecutionTest::testRankTwoHeightensOnlyPrimaryDamageByTwoD6"
+      ]
+    },
+    "spell-2636": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": true,
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "BitingWordsExecutionTest::testInitialAttackAndHeighteningUseSharedDamagePath",
+        "BitingWordsExecutionTest::testRegistrationAllowsTwoFollowUpAttacksTotalingThree"
+      ]
+    },
+    "spell-1436": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": true,
+        "healing": "not_applicable",
+        "conditions": true,
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "AcidGripExecutionTest::testHitAndCriticalKeepPersistentDamageUnchanged",
+        "AcidGripExecutionTest::testRankFourAddsTwoD8AndOneD6Persistent"
+      ]
+    },
+    "spell-1834": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": true,
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "ForcedQuietExecutionTest::testSaveDegreeControlsRestrictionDurationAndImmunity",
+        "CombatEffectModifierServiceTest::testSpeechRestrictionPublishesRangeAndPerceptionDc",
+        "SensoryPerceptionServiceTest::testSpeechRestrictionRequiresPerceptionBeyondTenFeet"
+      ]
+    },
+    "spell-537": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": true,
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "WarpedTerrainExecutionTest::testIllusionBindsSpellDcAndDifficultTerrain",
+        "WarpedTerrainExecutionTest::testThreeActionCastMaterializesFifteenFootBurst",
+        "CombatEffectModifierServiceTest::testTerrainIllusionHonorsObserverDisbelief",
+        "MovementResolverServiceTest::testBelievedTerrainIllusionAddsDifficultTerrainCost",
+        "SensoryPerceptionServiceTest::testSearchCanDisbelieveVisualTerrainIllusion"
+      ]
+    },
+    "spell-1822": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": true,
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "VibrantThornsExecutionTest::testRankMaterializesFlatAndVitalityBoostFormulas",
+        "CombatEffectModifierServiceTest::testContactDamagePolicyUsesAdjacencyAndVitalityBoost",
+        "CombatEffectModifierServiceTest::testPositiveSpellActivatesContactDamageForNextRound"
+      ]
+    },
+    "spell-1737": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": true,
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "VanishingTracksExecutionTest::testRankOneBindsSpellDcAndOneHourPolicy",
+        "VanishingTracksExecutionTest::testRankTwoExtendsDurationAndRankFourTargetsCreatures",
+        "CombatEffectModifierServiceTest::testTrackingPolicyUsesHigherOfBonusAndSpellDc"
+      ]
+    },
+    "spell-1862": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": true,
+        "healing": "not_applicable",
+        "conditions": true,
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "WildMorphExecutionTest::testSelectedMorphConditionsExposeNamedCapabilities",
+        "WildMorphExecutionTest::testRankSixCombinesPersistentAttackAndReachChoices",
+        "WildMorphExecutionTest::testRankLimitsNumberOfSelections",
+        "CombatEffectModifierServiceTest::testTemporaryGrantSetProjectsNamedCapabilities",
+        "MovementResolverServiceTest::testMorphPolicySuppliesFlightSpeed"
+      ]
+    },
+    "spell-1806": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": true,
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "UnimpededStrideExecutionTest::testCastBindsRankedEscapeAndSingleStrideMovement",
+        "UnimpededStrideExecutionTest::testRankBoundedRemovalRejectsHigherLevelEffect",
+        "UnimpededStrideExecutionTest::testRankBoundedRemovalExpiresEligibleMagicalEffect",
+        "ParticipantEffectTargetAdapterMovementTest::testMovementMutationUsesSpeedAndIgnoresTerrainPenalties"
+      ]
+    },
+    "spell-2919": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SummonerCombatProgressionTest::testRuntimeProjectsExpandedSensesAndUnfetterState"
+      ]
+    },
+    "spell-2885": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": true,
+        "resource_cost": true,
+        "check_save": true,
+        "damage": true,
+        "healing": "not_applicable",
+        "conditions": true,
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "ThunderousStrikeExecutionTest::testCriticalFailureDoublesSonicDamageAndKnocksProne",
+        "ThunderousStrikeExecutionTest::testRankTwoAddsOneSonicDamage"
+      ]
+    },
+    "spell-2840": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "ThicketOfKnivesExecutionTest::testSpellGrantsDeceptionAndUntrainedFeintPolicies",
+        "CombatEffectModifierServiceTest::testActionPolicyAddsLevelOnlyForUntrainedAction"
+      ]
+    },
+    "spell-2090": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "TentacularLimbsExecutionTest::testReachPolicyMaterializesForBaseAndHeightenedRanks",
+        "CombatEffectModifierServiceTest::testTentacularLimbsPublishesReusableReachPolicy"
+      ]
+    },
+    "spell-2834": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": "not_applicable",
+        "heightening": true,
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "SynchronizeExecutionTest::testSelectedTimestampBindsExactTimedMarkerToEachTarget",
+        "SynchronizeExecutionTest::testSelectedTimestampIsRequired",
+        "EffectInstanceServiceTest::testFixedDurationRejectsExpiryOutsideItsWindow"
+      ]
+    },
+    "spell-1796": {
+      "disposition": "supported_executable",
+      "evidence": {
+        "identity": true,
+        "catalog": true,
+        "eligibility": true,
+        "cast_contract": true,
+        "targeting": true,
+        "aoe": "not_applicable",
+        "resource_cost": true,
+        "check_save": "not_applicable",
+        "damage": "not_applicable",
+        "healing": "not_applicable",
+        "conditions": true,
+        "heightening": "not_applicable",
+        "lifecycle": true,
+        "engine_application": true,
+        "progression": true,
+        "ui_result": true
+      },
+      "focused_test_ids": [
+        "EffectLifecycleServiceTest::testDelayedEffectActivatesAfterRequiredConditionContinues",
+        "EffectLifecycleServiceTest::testDelayedEffectCancelsWhenRequiredConditionBreaks",
+        "EffectLifecycleServiceTest::testConditionRemovalCancelsContinuityDependentEffect",
+        "EffectInstanceServiceTest::testDelayedEffectPersistsPendingActivationState",
+        "SweetDreamExecutionTest::testDreamChoicesMaterializeExactDelayedBonuses",
+        "SweetDreamExecutionTest::testDreamMechanicalChoiceIsRequired"
+      ]
+    },
     "spell-2022": {
       "disposition": "supported_executable",
       "evidence": {

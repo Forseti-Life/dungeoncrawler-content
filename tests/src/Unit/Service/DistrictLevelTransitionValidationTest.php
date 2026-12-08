@@ -1,0 +1,197 @@
+<?php
+
+namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
+
+use Drupal\Component\Uuid\Php;
+use Drupal\Core\Database\Connection;
+use Drupal\Core\Session\AccountProxyInterface;
+use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
+use Drupal\dungeoncrawler_content\Service\Definition\DefinitionSchemaValidator;
+use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
+use Drupal\Tests\UnitTestCase;
+
+/**
+ * Tests canonical H3 reciprocity between adjacent district levels.
+ *
+ * @group dungeoncrawler_content
+ */
+final class DistrictLevelTransitionValidationTest extends UnitTestCase {
+
+  public function testMissingLowerStairsErrorBelongsToTheLowerLevel(): void {
+    [$service, $cells] = $this->service(FALSE);
+
+    $findings = $service->transitionFindings();
+
+    $this->assertCount(1, $findings);
+    $this->assertSame(
+      ['district_level_transition_missing'],
+      array_values(array_unique(array_column($findings, 'code'))),
+    );
+    $this->assertSame(
+      [$cells[0]],
+      array_map(
+        static fn(array $finding): string => $finding['subjects'][0]['h3_index_res14'],
+        $findings,
+      ),
+    );
+  }
+
+  public function testMatchingStairHexesRequireConnectorsInBothDirections(): void {
+    [$service] = $this->service(TRUE);
+    $this->assertSame([], $service->transitionFindings());
+
+    [$service] = $this->service(FALSE, TRUE);
+    $findings = $service->transitionFindings();
+    $this->assertCount(1, $findings);
+    $this->assertSame('district_level_transition_missing', $findings[0]['code']);
+    $this->assertStringContainsString('no level-qualified connector', $findings[0]['message']);
+  }
+
+  private function service(bool $current_has_stairs, bool $adjacent_has_ladder = FALSE): array {
+    $cell = H3SpatialHelper::latLngToH3Index(64.75, -147.35, H3SpatialHelper::TACTICAL_RESOLUTION);
+    $parent = H3SpatialHelper::h3CellParent($cell, H3SpatialHelper::DISTRICT_RESOLUTION);
+    $origin = H3SpatialHelper::h3CellCenter($parent);
+    $anchor = H3SpatialHelper::latLngToH3Index(
+      $origin['latitude'],
+      $origin['longitude'],
+      H3SpatialHelper::TACTICAL_RESOLUTION,
+    );
+    $cells = [];
+    $hexes = [];
+    for ($q = 0; $q < 3; $q++) {
+      $h3 = H3SpatialHelper::h3CellAtOffset($anchor, $q, 0);
+      $cells[] = $h3;
+      $hexes[] = H3SpatialHelper::h3CellOffset($anchor, $h3);
+    }
+    $current_room = $this->room('lower-room', $anchor, $hexes, $current_has_stairs ? 'stairs' : 'dirt', TRUE);
+    $upper_room = $this->room('upper-room', $anchor, $hexes, 'stairs');
+    if ($adjacent_has_ladder) {
+      $upper_room = $this->room('upper-room', $anchor, $hexes, 'dirt');
+      $upper_room['placements'] = [[
+        'instance_id' => '00000001-0000-4000-8000-000000000001',
+        'definition_ref' => ['family' => 'item', 'definition_id' => 'ladder', 'version' => '1.0.0'],
+        'anchor_hex' => $hexes[0],
+        'footprint' => [['q' => 0, 'r' => 0]],
+        'facing' => 0,
+        'elevation_ft' => 0,
+      ]];
+    }
+    $current = $this->dungeon('lower-district', -1, $origin, 'lower-ground', 'lower-room', 'lower-version');
+    $adjacent = $this->dungeon('upper-district', 0, $origin, 'upper-ground', 'upper-room', 'upper-version');
+    $connectors = $current_has_stairs ? [
+      [
+        'dungeon_id' => 'lower-district',
+        'to_dungeon_id' => 'upper-district',
+        'from_level_id' => -1,
+        'to_level_id' => 0,
+        'from_h3_index_res14' => $cells[0],
+        'to_h3_index_res14' => $cells[0],
+        'direction' => 'one_way',
+      ],
+      [
+        'dungeon_id' => 'upper-district',
+        'to_dungeon_id' => 'lower-district',
+        'from_level_id' => 0,
+        'to_level_id' => -1,
+        'from_h3_index_res14' => $cells[1],
+        'to_h3_index_res14' => $cells[1],
+        'direction' => 'one_way',
+      ],
+    ] : [];
+    $service = new class(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      new Php(),
+      new DefinitionSchemaValidator(),
+      $this->createMock(CanonicalDefinitionService::class),
+      dirname(__DIR__, 4) . '/config/schemas',
+      $current,
+      $adjacent,
+      $connectors,
+      [
+        'lower-version' => $current_room,
+        'upper-version' => $upper_room,
+      ],
+    ) extends DungeonEditorService {
+
+      public function __construct(
+        Connection $database,
+        AccountProxyInterface $account,
+        Php $uuid,
+        DefinitionSchemaValidator $validator,
+        CanonicalDefinitionService $definitions,
+        string $schema_directory,
+        private readonly array $current,
+        private readonly array $adjacent,
+        private readonly array $connectors,
+        private readonly array $rooms,
+      ) {
+        parent::__construct($database, $account, $uuid, $validator, $definitions, $schema_directory);
+      }
+
+      public function roomVersion(string $version_id): ?array {
+        return $this->rooms[$version_id] ?? NULL;
+      }
+
+      protected function adjacentDistrictAggregates(array $dungeon): array {
+        return [[
+          'draft_id' => 'upper-draft',
+          'dungeon_id' => 'upper-district',
+          'dungeon' => $this->adjacent,
+        ]];
+      }
+
+      protected function levelTransitionConnectorRows(
+        string $world_id,
+        string $current_dungeon_id,
+        string $other_dungeon_id,
+        int $current_level,
+        int $other_level,
+      ): array {
+        return $this->connectors;
+      }
+
+      public function transitionFindings(): array {
+        return $this->districtLevelTransitionFindings($this->current);
+      }
+
+    };
+    return [$service, $cells];
+  }
+
+  private function room(string $room_id, string $anchor, array $hexes, string $terrain, bool $lower = FALSE): array {
+    return [
+      'room_id' => $room_id,
+      'room_type' => 'street',
+      'metadata' => ['district_footprint_anchor' => $anchor],
+      'hexes' => array_map(static fn(array $hex, int $index): array => $hex + [
+        'terrain_type' => $terrain,
+        'elevation_ft' => $terrain === 'stairs' ? ($lower ? 20 - (5 * $index) : -5 * $index) : 0,
+      ], $hexes, array_keys($hexes)),
+      'entry_ports' => [],
+      'exit_ports' => [],
+      'placements' => [],
+    ];
+  }
+
+  private function dungeon(string $id, int $level, array $origin, string $placement_id, string $room_id, string $version_id): array {
+    return [
+      'dungeon_id' => $id,
+      'kind' => 'district',
+      'metadata' => [
+        'world_id' => 'Forseti',
+        'level_id' => $level,
+        'h3_origin' => $origin,
+      ],
+      'room_placements' => [[
+        'placement_id' => $placement_id,
+        'room_id' => $room_id,
+        'version_id' => $version_id,
+        'origin' => ['q' => 0, 'r' => 0],
+        'rotation_steps' => 0,
+      ]],
+    ];
+  }
+
+}

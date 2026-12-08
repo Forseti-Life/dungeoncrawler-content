@@ -7,10 +7,58 @@ namespace Drupal\dungeoncrawler_content\Service\EditorGm;
  */
 final class DungeonValidationTroubleshootingGuide {
 
-  public static function packet(DungeonEditorGmToolContext $context): array {
+  public const REQUIRED_TOOLS = [
+    'placement_overlap' => 'reflow_dungeon',
+    'district_street_missing' => 'build_district_street',
+    'district_street_ambiguous' => 'plan_dungeon_commands',
+    'district_street_background_missing' => 'delegate_room_editor_task',
+    'district_building_near_street_edge' => 'plan_district_buildings',
+    'district_building_no_street_access' => 'plan_district_buildings',
+    'district_infill_overlap' => 'prepare_district_navigation',
+    'district_infill_disconnected' => 'prepare_district_navigation',
+    'district_infill_port_blocked' => 'prepare_district_navigation',
+    'district_footprint_origin_mismatch' => 'build_district_street',
+    'district_standard_hex_count' => 'resize_room',
+    'district_r10_shape_mismatch' => 'build_district_street',
+    'district_h3_origin_missing' => 'plan_dungeon_commands',
+    'district_r10_id_conflict' => 'plan_dungeon_commands',
+    'district_r10_id_missing' => 'plan_dungeon_commands',
+    'district_r10_parent_mismatch' => 'build_district_street',
+    'district_level_transition_missing' => 'create_paired_district_stairs',
+    'district_level_transition_endpoint_missing' => 'create_paired_district_stairs',
+    'district_surface_not_compiled' => 'publish_dungeon_version',
+    'district_surface_not_published' => 'publish_dungeon_version',
+    'district_surface_compile_failed' => 'build_district_street',
+    'placement_version_unresolved' => 'plan_dungeon_commands',
+    'room_validation_failed' => 'delegate_room_editor_task',
+    'site_contents_empty' => 'delegate_room_editor_task',
+    'port_link_endpoint_missing' => 'plan_port_links',
+    'port_link_direction_invalid' => 'plan_port_links',
+    'port_already_linked' => 'plan_port_links',
+    'port_link_self_reference' => 'plan_dungeon_commands',
+    'dungeon_entrance_missing' => 'plan_dungeon_commands',
+    'dungeon_entrance_ambiguous' => 'plan_dungeon_commands',
+    'placement_unreachable' => 'prepare_district_navigation',
+    'exit_port_dangling' => 'plan_port_links',
+    'region_placement_unresolved' => 'plan_dungeon_commands',
+    'placement_id_duplicate' => 'plan_dungeon_commands',
+    'placement_origin_out_of_bounds' => 'plan_dungeon_commands',
+    'rotation_steps_invalid' => 'plan_dungeon_commands',
+    'min_items' => 'plan_dungeon_commands',
+    'connection_id_duplicate_in_dungeon' => 'plan_port_links',
+    'connector_h3_endpoint_missing' => 'delegate_room_editor_task',
+    'dungeon_id_invalid' => 'describe_validation_troubleshooting',
+    'dungeon_id_reserved' => 'describe_validation_troubleshooting',
+    'dungeon_id_scope_mismatch' => 'describe_validation_troubleshooting',
+    'story_room_not_placed' => 'delegate_room_editor_task',
+    'story_entrance_differs' => 'plan_dungeon_commands',
+    'story_entrance_not_placed' => 'plan_dungeon_commands',
+  ];
+
+  public static function packet(DungeonEditorGmToolContext $context, ?string $finding_code = NULL): array {
     $validation = $context->validation();
     $model = $context->model();
-    $finding = self::selectedFinding($validation);
+    $finding = self::selectedFinding($validation, $finding_code);
     if ($finding === []) {
       return [];
     }
@@ -21,7 +69,27 @@ final class DungeonValidationTroubleshootingGuide {
       'scope_rule' => 'Resolve only this Dungeon Editor finding and its required dependency.',
       'code_change_required' => FALSE,
     ];
-    if (($finding['code'] ?? '') === 'site_contents_empty') {
+    $code = (string) ($finding['code'] ?? '');
+    if (isset(self::REQUIRED_TOOLS[$code])) {
+      $packet['required_tool'] = self::REQUIRED_TOOLS[$code];
+      $packet['required_first_tool'] = self::REQUIRED_TOOLS[$code];
+      $packet['verification'] = sprintf(
+        'Run %s only with the finding subjects and revalidate; the %s finding must be gone.',
+        self::REQUIRED_TOOLS[$code],
+        $code,
+      );
+    }
+    if ($code === 'district_level_transition_missing') {
+      $subject = $finding['subjects'][0] ?? [];
+      $packet['suggested_values'] = [
+        'other_district_id' => (string) ($subject['dungeon_id'] ?? ''),
+        'h3_cells' => array_values(array_filter(array_map(
+          static fn(array $row): string => (string) ($row['h3_index_res14'] ?? ''),
+          (array) ($finding['subjects'] ?? []),
+        ))),
+      ];
+    }
+    if ($code === 'site_contents_empty') {
       $packet['workflow'] = 'empty_site_warning_review';
       $packet['resolution'] = 'Add content if desired, or ask the GM to accept this warning to defer the contents and encounters progress check. The author can also use Review warnings. The decision is reversible and does not waive errors.';
       foreach ((array) ($context->status()['stages'] ?? []) as $stage) {
@@ -31,8 +99,8 @@ final class DungeonValidationTroubleshootingGuide {
         }
       }
     }
-    if (($finding['code'] ?? '') === 'district_building_near_street_edge'
-      || ($finding['code'] ?? '') === 'district_building_no_street_access') {
+    if ($code === 'district_building_near_street_edge'
+      || $code === 'district_building_no_street_access') {
       $street_placements = array_values(array_filter(
         (array) ($model['placements'] ?? []),
         static fn(mixed $placement): bool => is_array($placement)
@@ -72,7 +140,7 @@ final class DungeonValidationTroubleshootingGuide {
         ];
       }
     }
-    if (($finding['code'] ?? '') === 'story_room_not_placed') {
+    if ($code === 'story_room_not_placed') {
       $room_id = self::storyRoomNotPlacedId($finding['message'] ?? '');
       $published = self::publishedRoomIds($context->roomLibrary());
       $has_street = (bool) array_filter(
@@ -93,7 +161,15 @@ final class DungeonValidationTroubleshootingGuide {
     return $packet;
   }
 
-  private static function selectedFinding(array $validation): array {
+  private static function selectedFinding(array $validation, ?string $finding_code = NULL): array {
+    if ($finding_code !== NULL && $finding_code !== '') {
+      foreach ((array) ($validation['findings'] ?? []) as $finding) {
+        if (is_array($finding) && ($finding['code'] ?? NULL) === $finding_code) {
+          return $finding;
+        }
+      }
+      throw new \InvalidArgumentException('validation_finding_not_found:' . $finding_code);
+    }
     foreach (['error', 'warning'] as $severity) {
       foreach ((array) ($validation['findings'] ?? []) as $finding) {
         if (is_array($finding) && ($finding['severity'] ?? '') === $severity) {

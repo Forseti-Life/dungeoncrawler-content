@@ -95,10 +95,6 @@ class CampaignRuntimeStateStore {
     if ($matches === []) {
       return;
     }
-    $active_room = (string) ($state['active_room_id'] ?? $row['active_room_id'] ?? '');
-    if ($active_room !== $room_id) {
-      throw new \RuntimeException('Moving between districts requires a room-scene transition, which is not yet available.');
-    }
     $encounter_id = (int) ($state['encounter_id'] ?? 0);
     if (count($matches) !== 1 || $encounter_id <= 0) {
       throw new \RuntimeException(sprintf('Campaign %d room-scene actor %s has an ambiguous encounter position.', $campaign_id, $actor_id));
@@ -119,11 +115,16 @@ class CampaignRuntimeStateStore {
       ->execute();
     $state['initiative_order'][$matches[0]]['position_q'] = $q;
     $state['initiative_order'][$matches[0]]['position_r'] = $r;
+    $state['active_room_id'] = $room_id;
+    if (is_array($state['encounter_context'] ?? NULL)) {
+      $state['encounter_context']['room_id'] = $room_id;
+    }
     $state['state_version'] = (int) $row['state_version'] + 1;
     $this->database->update('dc_campaign_runtime_state')
       ->fields([
         'game_state' => json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
         'state_version' => $state['state_version'],
+        'active_room_id' => $room_id,
         'updated' => time(),
       ])
       ->condition('campaign_id', $campaign_id)

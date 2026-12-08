@@ -1038,11 +1038,41 @@ class CampaignCharacterRuntimeResolverService {
         $position_r
       ));
     }
+    $position_world_id = '';
+    $position_level_id = 0;
+    if ($position_h3 !== '') {
+      $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'h');
+      $query->innerJoin('dc_campaign_maps', 'd', 'd.dungeon_id = h.dungeon_id');
+      $result = $query->fields('d', ['world_id', 'level_id'])
+        ->condition('d.campaign_id', $campaign_id)
+        ->condition('h.room_id', $room_id)
+        ->condition('h.h3_index', $position_h3)
+        ->condition('h.h3_resolution', 14)
+        ->condition('h.cell_role', 'room_hex')
+        ->range(0, 2)
+        ->execute()
+        ->fetchAll(\PDO::FETCH_ASSOC);
+      if (count($result) !== 1
+        || !is_string($result[0]['world_id'] ?? NULL)
+        || trim((string) $result[0]['world_id']) === ''
+        || !is_numeric($result[0]['level_id'] ?? NULL)) {
+        throw new \RuntimeException(sprintf(
+          'Unable to resolve canonical H3 world/level for campaign %d room %s cell %s.',
+          $campaign_id,
+          $room_id,
+          $position_h3,
+        ));
+      }
+      $position_world_id = (string) $result[0]['world_id'];
+      $position_level_id = (int) $result[0]['level_id'];
+    }
 
     return [
       'position_q' => $position_q,
       'position_r' => $position_r,
       'position_h3' => $position_h3,
+      'position_world_id' => $position_world_id,
+      'position_level_id' => $position_level_id,
       'last_room_id' => $room_id,
       'location_type' => $location_type,
       'location_ref' => $location_ref,

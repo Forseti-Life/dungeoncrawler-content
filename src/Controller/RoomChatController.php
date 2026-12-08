@@ -307,6 +307,12 @@ class RoomChatController extends ControllerBase {
    */
   public function postRoomEntryAcknowledgement(int $campaign_id, string $room_id, Request $request): JsonResponse {
     try {
+      $memory_limit = ini_get('memory_limit');
+      if (is_string($memory_limit) && $memory_limit !== '-1'
+        && strtolower(substr(trim($memory_limit), -1)) === 'm'
+        && (int) $memory_limit < 768) {
+        ini_set('memory_limit', '768M');
+      }
       $access_denied = $this->getCampaignAccessDeniedResponse($campaign_id);
       if ($access_denied !== NULL) {
         return $access_denied;

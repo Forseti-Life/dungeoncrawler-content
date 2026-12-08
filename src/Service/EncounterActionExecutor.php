@@ -118,6 +118,65 @@ class EncounterActionExecutor {
     );
   }
 
+  public function repeatCanonicalSpellAttack(
+    int $encounter_id,
+    string $actor_id,
+    string $target_id,
+    array $repeat_action,
+    int $cast_rank,
+    array $runtime_context
+  ): array {
+    if ($target_id === '') {
+      throw new \InvalidArgumentException(
+        'Repeat spell attack requires a target.'
+      );
+    }
+    $spell_id = (string) (
+      $repeat_action['spell_id']
+      ?? $repeat_action['definition_id']
+      ?? ''
+    );
+    if ($spell_id === '') {
+      throw new \InvalidArgumentException(
+        'Repeat spell attack requires a spell id.'
+      );
+    }
+    $spell = $this->spellCatalog->getSpell($spell_id);
+    if (!is_array($spell)) {
+      throw new \RuntimeException(
+        "Repeat spell attack '{$spell_id}' is unavailable."
+      );
+    }
+    $target = $this->findEncounterParticipantByEntityId(
+      $this->encounterStore->loadEncounter($encounter_id) ?: [],
+      $target_id
+    );
+    $source = $this->findEncounterParticipantByEntityId(
+      $this->encounterStore->loadEncounter($encounter_id) ?: [],
+      $actor_id
+    );
+    $source_state = !empty($source['entity_ref'])
+      ? json_decode((string) $source['entity_ref'], TRUE)
+      : [];
+    $spellcasting_modifier = self::spellcastingAbilityModifier(
+      is_array($source_state) ? $source_state : NULL
+    );
+    return $this->resolveCanonicalSpellEffects(
+      $encounter_id,
+      $actor_id,
+      [$target_id],
+      $spell_id,
+      (string) ($spell['name'] ?? $spell_id),
+      max(1, $cast_rank),
+      max(1, (int) ($repeat_action['action_cost'] ?? 1)),
+      $target,
+      $spellcasting_modifier,
+      NULL,
+      [],
+      $runtime_context
+    );
+  }
+
   /**
    * Apply grouped compound/action damage through the canonical effect path.
    *
@@ -3125,6 +3184,10 @@ class EncounterActionExecutor {
         ?? $edata_cs['spell_proficiency_bonus']
         ?? 0
       ));
+    $gm_runtime_context['actor_dealt_enemy_damage_this_turn'] =
+      !empty(
+        $game_state['turn']['actor_dealt_enemy_damage'][$actor_id]
+      ) || !empty($game_state['turn']['last_strike_successful']);
     $attack_result = NULL;
     if ($requires_attack_roll) {
       if (is_array($params['spell_attack_result_override'] ?? NULL)) {
@@ -3627,6 +3690,10 @@ class EncounterActionExecutor {
         if (is_numeric($damage_resolution['damage'] ?? NULL)) {
           $spell_damage = (int) $damage_resolution['damage'];
         }
+        if ($spell_damage > 0) {
+          $game_state['turn']['actor_dealt_enemy_damage'][$actor_id]
+            = TRUE;
+        }
         $spell_damage_type = is_string($damage_resolution['damage_type'] ?? NULL) ? (string) $damage_resolution['damage_type'] : NULL;
         $spell_damage_mutations = is_array($damage_resolution['mutations'] ?? NULL) ? $damage_resolution['mutations'] : [];
         $spell_damage_packet = is_array($damage_resolution['damage_packet'] ?? NULL) ? $damage_resolution['damage_packet'] : NULL;
@@ -3898,6 +3965,10 @@ class EncounterActionExecutor {
       }
       if (is_numeric($damage_resolution['damage'] ?? NULL)) {
         $spell_damage = (int) $damage_resolution['damage'];
+      }
+      if ($spell_damage > 0) {
+        $game_state['turn']['actor_dealt_enemy_damage'][$actor_id]
+          = TRUE;
       }
       $spell_damage_type = is_string($damage_resolution['damage_type'] ?? NULL) ? (string) $damage_resolution['damage_type'] : NULL;
       $spell_damage_mutations = is_array($damage_resolution['mutations'] ?? NULL) ? $damage_resolution['mutations'] : [];
@@ -5024,6 +5095,10 @@ class EncounterActionExecutor {
       'expires_at' => $this->resolveSpellExpirationTimestamp($spell),
       'last_sustained_round' => NULL,
       'last_repeat_round' => NULL,
+      'repeat_uses_remaining' => max(0, (int) (
+        $repeat_action['maximum_uses']
+        ?? 0
+      )),
       'cast_rank' => $cast_rank,
       'target_set' => $target_set,
       'runtime_context' => $runtime_context,
@@ -5488,6 +5563,20 @@ class EncounterActionExecutor {
           (int) ($duration['seconds'] ?? 0)
         );
       }
+    }
+    $duration = strtolower(trim((string) ($spell['duration'] ?? '')));
+    if (preg_match(
+      '/^(?<amount>\d+)\s+(?<unit>second|seconds|minute|minutes|hour|hours)$/',
+      $duration,
+      $match
+    ) === 1) {
+      $unit_seconds = str_starts_with($match['unit'], 'hour')
+        ? 3600
+        : (str_starts_with($match['unit'], 'minute') ? 60 : 1);
+      $seconds = max(
+        $seconds,
+        (int) $match['amount'] * $unit_seconds
+      );
     }
     return $seconds > 0 ? time() + $seconds : NULL;
   }

@@ -5,7 +5,9 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Schema;
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Session\AccountProxyInterface;
+use Drupal\dungeoncrawler_content\Controller\RoomEditorController;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
+use Drupal\dungeoncrawler_content\Service\RoomCommandRejectedException;
 use Drupal\dungeoncrawler_content\Service\RoomEditorService;
 use Drupal\Tests\UnitTestCase;
 use Symfony\Component\Yaml\Yaml;
@@ -532,6 +534,34 @@ class RoomEditorContractTest extends UnitTestCase {
     $this->expectException(\DomainException::class);
     $this->expectExceptionMessage('room_name_invalid');
     $assert_no_new_errors->invoke($service, $legacy, $changed);
+  }
+
+  public function testRejectedRoomCommandReturnsValidationFindings(): void {
+    $service = $this->roomEditorService();
+    $assert_no_new_errors = new \ReflectionMethod(RoomEditorService::class, 'assertNoIntroducedValidationErrors');
+    $assert_no_new_errors->setAccessible(TRUE);
+    $before = $this->legacyRoomWithTwoBadPortEdges();
+    $after = $before;
+    $after['name'] = '';
+
+    try {
+      $assert_no_new_errors->invoke($service, $before, $after);
+      $this->fail('Expected the invalid room command to be rejected.');
+    }
+    catch (RoomCommandRejectedException $exception) {
+      $this->assertSame('room_name_invalid', $exception->getMessage());
+      $this->assertSame('room_name_invalid', $exception->getFindings()[0]['code']);
+      $this->assertSame('/name', $exception->getFindings()[0]['path']);
+
+      $controller = (new \ReflectionClass(RoomEditorController::class))->newInstanceWithoutConstructor();
+      $error_response = new \ReflectionMethod(RoomEditorController::class, 'errorResponse');
+      $error_response->setAccessible(TRUE);
+      $response = $error_response->invoke($controller, $exception);
+      $payload = json_decode($response->getContent(), TRUE, 512, JSON_THROW_ON_ERROR);
+
+      $this->assertSame(422, $response->getStatusCode());
+      $this->assertSame($exception->getFindings(), $payload['error']['findings']);
+    }
   }
 
   public function testTerrainCommandCanUpdateHexLighting(): void {

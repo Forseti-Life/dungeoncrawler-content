@@ -11,7 +11,7 @@
  * placement transform via ES modules. It does not fork the renderer.
  */
 
-import { DungeonEditorShell } from './v2/editor/DungeonEditorShell.js?v=20261208-underworld-slope-tool-1';
+import { DungeonEditorShell } from './v2/editor/DungeonEditorShell.js?v=20261208-validation-report-gm-2';
 
 (function (Drupal, drupalSettings, once) {
   'use strict';

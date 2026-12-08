@@ -2912,7 +2912,7 @@ class RoomEditorService {
   private function assertNoIntroducedValidationErrors(array $before, array $after): void {
     $introduced = $this->introducedValidationErrors($before, $after);
     if ($introduced !== []) {
-      throw new \DomainException((string) $introduced[0]['code']);
+      throw new RoomCommandRejectedException((string) $introduced[0]['code'], $introduced);
     }
   }
 

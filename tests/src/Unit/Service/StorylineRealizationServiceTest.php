@@ -60,7 +60,7 @@ class StorylineRealizationServiceTest extends UnitTestCase {
     $db->query('CREATE TABLE {dungeoncrawler_content_registry} (content_type TEXT, content_id TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, source_file TEXT, version TEXT, UNIQUE(content_type, content_id))');
     $db->query('CREATE TABLE {dc_canonical_item_publications} (item_id TEXT, version TEXT, source_data TEXT, PRIMARY KEY(item_id, version))');
     $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, name TEXT, level INTEGER, rarity TEXT, tags TEXT, schema_data TEXT, source_content_id TEXT, source_version TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, content_type, content_id))');
-    $db->query('CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT, item_id TEXT, location_type TEXT, location_ref TEXT, quantity INTEGER, state_data TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, item_instance_id))');
+    $db->query("CREATE TABLE {dc_campaign_item_instances} (campaign_id INTEGER, item_instance_id TEXT, item_id TEXT, location_type TEXT, location_ref TEXT, position_world_id TEXT DEFAULT '', position_level_id INTEGER DEFAULT 0, position_h3 TEXT DEFAULT '', quantity INTEGER, state_data TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, item_instance_id))");
     $db->insert('dungeoncrawler_content_registry')->fields([
       'content_type' => 'item', 'content_id' => 'key', 'name' => 'Library key',
       'level' => 3, 'rarity' => 'rare', 'tags' => '[]',

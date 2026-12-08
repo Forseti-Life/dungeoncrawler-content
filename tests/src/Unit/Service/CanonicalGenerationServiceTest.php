@@ -237,6 +237,46 @@ final class CanonicalGenerationServiceTest extends TestCase {
     $this->assertSame([0, 10, 20], array_column(array_column(array_slice($commands, 1), 'payload'), 'elevation_ft'));
   }
 
+  public function testLevelTransitionSetRepairsOneCanonicalLandingHex(): void {
+    $room_editor = $this->createMock(RoomEditorService::class);
+    $room_editor->method('publishedVersion')->with('street')->willReturn('1.0.0');
+    $room_editor->method('createDraft')->with('street')->willReturn([
+      'draft_id' => 'landing-draft',
+      'revision' => 0,
+      'base_version_id' => 'version-one',
+      'room' => [
+        'room_id' => 'street',
+        'hexes' => [['q' => 2, 'r' => 0, 'terrain_type' => 'dirt', 'elevation_ft' => 0]],
+      ],
+    ]);
+    $commands = [];
+    $room_editor->expects($this->exactly(2))
+      ->method('applyCommand')
+      ->willReturnCallback(static function (string $draft_id, array $command) use (&$commands): array {
+        $commands[] = $command;
+        return ['draft' => ['revision' => count($commands)]];
+      });
+    $room_editor->method('publish')->willReturn(['version_id' => 'version-two']);
+    $builder = new CanonicalRoomBuildService(
+      $room_editor,
+      $this->createMock(EditorCanonicalGenerationPlanService::class),
+      $this->definitions(),
+      new Php(),
+    );
+
+    $result = $builder->createLevelTransitionSet(
+      'street',
+      [['q' => 2, 'r' => 0, 'elevation_ft' => 20]],
+      'Repair canonical level landing.',
+    );
+
+    $this->assertSame(1, $result['slope_hexes']);
+    $this->assertSame(['q' => 2, 'r' => 0], $result['lower_endpoint']);
+    $this->assertSame(['q' => 2, 'r' => 0], $result['higher_endpoint']);
+    $this->assertSame('stairs', $commands[0]['payload']['terrain_type']);
+    $this->assertSame(20, $commands[1]['payload']['elevation_ft']);
+  }
+
   public function testNonconformingThenConformingRetriesWithFindings(): void {
     $catalog = [['family' => 'item', 'definition_id' => 'broken-altar', 'version' => '1.0.0']];
     $definitions = $this->definitions($catalog);

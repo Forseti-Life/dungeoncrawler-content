@@ -1444,7 +1444,7 @@ class InventoryManagementServiceTest extends UnitTestCase {
     $db = new SqliteConnection(SqliteConnection::open($options), $options);
     $db->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY)');
     $db->insert('dc_campaign_characters')->fields(['id' => 1])->execute();
-    $db->query('CREATE TABLE {dc_campaign_item_instances} (id INTEGER PRIMARY KEY, campaign_id INTEGER, item_instance_id TEXT, item_id TEXT, location_type TEXT, location_ref TEXT, state_data TEXT, updated INTEGER)');
+    $db->query("CREATE TABLE {dc_campaign_item_instances} (id INTEGER PRIMARY KEY, campaign_id INTEGER, item_instance_id TEXT, item_id TEXT, location_type TEXT, location_ref TEXT, position_world_id TEXT DEFAULT '', position_level_id INTEGER DEFAULT 0, position_h3 TEXT DEFAULT '', state_data TEXT, updated INTEGER)");
     $db->query('CREATE TABLE {dc_campaign_content_registry} (campaign_id INTEGER, content_type TEXT, content_id TEXT, name TEXT, schema_data TEXT)');
     foreach ([1, 2] as $campaign) {
       $db->insert('dc_campaign_content_registry')->fields([

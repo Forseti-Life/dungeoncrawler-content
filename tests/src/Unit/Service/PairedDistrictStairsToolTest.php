@@ -2,11 +2,14 @@
 
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
+use Drupal\Component\Uuid\UuidInterface;
 use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
+use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\DungeonEditorGmToolContext;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\CreatePairedDistrictStairsTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\RepairDistrictLevelTransitionTool;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomBuildService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\Tests\UnitTestCase;
@@ -29,6 +32,7 @@ final class PairedDistrictStairsToolTest extends UnitTestCase {
     $this->assertSame('lower-stairs-version', $result['lower']['version_id']);
     $this->assertSame('retarget_room_placement', $result['upper']['command_plan']['steps'][0]['command_type']);
     $this->assertSame('retarget_room_placement', $result['lower']['command_plan']['steps'][0]['command_type']);
+    $this->assertCount(2, $result['connector_ids']);
   }
 
   public function testRejectsStairPathOutsideDungeonOriginCell(): void {
@@ -39,10 +43,102 @@ final class PairedDistrictStairsToolTest extends UnitTestCase {
     $fixture['tool']->execute($fixture['arguments'], $fixture['context']);
   }
 
+  public function testCreatesDirectionalConnectorsForDistinctLayerH3Paths(): void {
+    $fixture = $this->stairFixture(FALSE, TRUE);
+    $result = $fixture['tool']->execute($fixture['arguments'], $fixture['context']);
+
+    $this->assertNotSame($fixture['h3_cells'], $fixture['other_h3_cells']);
+    $this->assertSame($fixture['other_h3_cells'], $result['other_h3_cells']);
+    $this->assertSame(['down', 'up'], $result['connector_ids']);
+  }
+
+  public function testRepairsOnlyTheMissingDistrictLevel(): void {
+    $initial_cell = H3SpatialHelper::latLngToH3Index(64.75, -147.35, H3SpatialHelper::TACTICAL_RESOLUTION);
+    $parent = H3SpatialHelper::h3CellParent($initial_cell, H3SpatialHelper::DISTRICT_RESOLUTION);
+    $centre = H3SpatialHelper::h3CellCenter($parent);
+    $anchor = H3SpatialHelper::latLngToH3Index(
+      $centre['latitude'],
+      $centre['longitude'],
+      H3SpatialHelper::TACTICAL_RESOLUTION,
+    );
+    $h3_cells = [];
+    $local_hexes = [];
+    for ($q = 0; $q < 1; $q++) {
+      $cell = H3SpatialHelper::h3CellAtOffset($anchor, $q, 0);
+      $h3_cells[] = $cell;
+      $local_hexes[] = H3SpatialHelper::h3CellOffset($anchor, $cell);
+    }
+    $upper_room = $this->groundRoom('upper-room', $anchor, $local_hexes);
+    foreach ($upper_room['hexes'] as $index => &$hex) {
+      $hex['terrain_type'] = 'stairs';
+      $hex['elevation_ft'] = -5 * $index;
+    }
+    unset($hex);
+    $lower_room = $this->groundRoom('lower-room', $anchor, $local_hexes);
+    $upper_placement = $this->groundPlacement('upper-ground', 'upper-room', 'upper-version');
+    $lower_placement = $this->groundPlacement('lower-ground', 'lower-room', 'lower-version');
+    $upper_draft = $this->draft('upper-draft', 'upper-district', 0, $parent);
+    $lower_draft = $this->draft('lower-draft', 'lower-district', -1, $parent);
+    $upper_draft['dungeon']['room_placements'] = [$upper_placement];
+    $lower_draft['dungeon']['room_placements'] = [$lower_placement];
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->method('latestAccessibleDraftId')->with('upper-district')->willReturn('upper-draft');
+    $editor->method('getDraft')->willReturnMap([
+      ['upper-draft', $upper_draft],
+      ['lower-draft', $lower_draft],
+    ]);
+    $editor->method('describe')->willReturnMap([
+      ['upper-draft', $this->model($upper_placement, $local_hexes)],
+      ['lower-draft', $this->model($lower_placement, $local_hexes)],
+    ]);
+    $editor->method('roomVersion')->willReturnMap([
+      ['upper-version', $upper_room],
+      ['lower-version', $lower_room],
+    ]);
+    $lower_after = $lower_draft;
+    $lower_after['revision']++;
+    $editor->expects($this->once())
+      ->method('applyCommand')
+      ->with('lower-draft', $this->callback(static fn(array $command): bool =>
+        ($command['type'] ?? '') === 'retarget_room_placement'
+          && ($command['payload']['version_id'] ?? '') === 'lower-stairs-version'
+      ))
+      ->willReturn(['draft' => $lower_after, 'result_revision' => 4]);
+    $editor->method('validateDraft')->with('lower-draft', 'editing')->willReturn(['is_valid' => TRUE]);
+    $rooms = $this->createMock(CanonicalRoomBuildService::class);
+    $expected_profile = $this->profile($local_hexes, 20);
+    $rooms->expects($this->once())
+      ->method('createLevelTransitionSet')
+      ->with('lower-room', $expected_profile, 'Repaired canonical stairs for the adjacent district level.')
+      ->willReturn([
+        'version_id' => 'lower-stairs-version',
+        'version' => '1.1.0',
+      ]);
+    $context = new DungeonEditorGmToolContext(
+      'lower-draft',
+      'editing',
+      $editor,
+      $this->createMock(CanonicalDefinitionService::class),
+    );
+
+    $uuid = $this->createMock(UuidInterface::class);
+    $uuid->method('generate')->willReturn('00000002-0000-4000-8000-000000000002');
+    $result = (new RepairDistrictLevelTransitionTool($rooms, $uuid))->execute([
+      'other_district_id' => 'upper-district',
+      'ground_placement_id' => 'lower-ground',
+      'h3_cells' => $h3_cells,
+    ], $context);
+
+    $this->assertSame('lower-stairs-version', $result['version_id']);
+    $this->assertSame('retarget_room_placement', $result['command_plan']['steps'][0]['command_type']);
+    $this->assertSame(4, $result['final_revision']);
+    $this->assertTrue($result['validated_after_repair']);
+  }
+
   /**
    * @return array<string, mixed>
    */
-  private function stairFixture(bool $mismatched_origin = FALSE): array {
+  private function stairFixture(bool $mismatched_origin = FALSE, bool $distinct_lower_path = FALSE): array {
     $initial_cell = H3SpatialHelper::latLngToH3Index(64.75, -147.35, H3SpatialHelper::TACTICAL_RESOLUTION);
     $parent = H3SpatialHelper::h3CellParent($initial_cell, H3SpatialHelper::DISTRICT_RESOLUTION);
     $centre = H3SpatialHelper::h3CellCenter($parent);
@@ -59,9 +155,21 @@ final class PairedDistrictStairsToolTest extends UnitTestCase {
       $h3_cells[] = $cell;
       $local_hexes[] = H3SpatialHelper::h3CellOffset($anchor, $cell);
     }
+    $other_h3_cells = $h3_cells;
+    $other_local_hexes = $local_hexes;
+    if ($distinct_lower_path) {
+      $other_h3_cells = [];
+      $other_local_hexes = [];
+      for ($q = 5; $q < 10; $q++) {
+        $cell = H3SpatialHelper::h3CellAtOffset($anchor, $q, 0);
+        $this->assertSame($parent, H3SpatialHelper::h3CellParent($cell, H3SpatialHelper::DISTRICT_RESOLUTION));
+        $other_h3_cells[] = $cell;
+        $other_local_hexes[] = H3SpatialHelper::h3CellOffset($anchor, $cell);
+      }
+    }
 
     $upper_room = $this->groundRoom('upper-room', $anchor, $local_hexes);
-    $lower_room = $this->groundRoom('lower-room', $anchor, $local_hexes);
+    $lower_room = $this->groundRoom('lower-room', $anchor, $other_local_hexes);
     $upper_placement = $this->groundPlacement('upper-ground', 'upper-room', 'upper-version');
     $lower_placement = $this->groundPlacement('lower-ground', 'lower-room', 'lower-version');
     $upper_origin_cell = $mismatched_origin
@@ -76,13 +184,14 @@ final class PairedDistrictStairsToolTest extends UnitTestCase {
     ]);
     $editor->method('describe')->willReturnMap([
       ['upper-draft', $this->model($upper_placement, $local_hexes)],
-      ['lower-draft', $this->model($lower_placement, $local_hexes)],
+      ['lower-draft', $this->model($lower_placement, $other_local_hexes)],
     ]);
     $editor->method('roomVersion')->willReturnMap([
       ['upper-version', $upper_room],
       ['lower-version', $lower_room],
     ]);
     $rooms = $this->createMock(CanonicalRoomBuildService::class);
+    $connectors = $this->createMock(ConnectorDefinitionService::class);
     if (!$mismatched_origin) {
       $rooms->expects($this->once())
         ->method('createPairedSlopeSets')
@@ -90,13 +199,33 @@ final class PairedDistrictStairsToolTest extends UnitTestCase {
           'upper-room',
           $this->profile($local_hexes, 0),
           'lower-room',
-          $this->profile($local_hexes, 20),
+          $this->profile($other_local_hexes, 20),
           'Paired five-foot stairs between adjacent world levels.',
         )
         ->willReturn([
           'upper' => ['version_id' => 'upper-stairs-version'],
           'lower' => ['version_id' => 'lower-stairs-version'],
         ]);
+      $connectors->expects($this->once())
+        ->method('saveCanonicalConnectors')
+        ->with($this->callback(static function (array $payloads) use ($h3_cells, $other_h3_cells): bool {
+          if (count($payloads) !== 2) {
+            return FALSE;
+          }
+          foreach ($payloads as $payload) {
+            if (($payload['kind'] ?? NULL) !== 'stairs'
+              || ($payload['direction'] ?? NULL) !== 'one_way'
+              || !is_int($payload['from_level_id'] ?? NULL)
+              || !is_int($payload['to_level_id'] ?? NULL)) {
+              return FALSE;
+            }
+          }
+          return $payloads[0]['from_h3_index_res14'] === $h3_cells[3]
+            && $payloads[0]['to_h3_index_res14'] === $other_h3_cells[3]
+            && $payloads[1]['from_h3_index_res14'] === $other_h3_cells[1]
+            && $payloads[1]['to_h3_index_res14'] === $h3_cells[1];
+        }))
+        ->willReturn(['down', 'up']);
     }
     $context = new DungeonEditorGmToolContext(
       'upper-draft',
@@ -105,15 +234,17 @@ final class PairedDistrictStairsToolTest extends UnitTestCase {
       $this->createMock(CanonicalDefinitionService::class),
     );
     return [
-      'tool' => new CreatePairedDistrictStairsTool($rooms),
+      'tool' => new CreatePairedDistrictStairsTool($rooms, $connectors),
       'context' => $context,
       'arguments' => [
         'other_district_draft_id' => 'lower-draft',
         'current_ground_placement_id' => 'upper-ground',
         'other_ground_placement_id' => 'lower-ground',
         'h3_cells' => $h3_cells,
+        ...($distinct_lower_path ? ['other_h3_cells' => $other_h3_cells] : []),
       ],
       'h3_cells' => $h3_cells,
+      'other_h3_cells' => $other_h3_cells,
     ];
   }
 

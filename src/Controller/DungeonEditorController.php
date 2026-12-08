@@ -45,7 +45,20 @@ class DungeonEditorController extends ControllerBase {
    * Renders the editor shell.
    */
   public function page(Request $request, ?string $dungeon_id = NULL): array {
-    $dungeons = $this->dungeonEditor->listDungeons();
+    $dungeons = array_map(
+      static fn(array $dungeon): array => array_intersect_key(
+        $dungeon,
+        array_flip([
+          'dungeon_id',
+          'name',
+          'publication_status',
+          'published_version_id',
+          'published_version',
+          'has_active_draft',
+        ])
+      ),
+      $this->dungeonEditor->listDungeons()
+    );
     $back_url = Url::fromRoute('dungeoncrawler_content.dungeon_management')->toString();
     $back_label = 'Back to Dungeon Manager';
     $selected_storyline_draft_id = trim((string) $request->query->get('storyline_draft_id', ''));
@@ -83,6 +96,7 @@ class DungeonEditorController extends ControllerBase {
       '#cache' => ['max-age' => 0],
       '#dungeons' => $dungeons,
       '#selected_dungeon_id' => $dungeon_id,
+      '#story_scoped' => $selected_storyline_draft_id !== '',
       '#back_url' => $back_url,
       '#back_label' => $back_label,
       '#attached' => [

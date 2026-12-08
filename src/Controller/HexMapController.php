@@ -815,6 +815,7 @@ class HexMapController extends ControllerBase {
    * Build the shared hexmap state bundle consumed by shell and API delivery.
    */
   protected function buildHexmapStateBundle(array $launch_context): array {
+    $this->expandNativeH3MemoryBudget();
     $timings = [];
     $total_started_at = microtime(TRUE);
 
@@ -1889,6 +1890,83 @@ class HexMapController extends ControllerBase {
   }
 
   /**
+   * Limit expanded room geometry to the loaded H3 scope immediately.
+   *
+   * This avoids retaining a complete district footprint for every neighboring
+   * room before the visual projector applies the same cell boundary.
+   */
+  protected function pruneNativeRoomLayoutsToH3Scope(array $payload, array $scope): array {
+    $connector_cells = [];
+    foreach (($payload['connections'] ?? []) as $connection) {
+      if (!is_array($connection)) {
+        continue;
+      }
+      foreach (['from', 'to'] as $side) {
+        $room_id = trim((string) ($connection[$side . '_room_id'] ?? ''));
+        $cell = strtolower(trim((string) (
+          $connection[$side . '_h3_index_res14']
+          ?? $connection[$side . '_hex_id']
+          ?? ''
+        )));
+        if ($room_id !== '' && $cell !== '') {
+          $connector_cells[$room_id][$cell] = TRUE;
+        }
+      }
+    }
+    foreach (array_keys($payload['rooms'] ?? []) as $room_id) {
+      $room = &$payload['rooms'][$room_id];
+      if (!is_array($room)) {
+        unset($room);
+        continue;
+      }
+      $canonical_room_id = trim((string) ($room['room_id'] ?? $room_id));
+      $scoped_cells = $scope['cells_by_room'][$canonical_room_id] ?? [];
+      foreach (array_keys($connector_cells[$canonical_room_id] ?? []) as $connector_cell) {
+        $scoped_cells[$connector_cell] = TRUE;
+      }
+      if ($scoped_cells === []) {
+        $room['hexes'] = [];
+        continue;
+      }
+      $room['hexes'] = array_values(array_filter(
+        (array) ($room['hexes'] ?? []),
+        static function ($hex) use ($scoped_cells): bool {
+          if (!is_array($hex)) {
+            return FALSE;
+          }
+          $cell = strtolower(trim((string) (
+            $hex['h3_index_res14']
+            ?? $hex['h3_index']
+            ?? $hex['hex_id']
+            ?? ''
+          )));
+          return $cell !== '' && isset($scoped_cells[$cell]);
+        },
+      ));
+      unset($room);
+    }
+    return $payload;
+  }
+
+  private function expandNativeH3MemoryBudget(): void {
+    $current = ini_get('memory_limit');
+    if ($current === FALSE || $current === '-1') {
+      return;
+    }
+    $unit = strtolower(substr(trim($current), -1));
+    $number = (int) $current;
+    $bytes = match ($unit) {
+      'g' => $number * 1024 * 1024 * 1024,
+      'm' => $number * 1024 * 1024,
+      'k' => $number * 1024,
+      default => $number,
+    };
+    if ($bytes < 768 * 1024 * 1024) {
+      ini_set('memory_limit', '768M');
+    }
+  }
+
+  /**
    * Load and normalize the tavern entrance example payload for hexmap runtime use.
    *
    * @param array $launch_context
@@ -2040,6 +2118,9 @@ class HexMapController extends ControllerBase {
             );
             $runtime_graph_ms_total += (microtime(TRUE) - $runtime_graph_started_at) * 1000.0;
             $normalize_started_at = microtime(TRUE);
+            if (is_array($h3_scope)) {
+              $decoded = $this->pruneNativeRoomLayoutsToH3Scope($decoded, $h3_scope);
+            }
             $normalized = $this->normalizeDungeonPayload($decoded, $launch_context);
             $normalize_ms_total += (microtime(TRUE) - $normalize_started_at) * 1000.0;
           }

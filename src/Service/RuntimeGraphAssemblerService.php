@@ -137,17 +137,48 @@ class RuntimeGraphAssemblerService {
     ), static fn(string $connection_id): bool => $connection_id !== ''));
     $room_exit_payloads = $this->buildRoomExitPayloadsByRoom($connection_payloads, $canonical_room_names);
     $room_payloads = [];
-    $room_batch_size = max(1, (int) ($options['room_batch_size'] ?? 8));
+    $room_batch_size = $native_scope !== NULL
+      ? 1
+      : max(1, (int) ($options['room_batch_size'] ?? 8));
     $room_chunk_count = 0;
     foreach (array_chunk($room_id_list, $room_batch_size) as $room_id_batch) {
       $room_chunk_count++;
       $room_batch_rows = $this->loadCampaignRooms($campaign_id, $room_id_batch);
       foreach ($room_batch_rows as $room_id => $room_row) {
-        $room_payloads[] = $this->buildRoomPayload(
+        $room_payload = $this->buildRoomPayload(
           $room_row,
           $snapshot_rooms[$room_id] ?? [],
           $room_exit_payloads[$room_id] ?? []
         );
+        if ($native_scope !== NULL) {
+          $scoped_cells = $native_scope['cells_by_room'][$room_id] ?? [];
+          foreach ($connection_payloads as $connection) {
+            foreach (['from', 'to'] as $side) {
+              if ((string) ($connection[$side . '_room_id'] ?? '') === $room_id) {
+                $cell = strtolower(trim((string) ($connection[$side . '_h3_index_res14'] ?? '')));
+                if ($cell !== '') {
+                  $scoped_cells[$cell] = TRUE;
+                }
+              }
+            }
+          }
+          $room_payload['hexes'] = array_values(array_filter(
+            $room_payload['hexes'],
+            static function ($hex) use ($scoped_cells): bool {
+              if (!is_array($hex)) {
+                return FALSE;
+              }
+              $cell = strtolower(trim((string) (
+                $hex['h3_index_res14']
+                ?? $hex['h3_index']
+                ?? $hex['hex_id']
+                ?? ''
+              )));
+              return $cell !== '' && isset($scoped_cells[$cell]);
+            },
+          ));
+        }
+        $room_payloads[] = $room_payload;
       }
       unset($room_batch_rows);
     }
@@ -703,8 +734,11 @@ class RuntimeGraphAssemblerService {
     $query = $this->database->select('dc_campaign_connections', 'c')
       ->fields('c', [
         'connection_id',
-          'dungeon_id',
-          'to_dungeon_id',
+        'dungeon_id',
+        'to_dungeon_id',
+        'world_id',
+        'from_level_id',
+        'to_level_id',
         'from_room_id',
         'to_room_id',
         'from_hex_q',
@@ -837,6 +871,9 @@ class RuntimeGraphAssemblerService {
       'destination_id' => $to_room_id,
       'from_dungeon_id' => $from_dungeon_id,
       'to_dungeon_id' => $to_dungeon_id,
+      'world_id' => $connection_row['world_id'] ?? NULL,
+      'from_level_id' => isset($connection_row['from_level_id']) ? (int) $connection_row['from_level_id'] : NULL,
+      'to_level_id' => isset($connection_row['to_level_id']) ? (int) $connection_row['to_level_id'] : NULL,
       'from_hex' => [
         'q' => (int) ($connection_row['from_hex_q'] ?? 0),
         'r' => (int) ($connection_row['from_hex_r'] ?? 0),

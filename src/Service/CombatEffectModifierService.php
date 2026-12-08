@@ -801,7 +801,8 @@ final class CombatEffectModifierService {
     string $target_entity_ref,
     int $round,
     bool $is_unarmed,
-    bool $is_adjacent
+    bool $is_adjacent,
+    bool $has_reach_trait = FALSE
   ): array {
     $resolved = [];
     foreach ($this->effects->activeTargetEffects(
@@ -813,7 +814,9 @@ final class CombatEffectModifierService {
         : [];
       if (strtolower((string) ($payload['kind'] ?? ''))
           !== 'contact_damage_policy'
-        || (!$is_unarmed && !$is_adjacent)) {
+        || (!$is_unarmed && !$is_adjacent)
+        || ($has_reach_trait
+          && !empty($payload['exclude_reach_melee']))) {
         continue;
       }
       $formula = (string) (

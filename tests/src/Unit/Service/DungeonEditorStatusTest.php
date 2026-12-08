@@ -6,6 +6,7 @@ use Drupal\Component\Uuid\Php;
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Lock\LockBackendInterface;
+use Drupal\Core\Routing\UrlGeneratorInterface;
 use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\Core\Access\CsrfTokenGenerator;
 use Drupal\Core\Cache\CacheBackendInterface;
@@ -28,6 +29,57 @@ use Symfony\Component\HttpFoundation\Request;
 class DungeonEditorStatusTest extends TestCase {
 
   private const VERSION = '00000001-0000-4000-8000-000000000001';
+
+  public function testPageUsesSummaryOnlyDungeonCatalog(): void {
+    $summary = [
+      'dungeon_id' => 'district-a',
+      'name' => 'District A',
+      'publication_status' => 'published',
+      'published_version_id' => 'version-a',
+      'published_version' => '1.0.0',
+      'has_active_draft' => TRUE,
+    ];
+    $editor = $this->createMock(DungeonEditorService::class);
+    $editor->expects($this->once())->method('listDungeons')->willReturn([
+      $summary + [
+        'dungeon_payload' => str_repeat('large-payload', 1000),
+        'metadata' => ['large-metadata' => str_repeat('x', 1000)],
+      ],
+    ]);
+    $csrf = $this->createMock(CsrfTokenGenerator::class);
+    $csrf->method('get')->willReturn('csrf-token');
+    $urls = $this->createMock(UrlGeneratorInterface::class);
+    $urls->method('generateFromRoute')->willReturnCallback(
+      static fn(string $route, array $parameters = []): string => '/r/' . $route .
+        ($parameters === [] ? '' : '/' . implode('/', $parameters)),
+    );
+    $previous_container = \Drupal::hasContainer() ? \Drupal::getContainer() : NULL;
+    $container = new ContainerBuilder();
+    $container->set('url_generator', $urls);
+    \Drupal::setContainer($container);
+
+    try {
+      $build = (new DungeonEditorController(
+        $editor,
+        $csrf,
+        $this->createMock(CacheBackendInterface::class),
+      ))->page(Request::create('/'));
+
+      $this->assertSame([$summary], $build['#dungeons']);
+      $this->assertSame(
+        [$summary],
+        $build['#attached']['drupalSettings']['dungeoncrawlerContent']['dungeonEditor']['dungeons'],
+      );
+    }
+    finally {
+      if ($previous_container !== NULL) {
+        \Drupal::setContainer($previous_container);
+      }
+      else {
+        \Drupal::unsetContainer();
+      }
+    }
+  }
 
   /**
    * Coordinate lookup returns the real R10 point cell and native boundaries.

@@ -96,30 +96,35 @@ class ActorCommandProcessor {
     'actor.campaign.instantiate' => [
       'instance_id', 'campaign_id', 'source_character_id', 'type', 'role', 'name', 'level', 'ancestry', 'class',
       'hp_current', 'hp_max', 'armor_class', 'experience_points', 'position_q', 'position_r', 'position_h3',
+      'position_world_id', 'position_level_id',
       'last_room_id', 'character_data', 'default_character_data', 'default_locations', 'state_data',
       'portrait', 'status', 'lifecycle_state', 'location_type', 'location_ref', 'is_active', 'joined', 'updated',
     ],
     'actor.campaign.create' => [
       'instance_id', 'campaign_id', 'type', 'role', 'name', 'level', 'ancestry', 'class',
       'hp_current', 'hp_max', 'armor_class', 'experience_points', 'position_q', 'position_r', 'position_h3',
+      'position_world_id', 'position_level_id',
       'last_room_id', 'character_data', 'state_data', 'status', 'lifecycle_state',
       'location_type', 'location_ref', 'is_active', 'joined', 'updated',
     ],
     'actor.library.gallery.create' => [
       'instance_id', 'campaign_id', 'type', 'role', 'name', 'level', 'ancestry', 'class',
       'hp_current', 'hp_max', 'armor_class', 'experience_points', 'position_q', 'position_r', 'position_h3',
+      'position_world_id', 'position_level_id',
       'last_room_id', 'character_data', 'state_data', 'status', 'lifecycle_state',
       'location_type', 'location_ref', 'is_active', 'joined', 'updated',
     ],
     'actor.campaign.follower.create' => [
       'instance_id', 'campaign_id', 'source_character_id', 'type', 'role', 'name', 'level', 'ancestry', 'class',
       'hp_current', 'hp_max', 'armor_class', 'experience_points', 'position_q', 'position_r', 'position_h3',
+      'position_world_id', 'position_level_id',
       'last_room_id', 'character_data', 'default_character_data', 'default_locations', 'portrait', 'state_data', 'status', 'lifecycle_state',
       'location_type', 'location_ref', 'is_active', 'joined', 'updated',
     ],
     'actor.library.follower.create' => [
       'instance_id', 'campaign_id', 'source_character_id', 'type', 'role', 'name', 'level', 'ancestry', 'class',
       'hp_current', 'hp_max', 'armor_class', 'experience_points', 'position_q', 'position_r', 'position_h3',
+      'position_world_id', 'position_level_id',
       'last_room_id', 'character_data', 'default_character_data', 'default_locations', 'portrait', 'state_data', 'status', 'lifecycle_state',
       'location_type', 'location_ref', 'is_active', 'joined', 'updated',
     ],
@@ -568,16 +573,16 @@ class ActorCommandProcessor {
         throw new \InvalidArgumentException('storyline_actor_attributes_invalid');
       }
     }
-    $allowed = $storyline_add ? self::STORYLINE_DETAILS : ($pc_initialize
-      ? ['position_q', 'position_r', 'position_h3', 'last_room_id', 'location_type', 'location_ref', 'state_data', 'is_active', 'joined', 'updated']
+    $allowed = $storyline_add ? self::STORYLINE_DETAILS : (    $pc_initialize
+    ? ['position_q', 'position_r', 'position_h3', 'position_world_id', 'position_level_id', 'last_room_id', 'location_type', 'location_ref', 'state_data', 'is_active', 'joined', 'updated']
       : ($npc_update
       ? ['name', 'role', 'level', 'armor_class', 'hp_current', 'hp_max', 'character_data', 'state_data', 'lifecycle_state', 'updated', 'status']
       : ($sheet_complete
       ? ['name', 'level', 'ancestry', 'class', 'role', 'character_data', 'state_data', 'hp_current', 'hp_max', 'armor_class', 'updated']
       : (($summon_refresh || $follower_refresh)
-      ? ['name', 'level', 'ancestry', 'class', 'hp_current', 'hp_max', 'armor_class', 'experience_points', 'position_q', 'position_r', 'position_h3', 'last_room_id', 'character_data', 'default_character_data', 'default_locations', 'portrait', 'state_data', 'status', 'role', 'lifecycle_state', 'location_type', 'location_ref', 'is_active', 'joined', 'updated']
+      ? ['name', 'level', 'ancestry', 'class', 'hp_current', 'hp_max', 'armor_class', 'experience_points', 'position_q', 'position_r', 'position_h3', 'position_world_id', 'position_level_id', 'last_room_id', 'character_data', 'default_character_data', 'default_locations', 'portrait', 'state_data', 'status', 'role', 'lifecycle_state', 'location_type', 'location_ref', 'is_active', 'joined', 'updated']
       : ($placement_bind
-      ? ['position_q', 'position_r', 'position_h3', 'last_room_id', 'location_type', 'location_ref', 'state_data']
+      ? ['position_q', 'position_r', 'position_h3', 'position_world_id', 'position_level_id', 'last_room_id', 'location_type', 'location_ref', 'state_data']
       : (self::PREPARED_WRITES[$type] ?? NULL))))));
     if ($allowed === NULL || ($unknown = array_diff(array_keys($fields), $allowed)) !== []) {
       throw new \LogicException('actor_prepared_write_invalid:' . $type . ':' . implode(',', $unknown ?? []));
