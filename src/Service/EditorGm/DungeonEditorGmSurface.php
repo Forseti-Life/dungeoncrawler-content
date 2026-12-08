@@ -6,6 +6,9 @@ use Drupal\Component\Uuid\UuidInterface;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\BuildSiteFromStoryBriefTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\CreateLocatedDistrictTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\CreatePairedDistrictStairsTool;
+use Drupal\dungeoncrawler_content\Service\EditorGm\DistrictInstantiationService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\ListUnattachedDungeonsTool;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\LoadStoryBriefTool;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomBuildService;
@@ -83,6 +86,7 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
     ?StorylineAuthoringDraftService $storylines = NULL,
     ?CanonicalRoomBuildService $roomBuild = NULL,
     ?EditorSuiteService $suite = NULL,
+    ?DistrictInstantiationService $districtInstantiation = NULL,
   ) {
     $tools = [
       new LoadDungeonDraftTool(),
@@ -117,6 +121,9 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
       $tools[] = new LoadStoryBriefTool($storylines, 'dungeon', static fn(EditorGmToolContext $context): string => (string) (
         DungeonEditorGmToolContext::of($context)->draft()['dungeon_id'] ?? ''
       ));
+      if ($districtInstantiation !== NULL) {
+        $tools[] = new CreateLocatedDistrictTool($districtInstantiation);
+      }
     }
     if ($storylines !== NULL && $roomBuild !== NULL && $generation !== NULL) {
       $tools[] = new BuildSiteFromStoryBriefTool($storylines, $roomBuild, $generation, $uuid);
@@ -128,6 +135,7 @@ final class DungeonEditorGmSurface implements EditorGmSurfaceInterface {
       $tools[] = new MoveRoomPortTool($roomBuild);
       $tools[] = new PaintDistrictTerrainTool($roomBuild);
       $tools[] = new CreateDistrictSlopeSetTool($roomBuild);
+      $tools[] = new CreatePairedDistrictStairsTool($roomBuild);
       $tools[] = new CarveDistrictCorridorTool($roomBuild);
       $tools[] = new PrepareDistrictNavigationTool($roomBuild);
       $tools[] = new RingDistrictTool($roomBuild);

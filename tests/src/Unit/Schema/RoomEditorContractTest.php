@@ -1100,18 +1100,79 @@ class RoomEditorContractTest extends UnitTestCase {
     ]);
     $this->assertSame('set_street_footprint', $street_steps[0]['command_type']);
     array_splice($planned_types, 4, 0, ['set_street_footprint']);
+    array_splice($planned_types, 5, 0, ['set_district_footprint']);
     $restore = $tool->execute([
       'goal' => 'restore_published_base',
       'parameters' => ['version_id' => '44444444-4444-4444-8444-444444444444'],
     ], $context);
     $this->assertSame('restore_published_base', $restore['command_plan']['steps'][0]['command_type']);
-    array_splice($planned_types, 5, 0, ['restore_published_base']);
+    array_splice($planned_types, 6, 0, ['restore_published_base']);
 
     $this->assertSame(
       \Drupal\dungeoncrawler_content\Service\EditorGm\RoomEditorGmSurface::SUPPORTED_COMMAND_TYPES,
       $planned_types,
       'PlanRoomCommandsTool must be able to plan every single supported Room Editor command type.'
     );
+  }
+
+  public function testPlanDistrictFootprintUsesCanonicalFootprintAndRequiresSingleEntry(): void {
+    $entry = [
+      'port_id' => 'entry-default',
+      'hex' => ['q' => 0, 'r' => 0],
+      'edge' => 3,
+      'label' => 'Default Entry',
+      'arrival_facing' => 0,
+      'is_default' => TRUE,
+      'tags' => [],
+    ];
+    $make_context = function (array $room): \Drupal\dungeoncrawler_content\Service\EditorGm\RoomEditorGmToolContext {
+      $room_editor = $this->createMock(RoomEditorService::class);
+      $room_editor->method('getDraft')->willReturn([
+        'draft_id' => '11111111-1111-4111-8111-111111111111',
+        'room_id' => 'contract_room',
+        'revision' => 3,
+        'status' => 'active',
+        'room' => $room,
+      ]);
+      return new \Drupal\dungeoncrawler_content\Service\EditorGm\RoomEditorGmToolContext(
+        '11111111-1111-4111-8111-111111111111',
+        'editing',
+        $room_editor,
+        $this->createMock(CanonicalDefinitionService::class),
+      );
+    };
+    $tool = new \Drupal\dungeoncrawler_content\Service\EditorGm\Tool\PlanRoomCommandsTool();
+    $origin = ['latitude' => 64.75, 'longitude' => -147.35];
+    $room = [
+      'entry_ports' => [$entry],
+      'exit_ports' => [],
+    ];
+    $result = $tool->execute([
+      'goal' => 'set_district_footprint',
+      'parameters' => ['h3_origin' => $origin, 'terrain_type' => 'stone_floor'],
+    ], $make_context($room));
+    $this->assertSame('set_district_footprint', $result['command_plan']['steps'][0]['command_type']);
+    $this->assertSame([
+      'h3_origin' => $origin,
+      'terrain_type' => 'stone_floor',
+    ], $result['command_plan']['steps'][0]['payload']);
+
+    $invalid_rooms = [
+      ['entry_ports' => [$entry, $entry], 'exit_ports' => []],
+      ['entry_ports' => [$entry], 'exit_ports' => [['port_id' => 'exit-1']]],
+    ];
+    foreach ($invalid_rooms as $invalid_room) {
+      try {
+        $tool->execute([
+          'goal' => 'set_district_footprint',
+          'parameters' => ['h3_origin' => $origin, 'terrain_type' => 'stone_floor'],
+        ], $make_context($invalid_room));
+        $this->fail('District footprint planning must reject rooms outside its port contract.');
+      }
+      catch (\DomainException $exception) {
+        $this->assertSame('district_footprint_requires_single_entry_without_exits', $exception->getMessage());
+      }
+    }
   }
 
   public function testRoomCommandHistoryIsNotPersisted(): void {

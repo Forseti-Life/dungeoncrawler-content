@@ -1,0 +1,274 @@
+<?php
+
+namespace Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon;
+
+use Drupal\dungeoncrawler_content\Geometry\RoomPortEdgePolicy;
+use Drupal\dungeoncrawler_content\Geometry\RoomPlacementTransformer;
+use Drupal\dungeoncrawler_content\Service\EditorGm\DungeonEditorGmToolContext;
+use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolContext;
+use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolDefinition;
+use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmToolInterface;
+use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomBuildService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
+
+/**
+ * Authors matching five-cell stairs on adjacent district layers.
+ */
+final class CreatePairedDistrictStairsTool implements EditorGmToolInterface {
+
+  public function __construct(
+    private readonly CanonicalRoomBuildService $rooms,
+  ) {}
+
+  public function definition(): EditorGmToolDefinition {
+    return new EditorGmToolDefinition(
+      'create_paired_district_stairs',
+      EditorGmToolDefinition::FAMILY_EXECUTION,
+      'Create a matching five-hex stair run on this district and one adjacent-level district. Supply the same five H3 R14 cell IDs in order from the higher level down; all five must be adjacent, in the same R10 district cell, and clear ground on both layers. The higher level receives elevations 0,-5,-10,-15,-20 ft and the lower level receives +20,+15,+10,+5,0 ft. Publishes both stair-room versions and returns a repin plan for each district; it does not apply those plans or create a separate campaign connector.',
+      TRUE,
+      'CanonicalRoomBuildService::createSlopeSet() on both district ground rooms',
+      [
+        EditorGmToolDefinition::argument('other_district_draft_id', 'string', TRUE, 'Draft ID for the other district; the current District Editor draft is one endpoint.'),
+        EditorGmToolDefinition::argument('current_ground_placement_id', 'string', TRUE, 'Ground placement ID in the current district draft.'),
+        EditorGmToolDefinition::argument('other_ground_placement_id', 'string', TRUE, 'Ground placement ID in the other district draft.'),
+        EditorGmToolDefinition::argument('h3_cells', 'array', TRUE, 'Exactly five distinct H3 R14 cell IDs, ordered from the higher-level landing down to the lower-level landing.'),
+      ],
+    );
+  }
+
+  public function execute(array $arguments, EditorGmToolContext $context): array {
+    $context = DungeonEditorGmToolContext::of($context);
+    $other_draft_id = EditorGmToolContext::requireString($arguments, 'other_district_draft_id');
+    if ($context->draftId === NULL || $other_draft_id === $context->draftId) {
+      throw new \InvalidArgumentException('paired_stair_distinct_district_drafts_required');
+    }
+    $other_context = new DungeonEditorGmToolContext(
+      $other_draft_id,
+      $context->validationProfile,
+      $context->dungeonEditor,
+      $context->definitions,
+    );
+    $current_dungeon = $context->dungeon();
+    $other_dungeon = $other_context->dungeon();
+    $current_level = $this->districtLevel($current_dungeon);
+    $other_level = $this->districtLevel($other_dungeon);
+    if (($current_dungeon['kind'] ?? NULL) !== 'district'
+      || ($other_dungeon['kind'] ?? NULL) !== 'district'
+      || ($current_dungeon['metadata']['world_id'] ?? NULL) !== ($other_dungeon['metadata']['world_id'] ?? NULL)
+      || abs($current_level - $other_level) !== 1) {
+      throw new \DomainException('paired_stair_district_identity_invalid');
+    }
+
+    $path = $this->requireH3Path($arguments);
+    $parent = H3SpatialHelper::h3CellParent($path[0], H3SpatialHelper::DISTRICT_RESOLUTION);
+    foreach ($path as $index => $cell) {
+      if (H3SpatialHelper::h3CellParent($cell, H3SpatialHelper::DISTRICT_RESOLUTION) !== $parent) {
+        throw new \InvalidArgumentException('paired_stair_path_must_stay_in_one_district_cell');
+      }
+      if ($index > 0) {
+        $previous = H3SpatialHelper::h3CellOffset($path[0], $path[$index - 1]);
+        $current = H3SpatialHelper::h3CellOffset($path[0], $cell);
+        if (RoomPortEdgePolicy::hexDistance($previous, $current) !== 1) {
+          throw new \InvalidArgumentException('paired_stair_path_must_be_contiguous');
+        }
+      }
+    }
+
+    $current_ground_id = EditorGmToolContext::requireString($arguments, 'current_ground_placement_id');
+    $other_ground_id = EditorGmToolContext::requireString($arguments, 'other_ground_placement_id');
+    $current = $this->prepareLayer($context, $current_ground_id, $path, $parent);
+    $other = $this->prepareLayer($other_context, $other_ground_id, $path, $parent);
+    if ($current_level > $other_level) {
+      $upper = $current;
+      $upper_context = $context;
+      $lower = $other;
+      $lower_context = $other_context;
+    }
+    else {
+      $upper = $other;
+      $upper_context = $other_context;
+      $lower = $current;
+      $lower_context = $context;
+    }
+
+    $upper_profile = $this->profile($upper['local_hexes'], 0, -5);
+    $lower_profile = $this->profile($lower['local_hexes'], 20, -5);
+    $this->assertProfileChanges($upper['room'], $upper_profile, $upper['dungeon_id']);
+    $this->assertProfileChanges($lower['room'], $lower_profile, $lower['dungeon_id']);
+
+    $built = $this->rooms->createPairedSlopeSets(
+      $upper['room_id'],
+      $upper_profile,
+      $lower['room_id'],
+      $lower_profile,
+      'Paired five-foot stairs between adjacent world levels.',
+    );
+    $upper_result = $this->repinPlan($upper_context, $upper, $built['upper']);
+    $lower_result = $this->repinPlan($lower_context, $lower, $built['lower']);
+
+    return [
+      'state' => 'paired_stair_room_versions_created',
+      'h3_cells' => $path,
+      'step_elevation_ft' => 5,
+      'upper' => $upper_result,
+      'lower' => $lower_result,
+      'next_step' => 'Apply both returned repin plans, then validate both district drafts.',
+    ];
+  }
+
+  private function districtLevel(array $dungeon): int {
+    $level = $dungeon['metadata']['level_id'] ?? NULL;
+    if (!is_int($level)) {
+      throw new \DomainException('paired_stair_level_id_missing');
+    }
+    return $level;
+  }
+
+  /**
+   * @return list<string>
+   */
+  private function requireH3Path(array $arguments): array {
+    $path = $arguments['h3_cells'] ?? NULL;
+    if (!is_array($path) || !array_is_list($path) || count($path) !== 5) {
+      throw new \InvalidArgumentException('paired_stair_path_must_have_five_h3_cells');
+    }
+    $normalized = [];
+    foreach ($path as $index => $cell) {
+      if (!is_string($cell) || H3SpatialHelper::h3CellResolution($cell) !== H3SpatialHelper::TACTICAL_RESOLUTION) {
+        throw new \InvalidArgumentException(sprintf('paired_stair_h3_cell_invalid:%d', $index));
+      }
+      $cell = strtolower(trim($cell));
+      if (isset($normalized[$cell])) {
+        throw new \InvalidArgumentException('paired_stair_path_duplicate_h3_cell');
+      }
+      $normalized[$cell] = $cell;
+    }
+    return array_values($normalized);
+  }
+
+  /**
+   * Resolves the shared H3 path into one district's room-local coordinates.
+   *
+   * @return array<string, mixed>
+   *   Room, placement, and ordered local coordinates for the ground surface.
+   */
+  private function prepareLayer(
+    DungeonEditorGmToolContext $context,
+    string $ground_placement_id,
+    array $path,
+    string $district_cell,
+  ): array {
+    $dungeon = $context->dungeon();
+    $origin = H3SpatialHelper::districtOrigin($dungeon);
+    if ($origin === NULL
+      || H3SpatialHelper::latLngToH3Index(
+        (float) $origin['latitude'],
+        (float) $origin['longitude'],
+        H3SpatialHelper::DISTRICT_RESOLUTION,
+      ) !== $district_cell) {
+      throw new \DomainException('paired_stair_dungeon_cell_mismatch');
+    }
+    $placement = DungeonPlanSteps::placement($context->model(), $ground_placement_id);
+    if (empty($placement['resolved'])) {
+      throw new \DomainException(sprintf('paired_stair_ground_unresolved:%s', $ground_placement_id));
+    }
+    $room = $context->roomVersion((string) $placement['version_id']);
+    $anchor = $room['metadata']['district_footprint_anchor'] ?? NULL;
+    if (!is_string($anchor)
+      || H3SpatialHelper::h3CellResolution($anchor) !== H3SpatialHelper::TACTICAL_RESOLUTION
+      || H3SpatialHelper::h3CellParent($anchor, H3SpatialHelper::DISTRICT_RESOLUTION) !== $district_cell) {
+      throw new \DomainException('paired_stair_ground_district_cell_mismatch');
+    }
+
+    $room_hexes = [];
+    foreach ((array) ($room['hexes'] ?? []) as $hex) {
+      if (is_array($hex)) {
+        $room_hexes[RoomPlacementTransformer::hexKey($hex)] = $hex;
+      }
+    }
+    $local_hexes = [];
+    $level_hexes = [];
+    foreach ($path as $cell) {
+      $local = H3SpatialHelper::h3CellOffset($anchor, $cell);
+      $key = RoomPlacementTransformer::hexKey($local);
+      if (!isset($room_hexes[$key])) {
+        throw new \DomainException(sprintf('paired_stair_h3_cell_missing_from_ground:%s', $cell));
+      }
+      $local_hexes[] = $local;
+      $level_hexes[] = RoomPlacementTransformer::toLevel($local, $placement);
+    }
+    $split = DistrictGround::split($context, $placement, $level_hexes, $room);
+    if (count($split['paint']) !== count($path)) {
+      throw new \DomainException('paired_stair_path_must_be_clear_district_ground');
+    }
+    return [
+      'district_id' => (string) $dungeon['dungeon_id'],
+      'dungeon_id' => (string) $dungeon['dungeon_id'],
+      'level_id' => $this->districtLevel($dungeon),
+      'placement' => $placement,
+      'room' => $room,
+      'room_id' => (string) $placement['room_id'],
+      'local_hexes' => $local_hexes,
+    ];
+  }
+
+  /**
+   * @param list<array{q: int, r: int}> $hexes
+   * @return list<array{q: int, r: int, elevation_ft: int}>
+   */
+  private function profile(array $hexes, int $first_elevation, int $step): array {
+    $profile = [];
+    foreach ($hexes as $index => $hex) {
+      $profile[] = $hex + ['elevation_ft' => $first_elevation + ($step * $index)];
+    }
+    return $profile;
+  }
+
+  private function assertProfileChanges(array $room, array $profile, string $dungeon_id): void {
+    $hexes = [];
+    foreach ((array) ($room['hexes'] ?? []) as $hex) {
+      if (is_array($hex)) {
+        $hexes[RoomPlacementTransformer::hexKey($hex)] = $hex;
+      }
+    }
+    foreach ($profile as $point) {
+      $hex = $hexes[RoomPlacementTransformer::hexKey($point)] ?? NULL;
+      if (!is_array($hex)) {
+        throw new \DomainException(sprintf('paired_stair_h3_cell_missing_from_ground:%s', $dungeon_id));
+      }
+      if (($hex['terrain_type'] ?? NULL) !== 'stairs'
+        || ($hex['elevation_ft'] ?? 0) !== $point['elevation_ft']) {
+        return;
+      }
+    }
+    throw new \DomainException(sprintf('paired_stair_profile_unchanged:%s', $dungeon_id));
+  }
+
+  private function repinPlan(
+    DungeonEditorGmToolContext $context,
+    array $layer,
+    array $built,
+  ): array {
+    $version_id = (string) ($built['version_id'] ?? '');
+    if ($version_id === '') {
+      throw new \UnexpectedValueException('paired_stair_published_version_id_missing');
+    }
+    $step = DungeonPlanSteps::step(
+      1,
+      'retarget_room_placement',
+      [
+        'placement_id' => $layer['placement']['placement_id'],
+        'version_id' => $version_id,
+      ],
+      sprintf('Repin district ground to paired stair version %s.', $version_id),
+    );
+    return [
+      'dungeon_id' => $layer['dungeon_id'],
+      'level_id' => $layer['level_id'],
+      'room_id' => $layer['room_id'],
+      'version_id' => $version_id,
+      'command_plan' => DungeonPlanSteps::plan($context, [$step]),
+    ];
+  }
+
+}

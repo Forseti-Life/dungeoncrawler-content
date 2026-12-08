@@ -3,11 +3,13 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Schema;
 
 use Drupal\Component\Uuid\Php;
+use Drupal\Core\Database\Connection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\DungeonEditorService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\DefinitionEditorGmSurface;
+use Drupal\dungeoncrawler_content\Service\EditorGm\DistrictInstantiationService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\DungeonEditorGmSurface;
 use Drupal\dungeoncrawler_content\Service\EditorGm\DungeonEditorGmToolContext;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorGmHarnessService;
@@ -21,6 +23,7 @@ use Drupal\dungeoncrawler_content\Service\EditorGm\RoomEditorGmToolContext;
 use Drupal\dungeoncrawler_content\Service\EditorGm\Tool\Dungeon\PlanDungeonCommandsTool;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomBuildService;
 use Drupal\dungeoncrawler_content\Service\RoomEditorService;
+use Drupal\dungeoncrawler_content\Service\StorylineAuthoringDraftService;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -184,8 +187,15 @@ class DungeonEditorGmContractTest extends TestCase {
       $this->parser(),
       new Php(),
       NULL,
-      NULL,
+      $this->createMock(StorylineAuthoringDraftService::class),
       $this->createMock(CanonicalRoomBuildService::class),
+      NULL,
+      new DistrictInstantiationService(
+        $this->createMock(Connection::class),
+        $this->createMock(DungeonEditorService::class),
+        $this->createMock(StorylineAuthoringDraftService::class),
+        new Php(),
+      ),
     );
     $tools = array_merge(...array_values($surface->registry()->manifest()['families']));
     $by_name = array_column($tools, NULL, 'name');
@@ -195,6 +205,8 @@ class DungeonEditorGmContractTest extends TestCase {
     $this->assertArrayHasKey('resize_room', $by_name, 'The GM can grow district ground for future rooms.');
     $this->assertArrayHasKey('prepare_district_navigation', $by_name, 'The GM can carve district access and block remaining ground in one operation.');
     $this->assertArrayHasKey('create_district_slope_set', $by_name, 'The GM can author a connected stair profile on district ground.');
+    $this->assertArrayHasKey('create_located_district', $by_name, 'The GM can claim a free canonical world-layer cell and attach its district to a storyline.');
+    $this->assertArrayHasKey('create_paired_district_stairs', $by_name, 'The GM can author matching five-cell stairs between adjacent district layers.');
     $slope_arguments = array_column($by_name['create_district_slope_set']['arguments'], NULL, 'name');
     $this->assertTrue($slope_arguments['profile']['required']);
     $this->assertStringContainsString('never return only the last room as a proposal', $this->source('src/Service/EditorGm/EditorGmIntentParser.php'));

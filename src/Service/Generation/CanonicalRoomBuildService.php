@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\dungeoncrawler_content\Service\Generation;
 
 use Drupal\Component\Uuid\UuidInterface;
+use Drupal\Core\Database\Connection;
 use Drupal\dungeoncrawler_content\Service\CanonicalDefinitionService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\EditorCanonicalGenerationPlanService;
 use Drupal\dungeoncrawler_content\Service\EditorGm\RoomEditorGmToolContext;
@@ -29,6 +30,7 @@ class CanonicalRoomBuildService {
     private readonly EditorCanonicalGenerationPlanService $generation,
     private readonly CanonicalDefinitionService $definitions,
     private readonly UuidInterface $uuid,
+    private readonly ?Connection $database = NULL,
   ) {}
 
   /**
@@ -488,6 +490,39 @@ class CanonicalRoomBuildService {
         ? ['q' => $profile[0]['q'], 'r' => $profile[0]['r']]
         : ['q' => $profile[array_key_last($profile)]['q'], 'r' => $profile[array_key_last($profile)]['r']],
     ];
+  }
+
+  /**
+   * Publishes two related stair profiles as one database transaction.
+   *
+   * @return array{upper: array<string, mixed>, lower: array<string, mixed>}
+   */
+  public function createPairedSlopeSets(
+    string $upper_room_id,
+    array $upper_profile,
+    string $lower_room_id,
+    array $lower_profile,
+    string $publication_note,
+  ): array {
+    if ($this->database === NULL) {
+      throw new \LogicException('canonical_room_build_database_unavailable');
+    }
+    $transaction = $this->database->startTransaction();
+    try {
+      $upper = $this->createSlopeSet($upper_room_id, $upper_profile, $publication_note);
+      $lower = $this->createSlopeSet($lower_room_id, $lower_profile, $publication_note);
+      if (trim((string) ($upper['version_id'] ?? '')) === ''
+        || trim((string) ($lower['version_id'] ?? '')) === '') {
+        throw new \UnexpectedValueException('canonical_room_paired_slope_version_id_missing');
+      }
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+    unset($transaction);
+
+    return ['upper' => $upper, 'lower' => $lower];
   }
 
   public function editableRoomDraft(string $room_id): array {

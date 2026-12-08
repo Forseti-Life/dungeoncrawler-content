@@ -61,6 +61,7 @@ final class RoomEditorGmSurface implements EditorGmSurfaceInterface {
     'remove_hex',
     'remove_hexes',
     'set_street_footprint',
+    'set_district_footprint',
     'restore_published_base',
     'set_hex_terrain',
     'set_hexes_terrain',

@@ -23,6 +23,7 @@ final class PlanRoomCommandsTool implements EditorGmToolInterface {
     'expand_footprint',
     'shrink_footprint',
     'reshape_street_footprint',
+    'set_district_footprint',
     'restore_published_base',
     'retheme_terrain',
     'level_elevation',
@@ -57,6 +58,7 @@ final class PlanRoomCommandsTool implements EditorGmToolInterface {
     'expand_footprint' => 'hexes: [{q, r}] (required), terrain_type (optional)',
     'shrink_footprint' => 'hexes: [{q, r}] (required; must not contain placements or ports)',
     'reshape_street_footprint' => 'length_hexes (optional), width_hexes (optional, defaults to 5), axis (q|r, optional), entry_hex {q, r} (optional; defaults to current entry). Builds one long street band inside the current footprint and preserves a single street entrance.',
+    'set_district_footprint' => 'h3_origin: {latitude, longitude} (required), terrain_type (required). Uses the canonical fixed district footprint and tactical resolution; requires exactly one entry port and no exit ports. District size/resolution are not configurable.',
     'restore_published_base' => 'version_id (required; normally the draft base_version_id). Reloads that immutable published room payload into the active draft as one audited command.',
     'retheme_terrain' => 'terrain_type (required), from_terrain_type (optional), hexes: [{q, r}] (optional)',
     'level_elevation' => 'elevation_ft (required), hexes: [{q, r}] (optional)',
@@ -118,6 +120,7 @@ final class PlanRoomCommandsTool implements EditorGmToolInterface {
       'expand_footprint' => $this->planExpandFootprint($parameters, $room),
       'shrink_footprint' => $this->planShrinkFootprint($parameters, $room),
       'reshape_street_footprint' => $this->planReshapeStreetFootprint($parameters, $room),
+      'set_district_footprint' => $this->planSetDistrictFootprint($parameters, $room),
       'restore_published_base' => $this->planRestorePublishedBase($parameters),
       'retheme_terrain' => $this->planRethemeTerrain($parameters, $room),
       'level_elevation' => $this->planLevelElevation($parameters, $room),
@@ -281,6 +284,30 @@ final class PlanRoomCommandsTool implements EditorGmToolInterface {
       'restore_published_base',
       ['version_id' => EditorGmToolContext::requireString($parameters, 'version_id')],
       'Reload the published room version into this draft.',
+    )];
+  }
+
+  private function planSetDistrictFootprint(array $parameters, array $room): array {
+    if (count((array) ($room['entry_ports'] ?? [])) !== 1 || (array) ($room['exit_ports'] ?? []) !== []) {
+      throw new \DomainException('district_footprint_requires_single_entry_without_exits');
+    }
+    $origin = EditorGmToolContext::requireArray($parameters, 'h3_origin');
+    if ((!is_int($origin['latitude'] ?? NULL) && !is_float($origin['latitude'] ?? NULL))
+      || (!is_int($origin['longitude'] ?? NULL) && !is_float($origin['longitude'] ?? NULL))) {
+      throw new \InvalidArgumentException('h3_origin_must_include_numeric_latitude_longitude');
+    }
+    $terrain = EditorGmToolContext::requireString($parameters, 'terrain_type');
+    return [$this->step(
+      1,
+      'set_district_footprint',
+      [
+        'h3_origin' => [
+          'latitude' => $origin['latitude'],
+          'longitude' => $origin['longitude'],
+        ],
+        'terrain_type' => $terrain,
+      ],
+      'Set the room to the canonical fixed-resolution district footprint.',
     )];
   }
 
