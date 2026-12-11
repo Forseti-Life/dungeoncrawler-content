@@ -558,7 +558,59 @@ trait RoomChatServiceSensoryScopeTrait {
     $campaign_id = isset($dungeon_data['campaign_id'])
       ? (int) $dungeon_data['campaign_id']
       : 0;
+    $runtime_entity_refs = [];
+    foreach ($entities as $existing_entity) {
+      $existing_ref = trim((string) (
+        $existing_entity['entity_instance_id']
+        ?? $existing_entity['instance_id']
+        ?? $existing_entity['entity_id']
+        ?? ''
+      ));
+      if ($existing_ref !== '') {
+        $runtime_entity_refs[$existing_ref] = TRUE;
+      }
+    }
     if ($campaign_id > 0) {
+      if ($this->database->schema()->tableExists('dc_campaign_actor_runtime_state')) {
+        $runtime_rows = $this->database->select('dc_campaign_actor_runtime_state', 'a')
+          ->fields('a', ['actor_instance_id', 'entity_payload'])
+          ->condition('campaign_id', $campaign_id)
+          ->execute()
+          ->fetchAll(\PDO::FETCH_ASSOC);
+        foreach ($runtime_rows as $runtime_row) {
+          $entity = json_decode(
+            (string) ($runtime_row['entity_payload'] ?? ''),
+            TRUE,
+            512,
+            JSON_THROW_ON_ERROR,
+          );
+          if (!is_array($entity)) {
+            throw new \RuntimeException(sprintf(
+              'Room chat actor runtime payload is invalid for campaign %d actor %s.',
+              $campaign_id,
+              (string) ($runtime_row['actor_instance_id'] ?? ''),
+            ));
+          }
+          $ref = trim((string) (
+            $entity['entity_instance_id']
+            ?? $entity['instance_id']
+            ?? $entity['id']
+            ?? $runtime_row['actor_instance_id']
+            ?? ''
+          ));
+          if ($ref === '') {
+            throw new \RuntimeException(sprintf(
+              'Room chat actor runtime payload has no identity for campaign %d.',
+              $campaign_id,
+            ));
+          }
+          if (isset($runtime_entity_refs[$ref])) {
+            continue;
+          }
+          $runtime_entity_refs[$ref] = TRUE;
+          $entities[] = $entity;
+        }
+      }
       $campaign_rows = $this->database->select(
         'dc_campaign_characters',
         'c'
@@ -585,6 +637,9 @@ trait RoomChatServiceSensoryScopeTrait {
           throw new \UnexpectedValueException(
             'room_chat_campaign_actor_missing_identity'
           );
+        }
+        if (isset($runtime_entity_refs[$ref])) {
+          continue;
         }
         $state = json_decode(
           (string) ($row['state_data'] ?? '{}'),

@@ -147,7 +147,8 @@ class RoomChatSensoryScopeTest extends UnitTestCase {
       SqliteConnection::open($options),
       $options
     );
-    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, name TEXT, type TEXT, role TEXT, instance_id TEXT, location_ref TEXT, last_room_id TEXT, position_q INTEGER, position_r INTEGER, state_data TEXT, is_active INTEGER)');
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, name TEXT, type TEXT, role TEXT, instance_id TEXT, position_h3 TEXT, position_world_id TEXT, position_level_id INTEGER, state_data TEXT, is_active INTEGER)');
+    $database->query('CREATE TABLE {dc_campaign_actor_runtime_state} (campaign_id INTEGER, actor_instance_id TEXT, entity_payload TEXT)');
     $database->insert('dc_campaign_characters')->fields([
       'id' => 42,
       'campaign_id' => 7,
@@ -155,9 +156,9 @@ class RoomChatSensoryScopeTest extends UnitTestCase {
       'type' => 'pc',
       'role' => 'player',
       'instance_id' => 'pc-42',
-      'location_ref' => 'room-1',
-      'position_q' => 2,
-      'position_r' => 1,
+      'position_h3' => '',
+      'position_world_id' => 'world-a',
+      'position_level_id' => 0,
       'state_data' => '{}',
       'is_active' => 1,
     ])->execute();
@@ -168,9 +169,26 @@ class RoomChatSensoryScopeTest extends UnitTestCase {
       'type' => 'npc',
       'role' => 'npc',
       'instance_id' => 'npc-unpositioned',
-      'location_ref' => 'room-1',
+      'position_h3' => '',
+      'position_world_id' => 'world-a',
+      'position_level_id' => 0,
       'state_data' => '{}',
       'is_active' => 1,
+    ])->execute();
+    $database->insert('dc_campaign_actor_runtime_state')->fields([
+      'campaign_id' => 7,
+      'actor_instance_id' => 'pc-42',
+      'entity_payload' => json_encode([
+        'entity_instance_id' => 'pc-42',
+        'entity_type' => 'pc',
+        'placement' => [
+          'room_id' => 'room-1',
+          'hex' => ['q' => 2, 'r' => 1],
+        ],
+        'state' => [
+          'metadata' => ['character_id' => 42],
+        ],
+      ], JSON_THROW_ON_ERROR),
     ])->execute();
     (new \ReflectionProperty(RoomChatService::class, 'database'))
       ->setValue($service, $database);
