@@ -15,7 +15,7 @@
  * During Phase 10 parallel testing it runs alongside the old hexmap library.
  */
 
-import { GameShell } from './v2/GameShell.js?v=20261211-immutable-h3-district-1';
+import { GameShell } from './v2/GameShell.js?v=20261211-r10-merchant-1';
 
 const HEXMAP_V2_ENTRY_VERSION = '20261211-path-timing-1';
 

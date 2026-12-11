@@ -33,7 +33,7 @@ import { EncounterSystem } from './systems/EncounterSystem.js?v=20261205-protect
 import { NavigationSystem } from './systems/NavigationSystem.js?v=20261204-h3-actor-context-1';
 import { PlayerAutomation } from './systems/PlayerAutomation.js?v=20260608-v2-chat-persistence-dev-1';
 import { QuestSystem } from './systems/QuestSystem.js?v=20260608-v2-quest-summary-merge-2';
-import { MerchantPanel } from './panels/MerchantPanel.js?v=20260909-tab-runtime-consistency-1';
+import { MerchantPanel } from './panels/MerchantPanel.js?v=20261211-r10-merchant-1';
 import { CombatPanel } from './panels/CombatPanel.js?v=20260827-v2-bootstrap-status-12';
 import { ActionRailPanel } from './panels/ActionRailPanel.js?v=20261205-protect-companion-1';
 import { ChatPanel } from './panels/ChatPanel.js?v=20261207-sensory-chat-2';
@@ -45,7 +45,7 @@ import { StatusPanel } from './panels/StatusPanel.js?v=20261109-visible-runtime-
 import { normalizeInventoryState } from './utils/inventory-utils.js';
 import { normalizeQuestSummaryPayload } from './utils/quest-utils.js?v=20261115-quest-goals-4';
 import { normalizeAuthoritativeStateActorRef } from './utils/authoritative-state-utils.js';
-import { GameShellFetchBridge } from './shell/GameShellFetchBridge.js?v=20261008-chat-history-bus-guard-1';
+import { GameShellFetchBridge } from './shell/GameShellFetchBridge.js?v=20261211-r10-merchant-1';
 import { GameShellCampaignSettingsCoordinator } from './shell/GameShellCampaignSettingsCoordinator.js?v=20261207-storyline-attachment-1';
 import { GameShellTargetPickController } from './shell/GameShellTargetPickController.js';
 import { GameShellQuestCoordinator } from './shell/GameShellQuestCoordinator.js?v=20261206-los-2';

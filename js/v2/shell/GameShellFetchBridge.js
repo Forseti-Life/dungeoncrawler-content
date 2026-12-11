@@ -395,7 +395,16 @@ export class GameShellFetchBridge {
           credentials: 'same-origin',
         });
         if (shell._merchantRequestTokens.get(merchantRef) !== token) return;
-        if (!resp.ok) return;
+        if (!resp.ok) {
+          const errorPayload = await resp.json().catch(() => ({}));
+          console.warn('[GameShell] merchant stock load failed', {
+            merchantRef,
+            roomId,
+            status: resp.status,
+            error: errorPayload?.error || null,
+          });
+          return;
+        }
         const result = await resp.json().catch(() => ({}));
         if (!result?.success || !result?.context) return;
 
@@ -416,8 +425,12 @@ export class GameShellFetchBridge {
             player_currency: ctx.player?.currency ?? ctx.player_currency ?? {},
           },
         };
-      } catch (_) {
-        // Per-merchant failure is silent.
+      } catch (error) {
+        console.warn('[GameShell] merchant stock request failed', {
+          merchantRef,
+          roomId,
+          error: error?.message || String(error),
+        });
       }
     }));
 

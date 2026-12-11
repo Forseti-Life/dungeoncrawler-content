@@ -3,6 +3,7 @@
 namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\Core\Database\Connection;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
  * Shared merchant backend for panel and chat commerce flows.
@@ -414,15 +415,11 @@ class MerchantTransactionService {
         'character_id',
         'instance_id',
         'name',
-        'location_type',
-        'location_ref',
         'character_data',
         'state_data',
       ])
       ->condition('campaign_id', $campaign_id)
       ->condition('type', 'npc')
-      ->condition('location_type', 'room')
-      ->condition('location_ref', $room_id)
       ->execute()
       ->fetchAllAssoc('id', \PDO::FETCH_ASSOC);
 
@@ -441,6 +438,29 @@ class MerchantTransactionService {
 
     if (!is_array($merchant)) {
       throw new \InvalidArgumentException('Merchant not found in the active room.');
+    }
+
+    $runtime = $this->database->select('dc_campaign_actor_runtime_state', 'a')
+      ->fields('a', ['entity_payload'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('actor_instance_id', (string) $merchant['instance_id'])
+      ->range(0, 1)
+      ->execute()
+      ->fetchField();
+    $runtime_payload = is_string($runtime)
+      ? (json_decode($runtime, TRUE) ?: [])
+      : [];
+    $merchant_h3 = strtolower(trim((string) (
+      $runtime_payload['placement']['h3_index_res14']
+      ?? $runtime_payload['placement']['hex']['h3_index_res14']
+      ?? ''
+    )));
+    if ($merchant_h3 === '') {
+      throw new \InvalidArgumentException('Merchant has no authoritative H3 placement.');
+    }
+    $merchant_district = H3SpatialHelper::h3CellParent($merchant_h3, 10);
+    if (strtolower(trim($room_id)) !== strtolower($merchant_district)) {
+      throw new \InvalidArgumentException('Merchant is not in the active district.');
     }
 
     $state = $merchant['decoded_state'] ?? [];

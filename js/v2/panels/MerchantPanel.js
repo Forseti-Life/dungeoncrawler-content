@@ -362,6 +362,12 @@ export class MerchantPanel {
     if (this.merchantPanelRetryTimer || this.activeGameShellTab !== 'merchant') {
       return;
     }
+    if (reason === 'stock-pending') {
+      this.logMerchantPanelTrace('load-retry-waiting-for-stock-event', {
+        reason,
+      });
+      return;
+    }
     if (this.merchantPanelRetryAttempts >= 8) {
       this.logMerchantPanelTrace('load-retry-aborted', {
         reason,
@@ -747,8 +753,8 @@ export class MerchantPanel {
 
     this.currentMerchantRoomId = roomId;
     this.currentMerchantCandidates = merchantEntries;
-    if (roomId) {
-      this.clearMerchantPanelRetry();
+    if (roomId && !this.merchantPanelRetryTimer) {
+      this.merchantPanelRetryAttempts = 0;
     }
     this.logMerchantPanelTrace('load-start', {
       force,
