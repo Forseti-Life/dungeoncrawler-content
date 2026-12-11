@@ -720,7 +720,8 @@ class MovementResolverService {
           : NULL;
         if ($currentElevation !== NULL
           && $nextElevation !== NULL
-          && abs($nextElevation - $currentElevation) > 5) {
+          && abs($nextElevation - $currentElevation) > 5
+          && !($next_key === $end && !empty($scope['allow_target_elevation_transition']))) {
           $elevationBorderBlocked = TRUE;
           continue;
         }

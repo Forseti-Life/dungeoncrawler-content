@@ -121,7 +121,7 @@ export class MerchantPanel {
           activeTab: this.activeGameShellTab,
           roomId: d?.roomId ?? null,
         });
-        if (entries.length > 0) {
+        if (entries.length > 0 && this.activeGameShellTab === 'merchant') {
           this.loadMerchantPanel();
         }
       }),
@@ -141,7 +141,7 @@ export class MerchantPanel {
           activeTab: this.activeGameShellTab,
           roomId: d?.roomId ?? null,
         });
-        if (entries.length > 0) {
+        if (entries.length > 0 && this.activeGameShellTab === 'merchant') {
           this.loadMerchantPanel();
         }
       }),
@@ -157,7 +157,7 @@ export class MerchantPanel {
           roomId: d?.roomId ?? null,
           merchantCount: Number(d?.merchantCount || 0),
         });
-        if (entries.length > 0) {
+        if (entries.length > 0 && this.activeGameShellTab === 'merchant') {
           this.loadMerchantPanel();
         }
       }),

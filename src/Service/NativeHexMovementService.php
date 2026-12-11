@@ -144,6 +144,9 @@ class NativeHexMovementService {
     if ($target === NULL) {
       return ['error' => 'The destination hex is not loaded.'];
     }
+    $target_owner = $scope['indexed_owners'][$target['q'] . ':' . $target['r']] ?? NULL;
+    $scope['allow_target_elevation_transition'] = is_array($target_owner)
+      && abs((float) ($target_owner['elevation_ft'] ?? 0)) >= self::LAYER_SWITCH_THRESHOLD_FT;
     $occupied = [];
     foreach ($occupants as $occupant) {
       $cell = strtolower((string) ($occupant['position_h3'] ?? ''));

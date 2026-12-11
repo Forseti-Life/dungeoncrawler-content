@@ -426,8 +426,42 @@ final class PublishedDistrictCopyService {
     int $campaign_id,
     string $source_dungeon_id,
   ): int {
+    $queued = $this->buildAdjacentCopyItems($campaign_id, $source_dungeon_id);
+    $queue = $this->queueFactory->get(self::QUEUE_ID);
+    foreach ($queued as $item) {
+      $queue->createItem($item);
+    }
+    return count($queued);
+  }
+
+  /**
+   * Materialize directly connected districts before campaign play begins.
+   *
+   * @return int
+   *   Number of adjacent districts materialized or confirmed.
+   */
+  public function materializeAdjacentDistrictCopies(
+    int $campaign_id,
+    string $source_dungeon_id,
+  ): int {
+    $items = $this->buildAdjacentCopyItems($campaign_id, $source_dungeon_id);
+    foreach ($items as $item) {
+      $this->processAdjacentDistrictCopy($item);
+    }
+    return count($items);
+  }
+
+  /**
+   * Build one deterministic adjacent-copy item per connected district.
+   *
+   * @return array<string,array<string,mixed>>
+   */
+  private function buildAdjacentCopyItems(
+    int $campaign_id,
+    string $source_dungeon_id,
+  ): array {
     if ($campaign_id <= 0 || trim($source_dungeon_id) === '') {
-      return 0;
+      return [];
     }
     $source_dungeon_id = trim($source_dungeon_id);
     $source_map_count = (int) $this->database->select('dc_campaign_maps', 'm')
@@ -458,7 +492,6 @@ final class PublishedDistrictCopyService {
       ->condition('to_dungeon_id', NULL, 'IS NOT NULL')
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
-    $queue = $this->queueFactory->get(self::QUEUE_ID);
     $queued = [];
     foreach ($rows as $row) {
       $from_source = trim((string) ($row['dungeon_id'] ?? ''));
@@ -481,10 +514,7 @@ final class PublishedDistrictCopyService {
         ];
       }
     }
-    foreach ($queued as $item) {
-      $queue->createItem($item);
-    }
-    return count($queued);
+    return $queued;
   }
 
   /**

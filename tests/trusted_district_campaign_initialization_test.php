@@ -67,8 +67,21 @@ try {
     ->condition('campaign_id', $campaign_id)
     ->execute()
     ->fetchAll(\PDO::FETCH_ASSOC);
-  if (count($rooms) !== 1) {
-    throw new \RuntimeException('Trusted district copy must create one copied surface row.');
+  if (count($rooms) < 1) {
+    throw new \RuntimeException('Trusted district copy must create the playable district surface.');
+  }
+  $district_maps = $database->select('dc_campaign_maps', 'm')
+    ->fields('m', ['dungeon_id', 'level_id', 'world_id'])
+    ->condition('campaign_id', $campaign_id)
+    ->execute()
+    ->fetchAll(\PDO::FETCH_ASSOC);
+  $has_adjacent_level = array_filter(
+    $district_maps,
+    static fn(array $row): bool => (int) ($row['level_id'] ?? 0) === -1
+      && (string) ($row['world_id'] ?? '') === 'Forseti'
+  ) !== [];
+  if (!$has_adjacent_level) {
+    throw new \RuntimeException('The adjacent Forseti level -1 district must be preloaded before play.');
   }
   $map_row = $database->select('dc_campaign_maps', 'm')
     ->fields('m', ['dungeon_id', 'dungeon_data'])
@@ -144,8 +157,11 @@ try {
     ->condition('h.h3_index', $position_h3)
     ->execute()
     ->fetchAll(\PDO::FETCH_ASSOC);
-  if (count($district_rows) !== 1
-    || (string) ($district_rows[0]['dungeon_id'] ?? '') !== $map_id
+  $matching_districts = array_values(array_filter(
+    $district_rows,
+    static fn(array $row): bool => (string) ($row['dungeon_id'] ?? '') === $map_id
+  ));
+  if (count($matching_districts) !== 1
     || count($actor_h3_rows) !== 1
     || (string) ($actor_h3_rows[0]['dungeon_id'] ?? '') !== $map_id) {
     throw new \RuntimeException(sprintf(
@@ -213,10 +229,60 @@ try {
   if (($runtime_actor_payload['placement']['h3_index_res14'] ?? NULL) !== $target_h3) {
     throw new \RuntimeException('The actor runtime state did not receive the committed movement.');
   }
-  $native = (new NativeRoomPositionResolver($database))->findH3($campaign_id, $target_h3);
+  $level_edge = $database->select('dc_campaign_connections', 'c')
+    ->fields('c', ['from_h3_index_res14', 'to_h3_index_res14', 'to_dungeon_id'])
+    ->condition('campaign_id', $campaign_id)
+    ->condition('kind', 'stairs')
+    ->condition('from_level_id', 0)
+    ->condition('to_level_id', -1)
+    ->condition('is_passable', 1)
+    ->range(0, 1)
+    ->execute()
+    ->fetchAssoc();
+  if (!is_array($level_edge)
+    || (string) ($level_edge['from_h3_index_res14'] ?? '') === ''
+    || (string) ($level_edge['to_h3_index_res14'] ?? '') === '') {
+    throw new \RuntimeException('The level 0 to -1 immutable H3 edge is unavailable.');
+  }
+  $transition_request = Request::create(
+    sprintf('/api/campaign/%d/entity/%s/move', $campaign_id, $runtime_record['instance_id']),
+    'POST',
+    [],
+    [],
+    [],
+    ['CONTENT_TYPE' => 'application/json'],
+    json_encode([
+      'moveId' => 'trusted-copy-level-transition-gate',
+      'actorId' => (string) $runtime_record['instance_id'],
+      'startH3' => $target_h3,
+      'targetH3' => (string) $level_edge['from_h3_index_res14'],
+    ], JSON_THROW_ON_ERROR),
+  );
+  $transition_response = $entity_controller->moveEntity(
+    $campaign_id,
+    (string) $runtime_record['instance_id'],
+    $transition_request,
+  );
+  $transition_payload = json_decode((string) $transition_response->getContent(), TRUE, 512, JSON_THROW_ON_ERROR);
+  $transition_h3 = (string) ($level_edge['to_h3_index_res14'] ?? '');
+  if (!$transition_response->isSuccessful()
+    || ($transition_payload['data']['targetH3'] ?? NULL) !== $transition_h3) {
+    throw new RuntimeException('The level 0 to -1 H3 edge did not transition the actor.');
+  }
+  $actor_row = $database->select('dc_campaign_characters', 'c')
+    ->fields('c', ['position_h3', 'position_level_id'])
+    ->condition('id', $runtime_character_id)
+    ->execute()
+    ->fetchAssoc();
+  if (($actor_row['position_h3'] ?? NULL) !== $transition_h3
+    || (int) ($actor_row['position_level_id'] ?? 0) !== -1) {
+    throw new \RuntimeException('The actor tuple did not commit to world level -1.');
+  }
+  $native = (new NativeRoomPositionResolver($database))->findH3($campaign_id, $transition_h3);
   if (!is_array($native)) {
     throw new \RuntimeException('The committed target H3 could not be resolved for launch.');
   }
+  $map_id = (string) $native['dungeon_id'];
 
   $request_stack = \Drupal::service('request_stack');
   $request = Request::create('/hexmap', 'GET', [

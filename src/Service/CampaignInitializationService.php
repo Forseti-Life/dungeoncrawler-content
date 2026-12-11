@@ -614,7 +614,7 @@ class CampaignInitializationService {
         $package,
         $now,
       );
-      $this->publishedDistrictCopy->queueAdjacentDistrictCopies(
+      $this->publishedDistrictCopy->materializeAdjacentDistrictCopies(
         $campaign_id,
         (string) $package['source_dungeon_id'],
       );
@@ -946,7 +946,7 @@ class CampaignInitializationService {
           $package,
           $now,
         );
-        $this->publishedDistrictCopy->queueAdjacentDistrictCopies(
+        $this->publishedDistrictCopy->materializeAdjacentDistrictCopies(
           $campaign_id,
           (string) $package['source_dungeon_id'],
         );
