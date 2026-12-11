@@ -4316,11 +4316,12 @@ export class GameShell {
       markLifecycle('response_parse');
       if (!response.ok || !payload?.success) {
         const rejection = String(payload?.error || '').trim();
+        const retryable = payload?.retryable === true;
         this.bus?.emit?.('chat:system-message', {
           speaker: 'System',
-          kind: 'error',
+          kind: retryable ? 'info' : 'error',
           text: rejection
-            ? `Move rejected (${response.status}): ${rejection}`
+            ? `${retryable ? 'Move paused' : 'Move rejected'} (${response.status}): ${rejection}`
             : `Move rejected by the server (${response.status}).`,
         });
         return false;

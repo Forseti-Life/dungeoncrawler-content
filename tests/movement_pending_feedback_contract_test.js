@@ -21,7 +21,7 @@ assert(shell.includes("moveLog('authoritative-refresh-required'"));
 assert(shell.includes('Waiting for server confirmation'));
 assert(shell.includes('Server confirmed ${actorLabel}'));
 assert(shell.includes('move confirmed.'));
-assert(shell.includes('Move rejected (${response.status}): ${rejection}'));
+assert(shell.includes("retryable ? 'Move paused' : 'Move rejected'"));
 assert(shell.includes('this._actorMovesPending ??= new Set()'));
 assert(tokens.includes('showPendingMove(entity, q, r)'));
 assert(tokens.includes('pendingMoveIndicator'));

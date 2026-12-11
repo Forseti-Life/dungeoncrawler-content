@@ -631,6 +631,15 @@ class CampaignEntityController extends ControllerBase {
           'error' => $e->getMessage(),
         ]
       );
+      if (str_starts_with($e->getMessage(), 'district_transition_loading:')) {
+        return new JsonResponse([
+          'success' => FALSE,
+          'code' => 'district_loading',
+          'error' => 'The destination district is loading. Try this move again shortly.',
+          'retryable' => TRUE,
+          'retryAfter' => 2,
+        ], 503);
+      }
       return new JsonResponse([
         'success' => FALSE,
         'error' => 'Failed to move entity: ' . $e->getMessage(),
