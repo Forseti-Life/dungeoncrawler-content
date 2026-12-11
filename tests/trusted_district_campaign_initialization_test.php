@@ -12,7 +12,9 @@
 declare(strict_types=1);
 
 use Drupal\dungeoncrawler_content\Controller\HexMapController;
+use Drupal\dungeoncrawler_content\Controller\CampaignEntityController;
 use Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\user\Entity\User;
 use Symfony\Component\HttpFoundation\Request;
 
@@ -114,6 +116,69 @@ try {
   $native = (new NativeRoomPositionResolver($database))->findH3($campaign_id, $position_h3);
   if (!is_array($native)) {
     throw new \RuntimeException('Selected actor has no native copied-district position.');
+  }
+
+  $neighbor_h3 = array_values(array_filter(
+    H3SpatialHelper::h3GridDisk($position_h3, 1),
+    static fn(string $candidate): bool => $candidate !== strtolower($position_h3),
+  ));
+  $target_h3 = $database->select('dungeoncrawler_content_h3_room_cells', 'c')
+    ->fields('c', ['h3_index'])
+    ->condition('dungeon_id', $map_id)
+    ->condition('room_id', (string) $native['room_id'])
+    ->condition('h3_index', $neighbor_h3, 'IN')
+    ->condition('cell_role', 'room_hex')
+    ->condition('h3_resolution', 14)
+    ->range(0, 1)
+    ->execute()
+    ->fetchField();
+  if (!is_string($target_h3) || $target_h3 === '') {
+    throw new \RuntimeException('No adjacent copied H3 cell is available for the move gate.');
+  }
+  $move_request = Request::create(
+    sprintf('/api/campaign/%d/entity/%s/move', $campaign_id, $runtime_record['instance_id']),
+    'POST',
+    [],
+    [],
+    [],
+    ['CONTENT_TYPE' => 'application/json'],
+    json_encode([
+      'moveId' => 'trusted-copy-move-gate',
+      'actorId' => (string) $runtime_record['instance_id'],
+      'startH3' => $position_h3,
+      'targetH3' => $target_h3,
+      'dungeonId' => $map_id,
+    ], JSON_THROW_ON_ERROR),
+  );
+  $entity_controller = \Drupal::service('class_resolver')
+    ->getInstanceFromDefinition(CampaignEntityController::class);
+  $move_response = $entity_controller->moveEntity(
+    $campaign_id,
+    (string) $runtime_record['instance_id'],
+    $move_request,
+  );
+  $move_payload = json_decode((string) $move_response->getContent(), TRUE, 512, JSON_THROW_ON_ERROR);
+  if (!$move_response->isSuccessful() || empty($move_payload['success'])) {
+    throw new \RuntimeException('The trusted-copy movement request failed.');
+  }
+  $runtime_actor = $database->select('dc_campaign_actor_runtime_state', 'a')
+    ->fields('a', ['entity_payload'])
+    ->condition('campaign_id', $campaign_id)
+    ->condition('actor_instance_id', (string) $runtime_record['instance_id'])
+    ->execute()
+    ->fetchAssoc();
+  $runtime_actor_payload = json_decode(
+    (string) ($runtime_actor['entity_payload'] ?? '{}'),
+    TRUE,
+    512,
+    JSON_THROW_ON_ERROR,
+  );
+  if (($runtime_actor_payload['placement']['h3_index_res14'] ?? NULL) !== $target_h3) {
+    throw new \RuntimeException('The actor runtime state did not receive the committed movement.');
+  }
+  $native = (new NativeRoomPositionResolver($database))->findH3($campaign_id, $target_h3);
+  if (!is_array($native)) {
+    throw new \RuntimeException('The committed target H3 could not be resolved for launch.');
   }
 
   $request_stack = \Drupal::service('request_stack');

@@ -4412,6 +4412,17 @@ export class GameShell {
         );
         moveLog('scope-refresh-requested', finalClientPlacement);
       }
+      const runtimeHydrated = await this.syncCoordinatorStateFromServer(
+        finalClientPlacement?.roomId || roomId,
+        {
+          actor: instanceId,
+          characterId: this.getEntityCharacterId(entity) || undefined,
+        },
+      );
+      moveLog('runtime-state-hydrated', {
+        hydrated: runtimeHydrated,
+        finalH3,
+      });
       moveLog('accepted', { finalH3, pathStepCount: path.length });
       markLifecycle('path_animation');
       lifecycleTimings.server_stage_timings_ms = payload?.data?.stageTimingsMs || null;

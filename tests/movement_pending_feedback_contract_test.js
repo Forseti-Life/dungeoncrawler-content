@@ -15,6 +15,8 @@ assert(shell.includes('showPendingMove?.(entity, q, r)'));
 assert(shell.includes('clearPendingMove?.(entity, movementConfirmed)'));
 assert(shell.includes('{ suppressNativeMovementRefresh: true }'));
 assert(shell.includes("moveLog('scope-refresh-requested', finalClientPlacement)"));
+assert(shell.includes('await this.syncCoordinatorStateFromServer('));
+assert(shell.includes("moveLog('runtime-state-hydrated'"));
 assert(shell.includes("moveLog('authoritative-refresh-required'"));
 assert(shell.includes('Waiting for server confirmation'));
 assert(shell.includes('Server confirmed ${actorLabel}'));

@@ -8,6 +8,7 @@ use Drupal\Core\Database\Transaction;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\dungeoncrawler_content\Access\CampaignAccessCheck;
 use Drupal\dungeoncrawler_content\Service\Actor\ActorCommandProcessor;
+use Drupal\dungeoncrawler_content\Service\ActorRuntimeStateStore;
 use Drupal\dungeoncrawler_content\Service\CampaignAuthorizationService;
 use Drupal\dungeoncrawler_content\Service\CampaignRuntimeStateStore;
 use Drupal\dungeoncrawler_content\Service\HazardService;
@@ -30,6 +31,7 @@ class CampaignEntityController extends ControllerBase {
   private CampaignRuntimeStateStore $runtimeStateStore;
   private NativeHexMovementService $nativeMovement;
   private RoomStateService $roomState;
+  private ActorRuntimeStateStore $actorRuntimeState;
   protected $currentUser;
 
   public function __construct(
@@ -42,6 +44,7 @@ class CampaignEntityController extends ControllerBase {
     NativeHexMovementService $native_movement,
     RoomStateService $room_state,
     private ?ActorCommandProcessor $actorCommands = NULL,
+    ?ActorRuntimeStateStore $actor_runtime_state = NULL,
   ) {
     $this->database = $database;
     $this->campaignAccessCheck = $campaign_access_check;
@@ -51,6 +54,8 @@ class CampaignEntityController extends ControllerBase {
     $this->currentUser = $current_user;
     $this->nativeMovement = $native_movement;
     $this->roomState = $room_state;
+    $this->actorRuntimeState = $actor_runtime_state
+      ?? \Drupal::service('dungeoncrawler_content.actor_runtime_state_store');
   }
 
   public static function create(ContainerInterface $container) {
@@ -63,7 +68,8 @@ class CampaignEntityController extends ControllerBase {
       $container->get('current_user'),
       $container->get('dungeoncrawler_content.native_hex_movement'),
       $container->get('dungeoncrawler_content.room_state_service'),
-      $container->get('dungeoncrawler_content.actor_command_processor')
+      $container->get('dungeoncrawler_content.actor_command_processor'),
+      $container->get('dungeoncrawler_content.actor_runtime_state_store'),
     );
   }
 
@@ -567,26 +573,42 @@ class CampaignEntityController extends ControllerBase {
         }
       }
       $mark('path_project');
-      $update = $this->database->update('dc_campaign_characters')
-        ->fields($update_fields)
-        ->condition('campaign_id', $campaign_id)
-        ->condition('id', (int) $entity['id']);
-      if ($target_h3 !== NULL) {
-        $update->condition('position_h3', (string) $start_h3);
+      $move_transaction = $this->database->startTransaction('campaign_entity_move');
+      try {
+        $update = $this->database->update('dc_campaign_characters')
+          ->fields($update_fields)
+          ->condition('campaign_id', $campaign_id)
+          ->condition('id', (int) $entity['id']);
+        if ($target_h3 !== NULL) {
+          $update->condition('position_h3', (string) $start_h3);
+        }
+        $updated = $update->execute();
+        if ($target_h3 !== NULL && $updated !== 1) {
+          $move_transaction->rollBack();
+          $movement_log(
+            'warning',
+            'Move persistence conflict: @move_id campaign=@campaign_id actor=@actor_id expected_start=@expected_start affected=@affected',
+            ['expected_start' => (string) $start_h3, 'affected' => (int) $updated]
+          );
+          return new JsonResponse([
+            'success' => FALSE,
+            'code' => 'stale_position',
+            'error' => 'The actor moved after movement validation. Refresh and try again.',
+          ], 409);
+        }
+        if ($target_h3 !== NULL) {
+          $this->actorRuntimeState->updateActorPlacement(
+            $campaign_id,
+            $instance_id,
+            $native_position + ['h3_index_res14' => $target_h3],
+          );
+        }
       }
-      $updated = $update->execute();
-      if ($target_h3 !== NULL && $updated !== 1) {
-        $movement_log(
-          'warning',
-          'Move persistence conflict: @move_id campaign=@campaign_id actor=@actor_id expected_start=@expected_start affected=@affected',
-          ['expected_start' => (string) $start_h3, 'affected' => (int) $updated]
-        );
-        return new JsonResponse([
-          'success' => FALSE,
-          'code' => 'stale_position',
-          'error' => 'The actor moved after movement validation. Refresh and try again.',
-        ], 409);
+      catch (\Throwable $exception) {
+        $move_transaction->rollBack();
+        throw $exception;
       }
+      unset($move_transaction);
       $mark('persist');
       $movement_log(
         'notice',
