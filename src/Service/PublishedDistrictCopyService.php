@@ -464,18 +464,66 @@ final class PublishedDistrictCopyService {
       return [];
     }
     $source_dungeon_id = trim($source_dungeon_id);
-    $source_map_count = (int) $this->database->select('dc_campaign_maps', 'm')
+    $source_maps = $this->database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['dungeon_id', 'world_id', 'level_id', 'map_context_id'])
       ->condition('campaign_id', $campaign_id)
       ->condition('source_dungeon_id', $source_dungeon_id)
-      ->countQuery()
+      ->range(0, 2)
       ->execute()
-      ->fetchField();
-    if ($source_map_count !== 1) {
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($source_maps) !== 1) {
       throw new \RuntimeException(sprintf(
         'Campaign %d requires one copied source district %s before adjacency preloading.',
         $campaign_id,
         $source_dungeon_id,
       ));
+    }
+    $source_map = $source_maps[0];
+    $source_package_rows = $this->database->select('dungeoncrawler_content_district_copy_packages', 'p')
+      ->fields('p', ['package_payload', 'world_id', 'level_id', 'map_context_id'])
+      ->condition('dungeon_id', $source_dungeon_id)
+      ->orderBy('published_at', 'DESC')
+      ->range(0, 1)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    $adjacent_source_ids = [];
+    $tuple_mode = FALSE;
+    if (count($source_package_rows) === 1) {
+      $source_package = json_decode((string) $source_package_rows[0]['package_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+      $source_district_id = $this->runtimeDistrictId($source_package);
+      $tuple_mode = $source_district_id === (string) $source_map['dungeon_id'];
+      if ($tuple_mode) {
+        $source_world = trim((string) (
+          $source_map['world_id'] ?? $source_package_rows[0]['world_id'] ?? ''
+        ));
+        $source_context = trim((string) (
+          $source_map['map_context_id'] ?? $source_package_rows[0]['map_context_id'] ?? ''
+        ));
+        $source_level = (int) ($source_map['level_id'] ?? $source_package_rows[0]['level_id'] ?? 0);
+        if ($source_world !== '' && $source_context !== '') {
+          $adjacent_levels = $this->database->select('dungeoncrawler_content_district_copy_packages', 'p')
+            ->fields('p', ['dungeon_id', 'package_payload'])
+            ->condition('world_id', $source_world)
+            ->condition('map_context_id', $source_context)
+            ->condition('level_id', [$source_level - 1, $source_level + 1], 'IN')
+            ->orderBy('published_at', 'DESC')
+            ->execute()
+            ->fetchAll(\PDO::FETCH_ASSOC);
+          foreach ($adjacent_levels as $adjacent_level) {
+            $target_source_id = trim((string) ($adjacent_level['dungeon_id'] ?? ''));
+            if ($target_source_id === '' || $target_source_id === $source_dungeon_id) {
+              continue;
+            }
+            $adjacent_package = json_decode(
+              (string) ($adjacent_level['package_payload'] ?? ''),
+              TRUE,
+              512,
+              JSON_THROW_ON_ERROR,
+            );
+            $adjacent_source_ids[$target_source_id] = $this->runtimeDistrictId($adjacent_package);
+          }
+        }
+      }
     }
     $rows = $this->database->select('dungeoncrawler_content_connections', 'c')
       ->fields('c', [
@@ -497,6 +545,9 @@ final class PublishedDistrictCopyService {
       $from_source = trim((string) ($row['dungeon_id'] ?? ''));
       $to_source = trim((string) ($row['to_dungeon_id'] ?? ''));
       if ($from_source === $source_dungeon_id) {
+        if ($tuple_mode && !isset($adjacent_source_ids[$to_source])) {
+          continue;
+        }
         $queued[$from_source . ':' . $to_source . ':' . (string) $row['connection_id']] = [
           'campaign_id' => $campaign_id,
           'copied_source_dungeon_id' => $source_dungeon_id,
@@ -506,6 +557,9 @@ final class PublishedDistrictCopyService {
       }
       elseif ($to_source === $source_dungeon_id
         && strtolower(trim((string) ($row['direction'] ?? 'bidirectional'))) === 'bidirectional') {
+        if ($tuple_mode && !isset($adjacent_source_ids[$from_source])) {
+          continue;
+        }
         $queued[$from_source . ':' . $to_source . ':' . (string) $row['connection_id']] = [
           'campaign_id' => $campaign_id,
           'copied_source_dungeon_id' => $source_dungeon_id,
