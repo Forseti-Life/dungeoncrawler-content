@@ -780,13 +780,18 @@ class RuntimeBootstrapService {
     if ($campaign_id <= 0 || $h3 === '') {
       return '';
     }
-    $native = (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3);
+    $native = (new NativeRoomPositionResolver($this->database))->findTuple(
+      $campaign_id,
+      (string) ($row['position_world_id'] ?? ''),
+      (int) ($row['position_level_id'] ?? 0),
+      $h3,
+    );
     return is_array($native) ? (string) $native['room_id'] : '';
   }
 
   protected function loadRuntimeCharacterRow(int $campaign_id, int $runtime_character_id): array {
     $row = $this->database->select('dc_campaign_characters', 'cc')
-      ->fields('cc', ['id', 'campaign_id', 'instance_id', 'position_h3', 'type', 'status'])
+      ->fields('cc', ['id', 'campaign_id', 'instance_id', 'position_h3', 'position_world_id', 'position_level_id', 'type', 'status'])
       ->condition('id', $runtime_character_id)
       ->condition('campaign_id', $campaign_id)
       ->range(0, 1)

@@ -126,6 +126,8 @@ class CampaignCharacterRuntimeResolverService {
       'armor_class',
       'experience_points',
       'position_h3',
+      'position_world_id',
+      'position_level_id',
       'state_data',
       'character_data',
       'default_character_data',
@@ -929,7 +931,12 @@ class CampaignCharacterRuntimeResolverService {
     if ($position_h3 === '') {
       throw new \RuntimeException(sprintf('Unable to resolve canonical H3 placement for campaign %d.', $campaign_id));
     }
-    $native = (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $position_h3);
+    $native = (new NativeRoomPositionResolver($this->database))->findTuple(
+      $campaign_id,
+      'Forseti',
+      0,
+      $position_h3,
+    );
     if (!is_array($native)) {
       throw new \RuntimeException(sprintf('Unable to resolve canonical H3 %s in campaign %d.', $position_h3, $campaign_id));
     }

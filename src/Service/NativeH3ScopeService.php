@@ -149,7 +149,12 @@ class NativeH3ScopeService {
       }
       $actor = $actor_query->execute()->fetchAssoc();
       $h3 = strtolower(trim((string) ($actor['position_h3'] ?? '')));
-      $native = $h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3) : NULL;
+      $native = $h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findTuple(
+        $campaign_id,
+        (string) ($actor['position_world_id'] ?? ''),
+        (int) ($actor['position_level_id'] ?? 0),
+        $h3,
+      ) : NULL;
     }
     $h3 = strtolower(trim((string) ($actor['position_h3'] ?? '')));
     if (trim((string) $actor['instance_id']) === '' || $h3 === '') {

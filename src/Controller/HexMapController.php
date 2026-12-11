@@ -1129,23 +1129,13 @@ class HexMapController extends ControllerBase {
     }
 
     if (isset($dungeon_payload['entities']) && is_array($dungeon_payload['entities'])) {
-      $dungeon_payload['entities'] = array_values(array_filter($dungeon_payload['entities'], static function ($entity) use ($coordinate_cells_by_room, $native_rooms): bool {
+      $dungeon_payload['entities'] = array_values(array_filter($dungeon_payload['entities'], static function ($entity) use ($native_rooms): bool {
         if (!is_array($entity)) {
           return FALSE;
         }
         $placement = is_array($entity['placement'] ?? NULL) ? $entity['placement'] : [];
         $room_id = trim((string) ($placement['room_id'] ?? ''));
-        if (!isset($native_rooms[$room_id])) {
-          return FALSE;
-        }
-        $hex = is_array($placement['hex'] ?? NULL) ? $placement['hex'] : [];
-        $q = $hex['q'] ?? $placement['q'] ?? NULL;
-        $r = $hex['r'] ?? $placement['r'] ?? NULL;
-        if ($q === NULL && $r === NULL) {
-          return $native_rooms[$room_id] !== [];
-        }
-        $cell = $coordinate_cells_by_room[$room_id][$q . ':' . $r] ?? NULL;
-        return $cell !== NULL && isset($native_rooms[$room_id][$cell]);
+        return isset($native_rooms[$room_id]);
       }));
     }
 
@@ -1296,7 +1286,12 @@ class HexMapController extends ControllerBase {
       ? (int) $record['position_level_id']
       : NULL;
     $native = $h3 !== ''
-      ? (new NativeRoomPositionResolver($this->database))->findH3((int) ($launch_context['campaign_id'] ?? 0), $h3)
+      ? (new NativeRoomPositionResolver($this->database))->findTuple(
+        (int) ($launch_context['campaign_id'] ?? 0),
+        (string) ($launch_context['position_world_id'] ?? ''),
+        (int) ($launch_context['position_level_id'] ?? 0),
+        $h3,
+      )
       : NULL;
     $persisted_room_id = is_array($native) ? (string) $native['room_id'] : '';
     if ((!$room_explicit || trim((string) ($launch_context['room_id'] ?? '')) === '') && $persisted_room_id !== '') {
@@ -1373,7 +1368,12 @@ class HexMapController extends ControllerBase {
 
     $h3 = strtolower(trim((string) ($record['position_h3'] ?? '')));
     $native = $h3 !== ''
-      ? (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3)
+      ? (new NativeRoomPositionResolver($this->database))->findTuple(
+        $campaign_id,
+        (string) ($record['position_world_id'] ?? ''),
+        (int) ($record['position_level_id'] ?? 0),
+        $h3,
+      )
       : NULL;
     $persisted_room_id = is_array($native) ? (string) $native['room_id'] : '';
     if ((!$room_explicit || trim((string) ($launch_context['room_id'] ?? '')) === '') && $persisted_room_id !== '') {
@@ -1830,7 +1830,7 @@ class HexMapController extends ControllerBase {
   protected function resolveNativeLaunchScope(int $campaign_id, string $dungeon_id, int $actor_id, string $candidate_room_id, string $explicit_room_id, int $display_resolution = 14): ?array {
     $actor = $actor_id > 0
       ? $this->database->select('dc_campaign_characters', 'c')
-        ->fields('c', ['position_h3'])
+        ->fields('c', ['position_h3', 'position_world_id', 'position_level_id'])
         ->condition('campaign_id', $campaign_id)
         ->condition('id', $actor_id)
         ->condition('type', 'pc')
@@ -1838,7 +1838,12 @@ class HexMapController extends ControllerBase {
         ->execute()->fetchAssoc()
       : FALSE;
     $actor_h3 = is_array($actor) ? strtolower(trim((string) ($actor['position_h3'] ?? ''))) : '';
-    $actor_native = $actor_h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $actor_h3) : NULL;
+    $actor_native = $actor_h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findTuple(
+      $campaign_id,
+      (string) ($actor['position_world_id'] ?? ''),
+      (int) ($actor['position_level_id'] ?? 0),
+      $actor_h3,
+    ) : NULL;
     $actor_room = is_array($actor_native) ? (string) $actor_native['room_id'] : '';
     $room_ids = array_values(array_unique(array_filter([$actor_room, trim($candidate_room_id)])));
     if ($room_ids === []) {

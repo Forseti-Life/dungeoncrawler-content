@@ -296,7 +296,6 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     );
     $movement = new NativeHexMovementService(
       $database, $positions, $scopes, new MovementResolverService(new HexUtilityService()),
-      $this->createMock(\Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService::class),
     );
     $transaction = $database->startTransaction();
     $actor_position = $positions->resolveH3(1, $first['h3_index']) + [
@@ -496,7 +495,6 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $native_movement = new NativeHexMovementService(
       $database, new NativeRoomPositionResolver($database), $scope,
       new MovementResolverService(new HexUtilityService()),
-      $this->createMock(\Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService::class),
     );
     $visible_nested = FALSE;
     $room_state = $this->createMock(RoomStateService::class);

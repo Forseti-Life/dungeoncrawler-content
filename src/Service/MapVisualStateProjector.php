@@ -76,7 +76,12 @@ class MapVisualStateProjector {
 
     $native_hex_ids = $this->nativeRoomHexIds($rooms);
     $object_definitions = $this->normalizeObjectDefinitions($dungeon_payload);
-    $entity_hex_objects = $this->buildEntityHexObjectsIndex($dungeon_payload, $object_definitions, $native_hex_ids);
+    $entity_hex_objects = $this->buildEntityHexObjectsIndex(
+      $dungeon_payload,
+      $object_definitions,
+      $native_hex_ids,
+      $native_scope,
+    );
 
     $topology_rooms = [];
     $visibility_room_states = [];
@@ -1255,7 +1260,12 @@ class MapVisualStateProjector {
   /**
    * Derive hex "objects" from entities (items/props) when room-authored objects are absent.
    */
-  protected function buildEntityHexObjectsIndex(array $dungeon_payload, array $object_definitions, array $native_hex_ids): array {
+  protected function buildEntityHexObjectsIndex(
+    array $dungeon_payload,
+    array $object_definitions,
+    array $native_hex_ids,
+    ?array $native_scope = NULL,
+  ): array {
     $index = [];
 
     foreach ((is_array($dungeon_payload['entities'] ?? NULL) ? $dungeon_payload['entities'] : []) as $entity) {
@@ -1279,7 +1289,19 @@ class MapVisualStateProjector {
         continue;
       }
 
-      $anchor = $this->resolveNativeVisualPlacementHexAnchor($native_hex_ids, $room_id, $placement);
+      $placement_h3 = strtolower(trim((string) (
+        $placement['h3_index_res14']
+        ?? $placement['hex']['h3_index_res14']
+        ?? ''
+      )));
+      $scoped_h3 = $placement_h3 !== ''
+        && isset($native_scope['cells_by_room'][$room_id][$placement_h3]);
+      $anchor = $this->resolveNativeVisualPlacementHexAnchor(
+        $native_hex_ids,
+        $room_id,
+        $placement,
+        $native_scope,
+      );
       if ($anchor === NULL) {
         continue;
       }
@@ -1291,7 +1313,9 @@ class MapVisualStateProjector {
       $metadata = is_array($entity['state']['metadata'] ?? NULL) ? $entity['state']['metadata'] : [];
 
       $object_id = $content_id !== '' ? $content_id : $object_instance_id;
-      $hex_id = $this->resolveVisualHexId($native_hex_ids, $room_id, $q, $r);
+      $hex_id = $scoped_h3
+        ? $placement_h3
+        : $this->resolveVisualHexId($native_hex_ids, $room_id, $q, $r);
 
       $orientation = $this->resolveOrientationFromPlacement($placement, $metadata, $definition['visual']['orientation'] ?? 'n');
 
@@ -1408,27 +1432,37 @@ class MapVisualStateProjector {
   /**
    * Resolve native placements from H3 before consulting presentation coordinates.
    */
-  protected function resolveNativeVisualPlacementHexAnchor(array $native_hex_ids, string $room_id, array $placement): ?array {
+  protected function resolveNativeVisualPlacementHexAnchor(
+    array $native_hex_ids,
+    string $room_id,
+    array $placement,
+    ?array $native_scope = NULL,
+  ): ?array {
+    $hex = is_array($placement['hex'] ?? NULL) ? $placement['hex'] : [];
+    $h3 = strtolower(trim((string) (
+      $placement['h3_index_res14']
+      ?? $hex['h3_index_res14']
+      ?? $hex['hex_id']
+      ?? ''
+    )));
     $native_room = $native_hex_ids[$room_id] ?? NULL;
     if (is_array($native_room)) {
-      $hex = is_array($placement['hex'] ?? NULL) ? $placement['hex'] : [];
-      $h3 = strtolower(trim((string) (
-        $hex['h3_index_res14']
-        ?? $hex['hex_id']
-        ?? $placement['h3_index_res14']
-        ?? ''
-      )));
-      if ($h3 !== '') {
+      if ($h3 !== '' && isset($native_room['cells'][$h3])) {
         $coordinate = $native_room['cells'][$h3] ?? NULL;
-        if (!is_string($coordinate) || $coordinate === '') {
-          return NULL;
+        if (is_string($coordinate) && $coordinate !== '') {
+          $parts = array_map('intval', explode(':', $coordinate, 2));
+          if (count($parts) !== 2) {
+            throw new \DomainException(sprintf('Native H3 visual coordinate %s is invalid.', $coordinate));
+          }
+          return ['q' => $parts[0], 'r' => $parts[1]];
         }
-        $parts = array_map('intval', explode(':', $coordinate, 2));
-        if (count($parts) !== 2) {
-          throw new \DomainException(sprintf('Native H3 visual coordinate %s is invalid.', $coordinate));
-        }
-        return ['q' => $parts[0], 'r' => $parts[1]];
       }
+    }
+    if ($h3 !== '' && isset($native_scope['cells_by_room'][$room_id][$h3])) {
+      if (!is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL)) {
+        throw new \DomainException(sprintf('Native H3 placement %s has no visual coordinates.', $h3));
+      }
+      return ['q' => $hex['q'], 'r' => $hex['r']];
     }
     return $this->resolveVisualPlacementHexAnchor($placement);
   }
@@ -1515,18 +1549,45 @@ class MapVisualStateProjector {
       if ($occupant_id === '' || $room_id === '') {
         continue;
       }
-      $anchor = $this->resolveNativeVisualPlacementHexAnchor($native_hex_ids, $room_id, $placement);
+      $placement_h3 = strtolower(trim((string) (
+        $placement['h3_index_res14']
+        ?? $placement['hex']['h3_index_res14']
+        ?? ''
+      )));
+      $anchor = $this->resolveNativeVisualPlacementHexAnchor(
+        $native_hex_ids,
+        $room_id,
+        $placement,
+        $native_scope,
+      );
       if ($anchor === NULL) {
         continue;
       }
       $q = $anchor['q'];
       $r = $anchor['r'];
 
-      $hex_id = $this->resolveVisualHexId($native_hex_ids, $room_id, $q, $r);
+      $hex_id = $placement_h3 !== ''
+        && isset($native_scope['cells_by_room'][$room_id][$placement_h3])
+        ? $placement_h3
+        : $this->resolveVisualHexId($native_hex_ids, $room_id, $q, $r);
       $visible_hex_ids = $visible_hex_ids_by_room[$room_id] ?? [];
       $visible = $visible_hex_ids === []
         ? $room_id === $active_room_id
         : isset($visible_hex_lookup_by_room[$room_id][strtolower($hex_id)]);
+      $character_id_for_visibility = (string) (
+        $entity['state']['metadata']['character_id']
+        ?? $entity['character_id']
+        ?? ''
+      );
+      $is_launch_actor = $launch_character_id !== ''
+        && (
+          (string) $character_id_for_visibility === $launch_character_id
+          || $occupant_id === $launch_instance_id
+        );
+      $is_player = strtolower((string) ($entity['entity_type'] ?? '')) === 'player_character';
+      if ($is_launch_actor || ($is_player && $room_id === $active_room_id)) {
+        $visible = TRUE;
+      }
       if ($native_scope !== NULL) {
         $scoped_cells = $native_scope['cells_by_room'][$room_id] ?? [];
         if (!isset($scoped_cells[$hex_id]) || !$visible) {

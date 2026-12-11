@@ -672,8 +672,16 @@ final class PublishedDistrictCopyService {
     }
     else {
       $target_runtime_dungeon_id = (string) $target_runtime[0]['dungeon_id'];
-      $target_surface_id = (string) $target_package['surface_id'];
+      $target_surface_id = $target_runtime_dungeon_id;
     }
+    $this->alignCopiedDistrictH3Frame(
+      $campaign_id,
+      $target_runtime_dungeon_id,
+      $target_surface_id,
+      strtolower(trim((string) ($row['from_h3_index_res14'] ?? ''))),
+      strtolower(trim((string) ($row['to_h3_index_res14'] ?? ''))),
+      $from_source !== $copied_source,
+    );
 
     $copied = $this->copiedDistrictForSource($campaign_id, $copied_source);
     $from_is_copied = $copied_source === $from_source;
@@ -740,6 +748,111 @@ final class PublishedDistrictCopyService {
         ->execute();
     }
     $this->queueAdjacentDistrictCopies($campaign_id, $target_source);
+  }
+
+  /**
+   * Normalize a copied adjacent district into the current world's H3 frame.
+   */
+  private function alignCopiedDistrictH3Frame(
+    int $campaign_id,
+    string $target_dungeon_id,
+    string $target_surface_id,
+    string $from_h3,
+    string $to_h3,
+    bool $reverse,
+  ): void {
+    if ($from_h3 === '' || $to_h3 === '') {
+      return;
+    }
+    $source_anchor = $reverse ? $to_h3 : $from_h3;
+    $target_anchor = $reverse ? $from_h3 : $to_h3;
+    $rows = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
+      ->fields('c', ['id', 'h3_index', 'source_q', 'source_r'])
+      ->condition('dungeon_id', $target_dungeon_id)
+      ->condition('room_id', $target_surface_id)
+      ->condition('h3_resolution', 14)
+      ->condition('cell_role', 'room_hex')
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    $normalized_by_coordinate = [];
+    foreach ($rows as $row) {
+      $old_h3 = strtolower((string) $row['h3_index']);
+      $offset = H3SpatialHelper::h3CellOffset($target_anchor, $old_h3);
+      $new_h3 = H3SpatialHelper::h3CellAtOffset($source_anchor, $offset['q'], $offset['r']);
+      $normalized_by_coordinate[(int) $row['source_q'] . ':' . (int) $row['source_r']] = $new_h3;
+      if ($new_h3 === $old_h3) {
+        continue;
+      }
+      $this->database->update('dungeoncrawler_content_h3_room_cells')
+        ->fields([
+          'h3_index' => $new_h3,
+          'h3_chunk_res11' => H3SpatialHelper::h3CellCenterIndex($new_h3, 11),
+        ])
+        ->condition('id', (int) $row['id'])
+        ->execute();
+    }
+    $this->database->update('dungeoncrawler_content_h3_room_anchors')
+      ->fields(['h3_index' => $source_anchor])
+      ->condition('dungeon_id', $target_dungeon_id)
+      ->condition('room_id', $target_surface_id)
+      ->execute();
+
+    $district = $this->database->select('dc_campaign_districts', 'r')
+      ->fields('r', ['id', 'layout_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('room_id', $target_surface_id)
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    if (is_array($district)) {
+      $layout = json_decode((string) $district['layout_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+      foreach ((array) ($layout['hexes'] ?? []) as $index => $hex) {
+        if (!is_array($hex)) {
+          continue;
+        }
+        $new_h3 = $normalized_by_coordinate[(int) ($hex['q'] ?? 0) . ':' . (int) ($hex['r'] ?? 0)] ?? NULL;
+        if (!is_string($new_h3) || $new_h3 === '') {
+          continue;
+        }
+        $layout['hexes'][$index]['h3_index_res14'] = $new_h3;
+        if (array_key_exists('h3_index', $hex)) {
+          $layout['hexes'][$index]['h3_index'] = $new_h3;
+        }
+      }
+      $this->database->update('dc_campaign_districts')
+        ->fields(['layout_data' => json_encode($layout, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)])
+        ->condition('id', (int) $district['id'])
+        ->execute();
+    }
+    $map = $this->database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['id', 'dungeon_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('dungeon_id', $target_dungeon_id)
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    if (is_array($map)) {
+      $map_data = json_decode((string) $map['dungeon_data'], TRUE, 512, JSON_THROW_ON_ERROR);
+      foreach ((array) ($map_data['rooms'] ?? []) as $room_index => $map_room) {
+        foreach ((array) ($map_room['hexes'] ?? []) as $hex_index => $map_hex) {
+          if (!is_array($map_hex)) {
+            continue;
+          }
+          $new_h3 = $normalized_by_coordinate[(int) ($map_hex['q'] ?? 0) . ':' . (int) ($map_hex['r'] ?? 0)] ?? NULL;
+          if (!is_string($new_h3) || $new_h3 === '') {
+            continue;
+          }
+          $map_data['rooms'][$room_index]['hexes'][$hex_index]['h3_index_res14'] = $new_h3;
+          if (array_key_exists('h3_index', $map_hex)) {
+            $map_data['rooms'][$room_index]['hexes'][$hex_index]['h3_index'] = $new_h3;
+          }
+        }
+      }
+      $this->database->update('dc_campaign_maps')
+        ->fields(['dungeon_data' => json_encode($map_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)])
+        ->condition('id', (int) $map['id'])
+        ->execute();
+    }
   }
 
   /**

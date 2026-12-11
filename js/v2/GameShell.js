@@ -4273,17 +4273,12 @@ export class GameShell {
       if (this.mapVisualState?.map_meta?.h3_scope) {
         const hex = this.canvas?.app?.findHexByCoords(Number(q), Number(r))?.roomHexData;
         const targetH3 = String(hex?.hex_id || '').trim().toLowerCase();
-        const startH3 = this.getEntityH3(entity);
         if (!targetH3 || hex?.is_visible === false) {
           throw new Error('The destination hex is not visible in the current map.');
-        }
-        if (!startH3) {
-          throw new Error('The actor movement scope is unavailable.');
         }
         requestBody = {
           moveId,
           actorId: instanceId,
-          startH3,
           targetH3,
         };
       } else {
@@ -4336,20 +4331,21 @@ export class GameShell {
 
       const responseActorId = String(payload?.data?.actorId || '').trim();
       const responseMoveId = String(payload?.data?.moveId || '').trim();
-      const responseStartH3 = String(payload?.data?.startH3 || '').trim().toLowerCase();
       const responseRequestedTargetH3 = String(payload?.data?.requestedTargetH3 || '').trim().toLowerCase();
       const responseTargetH3 = String(payload?.data?.targetH3 || '').trim().toLowerCase();
-      const expectedStartH3 = String(requestBody.startH3 || '').trim().toLowerCase();
+      const responseWorldId = String(payload?.data?.worldId || '').trim();
+      const responseLevelId = Number(payload?.data?.levelId);
+      const currentLevelId = Number(this.mapVisualState?.map_meta?.h3_scope?.level_id || 0);
       const expectedTargetH3 = String(requestBody.targetH3 || '').trim().toLowerCase();
       if (responseMoveId !== moveId
         || responseActorId !== instanceId
-        || responseStartH3 !== expectedStartH3
         || responseRequestedTargetH3 !== expectedTargetH3
         || !responseTargetH3) {
         throw new Error('The server returned a result for a different movement request.');
       }
       const path = Array.isArray(payload?.data?.path) ? payload.data.path : [];
       const finalH3 = responseTargetH3;
+      const levelChanged = Number.isInteger(responseLevelId) && responseLevelId !== currentLevelId;
       const animationStepCount = Math.max(path.length, 1);
       let finalClientPlacement = null;
       let requiresAuthoritativeRefresh = false;
@@ -4429,7 +4425,8 @@ export class GameShell {
         }
       }
       movementConfirmed = true;
-      if (requiresAuthoritativeRefresh
+      if (levelChanged
+        || requiresAuthoritativeRefresh
         || !finalClientPlacement
         || finalClientPlacement.h3Index !== finalH3) {
         this._h3MovementSequence = (this._h3MovementSequence || 0) + 1;
@@ -4442,12 +4439,16 @@ export class GameShell {
         void this._refreshNativeScopeAfterMovement();
         moveLog('authoritative-refresh-required', {
           finalH3,
+          worldId: responseWorldId || null,
+          levelId: responseLevelId,
           renderedH3: finalClientPlacement?.h3Index || null,
         });
         this.bus?.emit?.('chat:system-message', {
           speaker: 'System',
           kind: 'info',
-          text: `${actorLabel} moved to a destination outside the current map slice. Refreshing the authoritative map.`,
+          text: levelChanged
+            ? `${actorLabel} changed elevation. Refreshing level ${responseLevelId}.`
+            : `${actorLabel} moved outside the current map slice. Refreshing the authoritative map.`,
         });
       }
       else {
@@ -4828,8 +4829,7 @@ export class GameShell {
         candidate?.instance_id || candidate?.entity_instance_id || candidate?.id || ''
       ).trim() === resolvedEntityRef) || null;
     const actorEntity = this._resolveEntityForAuthoritativeRef(resolvedEntityRef) || rawActor;
-    const startH3 = this.getEntityH3(actorEntity);
-    if (!startH3) {
+    if (!actorEntity) {
       this.bus?.emit?.('chat:system-message', {
         speaker: 'System',
         kind: 'error',
@@ -4846,7 +4846,6 @@ export class GameShell {
         moveId: globalThis.crypto?.randomUUID?.()
           || `move-${Date.now()}-${Math.random().toString(16).slice(2)}`,
         actorId: resolvedEntityRef,
-        startH3,
         targetH3,
       }),
     })
@@ -4859,7 +4858,6 @@ export class GameShell {
         }
         if (String(payload?.data?.actorId || '') !== resolvedEntityRef
           || String(payload?.data?.moveId || '') === ''
-          || String(payload?.data?.startH3 || '').toLowerCase() !== startH3
           || String(payload?.data?.requestedTargetH3 || '').toLowerCase() !== targetH3) {
           throw new Error('Entity move persist returned a different movement result.');
         }

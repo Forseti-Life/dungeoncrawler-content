@@ -96,7 +96,6 @@ async function testLaunchActorAuthority() {
         data: {
           moveId: request.moveId,
           actorId: request.actorId,
-          startH3: request.startH3,
           requestedTargetH3: request.targetH3,
           targetH3: request.targetH3,
           path: [request.targetH3],

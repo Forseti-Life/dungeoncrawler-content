@@ -14344,14 +14344,7 @@ import { SpriteService } from './SpriteService.js';
         .find((candidate) => String(
           candidate?.instance_id || candidate?.entity_instance_id || candidate?.id || ''
         ).trim() === resolvedEntityRef);
-      const startH3 = String(
-        actor?.placement?.h3_index_res14
-        || actor?.placement?.hex?.h3_index_res14
-        || actor?.state?.placement?.h3_index_res14
-        || actor?.state?.placement?.hex?.h3_index_res14
-        || ''
-      ).trim().toLowerCase();
-      if (!startH3) {
+      if (!actor) {
         return Promise.resolve(false);
       }
 
@@ -14363,7 +14356,6 @@ import { SpriteService } from './SpriteService.js';
           moveId: globalThis.crypto?.randomUUID?.()
             || `move-${Date.now()}-${Math.random().toString(16).slice(2)}`,
           actorId: resolvedEntityRef,
-          startH3,
           targetH3,
         }),
       })
@@ -14373,7 +14365,6 @@ import { SpriteService } from './SpriteService.js';
             throw new Error(payload?.error || `Entity move persist failed (${response.status}).`);
           }
           if (String(payload?.data?.actorId || '') !== resolvedEntityRef
-            || String(payload?.data?.startH3 || '').toLowerCase() !== startH3
             || String(payload?.data?.requestedTargetH3 || '').toLowerCase() !== targetH3) {
             throw new Error('Entity move persist returned a different movement result.');
           }

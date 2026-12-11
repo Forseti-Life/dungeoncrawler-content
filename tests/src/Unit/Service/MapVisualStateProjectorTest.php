@@ -14,6 +14,39 @@ use Drupal\Tests\UnitTestCase;
  */
 class MapVisualStateProjectorTest extends UnitTestCase {
 
+  public function testNativeScopeH3PlacesActorWhenRoomLayoutH3IsStale(): void {
+    $old_h3 = '8e2aacb258e659f';
+    $actor_h3 = '8e2a134d459e59f';
+    $marker = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
+    $actor_id = 'pc-1-5871';
+    $result = (new MapVisualStateProjector())->project([
+      'active_room_id' => 'room',
+      'rooms' => [
+        'room' => [
+          'room_id' => 'room',
+          'metadata' => $marker,
+          'hexes' => [['q' => 15, 'r' => -31, 'h3_index_res14' => $old_h3]],
+        ],
+      ],
+      'entities' => [[
+        'entity_type' => 'player_character',
+        'instance_id' => $actor_id,
+        'placement' => [
+          'room_id' => 'room',
+          'h3_index_res14' => $actor_h3,
+          'hex' => ['q' => 15, 'r' => -31, 'h3_index_res14' => $old_h3],
+        ],
+        'state' => ['metadata' => ['team' => 'player']],
+      ]],
+    ], [], ['instance_id' => $actor_id], [
+      'cells_by_room' => ['room' => [$actor_h3 => '15:-31:0:0']],
+    ]);
+
+    $this->assertCount(1, $result['occupants']['party']);
+    $this->assertSame($actor_id, $result['occupants']['party'][0]['occupant_id']);
+    $this->assertSame($actor_h3, $result['occupants']['party'][0]['hex_id']);
+  }
+
   /**
    * Native cells identify every projected reference in their owner room.
    */

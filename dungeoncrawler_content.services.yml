@@ -441,8 +441,6 @@ services:
       - '@dungeoncrawler_content.native_room_position_resolver'
       - '@dungeoncrawler_content.native_h3_scope'
       - '@dungeoncrawler_content.movement_resolver'
-      - '@dungeoncrawler_content.connector_definition_service'
-      - '@dungeoncrawler_content.published_district_copy'
 
   dungeoncrawler_content.native_h3_district_loader:
     class: Drupal\dungeoncrawler_content\Service\NativeH3DistrictLoader

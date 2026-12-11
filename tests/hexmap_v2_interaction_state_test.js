@@ -609,8 +609,9 @@ async function testAuthoritativeMovementPlacement() {
         data: {
           moveId: body.moveId,
           actorId: 'hero',
-          startH3,
           requestedTargetH3: targetH3,
+          worldId: 'Forseti',
+          levelId: 0,
           targetH3,
           path: [targetH3],
         },
@@ -632,8 +633,9 @@ async function testAuthoritativeMovementPlacement() {
         data: {
           moveId: requestBody.moveId,
           actorId: 'hero',
-          startH3,
           requestedTargetH3: targetH3,
+          worldId: 'Forseti',
+          levelId: 0,
           targetH3,
           path: [targetH3],
         },
@@ -644,7 +646,6 @@ async function testAuthoritativeMovementPlacement() {
     assert(JSON.stringify(requestBody) === JSON.stringify({
       moveId: requestBody.moveId,
       actorId: 'hero',
-      startH3,
       targetH3,
     }), 'native movement sends actor identity, start, target, and dungeon scope');
 
@@ -656,8 +657,9 @@ async function testAuthoritativeMovementPlacement() {
         data: {
           moveId: body.moveId,
           actorId: 'hero',
-          startH3,
           requestedTargetH3: body.targetH3,
+          worldId: 'Forseti',
+          levelId: 0,
           targetH3: unloadedTargetH3,
           path: [body.targetH3, unloadedTargetH3],
         },

@@ -704,6 +704,8 @@ class CampaignCharacterRuntimeSyncService {
         'armor_class',
         'character_data',
         'position_h3',
+        'position_world_id',
+        'position_level_id',
         'updated',
       ])
       ->condition('campaign_id', $campaign_id)
@@ -1752,7 +1754,12 @@ class CampaignCharacterRuntimeSyncService {
     if ($h3 === '') {
       return '';
     }
-    $native = (new NativeRoomPositionResolver($this->database))->findH3((int) ($record['campaign_id'] ?? 0), $h3);
+    $native = (new NativeRoomPositionResolver($this->database))->findTuple(
+      (int) ($record['campaign_id'] ?? 0),
+      (string) ($record['position_world_id'] ?? ''),
+      (int) ($record['position_level_id'] ?? 0),
+      $h3,
+    );
     return is_array($native) ? (string) $native['room_id'] : '';
   }
 
@@ -1767,7 +1774,12 @@ class CampaignCharacterRuntimeSyncService {
     if ($record_h3 === '') {
       return;
     }
-    $native = (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $record_h3);
+    $native = (new NativeRoomPositionResolver($this->database))->findTuple(
+      $campaign_id,
+      (string) ($record['position_world_id'] ?? ''),
+      (int) ($record['position_level_id'] ?? 0),
+      $record_h3,
+    );
     if (!is_array($native)) {
       throw new \RuntimeException(sprintf(
         'Campaign %d native actor %s H3 %s is unavailable in campaign terrain.',
@@ -2255,7 +2267,12 @@ class CampaignCharacterRuntimeSyncService {
     $preferred_h3 = strtolower(trim((string) ($preferred['h3_index_res14'] ?? '')));
     if ($preferred_h3 !== '') {
       $found = (new \Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver($this->database))
-        ->findH3((int) ($dungeon_payload['campaign_id'] ?? 0), $preferred_h3);
+        ->findTuple(
+          (int) ($dungeon_payload['campaign_id'] ?? 0),
+          (string) ($record['position_world_id'] ?? ''),
+          (int) ($record['position_level_id'] ?? 0),
+          $preferred_h3,
+        );
       if ($found !== NULL && (string) ($found['room_id'] ?? '') === $room_id) {
         return [
           'q' => (int) $found['q'],

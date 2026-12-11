@@ -274,7 +274,7 @@ class RoomStateService implements ObjectStateProviderInterface {
 
     // Fetch runtime entity instances for this room.
     $entities_query = $this->database->select('dc_campaign_characters', 'e')
-      ->fields('e', ['instance_id', 'type', 'character_id', 'state_data', 'position_h3'])
+      ->fields('e', ['instance_id', 'type', 'character_id', 'state_data', 'position_h3', 'position_world_id', 'position_level_id'])
       ->condition('campaign_id', $campaign_id)
       ->execute();
 
@@ -284,7 +284,12 @@ class RoomStateService implements ObjectStateProviderInterface {
       if ($h3 === '') {
         continue;
       }
-      $native = (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3);
+      $native = (new NativeRoomPositionResolver($this->database))->findTuple(
+        $campaign_id,
+        (string) ($entity['position_world_id'] ?? ''),
+        (int) ($entity['position_level_id'] ?? 0),
+        $h3,
+      );
       if (!is_array($native) || (string) $native['room_id'] !== $room_id) {
         continue;
       }

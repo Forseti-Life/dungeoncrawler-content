@@ -47,6 +47,7 @@ class NativeRoomPositionResolver {
     if ($campaign_id <= 0 || $h3 === '' || $dungeon_ids === []) {
       throw new \InvalidArgumentException('Native H3 position requires a campaign and cell.');
     }
+
     $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c');
     $query->innerJoin('dc_campaign_maps', 'd', 'd.dungeon_id = c.dungeon_id');
     $query->fields('c', ['dungeon_id', 'room_id', 'source_q', 'source_r'])
@@ -81,6 +82,56 @@ class NativeRoomPositionResolver {
       'r' => $matches[0]['r'],
       'level_q' => (int) $row['source_q'],
       'level_r' => (int) $row['source_r'],
+    ];
+  }
+
+  /**
+   * Resolve one H3 inside its authoritative world/layer tuple.
+   */
+  public function findTuple(
+    int $campaign_id,
+    string $world_id,
+    int $level_id,
+    string $h3,
+  ): ?array {
+    $h3 = strtolower(trim($h3));
+    $world_id = trim($world_id);
+    if ($campaign_id <= 0 || $world_id === '' || $h3 === '') {
+      throw new \InvalidArgumentException('Native tuple position requires campaign, world, level, and H3.');
+    }
+    $maps = $this->database->select('dc_campaign_maps', 'd')
+      ->fields('d', ['dungeon_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('world_id', $world_id)
+      ->condition('level_id', $level_id)
+      ->execute()
+      ->fetchCol();
+    if ($maps === []) {
+      return NULL;
+    }
+    $cells = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
+      ->fields('c', ['dungeon_id', 'room_id', 'source_q', 'source_r'])
+      ->condition('dungeon_id', array_values($maps), 'IN')
+      ->condition('h3_index', $h3)
+      ->condition('h3_resolution', 14)
+      ->condition('cell_role', 'room_hex')
+      ->range(0, 2)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($cells) !== 1) {
+      return NULL;
+    }
+    $cell = $cells[0];
+    $dungeon_id = (string) $cell['dungeon_id'];
+    $room_id = (string) $cell['room_id'];
+    return [
+      'h3_index' => $h3,
+      'dungeon_id' => $dungeon_id,
+      'room_id' => $room_id,
+      'q' => (int) $cell['source_q'],
+      'r' => (int) $cell['source_r'],
+      'level_q' => (int) $cell['source_q'],
+      'level_r' => (int) $cell['source_r'],
     ];
   }
 

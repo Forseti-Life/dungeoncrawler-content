@@ -140,7 +140,12 @@ try {
     ->condition('id', $runtime_character_id)
     ->execute()
     ->fetchField();
-  $native = (new NativeRoomPositionResolver($database))->findH3($campaign_id, $position_h3);
+  $native = (new NativeRoomPositionResolver($database))->findTuple(
+    $campaign_id,
+    'Forseti',
+    0,
+    $position_h3,
+  );
   if (!is_array($native)) {
     throw new \RuntimeException('Selected actor has no native copied-district position.');
   }
@@ -154,6 +159,7 @@ try {
   $actor_h3_rows = $actor_h3_query
     ->fields('h', ['dungeon_id', 'room_id', 'h3_index'])
     ->condition('m.campaign_id', $campaign_id)
+    ->condition('m.level_id', 0)
     ->condition('h.h3_index', $position_h3)
     ->execute()
     ->fetchAll(\PDO::FETCH_ASSOC);
@@ -199,7 +205,6 @@ try {
     json_encode([
       'moveId' => 'trusted-copy-move-gate',
       'actorId' => (string) $runtime_record['instance_id'],
-      'startH3' => $position_h3,
       'targetH3' => $target_h3,
     ], JSON_THROW_ON_ERROR),
   );
@@ -254,7 +259,6 @@ try {
     json_encode([
       'moveId' => 'trusted-copy-level-transition-gate',
       'actorId' => (string) $runtime_record['instance_id'],
-      'startH3' => $target_h3,
       'targetH3' => (string) $level_edge['from_h3_index_res14'],
     ], JSON_THROW_ON_ERROR),
   );
@@ -264,7 +268,7 @@ try {
     $transition_request,
   );
   $transition_payload = json_decode((string) $transition_response->getContent(), TRUE, 512, JSON_THROW_ON_ERROR);
-  $transition_h3 = (string) ($level_edge['to_h3_index_res14'] ?? '');
+  $transition_h3 = (string) ($level_edge['from_h3_index_res14'] ?? '');
   if (!$transition_response->isSuccessful()
     || ($transition_payload['data']['targetH3'] ?? NULL) !== $transition_h3) {
     throw new RuntimeException('The level 0 to -1 H3 edge did not transition the actor.');
@@ -278,11 +282,30 @@ try {
     || (int) ($actor_row['position_level_id'] ?? 0) !== -1) {
     throw new \RuntimeException('The actor tuple did not commit to world level -1.');
   }
-  $native = (new NativeRoomPositionResolver($database))->findH3($campaign_id, $transition_h3);
+  $native = (new NativeRoomPositionResolver($database))->findTuple(
+    $campaign_id,
+    'Forseti',
+    -1,
+    $transition_h3,
+  );
   if (!is_array($native)) {
     throw new \RuntimeException('The committed target H3 could not be resolved for launch.');
   }
   $map_id = (string) $native['dungeon_id'];
+  $target_layout = $database->select('dc_campaign_districts', 'r')
+    ->fields('r', ['layout_data'])
+    ->condition('campaign_id', $campaign_id)
+    ->condition('room_id', (string) $native['room_id'])
+    ->execute()
+    ->fetchField();
+  $target_hexes = (array) (json_decode((string) $target_layout, TRUE, 512, JSON_THROW_ON_ERROR)['hexes'] ?? []);
+  $layout_target_hex = array_values(array_filter(
+    $target_hexes,
+    static fn(array $hex): bool => strtolower((string) ($hex['h3_index_res14'] ?? '')) === $transition_h3,
+  ));
+  if ($layout_target_hex === []) {
+    throw new \RuntimeException('The normalized lower-level layout is missing the target H3.');
+  }
 
   $request_stack = \Drupal::service('request_stack');
   $request = Request::create('/hexmap', 'GET', [
@@ -301,6 +324,17 @@ try {
   $launch_ms = (int) round((hrtime(TRUE) - $launch_started_at) / 1000000);
   $request_stack->pop();
   $timings = (array) ($render['#attached']['drupalSettings']['dungeoncrawlerContent']['hexmapBootstrapPerf'] ?? []);
+  $visual_state = (array) ($render['#attached']['drupalSettings']['dungeoncrawlerContent']['map_visual_state'] ?? []);
+  $visible_player = array_values(array_filter(
+    array_merge(
+      (array) ($visual_state['occupants']['party'] ?? []),
+      (array) ($visual_state['occupants']['entities'] ?? [])
+    ),
+    static fn(array $occupant): bool => (string) ($occupant['occupant_id'] ?? '') === (string) $runtime_record['instance_id']
+  ));
+  if (count($visible_player) !== 1) {
+    throw new \RuntimeException('The actor is not visible after the level transition refresh.');
+  }
   if ($launch_ms >= 5000
     || (int) ($timings['load_dungeon_payload_ms'] ?? 0) >= 1000
     || (int) ($timings['inject_campaign_characters_ms'] ?? 0) >= 1000

@@ -3,7 +3,6 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\HexUtilityService;
-use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
 use Drupal\dungeoncrawler_content\Service\MovementResolverService;
 use Drupal\dungeoncrawler_content\Service\NativeH3ScopeService;
 use Drupal\dungeoncrawler_content\Service\NativeHexMovementService;
@@ -107,7 +106,6 @@ class NativeHexMovementServiceTest extends UnitTestCase {
       $positions,
       $scopes,
       new MovementResolverService(new HexUtilityService()),
-      $this->createMock(ConnectorDefinitionService::class),
     );
     $actor_position = [
       'id' => 1,
@@ -164,12 +162,12 @@ class NativeHexMovementServiceTest extends UnitTestCase {
     }
   }
 
-  public function testElevationLayerSwitchUsesConnectorMappedH3Destination(): void {
+  public function testElevationLayerSwitchKeepsSameH3Tuple(): void {
     $options = ['database' => ':memory:'];
     $database = new Connection(Connection::open($options), $options);
     $h3 = '8e0326233ab03a7';
-    $lower_h3 = H3SpatialHelper::h3CellAtOffset($h3, 3, 0);
-    $upper_h3 = H3SpatialHelper::h3CellAtOffset($h3, -3, 0);
+    $lower_h3 = $h3;
+    $upper_h3 = $h3;
     $positions = $this->createMock(NativeRoomPositionResolver::class);
     $positions->method('findH3')->willReturnCallback(static function (int $campaign, string $cell, array $dungeons) use ($lower_h3, $upper_h3): ?array {
       if ($campaign !== 42) {
@@ -201,22 +199,6 @@ class NativeHexMovementServiceTest extends UnitTestCase {
       $positions,
       $this->createMock(NativeH3ScopeService::class),
       new MovementResolverService(new HexUtilityService()),
-      $connectors = $this->createMock(ConnectorDefinitionService::class),
-    );
-    $connectors->method('resolveCampaignLevelTransition')->willReturnCallback(
-      static function (int $campaign, string $world, int $from_level, int $to_level) use ($lower_h3, $upper_h3): array {
-        self::assertSame(42, $campaign);
-        self::assertSame('world', $world);
-        return [
-          'connection_id' => 'connector-' . $to_level,
-          'world_id' => $world,
-          'level_id' => $to_level,
-          'dungeon_id' => $to_level < 0 ? 'lower' : 'upper',
-          'room_id' => $to_level < 0 ? 'lower-room' : 'upper-room',
-          'local_hex' => $to_level < 0 ? ['q' => -4, 'r' => 4] : ['q' => 4, 'r' => -4],
-          'h3_index_res14' => $to_level < 0 ? $lower_h3 : $upper_h3,
-        ];
-      },
     );
     $resolve = new \ReflectionMethod($service, 'resolveElevationLayerTransition');
     $resolve->setAccessible(TRUE);

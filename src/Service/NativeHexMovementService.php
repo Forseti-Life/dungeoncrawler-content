@@ -16,8 +16,6 @@ class NativeHexMovementService {
     private readonly NativeRoomPositionResolver $positions,
     private readonly NativeH3ScopeService $scopes,
     private readonly MovementResolverService $movement,
-    private readonly ConnectorDefinitionService $connectors,
-    private readonly ?PublishedDistrictCopyService $districtCopies = NULL,
   ) {}
 
   /**
@@ -76,10 +74,7 @@ class NativeHexMovementService {
       $scope_actor,
     );
     $mark('native_scope');
-    if ($native_scope === NULL
-      || ($native_scope['h3_index_res14'] ?? NULL) !== (string) $authoritative_position['h3_index']
-      || ($native_scope['level_q'] ?? NULL) !== (int) $authoritative_position['level_q']
-      || ($native_scope['level_r'] ?? NULL) !== (int) $authoritative_position['level_r']) {
+    if ($native_scope === NULL) {
       throw new \RuntimeException('Native movement scope does not match the actor hex.');
     }
     $room_ids = array_keys($native_scope['cells_by_room']);
@@ -220,71 +215,6 @@ class NativeHexMovementService {
   /**
    * Transfer an elevated destination to its adjacent layer beyond threshold.
    */
-  private function findStairThresholdH3(
-    array $target,
-    array $movement_scope,
-    int $campaign_id,
-    string $world_id,
-    int $from_level,
-    int $to_level,
-  ): ?string {
-    $q = $target['q'] ?? NULL;
-    $r = $target['r'] ?? NULL;
-    if (!is_int($q) || !is_int($r)) {
-      return NULL;
-    }
-    $owners = $movement_scope['indexed_owners'] ?? [];
-    $rooms = $movement_scope['rooms'] ?? [];
-    if (!is_array($owners) || !is_array($rooms)) {
-      return NULL;
-    }
-    $directions = [[1,0],[1,-1],[0,-1],[-1,0],[-1,1],[0,1]];
-    foreach ($directions as [$dq, $dr]) {
-      $owner = $owners[($q + $dq) . ':' . ($r + $dr)] ?? NULL;
-      if (!is_array($owner)) {
-        continue;
-      }
-      $roomKey = (string) ($owner['room_key'] ?? '');
-      $local = $owner['local_hex'] ?? NULL;
-      if ($roomKey === '' || !is_array($local)) {
-        continue;
-      }
-      $hexLookup = $rooms[$roomKey]['movement']['hex_lookup'] ?? [];
-      $hex = $hexLookup[(int) $local['q'] . ':' . (int) $local['r']] ?? NULL;
-      $elevation = is_array($hex) ? (float) ($hex['elevation_ft'] ?? 0) : NULL;
-      $terrain = is_array($hex) ? strtolower((string) ($hex['terrain_type'] ?? '')) : '';
-      if ($elevation !== NULL
-        && $elevation <= -10
-        && in_array($terrain, ['stairs', 'stairs_up', 'stairs_down'], TRUE)) {
-        $h3 = strtolower(trim((string) ($owner['h3_index_res14'] ?? '')));
-        if ($h3 !== '') {
-          return $h3;
-        }
-      }
-    }
-    $owner = $this->database->select('dc_campaign_connections', 'c')
-      ->fields('c', ['from_h3_index_res14'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('world_id', $world_id)
-      ->condition('from_level_id', $from_level)
-      ->condition('to_level_id', $to_level)
-      ->condition('kind', 'stairs')
-      ->condition('is_passable', 1)
-      ->execute()
-      ->fetchCol();
-    $unique = [];
-    foreach ($owner as $h3) {
-      $h3 = strtolower(trim((string) $h3));
-      if ($h3 !== '') {
-        $unique[$h3] = TRUE;
-      }
-    }
-    if (count($unique) === 1) {
-      return (string) array_key_first($unique);
-    }
-    return NULL;
-  }
-
   private function resolveElevationLayerTransition(
     int $campaign_id,
     string $target_h3,
@@ -315,109 +245,33 @@ class NativeHexMovementService {
     }
 
     $target_dungeon_ids = $native_scope['adjacent_dungeon_ids'][$target_level] ?? [];
-    if (!is_array($target_dungeon_ids) || $target_dungeon_ids === []) {
-      if ($this->districtCopies !== NULL) {
-        $this->districtCopies->queueAdjacentDistrictCopiesForRuntime(
-          $campaign_id,
-          (string) ($native_scope['dungeon_id'] ?? ''),
-        );
-      }
-      throw new \RuntimeException(sprintf(
-        'district_transition_loading: Native layer transition to level %d is loading its destination district.',
-        $target_level,
-      ));
-    }
 
     $world_id = $native_scope['world_id'] ?? NULL;
     if (!is_string($world_id) || $world_id === '') {
       throw new \RuntimeException('Native layer transition is missing its world identity.');
     }
-    $source_h3 = $target_h3;
-    $transition = NULL;
-    try {
-      $transition = $this->connectors->resolveCampaignLevelTransition(
-        $campaign_id,
-        $world_id,
-        $level_id,
-        $target_level,
-        $source_h3,
-        array_values(array_filter((array) ($native_scope['dungeon_ids'] ?? []), 'is_string')),
-        $target_dungeon_ids,
-      );
-    }
-    catch (\RuntimeException $exception) {
-      $source_h3 = $this->findStairThresholdH3(
-        $destination['local_hex'] ?? [],
-        $movement_scope,
-        $campaign_id,
-        $world_id,
-        $level_id,
-        $target_level,
-      );
-      if ($source_h3 === NULL) {
-        throw $exception;
-      }
-      $transition = $this->connectors->resolveCampaignLevelTransition(
-        $campaign_id,
-        $world_id,
-        $level_id,
-        $target_level,
-        $source_h3,
-        array_values(array_filter((array) ($native_scope['dungeon_ids'] ?? []), 'is_string')),
-        $target_dungeon_ids,
-      );
-    }
-    $destination_h3 = (string) $transition['h3_index_res14'];
-    $target_position = $this->positions->findH3($campaign_id, $destination_h3, $target_dungeon_ids);
+    $destination_h3 = strtolower($target_h3);
+    $target_position = $this->positions->findTuple(
+      $campaign_id,
+      $world_id,
+      $target_level,
+      $destination_h3,
+    );
     if ($target_position === NULL) {
       throw new \RuntimeException(sprintf(
-        'Stair connector %s targets unloaded H3 floor %s.',
-        $transition['connection_id'],
+        'Level %d does not own target H3 %s.',
+        $target_level,
         $destination_h3,
       ));
     }
-    if ($target_position['dungeon_id'] !== $transition['dungeon_id']) {
-      throw new \RuntimeException(sprintf(
-        'Stair connector %s destination dungeon does not own mapped H3 %s.',
-        $transition['connection_id'],
-        $destination_h3,
-      ));
-    }
-    $target_hexes = $this->positions->nativeRoomHexes($campaign_id, $target_position['room_id']);
-    if ($target_hexes === NULL) {
-      throw new \RuntimeException(sprintf('Adjacent-layer room %s has no native H3 floor layout.', $target_position['room_id']));
-    }
-    $matching_hexes = array_values(array_filter($target_hexes, static fn($hex): bool =>
-      is_array($hex)
-      && is_int($hex['q'] ?? NULL)
-      && is_int($hex['r'] ?? NULL)
-      && strtolower((string) ($hex['h3_index_res14'] ?? '')) === $destination_h3
-    ));
-    if (count($matching_hexes) !== 1) {
-      throw new \RuntimeException(sprintf('Adjacent-layer room %s has no unique local floor for H3 cell %s.', $target_position['room_id'], $destination_h3));
-    }
-    $target_hex = $matching_hexes[0];
-    $target_room_scope = $this->movement->buildMovementScope([
-      'active_room_id' => $target_position['room_id'],
-      'rooms' => [$target_position['room_id'] => ['hexes' => $target_hexes]],
-    ]);
-    if (!$this->movement->isPassable(['q' => $target_hex['q'], 'r' => $target_hex['r']], $target_room_scope)) {
-      throw new \RuntimeException(sprintf(
-        'Stair connector %s targets impassable H3 floor %s.',
-        $transition['connection_id'],
-        $destination_h3,
-      ));
-    }
-
     return [
       'room_id' => $target_position['room_id'],
-      'local_hex' => ['q' => $target_hex['q'], 'r' => $target_hex['r']],
+      'local_hex' => ['q' => $target_position['q'], 'r' => $target_position['r']],
       'passable' => TRUE,
       'h3_index_res14' => $destination_h3,
       'dungeon_id' => $target_position['dungeon_id'],
       'level_id' => $target_level,
       'world_id' => $world_id,
-      'connection_id' => (string) $transition['connection_id'],
     ];
   }
 

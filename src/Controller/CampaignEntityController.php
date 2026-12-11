@@ -371,25 +371,23 @@ class CampaignEntityController extends ControllerBase {
     $start_h3 = NULL;
     $dungeon_id = NULL;
     if (array_key_exists('targetH3', $data)) {
-      $expected_keys = ['moveId', 'actorId', 'startH3', 'targetH3'];
+      $expected_keys = ['moveId', 'actorId', 'targetH3'];
       $unexpected_keys = array_values(array_diff(array_keys($data), $expected_keys));
       if ($unexpected_keys !== []
         || !is_string($data['moveId'] ?? NULL)
         || trim((string) $data['moveId']) === ''
         || !is_string($data['actorId'] ?? NULL)
         || trim((string) $data['actorId']) !== $instance_id
-        || !is_string($data['startH3'] ?? NULL)
-        || trim((string) $data['startH3']) === ''
         || !is_string($data['targetH3'] ?? NULL)
         || trim((string) $data['targetH3']) === '') {
         return new JsonResponse([
           'success' => FALSE,
           'code' => 'invalid_move',
-          'error' => 'H3 movement requires moveId, actorId, startH3, and targetH3.',
+          'error' => 'H3 movement requires moveId, actorId, and targetH3.',
         ], 400);
       }
       $target_h3 = strtolower(trim($data['targetH3']));
-      $start_h3 = strtolower(trim($data['startH3']));
+      $start_h3 = '';
       $dungeon_id = NULL;
       $location_type = 'room';
       $move_context = [
@@ -402,7 +400,7 @@ class CampaignEntityController extends ControllerBase {
       ];
       $movement_log(
         'notice',
-        'Move accepted for processing: @move_id campaign=@campaign_id actor=@actor_id start=@start_h3 target=@target_h3',
+        'Move accepted for processing: @move_id campaign=@campaign_id actor=@actor_id target=@target_h3',
       );
     }
 
@@ -456,17 +454,16 @@ class CampaignEntityController extends ControllerBase {
       if ($target_h3 !== NULL) {
         $requested_target_h3 = $target_h3;
         $authoritative_position = (new \Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver($this->database))
-          ->findH3($campaign_id, strtolower((string) ($entity['position_h3'] ?? '')));
+          ->findTuple(
+            $campaign_id,
+            (string) ($entity['position_world_id'] ?? ''),
+            (int) ($entity['position_level_id'] ?? 0),
+            strtolower((string) ($entity['position_h3'] ?? '')),
+          );
         if (!is_array($authoritative_position)) {
           throw new \RuntimeException('The actor has no valid hex position.');
         }
-        if (strtolower((string) $authoritative_position['h3_index']) !== $start_h3) {
-          return new JsonResponse([
-            'success' => FALSE,
-            'code' => 'stale_position',
-            'error' => 'The actor moved after the client selected its destination.',
-          ], 409);
-        }
+        $start_h3 = strtolower((string) $authoritative_position['h3_index']);
         $dungeon_id = (string) $authoritative_position['dungeon_id'];
         $authoritative_position['id'] = (int) $entity['id'];
         $authoritative_position['instance_id'] = $instance_id;
@@ -545,26 +542,13 @@ class CampaignEntityController extends ControllerBase {
       $mark('path_project');
       $move_transaction = $this->database->startTransaction('campaign_entity_move');
       try {
-        $update = $this->database->update('dc_campaign_characters')
+        $updated = $this->database->update('dc_campaign_characters')
           ->fields($update_fields)
           ->condition('campaign_id', $campaign_id)
-          ->condition('id', (int) $entity['id']);
-        if ($target_h3 !== NULL) {
-          $update->condition('position_h3', (string) $start_h3);
-        }
-        $updated = $update->execute();
-        if ($target_h3 !== NULL && $updated !== 1) {
-          $move_transaction->rollBack();
-          $movement_log(
-            'warning',
-            'Move persistence conflict: @move_id campaign=@campaign_id actor=@actor_id expected_start=@expected_start affected=@affected',
-            ['expected_start' => (string) $start_h3, 'affected' => (int) $updated]
-          );
-          return new JsonResponse([
-            'success' => FALSE,
-            'code' => 'stale_position',
-            'error' => 'The actor moved after movement validation. Refresh and try again.',
-          ], 409);
+          ->condition('id', (int) $entity['id'])
+          ->execute();
+        if ($updated !== 1) {
+          throw new \RuntimeException('Actor placement update failed.');
         }
         if ($target_h3 !== NULL) {
           $this->actorRuntimeState->updateActorPlacement(
@@ -597,9 +581,10 @@ class CampaignEntityController extends ControllerBase {
         'data' => [
           'actorId' => $instance_id,
           'moveId' => (string) ($move_context['move_id'] ?? ''),
-          'startH3' => (string) ($planned_route['starting_h3'] ?? $start_h3),
           'requestedTargetH3' => (string) ($requested_target_h3 ?? $target_h3),
           'targetH3' => (string) $target_h3,
+          'worldId' => (string) ($native_position['world_id'] ?? ''),
+          'levelId' => (int) ($native_position['level_id'] ?? 0),
           'path' => $response_path,
           'stageTimingsMs' => $timings,
         ],
@@ -608,12 +593,13 @@ class CampaignEntityController extends ControllerBase {
     catch (\Exception $e) {
       $movement_log(
         'error',
-        'Move processing failed: @move_id campaign=@campaign_id actor=@actor_id error=@error',
+        'Move processing failed: @move_id campaign=@campaign_id actor=@actor_id error=@error trace=@trace',
         [
           'move_id' => 'unknown',
           'campaign_id' => $campaign_id,
           'actor_id' => $instance_id,
           'error' => $e->getMessage(),
+          'trace' => substr($e->getTraceAsString(), 0, 12000),
         ]
       );
       if (str_starts_with($e->getMessage(), 'district_transition_loading:')) {
