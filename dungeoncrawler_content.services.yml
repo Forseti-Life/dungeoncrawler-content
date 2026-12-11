@@ -828,7 +828,6 @@ services:
     arguments:
       - '@database'
       - '@dungeoncrawler_content.canonical_room_projection'
-      - '@uuid'
       - '@queue'
 
   dungeoncrawler_content.runtime_canonical_room:

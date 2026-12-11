@@ -589,7 +589,7 @@ class CampaignInitializationService {
     $published = is_array($package['published'] ?? NULL) ? $package['published'] : [];
     $aggregate = is_array($published['aggregate'] ?? NULL) ? $published['aggregate'] : [];
     $entrance_placement = is_array($published['entrance_placement'] ?? NULL) ? $published['entrance_placement'] : [];
-    $runtime_dungeon_id = $this->uuid->generate();
+    $runtime_dungeon_id = $this->publishedDistrictCopy->runtimeDistrictId($package);
     $campaign_theme = trim((string) ($package['theme'] ?? 'authored'));
     $campaign_name = trim($name) !== '' ? trim($name) : (string) ($package['name'] ?? '');
     $published['source'] = array_replace((array) ($published['source'] ?? []), $source);
@@ -927,7 +927,7 @@ class CampaignInitializationService {
       : NULL;
     $runtime_dungeon_id = trim((string) ($runtime_dungeon_id ?? ''));
     if ($runtime_dungeon_id === '') {
-      $runtime_dungeon_id = $this->uuid->generate();
+      $runtime_dungeon_id = '';
     }
     if (($published['aggregate']['kind'] ?? 'dungeon') === 'district') {
       if ($this->publishedDistrictCopy === NULL) {
@@ -937,6 +937,7 @@ class CampaignInitializationService {
       if (!is_array($package)) {
         throw new \RuntimeException('published_district_copy_package_missing');
       }
+      $runtime_dungeon_id = $this->publishedDistrictCopy->runtimeDistrictId($package);
       $transaction = $this->database->startTransaction('published_district_campaign_copy');
       try {
         $copy = $this->publishedDistrictCopy->copyIntoCampaign(

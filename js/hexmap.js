@@ -14351,13 +14351,7 @@ import { SpriteService } from './SpriteService.js';
         || actor?.state?.placement?.hex?.h3_index_res14
         || ''
       ).trim().toLowerCase();
-      const dungeonId = String(
-        this.mapVisualState?.map_meta?.h3_scope?.dungeon_id
-        || this.dungeonData?.map_id
-        || this.launchContext?.map_id
-        || ''
-      ).trim();
-      if (!startH3 || !dungeonId) {
+      if (!startH3) {
         return Promise.resolve(false);
       }
 
@@ -14371,7 +14365,6 @@ import { SpriteService } from './SpriteService.js';
           actorId: resolvedEntityRef,
           startH3,
           targetH3,
-          dungeonId,
         }),
       })
         .then(async (response) => {

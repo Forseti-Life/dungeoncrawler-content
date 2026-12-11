@@ -324,7 +324,7 @@ class CampaignEntityController extends ControllerBase {
   /**
    * POST /api/campaign/{campaignId}/entity/{instanceId}/move
    *
-   * Native movement body: actorId, startH3, targetH3, dungeonId.
+   * Native movement body: actorId, startH3, targetH3.
    * The server validates the loaded H3 route and returns an ordered H3 path.
    */
   public function moveEntity(int $campaign_id, string $instance_id, Request $request): JsonResponse {
@@ -371,7 +371,7 @@ class CampaignEntityController extends ControllerBase {
     $start_h3 = NULL;
     $dungeon_id = NULL;
     if (array_key_exists('targetH3', $data)) {
-      $expected_keys = ['moveId', 'actorId', 'startH3', 'targetH3', 'dungeonId'];
+      $expected_keys = ['moveId', 'actorId', 'startH3', 'targetH3'];
       $unexpected_keys = array_values(array_diff(array_keys($data), $expected_keys));
       if ($unexpected_keys !== []
         || !is_string($data['moveId'] ?? NULL)
@@ -381,18 +381,16 @@ class CampaignEntityController extends ControllerBase {
         || !is_string($data['startH3'] ?? NULL)
         || trim((string) $data['startH3']) === ''
         || !is_string($data['targetH3'] ?? NULL)
-        || trim((string) $data['targetH3']) === ''
-        || !is_string($data['dungeonId'] ?? NULL)
-        || trim((string) $data['dungeonId']) === '') {
+        || trim((string) $data['targetH3']) === '') {
         return new JsonResponse([
           'success' => FALSE,
           'code' => 'invalid_move',
-          'error' => 'H3 movement requires moveId, actorId, startH3, targetH3, and dungeonId.',
+          'error' => 'H3 movement requires moveId, actorId, startH3, and targetH3.',
         ], 400);
       }
       $target_h3 = strtolower(trim($data['targetH3']));
       $start_h3 = strtolower(trim($data['startH3']));
-      $dungeon_id = trim($data['dungeonId']);
+      $dungeon_id = NULL;
       $location_type = 'room';
       $move_context = [
         'move_id' => trim($data['moveId']),
@@ -400,11 +398,11 @@ class CampaignEntityController extends ControllerBase {
         'actor_id' => $instance_id,
         'start_h3' => $start_h3,
         'target_h3' => $target_h3,
-        'dungeon_id' => $dungeon_id,
+        'dungeon_id' => '',
       ];
       $movement_log(
         'notice',
-        'Move accepted for processing: @move_id campaign=@campaign_id actor=@actor_id start=@start_h3 target=@target_h3 dungeon=@dungeon_id',
+        'Move accepted for processing: @move_id campaign=@campaign_id actor=@actor_id start=@start_h3 target=@target_h3',
       );
     }
 
@@ -469,13 +467,7 @@ class CampaignEntityController extends ControllerBase {
             'error' => 'The actor moved after the client selected its destination.',
           ], 409);
         }
-        if ((string) $authoritative_position['dungeon_id'] !== $dungeon_id) {
-          return new JsonResponse([
-            'success' => FALSE,
-            'code' => 'stale_scope',
-            'error' => 'The loaded map no longer matches the actor position.',
-          ], 409);
-        }
+        $dungeon_id = (string) $authoritative_position['dungeon_id'];
         $authoritative_position['id'] = (int) $entity['id'];
         $authoritative_position['instance_id'] = $instance_id;
         $authoritative_position['world_id'] = (string) ($entity['position_world_id'] ?? '');
@@ -522,12 +514,6 @@ class CampaignEntityController extends ControllerBase {
             'h3_index_res14' => (string) $target_h3,
             'world_id' => (string) ($native_position['world_id'] ?? ''),
             'level_id' => (int) ($native_position['level_id'] ?? 0),
-            'room_id' => (string) ($native_position['room_id'] ?? ''),
-            'hex' => [
-              'q' => (int) ($native_position['local_hex']['q'] ?? 0),
-              'r' => (int) ($native_position['local_hex']['r'] ?? 0),
-              'h3_index_res14' => (string) $target_h3,
-            ],
           ],
         ];
       }
@@ -614,7 +600,6 @@ class CampaignEntityController extends ControllerBase {
           'startH3' => (string) ($planned_route['starting_h3'] ?? $start_h3),
           'requestedTargetH3' => (string) ($requested_target_h3 ?? $target_h3),
           'targetH3' => (string) $target_h3,
-          'dungeonId' => $dungeon_id,
           'path' => $response_path,
           'stageTimingsMs' => $timings,
         ],

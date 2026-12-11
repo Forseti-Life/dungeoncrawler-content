@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Drupal\dungeoncrawler_content\Service;
 
-use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Queue\QueueFactory;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
@@ -21,9 +20,23 @@ final class PublishedDistrictCopyService {
   public function __construct(
     private readonly Connection $database,
     private readonly CanonicalRoomProjectionService $projection,
-    private readonly UuidInterface $uuid,
     private readonly QueueFactory $queueFactory,
   ) {}
+
+  /**
+   * Canonical campaign-play identity for a published district.
+   */
+  public function runtimeDistrictId(array $package): string {
+    $entry_h3 = strtolower(trim((string) ($package['entry_h3_index_res14'] ?? '')));
+    if ($entry_h3 === '') {
+      throw new \RuntimeException('published_district_copy_entry_h3_invalid');
+    }
+    $district_id = H3SpatialHelper::h3CellParent($entry_h3, 10);
+    if ($district_id === '') {
+      throw new \RuntimeException('published_district_copy_district_h3_invalid');
+    }
+    return strtolower($district_id);
+  }
 
   /**
    * Build the campaign copy package while publishing the trusted district.
@@ -38,6 +51,7 @@ final class PublishedDistrictCopyService {
     if (($aggregate['kind'] ?? NULL) !== 'district') {
       throw new \InvalidArgumentException('published_district_copy_requires_district');
     }
+
     $surface = is_array($aggregate['metadata']['compiled_surface'] ?? NULL)
       ? $aggregate['metadata']['compiled_surface']
       : [];
@@ -261,12 +275,59 @@ final class PublishedDistrictCopyService {
    *   Copied campaign district identities.
    */
   public function copyIntoCampaign(int $campaign_id, string $runtime_dungeon_id, array $package, int $timestamp): array {
-    $runtime_dungeon_id = trim($runtime_dungeon_id);
-    if ($campaign_id <= 0 || $runtime_dungeon_id === '') {
+    $runtime_dungeon_id = $this->runtimeDistrictId($package);
+    if ($campaign_id <= 0) {
       throw new \InvalidArgumentException('published_district_copy_target_invalid');
     }
     $source_dungeon_id = (string) $package['source_dungeon_id'];
-    $surface_id = (string) $package['surface_id'];
+    $surface_id = $runtime_dungeon_id;
+    $existing = $this->database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['dungeon_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('dungeon_id', $runtime_dungeon_id)
+      ->range(0, 2)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($existing) > 1) {
+      throw new \RuntimeException(sprintf(
+        'Campaign %d has ambiguous district H3 identity %s.',
+        $campaign_id,
+        $runtime_dungeon_id,
+      ));
+    }
+    if (count($existing) === 1) {
+      $h3_count = (int) $this->database->select('dungeoncrawler_content_h3_room_cells', 'h')
+        ->condition('dungeon_id', $runtime_dungeon_id)
+        ->condition('room_id', $surface_id)
+        ->countQuery()->execute()->fetchField();
+      $anchor_count = (int) $this->database->select('dungeoncrawler_content_h3_room_anchors', 'a')
+        ->condition('dungeon_id', $runtime_dungeon_id)
+        ->condition('room_id', $surface_id)
+        ->countQuery()->execute()->fetchField();
+      if ($h3_count > 0 && $anchor_count === 1) {
+        return [
+          'runtime_dungeon_id' => $runtime_dungeon_id,
+          'active_room_id' => $surface_id,
+          'room' => array_replace(
+            is_array($package['map_data']['rooms'][0] ?? NULL) ? $package['map_data']['rooms'][0] : [],
+            ['room_id' => $surface_id],
+          ),
+          'rooms' => [],
+          'rooms_by_placement_id' => [],
+          'copied' => FALSE,
+        ];
+      }
+      $this->database->delete('dungeoncrawler_content_h3_room_cells')
+        ->condition('dungeon_id', $runtime_dungeon_id)->execute();
+      $this->database->delete('dungeoncrawler_content_h3_room_anchors')
+        ->condition('dungeon_id', $runtime_dungeon_id)->execute();
+      $this->database->delete('dc_campaign_district_states')
+        ->condition('campaign_id', $campaign_id)->condition('room_id', $surface_id)->execute();
+      $this->database->delete('dc_campaign_districts')
+        ->condition('campaign_id', $campaign_id)->condition('room_id', $surface_id)->execute();
+      $this->database->delete('dc_campaign_maps')
+        ->condition('campaign_id', $campaign_id)->condition('dungeon_id', $runtime_dungeon_id)->execute();
+    }
     $room_row = $package['room_row'];
     $layout = $room_row['layout_data'];
     $contents = $room_row['contents_data'];
@@ -276,9 +337,10 @@ final class PublishedDistrictCopyService {
     $map_data['level_id'] = $runtime_dungeon_id;
     $map_data['hex_map']['map_id'] = $runtime_dungeon_id;
     $room = is_array($map_data['rooms'][0] ?? NULL) ? $map_data['rooms'][0] : [];
-    if ($room === [] || (string) ($room['room_id'] ?? '') !== $surface_id) {
+    if ($room === [] || (string) ($room['room_id'] ?? '') !== (string) $package['surface_id']) {
       throw new \RuntimeException('published_district_copy_room_invalid:' . $source_dungeon_id);
     }
+    $room['room_id'] = $surface_id;
     $room['metadata']['campaign_source']['campaign_copy'] = TRUE;
     $room['metadata']['campaign_source']['source_version_id'] = (string) $package['source_version_id'];
     $map_data['rooms'] = [$room];
@@ -513,13 +575,13 @@ final class PublishedDistrictCopyService {
       throw new \RuntimeException('published_district_copy_target_not_district:' . $target_source);
     }
     if ($target_runtime === []) {
-      $target_runtime_dungeon_id = $this->uuid->generate();
       $target_copy = $this->copyIntoCampaign(
         $campaign_id,
-        $target_runtime_dungeon_id,
+        '',
         $target_package,
         time(),
       );
+      $target_runtime_dungeon_id = (string) $target_copy['runtime_dungeon_id'];
       $target_surface_id = (string) $target_copy['active_room_id'];
     }
     else {
@@ -542,12 +604,7 @@ final class PublishedDistrictCopyService {
       ? $target_surface_id
       : $copied['surface_id'];
     $now = time();
-    $this->database->merge('dc_campaign_connections')
-      ->keys([
-        'campaign_id' => $campaign_id,
-        'connection_id' => $connection_id,
-      ])
-      ->fields([
+    $connection_fields = [
         'dungeon_id' => $from_runtime_dungeon_id,
         'to_dungeon_id' => $to_runtime_dungeon_id,
         'world_id' => $row['world_id'] ?? NULL,
@@ -573,13 +630,29 @@ final class PublishedDistrictCopyService {
         'is_passable' => 1,
         'source_connection_id' => $connection_id,
         'updated' => $now,
-      ])
-      ->insertFields([
-        'campaign_id' => $campaign_id,
-        'connection_id' => $connection_id,
-        'created' => $now,
-      ])
-      ->execute();
+      ];
+    $existing_connection_id = $this->database->select('dc_campaign_connections', 'c')
+      ->fields('c', ['id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('connection_id', $connection_id)
+      ->range(0, 1)
+      ->execute()
+      ->fetchField();
+    if ($existing_connection_id !== FALSE) {
+      $this->database->update('dc_campaign_connections')
+        ->fields($connection_fields)
+        ->condition('id', (int) $existing_connection_id)
+        ->execute();
+    }
+    else {
+      $this->database->insert('dc_campaign_connections')
+        ->fields($connection_fields + [
+          'campaign_id' => $campaign_id,
+          'connection_id' => $connection_id,
+          'created' => $now,
+        ])
+        ->execute();
+    }
     $this->queueAdjacentDistrictCopies($campaign_id, $target_source);
   }
 
@@ -613,7 +686,7 @@ final class PublishedDistrictCopyService {
     }
     return [
       'runtime_dungeon_id' => (string) $rows[0]['dungeon_id'],
-      'surface_id' => (string) $package['surface_id'],
+      'surface_id' => $this->runtimeDistrictId($package),
     ];
   }
 
@@ -627,6 +700,14 @@ final class PublishedDistrictCopyService {
     string $entry_h3,
     int $timestamp,
   ): void {
+    $this->database->delete('dungeoncrawler_content_h3_room_anchors')
+      ->condition('dungeon_id', $runtime_dungeon_id)
+      ->condition('room_id', $surface_id)
+      ->execute();
+    $this->database->delete('dungeoncrawler_content_h3_room_cells')
+      ->condition('dungeon_id', $runtime_dungeon_id)
+      ->condition('room_id', $surface_id)
+      ->execute();
     $this->database->query(
       'INSERT INTO {dungeoncrawler_content_h3_room_anchors}
         (dungeon_id, room_id, h3_resolution, h3_index, center_latitude, center_longitude, reference_q, reference_r, hex_size_meters, metadata, created, updated)

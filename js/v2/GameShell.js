@@ -4260,16 +4260,10 @@ export class GameShell {
         const hex = this.canvas?.app?.findHexByCoords(Number(q), Number(r))?.roomHexData;
         const targetH3 = String(hex?.hex_id || '').trim().toLowerCase();
         const startH3 = this.getEntityH3(entity);
-        const dungeonId = String(
-          this.mapVisualState.map_meta.h3_scope.dungeon_id
-          || this.dungeonData?.map_id
-          || this.launchContext?.map_id
-          || ''
-        ).trim();
         if (!targetH3 || hex?.is_visible === false) {
           throw new Error('The destination hex is not visible in the current map.');
         }
-        if (!startH3 || !dungeonId) {
+        if (!startH3) {
           throw new Error('The actor movement scope is unavailable.');
         }
         requestBody = {
@@ -4277,7 +4271,6 @@ export class GameShell {
           actorId: instanceId,
           startH3,
           targetH3,
-          dungeonId,
         };
       } else {
         throw new Error('Native H3 movement scope is unavailable.');
@@ -4822,13 +4815,7 @@ export class GameShell {
       ).trim() === resolvedEntityRef) || null;
     const actorEntity = this._resolveEntityForAuthoritativeRef(resolvedEntityRef) || rawActor;
     const startH3 = this.getEntityH3(actorEntity);
-    const dungeonId = String(
-      this.mapVisualState?.map_meta?.h3_scope?.dungeon_id
-      || this.dungeonData?.map_id
-      || this.launchContext?.map_id
-      || ''
-    ).trim();
-    if (!startH3 || !dungeonId) {
+    if (!startH3) {
       this.bus?.emit?.('chat:system-message', {
         speaker: 'System',
         kind: 'error',
@@ -4847,7 +4834,6 @@ export class GameShell {
         actorId: resolvedEntityRef,
         startH3,
         targetH3,
-        dungeonId,
       }),
     })
       .then(async (response) => {

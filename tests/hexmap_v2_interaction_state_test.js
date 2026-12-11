@@ -612,7 +612,6 @@ async function testAuthoritativeMovementPlacement() {
           startH3,
           requestedTargetH3: targetH3,
           targetH3,
-          dungeonId: 'dungeon-1',
           path: [targetH3],
         },
       }) };
@@ -636,7 +635,6 @@ async function testAuthoritativeMovementPlacement() {
           startH3,
           requestedTargetH3: targetH3,
           targetH3,
-          dungeonId: 'dungeon-1',
           path: [targetH3],
         },
       }) };
@@ -648,7 +646,6 @@ async function testAuthoritativeMovementPlacement() {
       actorId: 'hero',
       startH3,
       targetH3,
-      dungeonId: 'dungeon-1',
     }), 'native movement sends actor identity, start, target, and dungeon scope');
 
     const unloadedTargetH3 = '8e2aacb258e659f';
@@ -662,7 +659,6 @@ async function testAuthoritativeMovementPlacement() {
           startH3,
           requestedTargetH3: body.targetH3,
           targetH3: unloadedTargetH3,
-          dungeonId: 'dungeon-1',
           path: [body.targetH3, unloadedTargetH3],
         },
       }) };
