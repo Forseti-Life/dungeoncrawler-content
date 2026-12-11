@@ -291,6 +291,38 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
     self::assertArrayNotHasKey('far-room', $scope['cells_by_room']);
   }
 
+  public function testActorMapSwitchIgnoresSameDungeonIdentityInOtherCampaigns(): void {
+    $actor_h3 = '8e754e64b8ae8df';
+    $service = $this->createScopeService(0, '{}', [], 1, 'world-a', [
+      [
+        'id' => 'lower-district',
+        'campaign' => 7,
+        'context' => 'world-a',
+        'level_id' => -1,
+        'cell' => $actor_h3,
+      ],
+    ]);
+    $database = (new \ReflectionProperty(NativeH3ScopeService::class, 'database'))->getValue($service);
+    $database->insert('dc_campaign_maps')->fields([
+      'campaign_id' => 8,
+      'dungeon_id' => 'lower-district',
+      'dungeon_data' => '{}',
+      'world_id' => 'world-a',
+      'level_id' => -1,
+      'map_context_id' => 'world-a',
+    ])->execute();
+    $database->update('dc_campaign_characters')
+      ->fields(['position_level_id' => -1])
+      ->condition('campaign_id', 7)
+      ->condition('id', 8)
+      ->execute();
+
+    $scope = $service->forActor(7, 'district', 8, 9);
+
+    self::assertSame('lower-district', $scope['dungeon_id']);
+    self::assertSame(['lower-district'], $scope['dungeon_ids']);
+  }
+
   public function testScopeLoadsOnlyImmediateAdjacentLayers(): void {
     $method = new \ReflectionMethod(NativeH3ScopeService::class, 'adjacentLayerLevels');
     self::assertSame([-1, 0, 1], $method->invoke(NULL, 0));
