@@ -1045,6 +1045,14 @@ export class NavigationSystem {
         }),
       );
       const resolvedRoomName = this.resolveRoomNameFromBundle(bundle, roomId);
+      if (typeof this.shell?.syncCoordinatorStateFromServer === 'function') {
+        await this.shell.syncCoordinatorStateFromServer(roomId, {
+          actor: String(hexmap.launchCharacter?.instance_id
+            || hexmap.launchCharacter?.instanceId
+            || '').trim() || undefined,
+          characterId: characterId || undefined,
+        });
+      }
       this._appendChatLine('System', `🗺️ Traveling to ${resolvedRoomName}...`, 'system');
       this._refreshActionRail();
       return bundle;

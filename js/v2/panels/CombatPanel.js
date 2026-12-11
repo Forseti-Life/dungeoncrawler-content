@@ -449,13 +449,13 @@ export class CombatPanel {
   resolveBackendStatusLabel(source = '', fallbackLabel = '') {
     const normalized = String(source || '').trim().toLowerCase();
     if (normalized === 'runtime-state') {
-      return 'Hydrating runtime state...';
+      return 'Refreshing map state...';
     }
     if (normalized === 'chat-history') {
       return 'Hydrating room transcript...';
     }
     if (normalized === 'encounter-bootstrap') {
-      return 'Initializing encounter system...';
+      return 'Loading available actions...';
     }
     if (normalized === 'room-view') {
       return 'Loading room view...';

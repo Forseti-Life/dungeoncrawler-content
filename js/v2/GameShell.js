@@ -30,11 +30,11 @@ import { HexTokenRenderer } from './canvas/HexTokenRenderer.js?v=20261211-move-o
 import { HexFogOfWar } from './canvas/HexFogOfWar.js?v=20261206-los-2';
 import { HexInputHandler } from './canvas/HexInputHandler.js?v=20261206-explore-controls-1';
 import { EncounterSystem } from './systems/EncounterSystem.js?v=20261205-protect-companion-1';
-import { NavigationSystem } from './systems/NavigationSystem.js?v=20261204-h3-actor-context-1';
+import { NavigationSystem } from './systems/NavigationSystem.js?v=20261211-hydration-simplify-1';
 import { PlayerAutomation } from './systems/PlayerAutomation.js?v=20260608-v2-chat-persistence-dev-1';
 import { QuestSystem } from './systems/QuestSystem.js?v=20260608-v2-quest-summary-merge-2';
 import { MerchantPanel } from './panels/MerchantPanel.js?v=20261211-r10-merchant-scope-1';
-import { CombatPanel } from './panels/CombatPanel.js?v=20260827-v2-bootstrap-status-12';
+import { CombatPanel } from './panels/CombatPanel.js?v=20261211-hydration-simplify-1';
 import { ActionRailPanel } from './panels/ActionRailPanel.js?v=20261205-protect-companion-1';
 import { ChatPanel } from './panels/ChatPanel.js?v=20261207-sensory-chat-2';
 import { QuestPanel } from './panels/QuestPanel.js?v=20261115-quest-goals-4';
@@ -350,10 +350,6 @@ export class GameShell {
       mapVisualState: this.mapVisualState,
       activeRoomId:  this.activeRoomId,
     });
-    if (launchInventoryContext.characterId) {
-      // Hydrate from canonical runtime API state on boot so sheet XP/items are never stale.
-      void this.loadCharacterFromApi(launchInventoryContext.characterId);
-    }
     this._emitInitialRoomState();
     this._syncActiveRoomEntities();
     this._initApiHandlers();
@@ -396,7 +392,7 @@ export class GameShell {
     const coordinatorRequestId = `encounter-bootstrap-${campaignId}-${Date.now()}`;
     this.bus?.emit?.('game:backend-request-start', {
       requestId: coordinatorRequestId,
-      label: 'Hydrating encounter state...',
+      label: 'Loading available actions...',
       source: 'encounter-bootstrap',
     });
     if (this.bootstrapPerf && typeof console !== 'undefined' && typeof console.info === 'function') {
@@ -2738,7 +2734,7 @@ export class GameShell {
     const requestId = `runtime-state-${numericCampaignId}:${roomId || this.activeRoomId || 'current'}:${requestSequence}`;
     this.bus?.emit?.('game:backend-request-start', {
       requestId,
-      label: 'Hydrating runtime state...',
+      label: 'Refreshing map state...',
       source: 'runtime-state',
     });
     try {
@@ -2779,6 +2775,13 @@ export class GameShell {
   applyRuntimeStateBundle(bundle = {}) {
     // Apply authoritative bundle as-is. This is a state projection/update, not
     // a client simulation step.
+    const previousRoomId = this.resolveActiveRoomId?.() || this.activeRoomId || '';
+    const previousMapId = String(
+      this.dungeonData?.map_id
+      || this.dungeonData?.dungeon_id
+      || this.launchContext?.map_id
+      || ''
+    ).trim();
     const launchContext = bundle?.launch_context && typeof bundle.launch_context === 'object'
       ? bundle.launch_context
       : {};
@@ -2834,6 +2837,10 @@ export class GameShell {
       || this.activeRoomId
       || ''
     ).trim();
+    const mapContextChanged = (
+      (authoritativeMapId && authoritativeMapId !== previousMapId)
+      || (authoritativeRoomId && authoritativeRoomId !== previousRoomId)
+    );
     if (authoritativeMapId) {
       this.launchContext = {
         ...(this.launchContext || {}),
@@ -2860,11 +2867,13 @@ export class GameShell {
         levelId: authoritativeScope?.level_id ?? null,
       });
     }
-    this._chatHistoryLoaded = false;
     this._emitInitialRoomState();
     this._syncActiveRoomEntities(this.activeRoomId);
-    this._loadChatHistory();
-    this._loadRoomView({ force: true, preserveExisting: true });
+    if (mapContextChanged) {
+      this._chatHistoryLoaded = false;
+      this._loadChatHistory();
+      this._loadRoomView({ force: true, preserveExisting: true });
+    }
     if (Array.isArray(this.dungeonData?.navigation_capabilities)) {
       this.bus?.emit('navigation:capabilities-updated', {
         roomId: this.resolveActiveRoomId?.() || this.activeRoomId || null,
@@ -2878,7 +2887,6 @@ export class GameShell {
     } else {
       this.panels?.actionRail?.refreshActionRail?.();
     }
-    void this.syncCoordinatorStateFromServer(this.resolveActiveRoomId?.() || this.activeRoomId || '');
     if (this._nativeScopeRefreshPending && visualState?.map_meta?.h3_scope) {
       this._setNativeScopeRefreshPending(false);
     }

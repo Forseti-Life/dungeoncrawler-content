@@ -269,6 +269,9 @@ async function run() {
     'the player crossing rooms refreshes even when both rooms share a chunk');
 
   const acceptedEvents = [];
+  let coordinatorSyncCalls = 0;
+  let chatReloads = 0;
+  let roomViewReloads = 0;
   const acceptedShell = {
     _nativeScopeRefreshPending: true,
     launchContext: {},
@@ -282,10 +285,16 @@ async function run() {
     _syncActiveRoomAuthorityFromRuntimePayload() {},
     _emitInitialRoomState() {},
     _syncActiveRoomEntities() {},
-    _loadChatHistory() {},
-    _loadRoomView() {},
+    _loadChatHistory() {
+      chatReloads += 1;
+    },
+    _loadRoomView() {
+      roomViewReloads += 1;
+    },
     resolveActiveRoomId: () => 'room-a',
-    syncCoordinatorStateFromServer() {},
+    syncCoordinatorStateFromServer() {
+      coordinatorSyncCalls += 1;
+    },
   };
   methods.applyRuntimeStateBundle.call(acceptedShell, {
     map_visual_state: { map_meta: { h3_scope: { display_resolution: 14 } } },
@@ -295,6 +304,10 @@ async function run() {
     'accepted authoritative map snapshot is applied before reopening the scope',
   );
   assert(!acceptedShell._nativeScopeRefreshPending, 'accepted native scope re-enables map actions');
+  assert(coordinatorSyncCalls === 0,
+    'applying an already-loaded map bundle does not issue a duplicate coordinator hydration');
+  assert(chatReloads === 0 && roomViewReloads === 0,
+    'same-room map refresh retains the in-memory transcript and room view');
   assert(
     acceptedEvents.filter((event) => event.name === 'map:scope-refresh-pending').at(-1)?.payload.pending === false,
     'accepted native scope notifies the canvas to restore rendering',
