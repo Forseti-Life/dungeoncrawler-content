@@ -127,7 +127,7 @@ class QuestTrackerController extends ControllerBase {
         $active[] = $row;
         continue;
       }
-      if ($status === 'offered') {
+      if (in_array($status, ['offered', 'available'], TRUE)) {
         $offers[] = $row;
         continue;
       }
@@ -162,7 +162,7 @@ class QuestTrackerController extends ControllerBase {
     $status = strtolower(trim((string) ($row['status'] ?? '')));
     return match (TRUE) {
       in_array($status, ['active', 'ready_for_turn_in'], TRUE) => 1,
-      $status === 'offered' => 2,
+      in_array($status, ['offered', 'available'], TRUE) => 2,
       $status === 'lead' => 3,
       (!empty($row['completed_at']) || $status === 'completed') => 4,
       default => 5,

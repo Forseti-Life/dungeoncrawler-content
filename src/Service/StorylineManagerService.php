@@ -7921,7 +7921,10 @@ class StorylineManagerService {
         : [];
       $context = $this->buildStorylineQuestGenerationContext($storyline_data, $storyline, $link, []);
       $context['storyline_id'] = $storyline_id;
-      $context['initial_status'] = 'locked';
+      $context['initial_status'] = $this->resolvePublishedStorylineQuestInitialStatus(
+        $storyline_data,
+        $template_id,
+      );
       $quest = $generator->generateQuestFromTemplate($template_id, $campaign_id, $context);
       $location_mappings = is_array($storyline_data['metadata']['campaign_attachment']['room_mappings'] ?? NULL)
         ? $storyline_data['metadata']['campaign_attachment']['room_mappings']
@@ -7933,6 +7936,48 @@ class StorylineManagerService {
       ));
     }
     $this->synchronizeCampaignValidationIndexes($campaign_id, $storyline_id);
+  }
+
+  /**
+   * Preserve the authored availability of one published storyline quest.
+   */
+  private function resolvePublishedStorylineQuestInitialStatus(
+    array $storyline_data,
+    string $quest_id,
+  ): string {
+    $quest_id = trim($quest_id);
+    foreach ((array) ($storyline_data['questline']['quest_nodes'] ?? []) as $node) {
+      if (!is_array($node) || trim((string) ($node['quest_id'] ?? '')) !== $quest_id) {
+        continue;
+      }
+      return $this->normalizePublishedStorylineQuestInitialStatus(
+        (string) ($node['status'] ?? ''),
+        $quest_id,
+      );
+    }
+    $link = $storyline_data['linked_quests'][$quest_id] ?? NULL;
+    if (is_array($link)) {
+      return $this->normalizePublishedStorylineQuestInitialStatus(
+        (string) ($link['status'] ?? ''),
+        $quest_id,
+      );
+    }
+    return 'locked';
+  }
+
+  private function normalizePublishedStorylineQuestInitialStatus(
+    string $status,
+    string $quest_id,
+  ): string {
+    $status = strtolower(trim($status));
+    if (in_array($status, ['available', 'active', 'locked'], TRUE)) {
+      return $status;
+    }
+    throw new \RuntimeException(sprintf(
+      'Published storyline quest %s has invalid initial status "%s".',
+      $quest_id,
+      $status,
+    ));
   }
 
   /**
