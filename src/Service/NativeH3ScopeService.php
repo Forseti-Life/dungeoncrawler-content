@@ -78,6 +78,35 @@ class NativeH3ScopeService {
   }
 
   /**
+   * Build movement scope from an actor position already resolved by the caller.
+   */
+  public function forResolvedActor(
+    int $campaign_id,
+    array $actor_position,
+    int $display_resolution = 14,
+    ?H3ScopeBudget $budget = NULL,
+    bool $full_district = FALSE,
+  ): ?array {
+    $required = ['id', 'instance_id', 'h3_index', 'dungeon_id', 'room_id', 'q', 'r', 'level_q', 'level_r'];
+    foreach ($required as $key) {
+      if (!array_key_exists($key, $actor_position)) {
+        throw new \InvalidArgumentException(sprintf('Resolved actor scope is missing %s.', $key));
+      }
+    }
+    return $this->buildActorScope(
+      $campaign_id,
+      (string) $actor_position['dungeon_id'],
+      (int) $actor_position['id'],
+      $display_resolution,
+      $budget,
+      FALSE,
+      FALSE,
+      $full_district,
+      $actor_position,
+    );
+  }
+
+  /**
    * Build the actor-centered native H3 scope.
    */
   private function buildActorScope(
@@ -89,6 +118,7 @@ class NativeH3ScopeService {
     bool $playable_only,
     bool $follow_actor_dungeon,
     bool $full_district = FALSE,
+    ?array $resolved_actor = NULL,
   ): ?array {
     $dungeons = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['campaign_id', 'dungeon_id', 'world_id', 'level_id', 'map_context_id'])
@@ -98,19 +128,32 @@ class NativeH3ScopeService {
       || (int) ($dungeons[0]['campaign_id'] ?? 0) !== $campaign_id) {
       throw new \RuntimeException(sprintf('Campaign %d dungeon %s is missing or ambiguous.', $campaign_id, $dungeon_id));
     }
-    $actor_query = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'instance_id', 'position_h3', 'position_world_id', 'position_level_id'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('id', $actor_id);
-    if ($playable_only) {
-      $actor_query->condition('is_active', 1)->condition('type', 'pc');
+    if ($resolved_actor !== NULL) {
+      $actor = [
+        'id' => (int) $resolved_actor['id'],
+        'instance_id' => (string) $resolved_actor['instance_id'],
+        'position_h3' => strtolower((string) $resolved_actor['h3_index']),
+        'position_world_id' => (string) ($resolved_actor['world_id'] ?? ''),
+        'position_level_id' => (int) ($resolved_actor['level_id'] ?? 0),
+      ];
+      $native = $resolved_actor;
     }
-    $actor = $actor_query->execute()->fetchAssoc();
+    else {
+      $actor_query = $this->database->select('dc_campaign_characters', 'c')
+        ->fields('c', ['id', 'instance_id', 'position_h3', 'position_world_id', 'position_level_id'])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('id', $actor_id);
+      if ($playable_only) {
+        $actor_query->condition('is_active', 1)->condition('type', 'pc');
+      }
+      $actor = $actor_query->execute()->fetchAssoc();
+      $h3 = strtolower(trim((string) ($actor['position_h3'] ?? '')));
+      $native = $h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3) : NULL;
+    }
     $h3 = strtolower(trim((string) ($actor['position_h3'] ?? '')));
-    if (!is_array($actor) || trim((string) $actor['instance_id']) === '' || $h3 === '') {
+    if (trim((string) $actor['instance_id']) === '' || $h3 === '') {
       throw new \RuntimeException(sprintf('Campaign %d actor %d has no authoritative H3 position.', $campaign_id, $actor_id));
     }
-    $native = (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3);
     if (!is_array($native)) {
       throw new \RuntimeException(sprintf('Campaign %d actor %d H3 %s is unavailable.', $campaign_id, $actor_id, $h3));
     }
@@ -120,7 +163,7 @@ class NativeH3ScopeService {
 
     $combat_position = FALSE;
     $game = $this->runtimeState->loadGameState($campaign_id);
-    if (is_array($game) && strtolower((string) ($game['phase'] ?? '')) === 'encounter'
+    if ($resolved_actor === NULL && is_array($game) && strtolower((string) ($game['phase'] ?? '')) === 'encounter'
       && ($game['encounter_context']['mode'] ?? '') !== 'room_scene') {
       $encounter_id = (int) ($game['encounter_id'] ?? 0);
       $encounter = $encounter_id > 0 ? $this->encounters->tryGetState($encounter_id) : NULL;

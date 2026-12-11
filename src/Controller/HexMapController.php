@@ -919,6 +919,10 @@ class HexMapController extends ControllerBase {
       $visual_map_state = $this->annotateNativeH3Chunks($visual_map_state, $h3_scope);
       $visual_map_state['map_meta']['h3_scope'] = [
         'h3_index_res14' => $h3_scope['h3_index_res14'],
+        'dungeon_id' => (string) ($h3_scope['dungeon_id'] ?? ''),
+        'room_id' => (string) ($h3_scope['room_id'] ?? ''),
+        'world_id' => (string) ($h3_scope['world_id'] ?? ''),
+        'level_id' => (int) ($h3_scope['level_id'] ?? 0),
         'h3_chunk_res11' => $h3_scope['h3_chunk_res11'],
         'chunks' => $h3_scope['chunks'],
         'display_resolution' => $h3_scope['display_resolution'],

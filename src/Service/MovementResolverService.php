@@ -209,15 +209,33 @@ class MovementResolverService {
         $object_blocked = ($owners[$level_key]['object_blocked'] ?? FALSE)
           || $this->hexObjectsBlockMovement($local_by_cell[$cell]);
         if (!isset($owners[$level_key]) || $room_size < $owners[$level_key]['room_size']) {
+          $local_hex = $local_by_cell[$cell];
+          $terrain_type = $this->resolveHexTerrainType($local_hex);
           $owners[$level_key] = [
             'room_key' => $key,
             'room_size' => $room_size,
-            'local_hex' => ['q' => $local_by_cell[$cell]['q'], 'r' => $local_by_cell[$cell]['r']],
+            'local_hex' => ['q' => $local_hex['q'], 'r' => $local_hex['r']],
             'h3_index_res14' => $cell,
             'dungeon_id' => $dungeon_id,
+            'hex' => $local_hex,
+            'elevation_ft' => (float) ($local_hex['elevation_ft'] ?? 0),
+            'terrain_type' => $terrain_type,
           ];
         }
         $owners[$level_key]['object_blocked'] = $object_blocked;
+        $owner = $owners[$level_key];
+        $movement_scope = $prepared_rooms[$owner['room_key']]['movement'];
+        $local_key = (int) $owner['local_hex']['q'] . ':' . (int) $owner['local_hex']['r'];
+        $local_hex = $owner['hex'];
+        $terrain_blocked = !empty($local_hex['passable'])
+          ? FALSE
+          : in_array((string) $owner['terrain_type'], self::IMPASSABLE_TERRAIN_TYPES, TRUE);
+        if (array_key_exists('passable', $local_hex)) {
+          $terrain_blocked = empty($local_hex['passable']);
+        }
+        $owners[$level_key]['passable'] = !$object_blocked
+          && !isset($movement_scope['blocked_hexes'][$local_key])
+          && !$terrain_blocked;
       }
     }
     return [
@@ -248,8 +266,9 @@ class MovementResolverService {
     $destination = [
       'room_id' => $resolved['room']['room_id'],
       'local_hex' => $resolved['local_hex'],
-      'passable' => empty($resolved['object_blocked'])
-        && $this->isPassable($resolved['local_hex'], $resolved['room']['movement']),
+      'passable' => array_key_exists('passable', $resolved)
+        ? (bool) $resolved['passable']
+        : (empty($resolved['object_blocked']) && $this->isPassable($resolved['local_hex'], $resolved['room']['movement'])),
     ];
     if (isset($resolved['h3_index_res14'])) {
       $destination['h3_index_res14'] = $resolved['h3_index_res14'];
@@ -267,6 +286,7 @@ class MovementResolverService {
         'h3_index_res14' => $owner['h3_index_res14'],
         'dungeon_id' => $owner['dungeon_id'],
         'object_blocked' => $owner['object_blocked'],
+        'passable' => $owner['passable'] ?? NULL,
       ];
     }
     $key = RoomPlacementContainment::innermostAtHex($scope['footprints'], $level_hex);
@@ -740,6 +760,10 @@ class MovementResolverService {
    */
   public function isPassable(array $hex, array $dungeon_data): bool {
     if (($dungeon_data['__scope_type'] ?? '') === 'level_movement') {
+      $owner = $dungeon_data['indexed_owners'][$hex['q'] . ':' . $hex['r']] ?? NULL;
+      if (is_array($owner) && array_key_exists('passable', $owner)) {
+        return (bool) $owner['passable'];
+      }
       return $this->resolveLevelMovementDestination($hex, $dungeon_data)['passable'] ?? FALSE;
     }
     $scope = $this->normalizeMovementScope($dungeon_data);
@@ -1230,6 +1254,10 @@ class MovementResolverService {
    */
   protected function findHex(array $hex, array $dungeon_data): ?array {
     if (($dungeon_data['__scope_type'] ?? '') === 'level_movement') {
+      $owner = $dungeon_data['indexed_owners'][$hex['q'] . ':' . $hex['r']] ?? NULL;
+      if (is_array($owner) && isset($owner['hex'])) {
+        return $owner['hex'];
+      }
       $resolved = $this->resolveLevelMovementRoom($hex, $dungeon_data);
       if ($resolved === NULL) {
         return NULL;

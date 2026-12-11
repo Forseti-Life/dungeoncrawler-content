@@ -614,6 +614,10 @@ class CampaignInitializationService {
         $package,
         $now,
       );
+      $this->publishedDistrictCopy->queueAdjacentDistrictCopies(
+        $campaign_id,
+        (string) $package['source_dungeon_id'],
+      );
       $entrance_room_id = (string) $copy['active_room_id'];
       $this->logTrustedCopyStage($operation_uuid, $campaign_id, $phase, $stage_started_at);
       $stage_started_at = hrtime(TRUE);
@@ -924,6 +928,54 @@ class CampaignInitializationService {
     $runtime_dungeon_id = trim((string) ($runtime_dungeon_id ?? ''));
     if ($runtime_dungeon_id === '') {
       $runtime_dungeon_id = $this->uuid->generate();
+    }
+    if (($published['aggregate']['kind'] ?? 'dungeon') === 'district') {
+      if ($this->publishedDistrictCopy === NULL) {
+        throw new \RuntimeException('Published district copy service is required.');
+      }
+      $package = $this->publishedDistrictCopy->loadPublishedSource($published['source']);
+      if (!is_array($package)) {
+        throw new \RuntimeException('published_district_copy_package_missing');
+      }
+      $transaction = $this->database->startTransaction('published_district_campaign_copy');
+      try {
+        $copy = $this->publishedDistrictCopy->copyIntoCampaign(
+          $campaign_id,
+          $runtime_dungeon_id,
+          $package,
+          $now,
+        );
+        $this->publishedDistrictCopy->queueAdjacentDistrictCopies(
+          $campaign_id,
+          (string) $package['source_dungeon_id'],
+        );
+        unset($transaction);
+      }
+      catch (\Throwable $exception) {
+        $transaction->rollBack();
+        throw $exception;
+      }
+      $row = $this->database->select('dc_campaign_maps', 'm')
+        ->fields('m', ['dungeon_data'])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('dungeon_id', $runtime_dungeon_id)
+        ->range(0, 1)
+        ->execute()
+        ->fetchField();
+      $dungeon_data = json_decode((string) $row, TRUE, 512, JSON_THROW_ON_ERROR);
+      $room_context = [
+        'rooms' => $copy['rooms'],
+        'rooms_by_placement_id' => $copy['rooms_by_placement_id'],
+      ];
+      return [
+        'published' => $published,
+        'runtime_dungeon_id' => $runtime_dungeon_id,
+        'dungeon_data' => $dungeon_data,
+        'rooms' => $copy['rooms'],
+        'rooms_by_placement_id' => $copy['rooms_by_placement_id'],
+        'connections' => [],
+        'room_context' => $room_context,
+      ];
     }
 
     $transaction = $this->database->startTransaction('published_dungeon_campaign_projection');

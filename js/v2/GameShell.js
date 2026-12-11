@@ -2807,6 +2807,45 @@ export class GameShell {
     }
 
     this._syncActiveRoomAuthorityFromRuntimePayload();
+    const authoritativeScope = this.mapVisualState?.map_meta?.h3_scope;
+    const authoritativeMapId = String(
+      authoritativeScope?.dungeon_id
+      || this.dungeonData?.map_id
+      || this.dungeonData?.dungeon_id
+      || ''
+    ).trim();
+    const authoritativeRoomId = String(
+      authoritativeScope?.room_id
+      || this.mapVisualState?.map_meta?.active_room_id
+      || this.activeRoomId
+      || ''
+    ).trim();
+    if (authoritativeMapId) {
+      this.launchContext = {
+        ...(this.launchContext || {}),
+        map_id: authoritativeMapId,
+        room_id: authoritativeRoomId || this.launchContext?.room_id || '',
+      };
+      if (typeof window !== 'undefined' && window.history?.replaceState && window.location) {
+        const params = new URLSearchParams(window.location.search);
+        params.set('map_id', authoritativeMapId);
+        if (authoritativeRoomId) {
+          params.set('room_id', authoritativeRoomId);
+        }
+        params.delete('dungeon_level_id');
+        window.history.replaceState(
+          {},
+          '',
+          `${window.location.pathname}?${params.toString()}${window.location.hash || ''}`,
+        );
+      }
+      console.info('[GameShell] authoritative district synchronized', {
+        mapId: authoritativeMapId,
+        roomId: authoritativeRoomId,
+        worldId: authoritativeScope?.world_id || null,
+        levelId: authoritativeScope?.level_id ?? null,
+      });
+    }
     this._chatHistoryLoaded = false;
     this._emitInitialRoomState();
     this._syncActiveRoomEntities(this.activeRoomId);

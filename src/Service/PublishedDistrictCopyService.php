@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Queue\QueueFactory;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
@@ -14,10 +16,13 @@ use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 final class PublishedDistrictCopyService {
 
   public const PACKAGE_SCHEMA_VERSION = 'published-district-copy-package-v1';
+  public const QUEUE_ID = 'dungeoncrawler_content.adjacent_district_copy';
 
   public function __construct(
     private readonly Connection $database,
     private readonly CanonicalRoomProjectionService $projection,
+    private readonly UuidInterface $uuid,
+    private readonly QueueFactory $queueFactory,
   ) {}
 
   /**
@@ -344,6 +349,271 @@ final class PublishedDistrictCopyService {
       'launch_slice_room_ids' => [$surface_id],
       'canonical_graph_version' => (string) $package['source_version_id'],
       'campaign_graph_version' => 'campaign-copy:' . $runtime_dungeon_id,
+    ];
+  }
+
+  /**
+   * Queue every district directly connected to a copied campaign district.
+   *
+   * @return int
+   *   Number of queued items.
+   */
+  public function queueAdjacentDistrictCopies(
+    int $campaign_id,
+    string $source_dungeon_id,
+  ): int {
+    if ($campaign_id <= 0 || trim($source_dungeon_id) === '') {
+      return 0;
+    }
+    $source_dungeon_id = trim($source_dungeon_id);
+    $source_map_count = (int) $this->database->select('dc_campaign_maps', 'm')
+      ->condition('campaign_id', $campaign_id)
+      ->condition('source_dungeon_id', $source_dungeon_id)
+      ->countQuery()
+      ->execute()
+      ->fetchField();
+    if ($source_map_count !== 1) {
+      throw new \RuntimeException(sprintf(
+        'Campaign %d requires one copied source district %s before adjacency preloading.',
+        $campaign_id,
+        $source_dungeon_id,
+      ));
+    }
+    $rows = $this->database->select('dungeoncrawler_content_connections', 'c')
+      ->fields('c', [
+        'connection_id',
+        'dungeon_id',
+        'to_dungeon_id',
+        'direction',
+        'world_id',
+        'from_level_id',
+        'to_level_id',
+        'from_h3_index_res14',
+        'to_h3_index_res14',
+      ])
+      ->condition('to_dungeon_id', NULL, 'IS NOT NULL')
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    $queue = $this->queueFactory->get(self::QUEUE_ID);
+    $queued = [];
+    foreach ($rows as $row) {
+      $from_source = trim((string) ($row['dungeon_id'] ?? ''));
+      $to_source = trim((string) ($row['to_dungeon_id'] ?? ''));
+      if ($from_source === $source_dungeon_id) {
+        $queued[$from_source . ':' . $to_source . ':' . (string) $row['connection_id']] = [
+          'campaign_id' => $campaign_id,
+          'copied_source_dungeon_id' => $source_dungeon_id,
+          'target_source_dungeon_id' => $to_source,
+          'connection_id' => (string) $row['connection_id'],
+        ];
+      }
+      elseif ($to_source === $source_dungeon_id
+        && strtolower(trim((string) ($row['direction'] ?? 'bidirectional'))) === 'bidirectional') {
+        $queued[$from_source . ':' . $to_source . ':' . (string) $row['connection_id']] = [
+          'campaign_id' => $campaign_id,
+          'copied_source_dungeon_id' => $source_dungeon_id,
+          'target_source_dungeon_id' => $from_source,
+          'connection_id' => (string) $row['connection_id'],
+        ];
+      }
+    }
+    foreach ($queued as $item) {
+      $queue->createItem($item);
+    }
+    return count($queued);
+  }
+
+  /**
+   * Queue connected districts using a campaign runtime dungeon identity.
+   *
+   * @return int
+   *   Number of queued items.
+   */
+  public function queueAdjacentDistrictCopiesForRuntime(
+    int $campaign_id,
+    string $runtime_dungeon_id,
+  ): int {
+    $runtime_dungeon_id = trim($runtime_dungeon_id);
+    $rows = $this->database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['source_dungeon_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('dungeon_id', $runtime_dungeon_id)
+      ->range(0, 2)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($rows) !== 1 || trim((string) $rows[0]['source_dungeon_id']) === '') {
+      throw new \RuntimeException(sprintf(
+        'Campaign %d runtime district %s has no unique published source.',
+        $campaign_id,
+        $runtime_dungeon_id,
+      ));
+    }
+    return $this->queueAdjacentDistrictCopies(
+      $campaign_id,
+      (string) $rows[0]['source_dungeon_id'],
+    );
+  }
+
+  /**
+   * Process one queued adjacent district copy.
+   */
+  public function processAdjacentDistrictCopy(array $item): void {
+    $campaign_id = (int) ($item['campaign_id'] ?? 0);
+    $copied_source = trim((string) ($item['copied_source_dungeon_id'] ?? ''));
+    $target_source = trim((string) ($item['target_source_dungeon_id'] ?? ''));
+    $connection_id = trim((string) ($item['connection_id'] ?? ''));
+    if ($campaign_id <= 0 || $copied_source === '' || $target_source === '' || $connection_id === '') {
+      throw new \InvalidArgumentException('Adjacent district copy queue payload is invalid.');
+    }
+    $connector = $this->database->select('dungeoncrawler_content_connections', 'c')
+      ->fields('c')
+      ->condition('connection_id', $connection_id)
+      ->range(0, 2)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($connector) !== 1) {
+      throw new \RuntimeException(sprintf(
+        'Adjacent district copy connector %s is missing or ambiguous.',
+        $connection_id,
+      ));
+    }
+    $row = $connector[0];
+    $from_source = trim((string) $row['dungeon_id']);
+    $to_source = trim((string) $row['to_dungeon_id']);
+    if (
+      !in_array($copied_source, [$from_source, $to_source], TRUE)
+      || !in_array($target_source, [$from_source, $to_source], TRUE)
+      || $copied_source === $target_source
+    ) {
+      throw new \RuntimeException(sprintf(
+        'Adjacent district copy connector %s does not match queued source identities.',
+        $connection_id,
+      ));
+    }
+
+    $target_runtime = $this->database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['dungeon_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('source_dungeon_id', $target_source)
+      ->range(0, 2)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($target_runtime) > 1) {
+      throw new \RuntimeException(sprintf(
+        'Campaign %d has multiple copied districts for source %s.',
+        $campaign_id,
+        $target_source,
+      ));
+    }
+    $target_package = $this->loadPublishedSource([
+      'kind' => 'published_dungeon',
+      'dungeon_id' => $target_source,
+    ]);
+    if (!is_array($target_package)) {
+      throw new \RuntimeException('published_district_copy_target_not_district:' . $target_source);
+    }
+    if ($target_runtime === []) {
+      $target_runtime_dungeon_id = $this->uuid->generate();
+      $target_copy = $this->copyIntoCampaign(
+        $campaign_id,
+        $target_runtime_dungeon_id,
+        $target_package,
+        time(),
+      );
+      $target_surface_id = (string) $target_copy['active_room_id'];
+    }
+    else {
+      $target_runtime_dungeon_id = (string) $target_runtime[0]['dungeon_id'];
+      $target_surface_id = (string) $target_package['surface_id'];
+    }
+
+    $copied = $this->copiedDistrictForSource($campaign_id, $copied_source);
+    $from_is_copied = $copied_source === $from_source;
+    $from_runtime_dungeon_id = $from_is_copied
+      ? $copied['runtime_dungeon_id']
+      : $target_runtime_dungeon_id;
+    $to_runtime_dungeon_id = $from_is_copied
+      ? $target_runtime_dungeon_id
+      : $copied['runtime_dungeon_id'];
+    $from_surface_id = $from_is_copied
+      ? $copied['surface_id']
+      : $target_surface_id;
+    $to_surface_id = $from_is_copied
+      ? $target_surface_id
+      : $copied['surface_id'];
+    $now = time();
+    $this->database->merge('dc_campaign_connections')
+      ->keys([
+        'campaign_id' => $campaign_id,
+        'connection_id' => $connection_id,
+      ])
+      ->fields([
+        'dungeon_id' => $from_runtime_dungeon_id,
+        'to_dungeon_id' => $to_runtime_dungeon_id,
+        'world_id' => $row['world_id'] ?? NULL,
+        'from_level_id' => isset($row['from_level_id']) ? (int) $row['from_level_id'] : NULL,
+        'to_level_id' => isset($row['to_level_id']) ? (int) $row['to_level_id'] : NULL,
+        'from_room_id' => $from_surface_id,
+        'to_room_id' => $to_surface_id,
+        'from_hex_q' => isset($row['from_hex_q']) ? (int) $row['from_hex_q'] : NULL,
+        'from_hex_r' => isset($row['from_hex_r']) ? (int) $row['from_hex_r'] : NULL,
+        'to_hex_q' => isset($row['to_hex_q']) ? (int) $row['to_hex_q'] : NULL,
+        'to_hex_r' => isset($row['to_hex_r']) ? (int) $row['to_hex_r'] : NULL,
+        'from_h3_index_res14' => strtolower(trim((string) ($row['from_h3_index_res14'] ?? ''))),
+        'to_h3_index_res14' => strtolower(trim((string) ($row['to_h3_index_res14'] ?? ''))),
+        'direction' => (string) ($row['direction'] ?? 'bidirectional'),
+        'kind' => (string) ($row['kind'] ?? 'stairs'),
+        'state' => (string) ($row['state'] ?? $row['default_state'] ?? 'open'),
+        'trap_data' => $row['trap_data'] ?? NULL,
+        'lock_data' => $row['lock_data'] ?? NULL,
+        'requirements_data' => $row['requirements_data'] ?? NULL,
+        'description' => (string) ($row['description'] ?? ''),
+        'travel_cost' => (int) ($row['travel_cost'] ?? 0),
+        'is_discovered' => 1,
+        'is_passable' => 1,
+        'source_connection_id' => $connection_id,
+        'updated' => $now,
+      ])
+      ->insertFields([
+        'campaign_id' => $campaign_id,
+        'connection_id' => $connection_id,
+        'created' => $now,
+      ])
+      ->execute();
+    $this->queueAdjacentDistrictCopies($campaign_id, $target_source);
+  }
+
+  /**
+   * Resolve one campaign runtime district copied from a canonical source.
+   *
+   * @return array{runtime_dungeon_id:string,surface_id:string}
+   */
+  private function copiedDistrictForSource(int $campaign_id, string $source_dungeon_id): array {
+    $rows = $this->database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['dungeon_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('source_dungeon_id', $source_dungeon_id)
+      ->range(0, 2)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($rows) !== 1) {
+      throw new \RuntimeException(sprintf(
+        'Campaign %d requires one copied district for source %s; found %d.',
+        $campaign_id,
+        $source_dungeon_id,
+        count($rows),
+      ));
+    }
+    $package = $this->loadPublishedSource([
+      'kind' => 'published_dungeon',
+      'dungeon_id' => $source_dungeon_id,
+    ]);
+    if (!is_array($package)) {
+      throw new \RuntimeException('published_district_copy_source_not_district:' . $source_dungeon_id);
+    }
+    return [
+      'runtime_dungeon_id' => (string) $rows[0]['dungeon_id'],
+      'surface_id' => (string) $package['surface_id'],
     ];
   }
 

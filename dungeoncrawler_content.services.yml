@@ -442,6 +442,7 @@ services:
       - '@dungeoncrawler_content.native_h3_scope'
       - '@dungeoncrawler_content.movement_resolver'
       - '@dungeoncrawler_content.connector_definition_service'
+      - '@dungeoncrawler_content.published_district_copy'
 
   dungeoncrawler_content.native_h3_district_loader:
     class: Drupal\dungeoncrawler_content\Service\NativeH3DistrictLoader
@@ -827,6 +828,8 @@ services:
     arguments:
       - '@database'
       - '@dungeoncrawler_content.canonical_room_projection'
+      - '@uuid'
+      - '@queue'
 
   dungeoncrawler_content.runtime_canonical_room:
     class: Drupal\dungeoncrawler_content\Service\Generation\RuntimeCanonicalRoomService

@@ -1046,8 +1046,11 @@ class GameCoordinatorService {
   }
 
   public function getAuthoritativeLaunchState(int $campaign_id, ?string $actor_id = NULL, ?int $character_id = NULL): array {
+    $overall_started_at = hrtime(true);
     $this->assertCampaignLaunchable($campaign_id);
+    $stage_started_at = hrtime(true);
     $prepared = $this->prepareScopedFullStateContext($campaign_id, $actor_id, $character_id);
+    $prepare_ms = round((hrtime(true) - $stage_started_at) / 1000000, 2);
     if ($prepared === NULL) {
       return $this->errorResponse('Campaign dungeon data not found.');
     }
@@ -1056,6 +1059,7 @@ class GameCoordinatorService {
     $game_state = $prepared['game_state'];
     $resolved_actor_id = $prepared['actor_id'];
 
+    $stage_started_at = hrtime(true);
     $response = $this->buildFullStateResponse(
       $campaign_id,
       $dungeon_data,
@@ -1063,6 +1067,7 @@ class GameCoordinatorService {
       TRUE,
       $resolved_actor_id !== '' ? $resolved_actor_id : NULL
     );
+    $build_response_ms = round((hrtime(true) - $stage_started_at) / 1000000, 2);
 
     if (!$this->hasAuthoritativeLaunchState($dungeon_data, $game_state)) {
       $this->logger->error(
@@ -1078,6 +1083,14 @@ class GameCoordinatorService {
       return $this->errorResponse('Failed to materialize authoritative launch state.', $game_state);
     }
 
+    $this->logger->notice('Authoritative launch state timing: campaign=@campaign_id actor=@actor_id character_id=@character_id total_ms=@total_ms prepare_ms=@prepare_ms build_response_ms=@build_response_ms', [
+      '@campaign_id' => $campaign_id,
+      '@actor_id' => (string) ($actor_id ?? ''),
+      '@character_id' => (int) ($character_id ?? 0),
+      '@total_ms' => round((hrtime(true) - $overall_started_at) / 1000000, 2),
+      '@prepare_ms' => $prepare_ms,
+      '@build_response_ms' => $build_response_ms,
+    ]);
     return $response;
   }
 
@@ -3539,11 +3552,14 @@ class GameCoordinatorService {
     bool $materialize_initial_room_entry,
     ?string $actor_id = NULL
   ): array {
+    $overall_started_at = hrtime(true);
+    $stage_started_at = hrtime(true);
     $initial_events = [];
     $warmup_state_changed = FALSE;
     if ($materialize_initial_room_entry) {
       $had_game_state = isset($dungeon_data['game_state']) && is_array($dungeon_data['game_state']);
       $bootstrap_events = $this->bootstrapInitialRoomEntry($campaign_id, $dungeon_data, $game_state);
+      $initial_room_entry_ms = round((hrtime(true) - $stage_started_at) / 1000000, 2);
       if ($bootstrap_events !== []) {
         $game_state['event_log_cursor'] = max(array_map(
           static fn (array $event): int => (int) ($event['id'] ?? 0),
@@ -3576,14 +3592,32 @@ class GameCoordinatorService {
       }
     }
     else {
+      $initial_room_entry_ms = 0.0;
       $this->synchronizeActiveRoomAuthority($game_state, $dungeon_data);
       $initial_events = $this->collectUnseenInitialEvents($dungeon_data, $game_state, FALSE);
     }
 
+    $stage_started_at = hrtime(true);
     $phase = $game_state['phase'] ?? self::DEFAULT_ACTIVE_PHASE;
     $handler = $this->getPhaseHandler($phase);
     $action_contract = $this->buildActionContract($handler, $game_state, $dungeon_data, $actor_id);
+    $action_contract_ms = round((hrtime(true) - $stage_started_at) / 1000000, 2);
+    $stage_started_at = hrtime(true);
+    $available_actions = $handler
+      ? $handler->getAvailableActions($game_state, $dungeon_data, $actor_id)
+      : [];
+    $available_actions_ms = round((hrtime(true) - $stage_started_at) / 1000000, 2);
     $event_cursor = (int) ($game_state['event_log_cursor'] ?? 0);
+
+    $this->logger->notice('Coordinator full-state timing: campaign=@campaign_id actor=@actor_id total_ms=@total_ms initial_room_entry_ms=@initial_room_entry_ms action_contract_ms=@action_contract_ms available_actions_ms=@available_actions_ms phase=@phase', [
+      '@campaign_id' => $campaign_id,
+      '@actor_id' => (string) ($actor_id ?? ''),
+      '@total_ms' => round((hrtime(true) - $overall_started_at) / 1000000, 2),
+      '@initial_room_entry_ms' => $initial_room_entry_ms,
+      '@action_contract_ms' => $action_contract_ms,
+      '@available_actions_ms' => $available_actions_ms,
+      '@phase' => $phase,
+    ]);
 
     return [
       'success' => TRUE,
@@ -3592,9 +3626,7 @@ class GameCoordinatorService {
       'event_log_cursor' => $event_cursor,
       'game_state' => $this->buildClientGameState($game_state),
       'phase' => $phase,
-      'available_actions' => $handler
-        ? $handler->getAvailableActions($game_state, $dungeon_data, $actor_id)
-        : [],
+      'available_actions' => $available_actions,
       'action_contract' => $action_contract,
       'legal_intents' => $handler ? $handler->getLegalIntents() : [],
       'state_version' => $game_state['state_version'] ?? 1,

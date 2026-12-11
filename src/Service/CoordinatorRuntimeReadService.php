@@ -120,7 +120,13 @@ class CoordinatorRuntimeReadService {
       NULL,
       TRUE,
       1,
-      NULL
+      NULL,
+      FALSE,
+      [
+        'trace_id' => 'full_state',
+        'source' => 'full_state',
+        'bypass_active_room_sync' => TRUE,
+      ]
     );
     if (!is_array($dungeon_data)) {
       return NULL;

@@ -462,7 +462,24 @@ class CampaignEntityController extends ControllerBase {
         if (!is_array($authoritative_position)) {
           throw new \RuntimeException('The actor has no valid hex position.');
         }
+        if (strtolower((string) $authoritative_position['h3_index']) !== $start_h3) {
+          return new JsonResponse([
+            'success' => FALSE,
+            'code' => 'stale_position',
+            'error' => 'The actor moved after the client selected its destination.',
+          ], 409);
+        }
+        if ((string) $authoritative_position['dungeon_id'] !== $dungeon_id) {
+          return new JsonResponse([
+            'success' => FALSE,
+            'code' => 'stale_scope',
+            'error' => 'The loaded map no longer matches the actor position.',
+          ], 409);
+        }
         $authoritative_position['id'] = (int) $entity['id'];
+        $authoritative_position['instance_id'] = $instance_id;
+        $authoritative_position['world_id'] = (string) ($entity['position_world_id'] ?? '');
+        $authoritative_position['level_id'] = (int) ($entity['position_level_id'] ?? 0);
         $planned_route = $this->nativeMovement->planMove(
           $campaign_id,
           $instance_id,
@@ -487,6 +504,9 @@ class CampaignEntityController extends ControllerBase {
           ], str_ends_with($code, 'scope') || str_ends_with($code, 'position') ? 409 : 422);
         }
         $mark('route_plan');
+        foreach ((array) ($planned_route['stage_timings_ms'] ?? []) as $stage => $milliseconds) {
+          $timings['plan_' . $stage] = (float) $milliseconds;
+        }
         $destination = $planned_route['destination'];
         $destination_h3 = strtolower(trim((string) (
           $destination['h3_index_res14']
@@ -496,21 +516,7 @@ class CampaignEntityController extends ControllerBase {
         if ($destination_h3 !== '') {
           $target_h3 = $destination_h3;
         }
-        $native_position = (new \Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver($this->database))
-          ->findH3($campaign_id, $target_h3);
-        if (!is_array($native_position)) {
-          $movement_log(
-            'error',
-            'Move target resolution failed: @move_id campaign=@campaign_id actor=@actor_id target=@target_h3',
-          );
-          throw new \RuntimeException(sprintf(
-            'Campaign %d target H3 %s has no canonical native position.',
-            $campaign_id,
-            $target_h3
-          ));
-        }
-        $mark('native_resolve');
-        $native_position = array_merge($destination, $native_position);
+        $native_position = $destination;
         $new_state_data = [
           'placement' => [
             'h3_index_res14' => (string) $target_h3,
@@ -518,8 +524,8 @@ class CampaignEntityController extends ControllerBase {
             'level_id' => (int) ($native_position['level_id'] ?? 0),
             'room_id' => (string) ($native_position['room_id'] ?? ''),
             'hex' => [
-              'q' => (int) ($native_position['q'] ?? 0),
-              'r' => (int) ($native_position['r'] ?? 0),
+              'q' => (int) ($native_position['local_hex']['q'] ?? 0),
+              'r' => (int) ($native_position['local_hex']['r'] ?? 0),
               'h3_index_res14' => (string) $target_h3,
             ],
           ],
@@ -540,38 +546,16 @@ class CampaignEntityController extends ControllerBase {
         unset($merged_state['position']);
         $update_fields['state_data'] = json_encode($merged_state, JSON_UNESCAPED_UNICODE);
 
-        $hot_columns = $this->extractHotColumnsFromStateData($new_state_data, $location_ref);
         if ($target_h3 !== NULL) {
           $update_fields['position_h3'] = $target_h3;
           $update_fields['position_world_id'] = (string) ($native_position['world_id'] ?? '');
           $update_fields['position_level_id'] = (int) ($native_position['level_id'] ?? 0);
         }
-        
-        // Update other hot columns if provided.
-        if ($hot_columns['hp_current'] !== 0 || $hot_columns['hp_max'] !== 0) {
-          $update_fields['hp_current'] = $hot_columns['hp_current'];
-          $update_fields['hp_max'] = $hot_columns['hp_max'];
-        }
-        if ($hot_columns['armor_class'] !== 10) {
-          $update_fields['armor_class'] = $hot_columns['armor_class'];
-        }
-        if ($hot_columns['experience_points'] !== 0) {
-          $update_fields['experience_points'] = $hot_columns['experience_points'];
-        }
       }
-      $response_path = [];
-      if ($target_h3 !== NULL) {
-        foreach ((array) ($planned_route['h3_path'] ?? []) as $step) {
-          $step_h3 = strtolower(trim((string) ($step['h3_index_res14'] ?? '')));
-          if ($step_h3 === '') {
-            throw new \RuntimeException(sprintf(
-              'Campaign %d movement path contains an invalid H3.',
-              $campaign_id
-            ));
-          }
-          $response_path[] = $step_h3;
-        }
-      }
+      $response_path = array_values(array_map(
+        static fn(array $step): string => strtolower((string) $step['h3_index_res14']),
+        (array) ($planned_route['h3_path'] ?? [])
+      ));
       $mark('path_project');
       $move_transaction = $this->database->startTransaction('campaign_entity_move');
       try {
@@ -600,7 +584,11 @@ class CampaignEntityController extends ControllerBase {
           $this->actorRuntimeState->updateActorPlacement(
             $campaign_id,
             $instance_id,
-            $native_position + ['h3_index_res14' => $target_h3],
+            $native_position + [
+              'h3_index_res14' => $target_h3,
+              'q' => (int) ($native_position['local_hex']['q'] ?? 0),
+              'r' => (int) ($native_position['local_hex']['r'] ?? 0),
+            ],
           );
         }
       }
@@ -618,6 +606,14 @@ class CampaignEntityController extends ControllerBase {
           'timings' => json_encode($timings, JSON_UNESCAPED_SLASHES),
         ]
       );
+      if (str_starts_with($e->getMessage(), 'district_transition_loading:')) {
+        return new JsonResponse([
+          'success' => FALSE,
+          'code' => 'district_loading',
+          'error' => $e->getMessage(),
+          'retryable' => TRUE,
+        ], 503);
+      }
       return new JsonResponse([
         'success' => TRUE,
         'data' => [

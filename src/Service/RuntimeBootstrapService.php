@@ -53,6 +53,7 @@ class RuntimeBootstrapService {
    * Ensure campaign runtime state is materialized for a specific runtime row.
    */
   public function ensureRuntimeReady(int $campaign_id, int $runtime_character_id): void {
+    $overall_started_at = hrtime(true);
     if ($campaign_id <= 0 || $runtime_character_id <= 0) {
       throw new \RuntimeException('Runtime bootstrap contract violation: campaign_id and runtime_character_id are required.');
     }
@@ -84,6 +85,11 @@ class RuntimeBootstrapService {
       $phase === self::INIT_PHASE_RUNTIME_READY
       && $this->hasSatisfiedRuntimeStores($campaign_id, $instance_id)
     ) {
+      $this->logger->notice('Runtime bootstrap timing: campaign=@campaign_id character=@character_id status=cached total_ms=@total_ms', [
+        '@campaign_id' => $campaign_id,
+        '@character_id' => $runtime_character_id,
+        '@total_ms' => round((hrtime(true) - $overall_started_at) / 1000000, 2),
+      ]);
       return;
     }
     if (
@@ -100,7 +106,9 @@ class RuntimeBootstrapService {
       return;
     }
 
+    $stage_started_at = hrtime(true);
     $dungeon = $this->loadAuthoritativeDungeonRowForBootstrap($campaign_id, $campaign_data, $runtime_row);
+    $load_dungeon_ms = round((hrtime(true) - $stage_started_at) / 1000000, 2);
     $dungeon_data = json_decode((string) ($dungeon['dungeon_data'] ?? '{}'), TRUE);
     if (!is_array($dungeon_data)) {
       throw new \RuntimeException(sprintf(
@@ -147,6 +155,7 @@ class RuntimeBootstrapService {
       $dungeon_data['rooms'] = array_values($persisted_room_states + $indexed_existing_rooms);
     }
     unset($persisted_room_states, $existing_rooms, $indexed_existing_rooms);
+    $stage_started_at = hrtime(true);
     $dungeon_data = $this->runtimeGraphAssembler->buildRuntimeGraph(
       $campaign_id,
       $dungeon_id,
@@ -155,6 +164,7 @@ class RuntimeBootstrapService {
         'active_room_id' => trim((string) ($dungeon_data['active_room_id'] ?? '')),
       ]
     );
+    $runtime_graph_ms = round((hrtime(true) - $stage_started_at) / 1000000, 2);
     $runtime_entities = $this->actorRuntimeStateStore->loadActorEntities($campaign_id);
     if ($runtime_entities !== []) {
       $dungeon_data['entities'] = $runtime_entities;
@@ -201,6 +211,7 @@ class RuntimeBootstrapService {
     }
 
     $dungeon_data['campaign_id'] = $campaign_id;
+    $stage_started_at = hrtime(true);
     $dungeon_data = $this->campaignCharacterRuntimeSync->syncActiveRoomPlayerEntities(
       $dungeon_data,
       $campaign_id,
@@ -208,6 +219,7 @@ class RuntimeBootstrapService {
       [],
       $phase === self::INIT_PHASE_RUNTIME_READY
     );
+    $entity_sync_ms = round((hrtime(true) - $stage_started_at) / 1000000, 2);
     $this->assertActivePlayerParticipant($dungeon_data, $active_room_id, $instance_id, $campaign_id, $runtime_character_id);
     $dungeon_data['game_state'] = $this->normalizeGameState($dungeon_data, $active_room_id);
 
@@ -250,6 +262,14 @@ class RuntimeBootstrapService {
     $this->logger->info('Runtime bootstrap marked campaign {campaign_id} ready for runtime character {character_id}.', [
       'campaign_id' => $campaign_id,
       'character_id' => $runtime_character_id,
+    ]);
+    $this->logger->notice('Runtime bootstrap timing: campaign=@campaign_id character=@character_id status=materialized total_ms=@total_ms load_dungeon_ms=@load_dungeon_ms runtime_graph_ms=@runtime_graph_ms entity_sync_ms=@entity_sync_ms', [
+      '@campaign_id' => $campaign_id,
+      '@character_id' => $runtime_character_id,
+      '@total_ms' => round((hrtime(true) - $overall_started_at) / 1000000, 2),
+      '@load_dungeon_ms' => $load_dungeon_ms,
+      '@runtime_graph_ms' => $runtime_graph_ms,
+      '@entity_sync_ms' => $entity_sync_ms,
     ]);
   }
 

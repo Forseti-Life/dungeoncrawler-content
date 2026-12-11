@@ -99,7 +99,7 @@ class NativeHexMovementServiceTest extends UnitTestCase {
       ],
     ];
     $scopes = $this->createMock(NativeH3ScopeService::class);
-    $scopes->method('forAuthorizedActor')->willReturnCallback(static function () use (&$scope): array {
+    $scopes->method('forResolvedActor')->willReturnCallback(static function () use (&$scope): array {
       return $scope;
     });
     $service = new NativeHexMovementService(
@@ -111,8 +111,11 @@ class NativeHexMovementServiceTest extends UnitTestCase {
     );
     $actor_position = [
       'id' => 1,
+      'instance_id' => 'actor',
       'h3_index' => $a,
       'dungeon_id' => 'map',
+      'world_id' => '',
+      'level_id' => 0,
       'level_q' => 0,
       'level_r' => 0,
     ];

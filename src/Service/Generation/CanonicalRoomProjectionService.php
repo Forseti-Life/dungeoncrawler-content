@@ -439,7 +439,9 @@ class CanonicalRoomProjectionService {
     }
     $this->ensureCampaignProjectionDefinitions($campaign_id, $published);
     if (($published['aggregate']['kind'] ?? 'dungeon') === 'district') {
-      return $this->instantiatePublishedDistrictSurface($campaign_id, $published, $now);
+      throw new \LogicException(
+        'Published district campaign loading is owned by PublishedDistrictCopyService.'
+      );
     }
     $rooms = [];
     $rooms_by_placement_id = [];

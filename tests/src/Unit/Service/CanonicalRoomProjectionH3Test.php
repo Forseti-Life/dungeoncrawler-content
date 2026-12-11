@@ -299,7 +299,12 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       $this->createMock(\Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService::class),
     );
     $transaction = $database->startTransaction();
-    $actor_position = $positions->resolveH3(1, $first['h3_index']) + ['id' => 1];
+    $actor_position = $positions->resolveH3(1, $first['h3_index']) + [
+      'id' => 1,
+      'instance_id' => 'hero',
+      'world_id' => '',
+      'level_id' => 0,
+    ];
     self::assertArrayHasKey('error', $movement->planMove(1, 'hero', $second['h3_index'], 5, $actor_position));
     $room = json_decode((string) $database->select('dc_campaign_districts', 'r')
       ->fields('r', ['layout_data'])->condition('room_id', 'neighbor')->execute()->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
@@ -463,7 +468,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
     $user->method('id')->willReturn('1');
     $user->method('hasPermission')->willReturn(TRUE);
     $scope = $this->createMock(NativeH3ScopeService::class);
-    $scope->method('forAuthorizedActor')->willReturnCallback(static function () use ($database, $first, $second): array {
+    $scope->method('forResolvedActor')->willReturnCallback(static function () use ($database, $first, $second): array {
       $actor = $database->select('dc_campaign_characters', 'c')->fields('c')->condition('id', 1)->execute()->fetchAssoc();
       $origin = $actor['position_h3'];
       $first_offset = H3SpatialHelper::h3CellOffset($origin, $first['h3_index']);
