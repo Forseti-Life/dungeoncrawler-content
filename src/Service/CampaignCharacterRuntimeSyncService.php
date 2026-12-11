@@ -804,11 +804,18 @@ class CampaignCharacterRuntimeSyncService {
     }
 
     $stage_started_at = hrtime(true);
-    $records = $this->database->select('dc_campaign_characters', 'cc')
-      ->fields('cc', ['id', 'campaign_id', 'instance_id', 'name', 'portrait', 'state_data', 'character_data', 'uid', 'source_character_id', 'hp_current', 'hp_max', 'armor_class', 'position_h3'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('type', 'npc')
-      ->orderBy('id', 'ASC')
+    $query = $this->database->select('dc_campaign_characters', 'cc');
+    $query->leftJoin(
+      'dc_campaign_actor_runtime_state',
+      'a',
+      'a.campaign_id = cc.campaign_id AND a.actor_instance_id = cc.instance_id'
+    );
+    $query->fields('cc', ['id', 'campaign_id', 'instance_id', 'name', 'portrait', 'state_data', 'character_data', 'uid', 'source_character_id', 'hp_current', 'hp_max', 'armor_class', 'position_h3', 'position_world_id', 'position_level_id']);
+    $query->addField('a', 'room_id', 'runtime_room_id');
+    $records = $query
+      ->condition('cc.campaign_id', $campaign_id)
+      ->condition('cc.type', 'npc')
+      ->orderBy('cc.id', 'ASC')
       ->execute()
       ->fetchAll(FetchAs::Associative) ?: [];
     $load_npc_records_ms = round((hrtime(true) - $stage_started_at) / 1000000, 2);
@@ -829,6 +836,24 @@ class CampaignCharacterRuntimeSyncService {
       $stage_started_at = hrtime(true);
       [$record, $state, $instance_id, $content_id] = $this->ensurePersistentNpcRuntimeIdentity($record, $campaign_id, $dungeon_payload);
       $identity_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
+      $record_room_id = $this->resolveRecordRoomId($record);
+      $runtime_room_id = trim((string) ($record['runtime_room_id'] ?? ''));
+      $authoritative_room_id = $record_room_id !== '' ? $record_room_id : $runtime_room_id;
+      if ($authoritative_room_id !== '' && $authoritative_room_id !== $active_room_id) {
+        $record_id = (int) ($record['id'] ?? 0);
+        $dungeon_payload['entities'] = array_values(array_filter(
+          (array) ($dungeon_payload['entities'] ?? []),
+          static function (array $entity) use ($record_id, $instance_id): bool {
+            $entity_record_id = (int) ($entity['state']['metadata']['campaign_character_id'] ?? 0);
+            $entity_instance_id = trim((string) ($entity['instance_id'] ?? $entity['entity_instance_id'] ?? ''));
+            return !(
+              ($record_id > 0 && $entity_record_id === $record_id)
+              || ($instance_id !== '' && $entity_instance_id === $instance_id)
+            );
+          }
+        ));
+        continue;
+      }
       $character_data = $this->decodeCharacterData($record);
       $runtime_equipment = array_values(is_array($state['equipment'] ?? NULL) ? $state['equipment'] : []);
       $runtime_inventory = is_array($state['inventory'] ?? NULL) ? $state['inventory'] : [];
@@ -861,7 +886,6 @@ class CampaignCharacterRuntimeSyncService {
         $this->syncRuntimeActorInstitutionMemberships($campaign_id, 'npc', $instance_id, $character_data);
         $membership_sync_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
       }
-      $record_room_id = $this->resolveRecordRoomId($record);
       $canonical_anchor = $this->resolveCanonicalUndeadCryptNpcAnchor($content_id, $record_room_id, $dungeon_payload);
       if (is_array($canonical_anchor)) {
         $record['position_h3'] = strtolower(trim((string) ($canonical_anchor['h3_index_res14'] ?? $canonical_anchor['h3_index'] ?? '')));
