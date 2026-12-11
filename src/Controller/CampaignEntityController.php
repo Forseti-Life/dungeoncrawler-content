@@ -606,14 +606,6 @@ class CampaignEntityController extends ControllerBase {
           'timings' => json_encode($timings, JSON_UNESCAPED_SLASHES),
         ]
       );
-      if (str_starts_with($e->getMessage(), 'district_transition_loading:')) {
-        return new JsonResponse([
-          'success' => FALSE,
-          'code' => 'district_loading',
-          'error' => $e->getMessage(),
-          'retryable' => TRUE,
-        ], 503);
-      }
       return new JsonResponse([
         'success' => TRUE,
         'data' => [
