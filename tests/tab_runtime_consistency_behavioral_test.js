@@ -231,12 +231,13 @@ function baseResponse(overrides = {}) {
   await (async () => {
     const events = [];
     let resolveState;
+    let appliedSnapshots = 0;
     const shell = Object.create(GameShell.prototype);
     shell.bus = { emit: (name, data) => events.push({ name, data }) };
     shell.resolveLaunchCharacterRuntimeContext = () => ({ instanceId: 'pc-1', characterId: 1 });
     shell.gameCoordinator = {
       api: { getState: () => new Promise(resolve => { resolveState = resolve; }) },
-      applyAuthoritativeUpdate() {},
+      applyAuthoritativeUpdate() { appliedSnapshots += 1; },
     };
     const pending = shell.syncCoordinatorStateFromServer('crypt');
     const key = shell._coordinatorStateSyncInFlightKey;
@@ -245,9 +246,14 @@ function baseResponse(overrides = {}) {
     assert(await shell.syncCoordinatorStateFromServer('crypt') === false
       && shell._coordinatorStateSyncInFlightKey === key, 'a duplicate sync cannot release the active request lock');
     resolveState({ success: true, active_room_id: 'crypt', action_contract: { actor_id: 'pc-1' } });
+    await Promise.resolve();
+    const finishQueued = resolveState;
+    finishQueued({ success: true, active_room_id: 'crypt', action_contract: { actor_id: 'pc-1' } });
     assert(await pending === true, 'the authoritative reconciliation still applies normally');
-    assert(events.filter(e => e.name === 'game:backend-request-end').length === 1,
-      'only the owning request clears its waiting status');
+    assert(events.filter(e => e.name === 'game:backend-request-end').length === 2,
+      'a duplicate movement resync is coalesced into one trailing authoritative hydration');
+    assert(appliedSnapshots === 2,
+      'the trailing hydration applies the post-second-move authoritative snapshot');
     const older = shell.syncCoordinatorStateFromServer('lab');
     const finishOlder = resolveState;
     const newer = shell.syncCoordinatorStateFromServer('hall');

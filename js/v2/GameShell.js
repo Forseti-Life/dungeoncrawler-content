@@ -2911,6 +2911,11 @@ export class GameShell {
         String(characterId || ''),
       ].join('|');
       if (this._coordinatorStateSyncInFlightKey === syncKey) {
+        this._coordinatorStateSyncQueuedRequest = {
+          expectedRoomId,
+          runtimeContext: { ...(runtimeContext || {}) },
+          syncKey,
+        };
         return false;
       }
       this._coordinatorStateSyncInFlightKey = syncKey;
@@ -2987,6 +2992,14 @@ export class GameShell {
         this.bus?.emit?.('game:backend-request-end', { requestId, source: 'runtime-sync' });
         if (this._coordinatorStateSyncInFlightKey === syncKey) {
           this._coordinatorStateSyncInFlightKey = null;
+          const queued = this._coordinatorStateSyncQueuedRequest;
+          this._coordinatorStateSyncQueuedRequest = null;
+          if (queued?.syncKey === syncKey) {
+            await this.syncCoordinatorStateFromServer(
+              queued.expectedRoomId,
+              queued.runtimeContext,
+            );
+          }
         }
       }
     }
