@@ -70,6 +70,20 @@ try {
   if (count($rooms) !== 1) {
     throw new \RuntimeException('Trusted district copy must create one copied surface row.');
   }
+  $map_row = $database->select('dc_campaign_maps', 'm')
+    ->fields('m', ['dungeon_id', 'dungeon_data'])
+    ->condition('campaign_id', $campaign_id)
+    ->execute()
+    ->fetchAssoc();
+  $map_data = json_decode((string) ($map_row['dungeon_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+  $district_id = (string) ($map_row['dungeon_id'] ?? '');
+  if ($district_id === ''
+    || (string) ($rooms[0]['room_id'] ?? '') !== $district_id
+    || (string) ($map_data['active_room_id'] ?? '') !== $district_id
+    || (string) ($map_data['current_room_id'] ?? '') !== $district_id
+    || (string) ($map_data['rooms'][0]['room_id'] ?? '') !== $district_id) {
+    throw new \RuntimeException('Trusted district copy must use one immutable r10 H3 identity for district and active-room surfaces.');
+  }
   $initial_layout = (string) $rooms[0]['layout_data'];
   $initial_contents = (string) $rooms[0]['contents_data'];
 
@@ -117,6 +131,30 @@ try {
   if (!is_array($native)) {
     throw new \RuntimeException('Selected actor has no native copied-district position.');
   }
+  $district_rows = $database->select('dc_campaign_maps', 'm')
+    ->fields('m', ['id', 'dungeon_id', 'campaign_id'])
+    ->condition('campaign_id', $campaign_id)
+    ->execute()
+    ->fetchAll(\PDO::FETCH_ASSOC);
+  $actor_h3_query = $database->select('dungeoncrawler_content_h3_room_cells', 'h');
+  $actor_h3_query->innerJoin('dc_campaign_maps', 'm', 'm.dungeon_id = h.dungeon_id');
+  $actor_h3_rows = $actor_h3_query
+    ->fields('h', ['dungeon_id', 'room_id', 'h3_index'])
+    ->condition('m.campaign_id', $campaign_id)
+    ->condition('h.h3_index', $position_h3)
+    ->execute()
+    ->fetchAll(\PDO::FETCH_ASSOC);
+  if (count($district_rows) !== 1
+    || (string) ($district_rows[0]['dungeon_id'] ?? '') !== $map_id
+    || count($actor_h3_rows) !== 1
+    || (string) ($actor_h3_rows[0]['dungeon_id'] ?? '') !== $map_id) {
+    throw new \RuntimeException(sprintf(
+      'Trusted copy identity did not converge: maps=%s h3=%s expected=%s.',
+      json_encode($district_rows, JSON_UNESCAPED_SLASHES),
+      json_encode($actor_h3_rows, JSON_UNESCAPED_SLASHES),
+      $map_id,
+    ));
+  }
 
   $neighbor_h3 = array_values(array_filter(
     H3SpatialHelper::h3GridDisk($position_h3, 1),
@@ -147,7 +185,6 @@ try {
       'actorId' => (string) $runtime_record['instance_id'],
       'startH3' => $position_h3,
       'targetH3' => $target_h3,
-      'dungeonId' => $map_id,
     ], JSON_THROW_ON_ERROR),
   );
   $entity_controller = \Drupal::service('class_resolver')

@@ -122,6 +122,7 @@ class NativeH3ScopeService {
   ): ?array {
     $dungeons = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['campaign_id', 'dungeon_id', 'world_id', 'level_id', 'map_context_id'])
+      ->condition('campaign_id', $campaign_id)
       ->condition('dungeon_id', $dungeon_id)
       ->range(0, 2)->execute()->fetchAll(\PDO::FETCH_ASSOC);
     if (count($dungeons) !== 1 || ($dungeons[0]['dungeon_id'] ?? NULL) !== $dungeon_id
