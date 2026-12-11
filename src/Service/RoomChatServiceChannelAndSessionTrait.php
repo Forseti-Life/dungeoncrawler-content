@@ -591,7 +591,7 @@ trait RoomChatServiceChannelAndSessionTrait {
     }
 
     $speaker = ctype_digit($speaker_character_id) ? $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'character_id', 'instance_id', 'position_h3', 'state_data'])
+      ->fields('c', ['id', 'character_id', 'instance_id', 'position_h3', 'position_world_id', 'position_level_id', 'state_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('type', 'npc', '<>')
       ->condition($this->database->condition('OR')
@@ -623,7 +623,7 @@ trait RoomChatServiceChannelAndSessionTrait {
       }
     }
     $rows = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'name', 'instance_id', 'position_h3'])
+      ->fields('c', ['id', 'name', 'instance_id', 'position_h3', 'position_world_id', 'position_level_id'])
       ->condition('campaign_id', $campaign_id)
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
@@ -632,7 +632,12 @@ trait RoomChatServiceChannelAndSessionTrait {
       if ($is_target((string) $row['instance_id'], (string) $row['id'], (string) $row['name'])) {
         $target_found = TRUE;
         $h3 = strtolower(trim((string) ($row['position_h3'] ?? '')));
-        $native = $h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3) : NULL;
+        $native = $h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findTuple(
+          $campaign_id,
+          (string) ($row['position_world_id'] ?? ''),
+          (int) ($row['position_level_id'] ?? 0),
+          $h3,
+        ) : NULL;
         if (is_array($native)) {
           $target_rooms[] = (string) $native['room_id'];
         }
@@ -642,7 +647,12 @@ trait RoomChatServiceChannelAndSessionTrait {
     $speaker_room = '';
     if (is_array($speaker)) {
       $speaker_h3 = strtolower(trim((string) ($speaker['position_h3'] ?? '')));
-      $speaker_native = $speaker_h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $speaker_h3) : NULL;
+      $speaker_native = $speaker_h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findTuple(
+        $campaign_id,
+        (string) ($speaker['position_world_id'] ?? ''),
+        (int) ($speaker['position_level_id'] ?? 0),
+        $speaker_h3,
+      ) : NULL;
       $speaker_room = is_array($speaker_native) ? (string) $speaker_native['room_id'] : '';
     }
     return ConversationReach::refusal($channel, $target_name !== '' ? $target_name : $target_ref, [

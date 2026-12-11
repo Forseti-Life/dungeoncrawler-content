@@ -188,7 +188,15 @@ class NativeH3ScopeService {
       }
       if ($matches !== []) {
         $combat_h3 = strtolower(trim((string) ($matches[0]['position_h3'] ?? '')));
-        $combat_native = $combat_h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $combat_h3) : NULL;
+        $combat_map_id = trim((string) ($encounter['map_id'] ?? ''));
+        if ($combat_map_id === '') {
+          throw new \RuntimeException(sprintf('Campaign %d encounter %d has no authoritative combat map.', $campaign_id, $encounter_id));
+        }
+        $combat_native = $combat_h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findH3(
+          $campaign_id,
+          $combat_h3,
+          [$combat_map_id],
+        ) : NULL;
         if (($encounter['map_id'] ?? '') !== $dungeon_id
           || !is_array($combat_native)) {
           throw new \RuntimeException(sprintf('Campaign %d actor %d has an invalid combat map position.', $campaign_id, $actor_id));

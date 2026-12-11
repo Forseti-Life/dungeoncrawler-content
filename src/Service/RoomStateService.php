@@ -97,7 +97,7 @@ class RoomStateService implements ObjectStateProviderInterface {
     }
     CampaignActorLock::acquire($this->database, $campaign_id);
     $actor = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['position_h3', 'is_active'])
+      ->fields('c', ['position_h3', 'position_world_id', 'position_level_id', 'is_active'])
       ->condition('campaign_id', $campaign_id)
       ->condition('instance_id', $actor_id)
       ->range(0, 2)->forUpdate()->execute()->fetchAll(\PDO::FETCH_ASSOC);
@@ -106,8 +106,10 @@ class RoomStateService implements ObjectStateProviderInterface {
       throw new \DomainException('The actor has no valid hex position.');
     }
     $resolver = new NativeRoomPositionResolver($this->database);
-    $from = $resolver->findH3($campaign_id, $actor_h3);
-    $target = $resolver->findH3($campaign_id, strtolower($hex_id));
+    $world_id = (string) ($actor[0]['position_world_id'] ?? '');
+    $level_id = (int) ($actor[0]['position_level_id'] ?? 0);
+    $from = $resolver->findTuple($campaign_id, $world_id, $level_id, $actor_h3);
+    $target = $resolver->findTuple($campaign_id, $world_id, $level_id, strtolower($hex_id));
     if ($from === NULL || $target === NULL
       || $target['h3_index'] !== strtolower($hex_id)
       || strtolower((string) ($actor[0]['position_h3'] ?? '')) !== $from['h3_index']

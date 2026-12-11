@@ -79,7 +79,7 @@ trait RoomChatServiceSensoryScopeTrait {
     int $character_id
   ): string {
     $row = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['position_h3'])
+      ->fields('c', ['position_h3', 'position_world_id', 'position_level_id'])
       ->condition('campaign_id', $campaign_id)
       ->condition('id', $character_id)
       ->condition('is_active', 1)
@@ -95,7 +95,12 @@ trait RoomChatServiceSensoryScopeTrait {
       );
     }
     $h3 = strtolower(trim((string) ($row['position_h3'] ?? '')));
-    $native = $h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3) : NULL;
+    $native = $h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findTuple(
+      $campaign_id,
+      (string) ($row['position_world_id'] ?? ''),
+      (int) ($row['position_level_id'] ?? 0),
+      $h3,
+    ) : NULL;
     $room_id = is_array($native) ? (string) $native['room_id'] : '';
     if ($room_id === '') {
       throw new \OutOfBoundsException(sprintf(
@@ -565,6 +570,8 @@ trait RoomChatServiceSensoryScopeTrait {
           'role',
           'instance_id',
           'position_h3',
+          'position_world_id',
+          'position_level_id',
           'state_data',
         ])
         ->condition('campaign_id', $campaign_id)
@@ -613,7 +620,12 @@ trait RoomChatServiceSensoryScopeTrait {
         if (!is_array($position)) {
           continue;
         }
-        $native = $h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3) : NULL;
+        $native = $h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findTuple(
+          $campaign_id,
+          (string) ($row['position_world_id'] ?? ''),
+          (int) ($row['position_level_id'] ?? 0),
+          $h3,
+        ) : NULL;
         $room_id = is_array($native) ? (string) $native['room_id'] : '';
         $conditions = (array) ($state['conditions'] ?? []);
         $condition_lookup = array_fill_keys(

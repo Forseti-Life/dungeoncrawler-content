@@ -1519,9 +1519,17 @@ class EncounterActionExecutor {
     if (($campaign_id ?? 0) <= 0) {
       throw new \InvalidArgumentException('Combat movement requires a campaign.');
     }
+    $map_id = trim((string) ($dungeon_data['dungeon_id'] ?? $dungeon_data['map_id'] ?? ''));
+    if ($map_id === '') {
+      throw new \RuntimeException('Combat movement requires an authoritative encounter map.');
+    }
     $native_position = (new \Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver(
       \Drupal::database()
-    ))->findH3($campaign_id, $target_h3);
+    ))->findH3(
+      $campaign_id,
+      $target_h3,
+      [$map_id],
+    );
     if (!is_array($native_position)) {
       throw new \RuntimeException(sprintf('Combat movement H3 %s is not available in campaign %d.', $target_h3, $campaign_id));
     }
@@ -1565,7 +1573,11 @@ class EncounterActionExecutor {
           throw new \RuntimeException('Combat actor has no canonical H3 placement.');
         }
         $from_native = (new NativeRoomPositionResolver(\Drupal::database()))
-          ->findH3($campaign_id, $from_h3);
+          ->findH3(
+            $campaign_id,
+            $from_h3,
+            [$map_id],
+          );
         $from_hex_calc = [
           'q' => (int) ($from_native['q'] ?? 0),
           'r' => (int) ($from_native['r'] ?? 0),
@@ -1917,7 +1929,7 @@ class EncounterActionExecutor {
     }
 
     $rows = $database->select('dc_campaign_characters', 'cc')
-      ->fields('cc', ['id', 'instance_id', 'state_data'])
+      ->fields('cc', ['id', 'instance_id', 'state_data', 'position_world_id', 'position_level_id'])
       ->condition('campaign_id', $campaign_id)
       ->condition('instance_id', $actor_id)
       ->range(0, 2)
@@ -1936,7 +1948,12 @@ class EncounterActionExecutor {
     if (!is_array($state_data)) {
       $state_data = [];
     }
-    $native = (new NativeRoomPositionResolver($database))->findH3($campaign_id, $h3);
+    $native = (new NativeRoomPositionResolver($database))->findTuple(
+      $campaign_id,
+      (string) ($existing_state['position_world_id'] ?? ''),
+      (int) ($existing_state['position_level_id'] ?? 0),
+      $h3,
+    );
     if (!is_array($native)) {
       throw new \RuntimeException(sprintf('Campaign %d H3 %s is not available.', $campaign_id, $h3));
     }
@@ -6581,8 +6598,16 @@ class EncounterActionExecutor {
       if ($actor_h3 === '' || $campaign_id <= 0) {
         throw new \RuntimeException('Area origin requires canonical campaign H3 placement.');
       }
+      $map_id = trim((string) ($encounter['map_id'] ?? ''));
+      if ($map_id === '') {
+        throw new \RuntimeException('Area origin requires an authoritative encounter map.');
+      }
       $native = (new NativeRoomPositionResolver(\Drupal::database()))
-        ->findH3($campaign_id, $actor_h3);
+        ->findH3(
+          $campaign_id,
+          $actor_h3,
+          [$map_id],
+        );
       $origin = ['q' => (int) $native['q'], 'r' => (int) $native['r']];
     }
     $size_hexes = max(1, (int) ceil((int) $template['size_ft'] / 5));

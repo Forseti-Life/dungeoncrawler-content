@@ -346,8 +346,16 @@ class ActionProcessor {
       if ($campaign_id <= 0) {
         throw new \RuntimeException('Spell caster campaign placement is unavailable.');
       }
+      $map_id = trim((string) ($encounter['map_id'] ?? ''));
+      if ($map_id === '') {
+        throw new \RuntimeException('Spell caster requires an authoritative encounter map.');
+      }
       $native = (new \Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver(\Drupal::database()))
-        ->findH3($campaign_id, $caster_h3);
+        ->findH3(
+          $campaign_id,
+          $caster_h3,
+          [$map_id],
+        );
       $caster_pos = ['q' => (int) $native['q'], 'r' => (int) $native['r']];
       $area_ids = [];
       switch ($area_type) {

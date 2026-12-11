@@ -3710,7 +3710,7 @@ class HexMapController extends ControllerBase {
     }
 
     $rows = $this->database->select('dc_campaign_characters', 'cc')
-      ->fields('cc', ['id', 'name', 'portrait', 'state_data', 'position_h3'])
+      ->fields('cc', ['id', 'name', 'portrait', 'state_data', 'position_h3', 'position_world_id', 'position_level_id'])
       ->condition('cc.campaign_id', $campaign_id)
       ->condition('cc.type', 'npc')
       ->orderBy('cc.updated', 'DESC')
@@ -3722,7 +3722,12 @@ class HexMapController extends ControllerBase {
       if ($h3 === '') {
         return FALSE;
       }
-      $native = (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3);
+      $native = (new NativeRoomPositionResolver($this->database))->findTuple(
+        $campaign_id,
+        (string) ($row['position_world_id'] ?? ''),
+        (int) ($row['position_level_id'] ?? 0),
+        $h3,
+      );
       return is_array($native) && (string) $native['room_id'] === $room_id;
     }));
 

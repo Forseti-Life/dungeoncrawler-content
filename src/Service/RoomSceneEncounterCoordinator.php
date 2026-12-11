@@ -150,11 +150,22 @@ class RoomSceneEncounterCoordinator {
     $participants = $build_room_scene_encounter_participants($dungeon_data, $initiative_order);
     $setup_context = [];
     $participants = $this->preparePlayerSetupEncounter($campaign_id, $participants, $room, $setup_context, $move_entity_to_room);
+    $map_id = trim((string) (
+      $dungeon_data['dungeon_id']
+      ?? $dungeon_data['map_id']
+      ?? ($dungeon_data['hex_map']['map_id'] ?? '')
+    ));
+    if ($map_id === '') {
+      throw new \RuntimeException(sprintf(
+        'Room %s encounter creation requires an authoritative campaign map identity.',
+        $room_id,
+      ));
+    }
     $encounter_id = $create_encounter(
       $campaign_id > 0 ? $campaign_id : NULL,
       $room_id,
       $participants,
-      NULL
+      $map_id
     );
     $canonical_turn = $load_canonical_turn_state($encounter_id);
     if ($canonical_turn === NULL) {

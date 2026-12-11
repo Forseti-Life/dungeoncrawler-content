@@ -93,7 +93,7 @@ class CampaignCharacterRuntimeSyncService {
       }
     }
     $query = $this->database->select('dc_campaign_characters', 'cc')
-      ->fields('cc', ['id', 'instance_id', 'name', 'type', 'is_active', 'position_h3', 'state_data'])
+      ->fields('cc', ['id', 'instance_id', 'name', 'type', 'is_active', 'position_h3', 'position_world_id', 'position_level_id', 'state_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('type', ['pc', 'npc'], 'IN');
     $records = $query->execute()->fetchAll(FetchAs::Associative);
@@ -107,7 +107,14 @@ class CampaignCharacterRuntimeSyncService {
       $instance_id = (string) $record['instance_id'];
       $participant = $projection->findEncounterParticipantByEntityId($encounter, $instance_id);
       $h3 = strtolower(trim((string) ($participant['position_h3'] ?? $record['position_h3'] ?? '')));
-      $native = $h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3) : NULL;
+      $world_id = (string) ($participant['position_world_id'] ?? $record['position_world_id'] ?? '');
+      $level_id = (int) ($participant['position_level_id'] ?? $record['position_level_id'] ?? 0);
+      $native = $h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findTuple(
+        $campaign_id,
+        $world_id,
+        $level_id,
+        $h3,
+      ) : NULL;
       $room_id = is_array($native) ? (string) $native['room_id'] : $active_room;
       if ($participant !== NULL && $room_id !== $active_room) {
         $moved_from_active_room[$instance_id] = TRUE;
@@ -2164,7 +2171,7 @@ class CampaignCharacterRuntimeSyncService {
     $owner_id = (int) $owner['id'];
     $source_id = (int) ($owner['source_character_id'] ?? 0) ?: $owner_id;
     $query = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'instance_id', 'position_h3', 'state_data'])
+      ->fields('c', ['id', 'instance_id', 'position_h3', 'position_world_id', 'position_level_id', 'state_data'])
       ->condition('campaign_id', $campaign_id);
     $query->condition($query->orConditionGroup()
       ->condition('id', $owner_id)
@@ -2186,7 +2193,12 @@ class CampaignCharacterRuntimeSyncService {
         ->condition('actor_instance_id', $instance_id)
         ->range(0, 1)->execute()->fetchField();
       $runtime_h3 = strtolower(trim((string) ($row['position_h3'] ?? '')));
-      $runtime_native = $runtime_h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $runtime_h3) : NULL;
+      $runtime_native = $runtime_h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findTuple(
+        $campaign_id,
+        (string) ($row['position_world_id'] ?? ''),
+        (int) ($row['position_level_id'] ?? 0),
+        $runtime_h3,
+      ) : NULL;
       if (!is_array($runtime_native) || (string) $runtime_native['room_id'] !== $room_id) {
         throw new \RuntimeException(sprintf('Navigation verification contract violation: campaign %d actor %s did not persist destination %s in character and actor runtime rows.', $campaign_id, $instance_id, $room_id));
       }
@@ -2389,8 +2401,16 @@ class CampaignCharacterRuntimeSyncService {
     ];
     $preferred_h3 = strtolower(trim((string) ($preferred['h3_index_res14'] ?? '')));
     if ($preferred_h3 !== '') {
+      $dungeon_id = trim((string) ($dungeon_payload['dungeon_id'] ?? ''));
+      if ($dungeon_id === '') {
+        throw new \RuntimeException(sprintf('Campaign native NPC room %s has no authoritative dungeon identity.', $room_id));
+      }
       $found = (new \Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver($this->database))
-        ->findH3((int) ($dungeon_payload['campaign_id'] ?? 0), $preferred_h3);
+        ->findH3(
+          (int) ($dungeon_payload['campaign_id'] ?? 0),
+          $preferred_h3,
+          [$dungeon_id],
+        );
       if ($found !== NULL && (string) ($found['room_id'] ?? '') === $room_id) {
         return [
           'q' => (int) $found['q'],

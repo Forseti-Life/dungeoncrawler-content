@@ -350,9 +350,12 @@ class CombatEncounterStore {
     if ($campaign_id <= 0) {
       throw new \RuntimeException(sprintf('Combat participant %s requires a campaign-owned encounter.', (string) ($participant['entity_id'] ?? '')));
     }
+    if ($map_id === '') {
+      throw new \RuntimeException(sprintf('Combat participant %s requires an authoritative encounter map.', (string) ($participant['entity_id'] ?? '')));
+    }
 
     $resolver = new NativeRoomPositionResolver($this->database);
-    $native = $resolver->findH3($campaign_id, $h3, $map_id !== '' ? [$map_id] : NULL);
+    $native = $resolver->findH3($campaign_id, $h3, [$map_id]);
     if (!is_array($native)) {
       throw new \RuntimeException(sprintf('Combat participant %s has no canonical H3 placement.', (string) ($participant['entity_id'] ?? '')));
     }

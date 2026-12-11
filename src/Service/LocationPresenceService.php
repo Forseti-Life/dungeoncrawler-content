@@ -101,7 +101,7 @@ class LocationPresenceService {
 
     $standing = [];
     $players = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'position_h3'])
+      ->fields('c', ['id', 'position_h3', 'position_world_id', 'position_level_id'])
       ->condition('c.campaign_id', $campaign_id)
       ->condition('c.type', 'pc')
       ->condition('c.role', 'player')
@@ -111,7 +111,12 @@ class LocationPresenceService {
       if ($h3 === '') {
         continue;
       }
-      $native = (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3);
+      $native = (new NativeRoomPositionResolver($this->database))->findTuple(
+        $campaign_id,
+        (string) ($player['position_world_id'] ?? ''),
+        (int) ($player['position_level_id'] ?? 0),
+        $h3,
+      );
       if (!is_array($native) || (string) $native['room_id'] !== $room_id) {
         continue;
       }

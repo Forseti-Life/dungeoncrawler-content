@@ -994,7 +994,7 @@ class RoomViewImageService {
     ])));
     $target_room_ids = array_fill_keys($room_refs, TRUE);
     $query = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'character_id', 'name', 'type', 'portrait', 'state_data', 'position_h3'])
+      ->fields('c', ['id', 'character_id', 'name', 'type', 'portrait', 'state_data', 'position_h3', 'position_world_id', 'position_level_id'])
       ->condition('campaign_id', $campaign_id);
     $rows = $query
       ->orderBy('name', 'ASC')
@@ -1014,7 +1014,12 @@ class RoomViewImageService {
       if ($h3 === '') {
         return FALSE;
       }
-      $native = $resolver->findH3($campaign_id, $h3);
+      $native = $resolver->findTuple(
+        $campaign_id,
+        (string) ($row['position_world_id'] ?? ''),
+        (int) ($row['position_level_id'] ?? 0),
+        $h3,
+      );
       return is_array($native) && isset($target_room_ids[(string) ($native['room_id'] ?? '')]);
     }));
 
