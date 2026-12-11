@@ -540,6 +540,37 @@ class MovementResolverServiceTest extends UnitTestCase {
       $this->resolver->calculateMovementPathCost($path, $path[0], $path[2], $scope, 10, 0, 'fly'));
   }
 
+  public function testMovementPathAllowsOnlyFiveFootOrLessElevationBorders(): void {
+    $start = $this->hex(0, 0);
+    $start['elevation_ft'] = 0;
+    $stepFive = $this->hex(1, 0);
+    $stepFive['elevation_ft'] = 5;
+    $scope = $this->dungeonWithHexes([$start, $stepFive]);
+    $this->assertSame(
+      [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+      $this->resolver->findMovementPath(
+        ['q' => 0, 'r' => 0],
+        ['q' => 1, 'r' => 0],
+        $scope,
+        10,
+      )['path'] ?? [],
+    );
+
+    $stepTen = $this->hex(1, 1);
+    $stepTen['elevation_ft'] = 10;
+    $scope = $this->dungeonWithHexes([$start, $stepTen]);
+    $this->assertArrayHasKey(
+      'error',
+      $this->resolver->findMovementPath(
+        ['q' => 0, 'r' => 0],
+        ['q' => 1, 'r' => 1],
+        $scope,
+        20,
+      ),
+      'Only 5-foot elevation borders are traversable; 10-foot borders require a level transport edge.',
+    );
+  }
+
   public function testMovementPathRejectsInvalidOrBlockedSteps(): void {
     [$context, $rooms] = $this->levelMovementFixture();
     $scope = $this->resolver->buildLevelMovementScope($context, $rooms);

@@ -899,9 +899,7 @@ class HexMapController extends ControllerBase {
     $dungeon_payload = $this->ensurePayloadObjectOrientations($dungeon_payload);
     $timings['attach_portraits_ms'] = (microtime(TRUE) - $stage_started_at) * 1000.0;
 
-    $stage_started_at = microtime(TRUE);
-    $this->ensureRoomNpcPsychologyProfiles($dungeon_payload, $launch_context);
-    $timings['ensure_npc_psychology_ms'] = (microtime(TRUE) - $stage_started_at) * 1000.0;
+    $timings['ensure_npc_psychology_ms'] = 0.0;
 
     $stage_started_at = microtime(TRUE);
     if (is_array($h3_scope)) {
@@ -1288,6 +1286,11 @@ class HexMapController extends ControllerBase {
     }
 
     $h3 = strtolower(trim((string) ($record['position_h3'] ?? '')));
+    $launch_context['position_h3'] = $h3;
+    $launch_context['position_world_id'] = trim((string) ($record['position_world_id'] ?? ''));
+    $launch_context['position_level_id'] = is_numeric($record['position_level_id'] ?? NULL)
+      ? (int) $record['position_level_id']
+      : NULL;
     $native = $h3 !== ''
       ? (new NativeRoomPositionResolver($this->database))->findH3((int) ($launch_context['campaign_id'] ?? 0), $h3)
       : NULL;
@@ -1864,7 +1867,7 @@ class HexMapController extends ControllerBase {
       $display_resolution,
       $this->h3ScopeBudget ??= new H3ScopeBudget(),
       TRUE,
-      TRUE,
+      FALSE,
     );
     if ($scope === NULL) {
       throw new \RuntimeException('The actor has no native H3 position in this dungeon.');
@@ -1988,6 +1991,7 @@ class HexMapController extends ControllerBase {
     $load_started_at = microtime(TRUE);
     $runtime_graph_ms_total = 0.0;
     $normalize_ms_total = 0.0;
+    $trusted_copy = FALSE;
     $this->getLogger('dungeoncrawler_hexmap')->notice('Hexmap loadDungeonPayload entry: campaign_id=@campaign_id map_id=@map_id requested_room_id=@requested_room_id', [
       '@campaign_id' => (int) $campaign_id,
       '@map_id' => (string) ($launch_context['map_id'] ?? ''),
@@ -2013,29 +2017,50 @@ class HexMapController extends ControllerBase {
         $explicit_room_id = trim((string) ($this->requestStack->getCurrentRequest()?->query->get('room_id') ?? ''));
         $h3_scope = NULL;
         if ($requested_room_id !== '' && json_validate((string) $row['dungeon_data'])) {
-          $snapshot_hash = hash('sha256', (string) $row['dungeon_data']);
-          unset($row['dungeon_data']);
-          $h3_scope = $this->resolveNativeLaunchScope(
-            (int) $campaign_id,
-            $selected_dungeon_id,
-            (int) ($launch_context['character_id'] ?? 0),
-            $requested_room_id,
-            $explicit_room_id,
-            (int) ($launch_context['display_resolution'] ?? 14),
-          );
-          $snapshot = $this->database->select('dc_campaign_maps', 'd')
-            ->fields('d', ['dungeon_data'])
-            ->condition('campaign_id', $campaign_id)
-            ->condition('id', $row['id'])
-            ->execute()->fetchField();
-          if (!is_string($snapshot) || !hash_equals($snapshot_hash, hash('sha256', $snapshot))) {
-            throw new \RuntimeException('Campaign dungeon snapshot changed during map scope assembly.');
+          $stable_snapshot = NULL;
+          for ($attempt = 1; $attempt <= 3; $attempt++) {
+            $snapshot_hash = hash('sha256', (string) $row['dungeon_data']);
+            unset($row['dungeon_data']);
+            $h3_scope = $this->resolveNativeLaunchScope(
+              (int) $campaign_id,
+              $selected_dungeon_id,
+              (int) ($launch_context['character_id'] ?? 0),
+              $requested_room_id,
+              $explicit_room_id,
+              (int) ($launch_context['display_resolution'] ?? 14),
+            );
+            $stable_snapshot = $this->database->select('dc_campaign_maps', 'd')
+              ->fields('d', ['dungeon_data'])
+              ->condition('campaign_id', $campaign_id)
+              ->condition('id', $row['id'])
+              ->execute()->fetchField();
+            if (is_string($stable_snapshot)
+              && hash_equals($snapshot_hash, hash('sha256', $stable_snapshot))) {
+              break;
+            }
+            if ($attempt < 3 && is_string($stable_snapshot)) {
+              $this->getLogger('dungeoncrawler_hexmap')->warning(
+                'H3 scope snapshot changed; rebuilding attempt @attempt campaign=@campaign_id dungeon=@dungeon_id',
+                [
+                  '@attempt' => $attempt + 1,
+                  '@campaign_id' => (int) $campaign_id,
+                  '@dungeon_id' => $selected_dungeon_id,
+                ]
+              );
+              $row['dungeon_data'] = $stable_snapshot;
+            }
           }
-          $row['dungeon_data'] = $snapshot;
-          unset($snapshot);
+          if (!is_string($stable_snapshot)
+            || !hash_equals($snapshot_hash, hash('sha256', $stable_snapshot))) {
+            throw new \RuntimeException('Campaign dungeon snapshot changed during repeated map scope assembly.');
+          }
+          $row['dungeon_data'] = $stable_snapshot;
+          unset($stable_snapshot);
         }
         $decoded = json_decode((string) $row['dungeon_data'], TRUE);
         if (is_array($decoded)) {
+          $trusted_copy = ($decoded['hex_map']['metadata']['generated_by'] ?? NULL)
+            === 'published_district_copy';
           $candidate_room_id = $requested_room_id !== ''
             ? $requested_room_id
             : trim((string) ($decoded['active_room_id'] ?? ''));
@@ -2068,10 +2093,14 @@ class HexMapController extends ControllerBase {
               if (!is_array($decoded)) {
                 throw new \RuntimeException(sprintf('Campaign %d actor dungeon %s payload is invalid.', $campaign_id, $h3_scope['dungeon_id']));
               }
+              $trusted_copy = ($decoded['hex_map']['metadata']['generated_by'] ?? NULL)
+                === 'published_district_copy';
               $selected_dungeon_id = $h3_scope['dungeon_id'];
               $launch_context['map_id'] = $selected_dungeon_id;
             }
-            $decoded = $this->compactNativeSnapshotRooms($decoded);
+            if (!$trusted_copy) {
+              $decoded = $this->compactNativeSnapshotRooms($decoded);
+            }
             $launch_context['_h3_snapshot_metadata'] = [
               'active_room_id' => $decoded['active_room_id'] ?? '',
               'rooms' => $decoded['rooms'] ?? [],
@@ -2113,18 +2142,29 @@ class HexMapController extends ControllerBase {
           }
           try {
             $runtime_graph_started_at = microtime(TRUE);
-            $decoded = $this->runtimeGraphAssembler->buildRuntimeGraph(
-              (int) $campaign_id,
-              $selected_dungeon_id,
-              $decoded,
-              [
-                'active_room_id' => $requested_or_active_room_id !== '' ? $requested_or_active_room_id : (string) ($decoded['active_room_id'] ?? ''),
-                'requested_room_id' => $requested_room_id,
-                'room_scope_depth' => 1,
-                'h3_scope' => $h3_scope,
-              ]
-            );
-            $runtime_graph_ms_total += (microtime(TRUE) - $runtime_graph_started_at) * 1000.0;
+            if ($trusted_copy) {
+              $decoded = $this->loadTrustedCopyDistrictRoom(
+                (int) $campaign_id,
+                $decoded,
+                $requested_or_active_room_id,
+              );
+            }
+            else {
+              $decoded = $this->runtimeGraphAssembler->buildRuntimeGraph(
+                (int) $campaign_id,
+                $selected_dungeon_id,
+                $decoded,
+                [
+                  'active_room_id' => $requested_or_active_room_id !== '' ? $requested_or_active_room_id : (string) ($decoded['active_room_id'] ?? ''),
+                  'requested_room_id' => $requested_room_id,
+                  'room_scope_depth' => 1,
+                  'h3_scope' => $h3_scope,
+                ]
+              );
+            }
+            if (!$trusted_copy) {
+              $runtime_graph_ms_total += (microtime(TRUE) - $runtime_graph_started_at) * 1000.0;
+            }
             $normalize_started_at = microtime(TRUE);
             if (is_array($h3_scope)) {
               $decoded = $this->pruneNativeRoomLayoutsToH3Scope($decoded, $h3_scope);
@@ -2133,7 +2173,7 @@ class HexMapController extends ControllerBase {
             $normalize_ms_total += (microtime(TRUE) - $normalize_started_at) * 1000.0;
           }
           catch (\RuntimeException $runtime_exception) {
-            if ($h3_scope !== NULL || $requested_room_id === '') {
+            if ($trusted_copy || $h3_scope !== NULL || $requested_room_id === '') {
               throw $runtime_exception;
             }
             $fallback = $this->findDungeonContainingRoom($campaign_id, $requested_room_id, $selected_dungeon_id);
@@ -2217,6 +2257,53 @@ class HexMapController extends ControllerBase {
       '@duration_ms' => (int) round((microtime(TRUE) - $load_started_at) * 1000.0),
     ]);
     return [];
+  }
+
+  /**
+   * Load the one pre-copied district surface without graph reconstruction.
+   */
+  private function loadTrustedCopyDistrictRoom(int $campaign_id, array $payload, string $room_id): array {
+    $room_id = trim($room_id);
+    if ($room_id === '') {
+      throw new \RuntimeException('Trusted copy launch contract violation: active room is required.');
+    }
+    $row = $this->database->select('dc_campaign_districts', 'r')
+      ->fields('r', ['room_id', 'name', 'description', 'layout_data', 'contents_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('room_id', $room_id)
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    if (!is_array($row)) {
+      throw new \RuntimeException(sprintf(
+        'Trusted copy launch contract violation: campaign %d room %s is missing.',
+        $campaign_id,
+        $room_id,
+      ));
+    }
+    $layout = json_decode((string) ($row['layout_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+    $contents = json_decode((string) ($row['contents_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+    $payload['rooms'] = [[
+      'room_id' => $room_id,
+      'name' => (string) ($row['name'] ?? ''),
+      'description' => (string) ($row['description'] ?? ''),
+      'hexes' => is_array($layout['hexes'] ?? NULL) ? $layout['hexes'] : [],
+      'obstacles' => is_array($contents['obstacles'] ?? NULL) ? $contents['obstacles'] : [],
+      'interactables' => is_array($contents['interactables'] ?? NULL) ? $contents['interactables'] : [],
+      'metadata' => is_array($layout['metadata'] ?? NULL) ? $layout['metadata'] : [],
+      'exits' => is_array($layout['exits'] ?? NULL) ? $layout['exits'] : [],
+      'entry_points' => is_array($layout['entry_points'] ?? NULL) ? $layout['entry_points'] : [],
+      'exit_points' => is_array($layout['exit_points'] ?? NULL) ? $layout['exit_points'] : [],
+      'terrain' => is_array($layout['terrain'] ?? NULL) ? $layout['terrain'] : [],
+      'lighting' => $layout['lighting'] ?? 'normal',
+      'room_type' => (string) ($layout['room_type'] ?? 'unknown'),
+      'size_category' => (string) ($layout['size_category'] ?? 'medium'),
+      'gameplay_state' => [],
+    ]];
+    $payload['room_ids'] = [$room_id];
+    $payload['active_room_id'] = $room_id;
+    $payload['current_room_id'] = $room_id;
+    return $payload;
   }
 
   /**
@@ -2365,7 +2452,10 @@ class HexMapController extends ControllerBase {
       $dungeon_payload,
       $campaign_id,
       $preferred_actor_id !== '' ? $preferred_actor_id : NULL,
-      [],
+      [
+        'trace_id' => 'hexmap_launch_entity_projection',
+        'membership_projection_mode' => 'read_only',
+      ],
       TRUE
     );
   }
@@ -3674,56 +3764,6 @@ class HexMapController extends ControllerBase {
     }
 
     return NULL;
-  }
-
-  /**
-   * Ensure NPC psychology profiles exist for all NPCs in the active room.
-   *
-   * Called during initial page load so that the interjection system has
-   * profiles to evaluate from the first chat message. Uses the RoomChatService
-   * bridge to NpcPsychologyService::ensureRoomNpcProfiles().
-   *
-   * @param array $dungeon_payload
-   *   Full dungeon payload (with entities already injected).
-   * @param array $launch_context
-   *   Launch context with campaign_id and room_id.
-   */
-  protected function ensureRoomNpcPsychologyProfiles(array $dungeon_payload, array $launch_context): void {
-    $campaign_id = (int) ($launch_context['campaign_id'] ?? 0);
-    $room_id = $launch_context['room_id'] ?? '';
-    if (!$campaign_id || !$room_id) {
-      return;
-    }
-
-    // Gather room entities for profile bootstrapping.
-    $room_entities = [];
-    foreach ($dungeon_payload['entities'] ?? [] as $entity) {
-      $ent_room = $entity['placement']['room_id'] ?? '';
-      if ($ent_room === $room_id) {
-        $room_entities[] = $entity;
-      }
-    }
-
-    if (empty($room_entities)) {
-      return;
-    }
-
-    try {
-      $chat_service = \Drupal::service('dungeoncrawler_content.room_chat_service');
-      $created = $chat_service->ensureNpcProfiles($campaign_id, $room_entities);
-      if ($created > 0) {
-        \Drupal::logger('dungeoncrawler_hexmap')->info(
-          'Auto-created @count NPC psychology profiles on room load for campaign @cid',
-          ['@count' => $created, '@cid' => $campaign_id]
-        );
-      }
-    }
-    catch (\Exception $e) {
-      \Drupal::logger('dungeoncrawler_hexmap')->warning(
-        'NPC psychology bootstrap failed: @err',
-        ['@err' => $e->getMessage()]
-      );
-    }
   }
 
   /**

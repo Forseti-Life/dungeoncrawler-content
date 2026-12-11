@@ -397,7 +397,10 @@ export class GameShellTargetPickController {
       };
     } else if (kinds.includes('connected_room')) {
       const capability = shell.resolveNavigationCapabilityAtHex?.(q, r) || null;
-      if (capability?.available && capability?.target_room_id) {
+      if (capability?.available
+        && capability?.target_h3_index_res14
+        && capability?.world_id
+        && Number.isInteger(Number(capability?.target_level_id))) {
         button.dataset.targetRoomId = String(capability.target_room_id);
         button.dataset.targetRoomName = String(capability.target_room_name || capability.target_room_id);
         button.dataset.targetRef = String(capability.target_room_id);
@@ -406,6 +409,9 @@ export class GameShellTargetPickController {
           target_ref: String(capability.target_room_id),
           target_entity_id: null,
           target_room_id: String(capability.target_room_id),
+          target_h3_index_res14: String(capability.target_h3_index_res14),
+          world_id: String(capability.world_id),
+          target_level_id: Number(capability.target_level_id),
           target_hex: { q: Number(q), r: Number(r) },
           target_label: String(capability.target_room_name || capability.target_room_id),
         };

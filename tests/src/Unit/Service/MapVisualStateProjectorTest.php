@@ -49,12 +49,20 @@ class MapVisualStateProjectorTest extends UnitTestCase {
       'entities' => [
         [
           'entity_type' => 'npc', 'instance_id' => 'actor',
-          'placement' => ['room_id' => 'a', 'hex' => ['q' => 0, 'r' => 0]],
+          'placement' => [
+            'room_id' => 'a',
+            'h3_index_res14' => $a,
+            'hex' => ['q' => 99, 'r' => 99, 'h3_index_res14' => $a],
+          ],
           'state' => ['metadata' => ['team' => 'player']],
         ],
         [
           'entity_type' => 'item', 'instance_id' => 'prop',
-          'placement' => ['room_id' => 'a', 'hex' => ['q' => 0, 'r' => 0]],
+          'placement' => [
+            'room_id' => 'a',
+            'h3_index_res14' => $a,
+            'hex' => ['q' => 99, 'r' => 99, 'h3_index_res14' => $a],
+          ],
         ],
       ],
     ]);
@@ -68,6 +76,8 @@ class MapVisualStateProjectorTest extends UnitTestCase {
     }
     $this->assertCount(2, $hex['objects']);
     $this->assertSame($a, $result['occupants']['party'][0]['hex_id']);
+    $this->assertSame(0, $result['occupants']['party'][0]['placement']['q']);
+    $this->assertSame(0, $result['occupants']['party'][0]['placement']['r']);
     $this->assertTrue($result['occupants']['party'][0]['visible']);
     $this->assertSame($a, $result['topology']['connections'][0]['from_hex_id']);
     $this->assertSame($b, $result['topology']['connections'][0]['to_hex_id']);

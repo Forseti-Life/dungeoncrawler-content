@@ -1,1 +1,1 @@
-import './hexmap.js?v=20260616-gm-nonturn-prefix-2';
+import './hexmap.js?v=20261211-move-observability-1';

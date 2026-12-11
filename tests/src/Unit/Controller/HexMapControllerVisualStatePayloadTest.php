@@ -612,7 +612,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
     $this->assertSame($scope, $result['_native_h3_scope']);
   }
 
-  public function testNativeLaunchRejectsSnapshotChangedDuringScopeAssembly(): void {
+  public function testNativeLaunchRetriesSnapshotChangesDuringScopeAssembly(): void {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
     $database->query('CREATE TABLE {dc_campaign_maps} (id INTEGER, campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, updated INTEGER)');
@@ -625,8 +625,8 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
       ->onlyMethods(['getLogger', 'resolveNativeLaunchScope'])
       ->getMock();
     $controller->method('getLogger')->willReturn($this->createMock(LoggerInterface::class));
-    $controller->method('resolveNativeLaunchScope')->willReturnCallback(static function () use ($database): array {
-      $database->update('dc_campaign_maps')->fields(['dungeon_data' => '{"active_room_id":"other"}'])
+    $controller->expects($this->exactly(3))->method('resolveNativeLaunchScope')->willReturnCallback(static function () use ($database): array {
+      $database->update('dc_campaign_maps')->fields(['dungeon_data' => json_encode(['active_room_id' => uniqid('room-', TRUE)])])
         ->condition('id', 1)->execute();
       return [];
     });
@@ -635,7 +635,7 @@ class HexMapControllerVisualStatePayloadTest extends UnitTestCase {
     (new \ReflectionProperty(HexMapController::class, 'database'))->setValue($controller, $database);
     (new \ReflectionProperty(HexMapController::class, 'requestStack'))->setValue($controller, $requests);
     $this->expectException(\RuntimeException::class);
-    $this->expectExceptionMessage('Campaign dungeon snapshot changed during map scope assembly.');
+    $this->expectExceptionMessage('Campaign dungeon snapshot changed during repeated map scope assembly.');
     (new \ReflectionMethod($controller, 'loadDungeonPayload'))->invoke($controller, [
       'campaign_id' => 7, 'character_id' => 8, 'map_id' => 'map', 'room_id' => 'room',
     ]);

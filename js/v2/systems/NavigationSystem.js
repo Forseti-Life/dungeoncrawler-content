@@ -493,6 +493,22 @@ export class NavigationSystem {
     }
 
     const targetRoomId = nav.target_room_id;
+    const targetH3 = String(
+      nav.target_h3_index_res14
+      || nav.destination_h3_index_res14
+      || nav.entry_h3_index_res14
+      || nav.dungeon_switch?.target_h3_index_res14
+      || ''
+    ).trim();
+    const worldId = String(nav.world_id || nav.dungeon_switch?.world_id || '').trim();
+    const targetLevelId = Number(
+      nav.target_level_id
+      ?? nav.to_level_id
+      ?? nav.dungeon_switch?.to_level_id
+    );
+    if (!targetH3 || !worldId || !Number.isInteger(targetLevelId)) {
+      throw new Error('Navigation receipt contract violation: H3, world_id, and level_id are required.');
+    }
     const newRoom = nav.room;
     const newEntities = nav.entities || [];
     const newConnections = nav.connections || [];
@@ -657,6 +673,9 @@ export class NavigationSystem {
         entity.placement = {
           ...(entity?.placement || {}),
           room_id: targetRoomId,
+          h3_index_res14: targetH3,
+          world_id: worldId,
+          level_id: targetLevelId,
           hex: { q: destinationQ + offset.q, r: destinationR + offset.r },
         };
         if (entityRef) {

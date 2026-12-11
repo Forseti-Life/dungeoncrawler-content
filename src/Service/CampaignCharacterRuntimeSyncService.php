@@ -221,9 +221,18 @@ class CampaignCharacterRuntimeSyncService {
         );
       }
     }
-    $stage_started_at = hrtime(true);
-    $dungeon_payload = $this->syncActiveRoomNpcEntities($dungeon_payload, $campaign_id, $active_room_id, $diagnostic_context, $preserve_native_actor_placement);
-    $sync_active_room_npcs_ms = round((hrtime(true) - $stage_started_at) / 1000000, 2);
+    $sync_active_room_npcs_ms = 0.0;
+    if (empty($diagnostic_context['skip_npc_sync'])) {
+      $stage_started_at = hrtime(true);
+      $dungeon_payload = $this->syncActiveRoomNpcEntities(
+        $dungeon_payload,
+        $campaign_id,
+        $active_room_id,
+        $diagnostic_context,
+        $preserve_native_actor_placement,
+      );
+      $sync_active_room_npcs_ms = round((hrtime(true) - $stage_started_at) / 1000000, 2);
+    }
     $force_active_room_placement = FALSE;
     if ($records === []) {
       if ($this->hasPlayerEntityInRoom($dungeon_payload, $active_room_id)) {
@@ -360,10 +369,12 @@ class CampaignCharacterRuntimeSyncService {
       $room_id = $placement_contract['room_id'];
       $placement['h3_index_res14'] = $placement_contract['h3_index_res14'];
       $occupied[$room_id][$placement['q'] . ',' . $placement['r']] = TRUE;
-      $stage_started_at = hrtime(true);
-      $this->persistRuntimePlacement((int) ($record['id'] ?? 0), $campaign_id, $room_id, $placement);
-      $record_placement_persist_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
-      $placement_persist_count++;
+      if (!$preserve_native_actor_placement) {
+        $stage_started_at = hrtime(true);
+        $this->persistRuntimePlacement((int) ($record['id'] ?? 0), $campaign_id, $room_id, $placement);
+        $record_placement_persist_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
+        $placement_persist_count++;
+      }
 
       $hp_max = (int) ($record['hp_max'] ?? $char_data['hp']['max'] ?? $char_data['calculated_stats']['max_hp'] ?? 20);
       $hp_current = (int) ($record['hp_current'] ?? $char_data['hp']['current'] ?? $hp_max);
@@ -847,7 +858,8 @@ class CampaignCharacterRuntimeSyncService {
         $record['position_h3'] = strtolower(trim((string) ($canonical_anchor['h3_index_res14'] ?? $canonical_anchor['h3_index'] ?? '')));
       }
       $stage_started_at = hrtime(true);
-      $this->ensureRuntimeNpcGenerationPipeline($campaign_id, $record, $state, $content_id);
+      // Runtime reads trust published placement/portrait data. Missing generated
+      // assets are publication defects, never launch-time repair work.
       $generation_pipeline_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
       $name = trim((string) ($record['name'] ?? ''));
       $is_published_placement = isset($state['_spawn']['room_id'], $state['_spawn']['placement_instance_id']);
@@ -912,9 +924,11 @@ class CampaignCharacterRuntimeSyncService {
             : $authored_facing;
           $entity['placement']['orientation'] = $this->facingToOrientationToken((int) $entity['placement']['facing']);
           $entity['placement']['h3_index_res14'] = $placement['h3_index_res14'];
-          $stage_started_at = hrtime(true);
-          $this->persistRuntimePlacement((int) ($record['id'] ?? 0), $campaign_id, $resolved_room_id, $placement);
-          $placement_persist_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
+          if (!$preserve_native_actor_placement) {
+            $stage_started_at = hrtime(true);
+            $this->persistRuntimePlacement((int) ($record['id'] ?? 0), $campaign_id, $resolved_room_id, $placement);
+            $placement_persist_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
+          }
           $occupied[$resolved_room_id][$placement['q'] . ',' . $placement['r']] = TRUE;
           $entity['state']['metadata']['display_name'] = $name !== '' ? $name : ($entity['state']['metadata']['display_name'] ?? '');
           $entity['state']['metadata']['name'] = $name !== '' ? $name : ($entity['state']['metadata']['name'] ?? '');
@@ -1003,9 +1017,11 @@ class CampaignCharacterRuntimeSyncService {
       }
       $placement['h3_index_res14'] = $placement_contract['h3_index_res14'];
       $occupied[$active_runtime_room_id][$placement['q'] . ',' . $placement['r']] = TRUE;
-      $stage_started_at = hrtime(true);
-      $this->persistRuntimePlacement((int) ($record['id'] ?? 0), $campaign_id, $active_runtime_room_id, $placement);
-      $placement_persist_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
+      if (!$preserve_native_actor_placement) {
+        $stage_started_at = hrtime(true);
+        $this->persistRuntimePlacement((int) ($record['id'] ?? 0), $campaign_id, $active_runtime_room_id, $placement);
+        $placement_persist_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
+      }
 
       $dungeon_payload['entities'][] = [
         'entity_type' => 'npc',

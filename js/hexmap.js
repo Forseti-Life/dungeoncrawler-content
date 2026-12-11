@@ -14340,18 +14340,50 @@ import { SpriteService } from './SpriteService.js';
       if (!targetH3) {
         return;
       }
+      const actor = (Array.isArray(this.dungeonData?.entities) ? this.dungeonData.entities : [])
+        .find((candidate) => String(
+          candidate?.instance_id || candidate?.entity_instance_id || candidate?.id || ''
+        ).trim() === resolvedEntityRef);
+      const startH3 = String(
+        actor?.placement?.h3_index_res14
+        || actor?.placement?.hex?.h3_index_res14
+        || actor?.state?.placement?.h3_index_res14
+        || actor?.state?.placement?.hex?.h3_index_res14
+        || ''
+      ).trim().toLowerCase();
+      const dungeonId = String(
+        this.mapVisualState?.map_meta?.h3_scope?.dungeon_id
+        || this.dungeonData?.map_id
+        || this.launchContext?.map_id
+        || ''
+      ).trim();
+      if (!startH3 || !dungeonId) {
+        return Promise.resolve(false);
+      }
 
       return fetch(`/api/campaign/${campaignId}/entity/${encodeURIComponent(resolvedEntityRef)}/move`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
         credentials: 'same-origin',
-        body: JSON.stringify({ targetH3 }),
+        body: JSON.stringify({
+          moveId: globalThis.crypto?.randomUUID?.()
+            || `move-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+          actorId: resolvedEntityRef,
+          startH3,
+          targetH3,
+          dungeonId,
+        }),
       })
         .then(async (response) => {
-          if (!response.ok) {
-            throw new Error(`Entity move persist failed (${response.status}).`);
+          const payload = await response.json().catch(() => null);
+          if (!response.ok || !payload?.success) {
+            throw new Error(payload?.error || `Entity move persist failed (${response.status}).`);
           }
-          await response.json().catch(() => null);
+          if (String(payload?.data?.actorId || '') !== resolvedEntityRef
+            || String(payload?.data?.startH3 || '').toLowerCase() !== startH3
+            || String(payload?.data?.requestedTargetH3 || '').toLowerCase() !== targetH3) {
+            throw new Error('Entity move persist returned a different movement result.');
+          }
           return true;
         })
         .catch((err) => {
@@ -19018,6 +19050,11 @@ import { SpriteService } from './SpriteService.js';
 
       const nextRoomId = capability.target_room_id || null;
       const nextHex = capability.target_hex || null;
+      const nextH3 = String(capability.target_h3_index_res14 || '').trim();
+      const nextWorldId = String(capability.world_id || '').trim();
+      const nextLevelId = Number.isInteger(Number(capability.target_level_id))
+        ? Number(capability.target_level_id)
+        : null;
 
       // Move the selected player entity's dungeon placement to the destination room/hex
       // so it persists across the room transition and re-renders in the new room.
@@ -19035,6 +19072,9 @@ import { SpriteService } from './SpriteService.js';
             if (deRef === entityRef || (selectedEntity.dcCharacterId && de?.state?.metadata?.character_id == selectedEntity.dcCharacterId)) {
               de.placement = {
                 room_id: nextRoomId,
+                h3_index_res14: nextH3 || undefined,
+                world_id: nextWorldId || undefined,
+                level_id: nextLevelId,
                 hex: { q: Number(nextHex?.q || 0), r: Number(nextHex?.r || 0) },
               };
               break;
@@ -19054,6 +19094,9 @@ import { SpriteService } from './SpriteService.js';
             const npcR = destR + offset.r;
             npc.placement = {
               room_id: nextRoomId,
+              h3_index_res14: nextH3 || undefined,
+              world_id: nextWorldId || undefined,
+              level_id: nextLevelId,
               hex: { q: npcQ, r: npcR },
             };
             this.persistLaunchLocationContext(nextRoomId, npcQ, npcR, npc.instance_id || npc.entity_instance_id || null);

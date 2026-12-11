@@ -700,7 +700,7 @@ class MovementResolverService {
           : NULL;
         if ($currentElevation !== NULL
           && $nextElevation !== NULL
-          && abs($nextElevation - $currentElevation) >= 10) {
+          && abs($nextElevation - $currentElevation) > 5) {
           $elevationBorderBlocked = TRUE;
           continue;
         }

@@ -75,7 +75,7 @@ export class HexmapNavigation {
     });
   }
 
-  updateSelectedEntityDungeonPlacement(roomId, entryHex) {
+  updateSelectedEntityDungeonPlacement(roomId, entryHex, position = {}) {
     const hm = this._hexmap;
     const selectedEntity = hm.stateManager?.get('selectedEntity');
     if (!selectedEntity || !Array.isArray(hm.dungeonData?.entities)) {
@@ -100,7 +100,10 @@ export class HexmapNavigation {
       const candidateRef = entity.instance_id || entity.entity_instance_id;
       if (candidateRef === entityRef || (selectedEntity.dcCharacterId && entity?.state?.metadata?.character_id == selectedEntity.dcCharacterId)) {
         entity.placement = {
-          room_id: roomId,
+          room_id: roomId || undefined,
+          h3_index_res14: position.h3 || position.h3_index_res14 || undefined,
+          world_id: position.worldId || position.world_id || undefined,
+          level_id: Number.isInteger(position.levelId) ? position.levelId : (Number.isInteger(position.level_id) ? position.level_id : undefined),
           hex: destination,
         };
         break;
@@ -152,11 +155,22 @@ export class HexmapNavigation {
 
   applyAuthoritativeNavigation(nav) {
     const hm = this._hexmap;
-    const targetRoomId = nav?.target_room_id || '';
-    if (!targetRoomId) {
-      console.warn('[Navigation] Missing target_room_id in navigation payload.', nav);
-      return false;
+    const targetH3 = String(
+      nav?.target_h3_index_res14
+      || nav?.destination?.h3_index_res14
+      || nav?.entry_hex?.h3_index_res14
+      || ''
+    ).trim();
+    const worldId = String(nav?.world_id || nav?.destination?.world_id || '').trim();
+    const targetLevelId = Number(
+      nav?.target_level_id
+      ?? nav?.destination?.level_id
+      ?? nav?.to_level_id
+    );
+    if (!targetH3 || !worldId || !Number.isInteger(targetLevelId)) {
+      throw new Error('Navigation receipt contract violation: target H3, world_id, and level_id are required.');
     }
+    const targetRoomId = String(nav?.target_room_id || '').trim();
 
     if (!hm.dungeonData || typeof hm.dungeonData !== 'object') {
       hm.dungeonData = {};
@@ -166,7 +180,10 @@ export class HexmapNavigation {
     }
 
     if (nav.room && typeof nav.room === 'object') {
-      hm.dungeonData.rooms[targetRoomId] = nav.room;
+      const contextRoomId = targetRoomId || nav.destination?.room_id || '';
+      if (contextRoomId) {
+        hm.dungeonData.rooms[contextRoomId] = nav.room;
+      }
     }
     // Presentation-only contract: this client adapter must only apply the
     // server-authored navigation payload. Missing navigation_capabilities is a
@@ -178,7 +195,11 @@ export class HexmapNavigation {
 
     this.mergeNavigationEntities(nav.entities || []);
     this.mergeNavigationConnections(nav.connections || []);
-    this.updateSelectedEntityDungeonPlacement(targetRoomId, nav.entry_hex || null);
+    this.updateSelectedEntityDungeonPlacement(targetRoomId, nav.entry_hex || null, {
+      h3: targetH3,
+      worldId,
+      levelId: targetLevelId,
+    });
     this.finalizeRoomTransition(targetRoomId, nav.entry_hex || null, {
       source: 'server-navigation',
       destination: nav.destination || null,

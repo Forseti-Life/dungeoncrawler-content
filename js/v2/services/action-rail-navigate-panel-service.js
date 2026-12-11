@@ -87,9 +87,12 @@ function collectNavigateExitGroups(panel, context) {
   const exits = capabilities
     .map((capability) => {
       const targetRoomId = String(capability?.target_room_id || '').trim();
+      const targetH3 = String(capability?.target_h3_index_res14 || '').trim();
+      const worldId = String(capability?.world_id || '').trim();
+      const targetLevelId = Number(capability?.target_level_id);
       const connectionId = String(capability?.connection_id || '').trim();
       const isSyntheticSelfExit = targetRoomId === activeRoomId && connectionId.toLowerCase().endsWith(':self-exit');
-      if (!targetRoomId || isSyntheticSelfExit) {
+      if (!targetH3 || !worldId || !Number.isInteger(targetLevelId) || isSyntheticSelfExit) {
         return null;
       }
       const destinationType = String(capability?.destination_type || 'room').trim().toLowerCase() || 'room';
@@ -122,6 +125,9 @@ function collectNavigateExitGroups(panel, context) {
         connectionId: String(capability?.connection_id || ''),
         originQ: capability?.origin_hex?.q ?? '',
         originR: capability?.origin_hex?.r ?? '',
+        targetH3,
+        worldId,
+        targetLevelId,
         mapId: String(capability?.destination_dungeon_id || currentMapId).trim(),
         dungeonLevelId: currentDungeonLevelId,
         questIds: questIds,

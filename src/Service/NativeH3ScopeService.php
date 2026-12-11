@@ -141,7 +141,6 @@ class NativeH3ScopeService {
         $combat_h3 = strtolower(trim((string) ($matches[0]['position_h3'] ?? '')));
         $combat_native = $combat_h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $combat_h3) : NULL;
         if (($encounter['map_id'] ?? '') !== $dungeon_id
-          || trim((string) ($encounter['room_id'] ?? '')) === ''
           || !is_array($combat_native)) {
           throw new \RuntimeException(sprintf('Campaign %d actor %d has an invalid combat map position.', $campaign_id, $actor_id));
         }
@@ -152,10 +151,15 @@ class NativeH3ScopeService {
       }
     }
 
-    $position = $this->positions->resolveWithDungeon($campaign_id, $room_id, $q, $r, $follow_actor_dungeon ? NULL : $dungeon_id);
-    if ($position === NULL) {
-      return NULL;
-    }
+    $position = [
+      'h3_index' => $h3,
+      'dungeon_id' => (string) $native['dungeon_id'],
+      'room_id' => $room_id,
+      'q' => $q,
+      'r' => $r,
+      'level_q' => (int) $native['level_q'],
+      'level_r' => (int) $native['level_r'],
+    ];
     if ($position['dungeon_id'] !== $dungeon_id) {
       if ($combat_position) {
         throw new \RuntimeException(sprintf('Campaign %d actor %d has a combat position outside encounter map %s.', $campaign_id, $actor_id, $dungeon_id));
@@ -233,24 +237,6 @@ class NativeH3ScopeService {
         $display_position['r'],
       ]);
     }
-    $room_ids = array_keys($cells);
-    $room_rows = $this->database->select('dc_campaign_districts', 'r')
-      ->fields('r', ['room_id'])
-      ->condition('campaign_id', $campaign_id)
-      ->condition('room_id', $room_ids, 'IN')
-      ->range(0, H3ScopeBudget::MAX_BINDINGS + 1)
-      ->execute()->fetchCol();
-    $budget->reserve(bindings: count($room_rows));
-    $owned_rooms = [];
-    foreach ($room_rows as $owned_room) {
-      if (!is_string($owned_room) || !isset($cells[$owned_room]) || isset($owned_rooms[$owned_room])) {
-        throw new \RuntimeException(sprintf('Campaign %d has ambiguous room authority in dungeon %s.', $campaign_id, $dungeon_id));
-      }
-      $owned_rooms[$owned_room] = TRUE;
-    }
-    if (count($owned_rooms) !== count($room_ids)) {
-      throw new \RuntimeException(sprintf('Campaign %d is missing room authority for dungeon %s H3 scope.', $campaign_id, $dungeon_id));
-    }
     return [
       'dungeon_id' => $dungeon_id,
       'room_id' => $room_id,
@@ -292,10 +278,7 @@ class NativeH3ScopeService {
   }
 
   /**
-   * Select already-instantiated districts explicitly sharing this map identity.
-   *
-   * Adjacent layers are loaded into the campaign but remain outside the
-   * current movement and rendering scope until an actor changes layers.
+   * Select already-copied districts explicitly sharing this map identity.
    *
    * @return array{
    *   level_id:int,
@@ -311,38 +294,10 @@ class NativeH3ScopeService {
     }
 
     $levels = self::adjacentLayerLevels($identity['level_id']);
-    foreach ($levels as $level_id) {
-      $this->districts->load(
-        $campaign_id,
-        $identity['world_id'],
-        $level_id,
-        $identity['map_context_id'],
-        $chunks,
-      );
-    }
-
-    $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c');
-    $query->innerJoin('dc_campaign_maps', 'd', 'd.dungeon_id = c.dungeon_id');
-    $candidate_ids = $query->distinct()
-      ->fields('d', ['dungeon_id'])
-      ->condition('d.campaign_id', $campaign_id)
-      ->condition('c.h3_chunk_res11', $chunks, 'IN')
-      ->condition('c.cell_role', 'room_hex')
-      ->condition('c.h3_resolution', 14)
-      ->execute()->fetchCol();
     $ids = [$identity['level_id'] => [$dungeon_id => TRUE]];
-    if ($candidate_ids === []) {
-      return [
-        'level_id' => $identity['level_id'],
-        'world_id' => $identity['world_id'],
-        'map_context_id' => $identity['map_context_id'],
-        'current' => [$dungeon_id],
-        'adjacent' => [],
-      ];
-    }
     $rows = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['campaign_id', 'dungeon_id', 'world_id', 'level_id', 'map_context_id'])
-      ->condition('dungeon_id', $candidate_ids, 'IN')
+      ->condition('campaign_id', $campaign_id)
       ->execute()->fetchAll(\PDO::FETCH_ASSOC);
     $counts = array_count_values(array_column($rows, 'dungeon_id'));
     foreach ($rows as $row) {

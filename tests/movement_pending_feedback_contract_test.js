@@ -13,7 +13,11 @@ const tokens = fs.readFileSync(
 
 assert(shell.includes('showPendingMove?.(entity, q, r)'));
 assert(shell.includes('clearPendingMove?.(entity, movementConfirmed)'));
+assert(shell.includes('{ suppressNativeMovementRefresh: true }'));
+assert(shell.includes("moveLog('scope-refresh-requested', finalClientPlacement)"));
+assert(shell.includes("moveLog('authoritative-refresh-required'"));
 assert(shell.includes('Waiting for server confirmation'));
+assert(shell.includes('Server confirmed ${actorLabel}'));
 assert(shell.includes('move confirmed.'));
 assert(shell.includes('Move rejected (${response.status}): ${rejection}'));
 assert(shell.includes('this._actorMovesPending ??= new Set()'));

@@ -1537,6 +1537,20 @@ export class HexCanvas {
     );
   }
 
+  findHexByH3(h3Index) {
+    const normalizedH3 = String(h3Index || '').trim().toLowerCase();
+    if (!normalizedH3) {
+      return null;
+    }
+    return this.hexContainer?.children.find(
+      (child) => String(
+        child.roomHexData?.hex_id
+        || child.roomHexData?.h3_index_res14
+        || ''
+      ).trim().toLowerCase() === normalizedH3
+    ) ?? null;
+  }
+
   /**
    * Redraw a hex with a new style without removing it.
    * @param {PIXI.Graphics} hex
@@ -1871,6 +1885,32 @@ export class HexCanvas {
   // Private: hex creation
   // ---------------------------------------------------------------------------
 
+  spawnClickRadiation(clientX, clientY, q, r) {
+    if (typeof document === 'undefined') {
+      return;
+    }
+    let x = Number(clientX);
+    let y = Number(clientY);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      const hexPosition = this.axialToPixel(Number(q), Number(r), this.config.hexSize);
+      if (hexPosition) {
+        const rect = this.app?.view?.getBoundingClientRect?.();
+        x = (rect?.left ?? 0) + this.hexContainer.x + hexPosition.x;
+        y = (rect?.top ?? 0) + this.hexContainer.y + hexPosition.y;
+      }
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      return;
+    }
+    const radiation = document.createElement('span');
+    radiation.className = 'hex-click-radiation';
+    radiation.style.left = `${x}px`;
+    radiation.style.top = `${y}px`;
+    radiation.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(radiation);
+    window.setTimeout(() => radiation.remove(), 650);
+  }
+
   /**
    * Create a single hex PIXI.Graphics at (q, r) and wire pointer events → bus.
    * @param {number} q
@@ -1963,6 +2003,12 @@ export class HexCanvas {
         const originalEvent = event?.data?.originalEvent || null;
         const clientX = Number(originalEvent?.clientX);
         const clientY = Number(originalEvent?.clientY);
+        this.spawnClickRadiation(
+          Number.isFinite(clientX) ? clientX : null,
+          Number.isFinite(clientY) ? clientY : null,
+          q,
+          r,
+        );
         this.bus.emit('canvas:hex-clicked', {
           q,
           r,

@@ -687,28 +687,14 @@ class NavigationService {
       throw new \InvalidArgumentException('Navigation connector source contract violation: ConnectorDefinitionService is required; JSON payload fallback is not supported.');
     }
 
-    $dungeon_id = trim((string) (
-      $dungeon_data['dungeon_id']
-      ?? $dungeon_data['hex_map']['map_id']
-      ?? $dungeon_data['level_id']
-      ?? ''
-    ));
-    if ($dungeon_id === '') {
-      throw new \InvalidArgumentException('Navigation connector source contract violation: dungeon_id is required for DB-authoritative connector resolution.');
-    }
-
     $campaign_id = $this->resolveOptionalCampaignId($dungeon_data);
     if ($campaign_id > 0) {
       return $this->tagConnectorRows(
-        $this->connectorDefinitionService->loadCampaignConnectorsForDungeon($campaign_id, $dungeon_id),
+        $this->connectorDefinitionService->loadCampaignConnectorsForDungeon($campaign_id),
         self::CONNECTOR_SOURCE_CAMPAIGN_TABLE
       );
     }
-
-    return $this->tagConnectorRows(
-      $this->connectorDefinitionService->loadCanonicalConnectorsForDungeon($dungeon_id),
-      self::CONNECTOR_SOURCE_CANONICAL_TABLE
-    );
+    return [];
   }
 
   /**

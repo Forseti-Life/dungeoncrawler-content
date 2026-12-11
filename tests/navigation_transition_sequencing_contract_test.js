@@ -62,10 +62,22 @@ async function testLaunchActorAuthority() {
   const method = new Function(`return ({${shellSource.slice(start, end)}}).persistLaunchLocationContext;`)();
   const calls = [];
   const actor = { instanceId: 'player', instance_id: 'player' };
+  const startH3 = '8e754e64992d6d0';
+  const targetH3 = '8e754e64992d6df';
   const shell = {
     launchCharacter: actor,
     characterData: actor,
-    canvas: { app: { findHexByCoords: () => ({ roomHexData: { hex_id: '8e754e64992d6df', is_visible: true } }) } },
+    dungeonData: {
+      map_id: 'dungeon-1',
+      entities: [
+        { instance_id: 'player', placement: { h3_index_res14: startH3 } },
+        { instance_id: 'party-member', placement: { h3_index_res14: startH3 } },
+      ],
+    },
+    mapVisualState: { map_meta: { h3_scope: { dungeon_id: 'dungeon-1' } } },
+    canvas: { app: { findHexByCoords: () => ({ roomHexData: { hex_id: targetH3, is_visible: true } }) } },
+    _resolveEntityForAuthoritativeRef: () => null,
+    getEntityH3: (entity) => entity?.placement?.h3_index_res14 || '',
     resolveCampaignId: () => 1,
     resolveActiveRoomId: () => 'room',
     updateLaunchLocationContext: (...args) => calls.push(['location', ...args]),
@@ -74,9 +86,23 @@ async function testLaunchActorAuthority() {
     bus: { emit: (...args) => calls.push(['message', ...args]) },
   };
   const oldFetch = global.fetch;
-  global.fetch = async (url) => {
+  global.fetch = async (url, options) => {
+    const request = JSON.parse(options.body);
     calls.push(['fetch', url]);
-    return { ok: true };
+    return {
+      ok: true,
+      json: async () => ({
+        success: true,
+        data: {
+          moveId: request.moveId,
+          actorId: request.actorId,
+          startH3: request.startH3,
+          requestedTargetH3: request.targetH3,
+          targetH3: request.targetH3,
+          path: [request.targetH3],
+        },
+      }),
+    };
   };
   try {
     await method.call(shell, 'room', 1, 0, 'party-member');
@@ -96,7 +122,11 @@ async function testLaunchActorAuthority() {
     assert(calls.some((entry) => entry[0] === 'message'),
       'missing coordinates are reported to the player');
     calls.length = 0;
-    global.fetch = async () => ({ ok: false, status: 409 });
+    global.fetch = async () => ({
+      ok: false,
+      status: 409,
+      json: async () => ({ success: false, error: 'Actor moved.' }),
+    });
     const oldWarn = console.warn;
     console.warn = () => {};
     try {

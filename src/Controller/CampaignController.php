@@ -1629,10 +1629,19 @@ class CampaignController extends ControllerBase {
       ));
     }
     $canonical_character_id = (int) ($runtime_record['character_id'] ?? $canonical_character_id);
-
     $this->messenger()->addStatus($this->t('Character selected for campaign.'));
 
     $this->ensureDefaultTavernDungeonExists($campaign_id, (string) ($campaign->theme ?? 'classic_dungeon'));
+    $actor_ready_started_at = hrtime(TRUE);
+    $this->runtimeBootstrap->ensureRuntimeReady($campaign_id, $selected_row_id);
+    $this->getLogger('dungeoncrawler_content')->notice(
+      'Campaign actor initialization timing: campaign_id=@campaign_id actor_id=@actor_id stage=actor_ready duration_ms=@duration_ms',
+      [
+        '@campaign_id' => $campaign_id,
+        '@actor_id' => $selected_row_id,
+        '@duration_ms' => (int) round((hrtime(TRUE) - $actor_ready_started_at) / 1000000),
+      ],
+    );
 
     $launch_character_id = $selected_row_id > 0 ? $selected_row_id : $canonical_character_id;
 

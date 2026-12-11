@@ -149,22 +149,16 @@ class NativeH3DistrictLoader {
       if (!isset($runtime_by_source[$from_source], $runtime_by_source[$to_source])) {
         continue;
       }
-      $from_room = $this->runtimeRoomForSource(
+      $from_room = $this->runtimeSurfaceRoomId(
         $campaign_id,
         $runtime_by_source[$from_source],
-        (string) $row['from_room_id'],
       );
-      $to_room = $this->runtimeRoomForSource(
+      $to_room = $this->runtimeSurfaceRoomId(
         $campaign_id,
         $runtime_by_source[$to_source],
-        (string) $row['to_room_id'],
       );
-      if ($from_room === NULL || $to_room === NULL) {
-        throw new \RuntimeException(sprintf(
-          'Campaign %d cannot materialize level connector %s because an endpoint room is missing.',
-          $campaign_id,
-          (string) $row['connection_id'],
-        ));
+      if ($from_room === '' || $to_room === '') {
+        continue;
       }
       $this->connectors->saveCampaignConnector($campaign_id, [
         'connection_id' => (string) $row['connection_id'],
@@ -191,36 +185,28 @@ class NativeH3DistrictLoader {
     }
   }
 
-  private function runtimeRoomForSource(
+  private function runtimeSurfaceRoomId(
     int $campaign_id,
     string $runtime_dungeon_id,
-    string $source_room_id,
-  ): ?string {
-    $query = $this->database->select('dc_campaign_districts', 'r');
-    $query->innerJoin(
-      'dungeoncrawler_content_h3_room_cells',
-      'h',
-      'h.room_id = r.room_id AND h.dungeon_id = :runtime_dungeon_id',
-      [':runtime_dungeon_id' => $runtime_dungeon_id],
-    );
-    $result = $query->distinct()
+  ): string {
+    $rows = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id'])
       ->condition('r.campaign_id', $campaign_id)
-      ->condition('r.source_room_id', $source_room_id)
-      ->range(0, 2)
-      ->execute();
-    $rows = [];
-    while (($room_id = $result->fetchField()) !== FALSE) {
-      $rows[] = (string) $room_id;
+      ->execute()
+      ->fetchCol();
+    foreach ($rows as $room_id) {
+      $owned = $this->database->select('dungeoncrawler_content_h3_room_cells', 'h')
+        ->condition('h.dungeon_id', $runtime_dungeon_id)
+        ->condition('h.room_id', $room_id)
+        ->condition('h.h3_resolution', 14)
+        ->countQuery()
+        ->execute()
+        ->fetchField();
+      if ((int) $owned > 0) {
+        return (string) $room_id;
+      }
     }
-    if (count($rows) > 1) {
-      throw new \RuntimeException(sprintf(
-        'Campaign %d has ambiguous runtime room mapping for source room %s.',
-        $campaign_id,
-        $source_room_id,
-      ));
-    }
-    return $rows === [] ? NULL : (string) $rows[0];
+    return '';
   }
 
 }

@@ -48,6 +48,17 @@ final class DistrictLevelTransitionValidationTest extends UnitTestCase {
     $this->assertStringContainsString('no level-qualified connector', $findings[0]['message']);
   }
 
+  public function testStairsAndTransportObjectsBothRequireReciprocalLevelEdges(): void {
+    [$service] = $this->service(TRUE);
+    $this->assertSame([], $service->transitionFindings());
+
+    [$service] = $this->service(FALSE, TRUE);
+    $findings = $service->transitionFindings();
+    $this->assertCount(1, $findings);
+    $this->assertSame('district_level_transition_missing', $findings[0]['code']);
+    $this->assertStringContainsString('no level-qualified connector', $findings[0]['message']);
+  }
+
   private function service(bool $current_has_stairs, bool $adjacent_has_ladder = FALSE): array {
     $cell = H3SpatialHelper::latLngToH3Index(64.75, -147.35, H3SpatialHelper::TACTICAL_RESOLUTION);
     $parent = H3SpatialHelper::h3CellParent($cell, H3SpatialHelper::DISTRICT_RESOLUTION);

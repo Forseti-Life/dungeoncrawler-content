@@ -33,7 +33,7 @@
 /* global PIXI */
 
 import { GameEventBus } from '../GameEventBus.js?v=20261129-terrain-texture-wire-1';
-import { HexCanvas } from '../canvas/HexCanvas.js?v=20261208-elevation-boundary-2';
+import { HexCanvas } from '../canvas/HexCanvas.js?v=20261211-move-contract-1';
 import { SpriteService } from '../../SpriteService.js?v=20261129-terrain-texture-wire-1';
 import './placementTransform.js?v=20261129-terrain-texture-wire-1';
 import { projectDungeonMap } from './DungeonMapProjection.js?v=20261129-terrain-texture-wire-1';

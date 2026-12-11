@@ -25,8 +25,8 @@
  * @see systems/EncounterSystem
  */
 import { GameEventBus } from './GameEventBus.js';
-import { HexCanvas } from './canvas/HexCanvas.js?v=20261208-blocked-edge-1';
-import { HexTokenRenderer } from './canvas/HexTokenRenderer.js?v=20261208-elevation-boundary-2';
+import { HexCanvas } from './canvas/HexCanvas.js?v=20261211-move-contract-1';
+import { HexTokenRenderer } from './canvas/HexTokenRenderer.js?v=20261211-move-observability-1';
 import { HexFogOfWar } from './canvas/HexFogOfWar.js?v=20261206-los-2';
 import { HexInputHandler } from './canvas/HexInputHandler.js?v=20261206-explore-controls-1';
 import { EncounterSystem } from './systems/EncounterSystem.js?v=20261205-protect-companion-1';
@@ -104,7 +104,7 @@ import {
   _buildRenderableProjectionKey,
   _buildLogicalActorIdentityKey,
   _buildRuntimeBundleQueryForRoom,
-} from './shell/GameShellProjectionHelpers.js?v=20261206-los-2';
+} from './shell/GameShellProjectionHelpers.js?v=20261211-navigation-tdz-1';
 /** Canvas config defaults — matches old hexmap behavior.config */
 const DEFAULT_CANVAS_CONFIG = {
   hexSize: 30,
@@ -3298,7 +3298,11 @@ export class GameShell {
       cache.sourceLength = sourceLength;
       cache.normalized = capabilities
         .map((capability) => _normalizeAuthoritativeNavigationCapability(capability, activeRoomId))
-        .filter((capability) => capability.target_room_id);
+        .filter((capability) =>
+          capability.target_h3_index_res14
+          && capability.world_id
+          && Number.isInteger(Number(capability.target_level_id))
+        );
       cache.byRoom = new Map();
       this._navigationCapabilitiesCache = cache;
     }
@@ -3448,6 +3452,38 @@ export class GameShell {
       || entity?.id
       || ''
     ).trim();
+  }
+
+  getEntityH3(entity) {
+    const candidates = [
+      entity?.placement?.h3Index,
+      entity?.placement?.h3_index_res14,
+      entity?.dcStatePayload?.placement?.h3_index_res14,
+      entity?.dcStatePayload?.placement?.hex?.h3_index_res14,
+      entity?.dcStatePayload?.position?.h3_index_res14,
+      entity?.dcStatePayload?.state?.placement?.h3_index_res14,
+      entity?.dcStatePayload?.state?.placement?.hex?.h3_index_res14,
+      entity?.dcEntityPayload?.placement?.h3_index_res14,
+      entity?.dcEntityPayload?.placement?.hex?.h3_index_res14,
+      entity?.dcEntityPayload?.position?.h3_index_res14,
+      entity?.dcEntityPayload?.state?.placement?.h3_index_res14,
+      entity?.dcEntityPayload?.state?.placement?.hex?.h3_index_res14,
+      entity?.state?.placement?.h3_index_res14,
+      entity?.state?.placement?.hex?.h3_index_res14,
+    ];
+    const payloadH3 = candidates.map((value) => String(value || '').trim().toLowerCase())
+      .find(Boolean);
+    if (payloadH3) {
+      return payloadH3;
+    }
+    const position = entity?.getComponent?.('PositionComponent') || null;
+    if (Number.isInteger(position?.q) && Number.isInteger(position?.r)) {
+      return String(
+        this.canvas?.app?.findHexByCoords?.(position.q, position.r)?.roomHexData?.hex_id
+        || ''
+      ).trim().toLowerCase();
+    }
+    return '';
   }
 
   getEntityCharacterId(entity) {
@@ -3618,7 +3654,7 @@ export class GameShell {
     return { valid: true, reason: '' };
   }
 
-  applyLocalEntityPlacement(entity, roomId, q, r, h3Index = '') {
+  applyLocalEntityPlacement(entity, roomId, q, r, h3Index = '', options = {}) {
     if (!entity) {
       return;
     }
@@ -3677,7 +3713,9 @@ export class GameShell {
     if (this.getEntityCharacterId(entity) === this.resolveLaunchCharacterStateId()) {
       this.updateLaunchLocationContext(roomId, Number(q), Number(r));
     }
-    this._onNativeActorMovement(entity, roomId, Number(q), Number(r));
+    if (!options.suppressNativeMovementRefresh) {
+      this._onNativeActorMovement(entity, roomId, Number(q), Number(r));
+    }
   }
 
   _onNativeActorMovement(entity, roomId, q, r) {
@@ -3718,6 +3756,10 @@ export class GameShell {
     this._nativeScopeRefreshPending = nextPending;
 
     if (changed) {
+      console.info('[GameShell] movement scope pending changed', {
+        pending: nextPending,
+        message,
+      });
       this.bus?.emit('map:scope-refresh-pending', { pending: nextPending });
     }
     // Scope refreshes stream in the background: the current map, tokens and
@@ -3759,9 +3801,17 @@ export class GameShell {
         this._h3ForceRefresh = false;
         this._setNativeScopeRefreshPending(true);
         try {
+          console.info('[GameShell] movement scope refresh start', {
+            movementSequence,
+            roomId: position.roomId,
+            q: position.q,
+            r: position.r,
+          });
           await this.loadRuntimeStateBundle({
             map_id: this.dungeonData?.map_id || this.launchContext?.map_id,
           });
+          this._setNativeScopeRefreshPending(false);
+          console.info('[GameShell] movement scope refresh complete', { movementSequence });
         } catch (error) {
           if (movementSequence !== this._h3MovementSequence) {
             continue;
@@ -4098,6 +4148,19 @@ export class GameShell {
   }
 
   async moveEntityWithinRoom(entity, roomId, q, r) {
+    const lifecycleStartedAt = typeof performance !== 'undefined' && performance.now
+      ? performance.now()
+      : Date.now();
+    let lifecycleStageAt = lifecycleStartedAt;
+    const lifecycleTimings = {};
+    const markLifecycle = (stage) => {
+      const now = typeof performance !== 'undefined' && performance.now
+        ? performance.now()
+        : Date.now();
+      lifecycleTimings[`${stage}_ms`] = Number((now - lifecycleStageAt).toFixed(3));
+      lifecycleTimings[`${stage}_total_ms`] = Number((now - lifecycleStartedAt).toFixed(3));
+      lifecycleStageAt = now;
+    };
     const campaignId = this.resolveCampaignId();
     const instanceId = this.getEntityInstanceRef(entity);
     if (!campaignId || !roomId || !instanceId) {
@@ -4105,6 +4168,11 @@ export class GameShell {
     }
     const actorMovesPending = this._actorMovesPending ??= new Set();
     if (actorMovesPending.has(instanceId)) {
+      console.warn('[GameShell] movement blocked: actor already has a pending move', {
+        actorId: instanceId,
+        campaignId,
+        pendingCount: actorMovesPending.size,
+      });
       this.bus?.emit?.('chat:system-message', {
         speaker: 'System',
         kind: 'info',
@@ -4114,26 +4182,81 @@ export class GameShell {
     }
     let pendingShown = false;
     let movementConfirmed = false;
+    const moveId = globalThis.crypto?.randomUUID?.()
+      || `move-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const moveLog = (stage, details = {}) => {
+      console.info('[GameShell] movement', {
+        moveId,
+        stage,
+        actorId: instanceId,
+        campaignId,
+        ...details,
+      });
+    };
+    const waitForMoveMotion = async () => {
+      if (!this.canvas?.tokens?.waitForMotion) {
+        moveLog('motion-skip', { reason: 'renderer_has_no_wait' });
+        return;
+      }
+      let timer = null;
+      const result = await Promise.race([
+        this.canvas.tokens.waitForMotion(entity).then(() => 'complete'),
+        new Promise((resolve) => {
+          timer = globalThis.setTimeout(() => resolve('timeout'), 5000);
+        }),
+      ]);
+      if (timer !== null) {
+        globalThis.clearTimeout(timer);
+      }
+      moveLog('motion-wait-finished', { result });
+      if (result === 'timeout') {
+        console.warn('[GameShell] movement animation wait timed out', { moveId, actorId: instanceId });
+      }
+    };
     actorMovesPending.add(instanceId);
+    moveLog('pending-added');
     try {
       let requestBody;
       if (this.mapVisualState?.map_meta?.h3_scope) {
         const hex = this.canvas?.app?.findHexByCoords(Number(q), Number(r))?.roomHexData;
         const targetH3 = String(hex?.hex_id || '').trim().toLowerCase();
+        const startH3 = this.getEntityH3(entity);
+        const dungeonId = String(
+          this.mapVisualState.map_meta.h3_scope.dungeon_id
+          || this.dungeonData?.map_id
+          || this.launchContext?.map_id
+          || ''
+        ).trim();
         if (!targetH3 || hex?.is_visible === false) {
           throw new Error('The destination hex is not visible in the current map.');
         }
-        requestBody = { targetH3 };
+        if (!startH3 || !dungeonId) {
+          throw new Error('The actor movement scope is unavailable.');
+        }
+        requestBody = {
+          moveId,
+          actorId: instanceId,
+          startH3,
+          targetH3,
+          dungeonId,
+        };
       } else {
         throw new Error('Native H3 movement scope is unavailable.');
       }
+      markLifecycle('target_resolve');
+      moveLog('request-ready', requestBody);
       const actorLabel = _getEntityDisplayName(entity);
       pendingShown = this.canvas?.tokens?.showPendingMove?.(entity, q, r) === true;
+      if (typeof document !== 'undefined') {
+        document.body.classList.add('hexmap-move-pending');
+      }
       this.bus?.emit?.('chat:system-message', {
         speaker: 'System',
         kind: 'info',
-        text: `Moving ${actorLabel}. Waiting for server confirmation…`,
+        text: `Waiting for server confirmation to move ${actorLabel}.`,
       });
+      const requestController = new AbortController();
+      const requestTimeout = globalThis.setTimeout(() => requestController.abort(), 30000);
       const response = await fetch(`/api/campaign/${campaignId}/entity/${encodeURIComponent(instanceId)}/move`, {
         method: 'POST',
         headers: {
@@ -4141,11 +4264,18 @@ export class GameShell {
           'X-Requested-With': 'XMLHttpRequest',
         },
         credentials: 'same-origin',
+        signal: requestController.signal,
         body: JSON.stringify(requestBody),
+      }).finally(() => globalThis.clearTimeout(requestTimeout));
+      moveLog('response-received', {
+        status: response.status,
+        ok: response.ok,
       });
+      markLifecycle('server_fetch');
       const payload = await response.json().catch(() => null);
+      moveLog('response-parsed', payload);
+      markLifecycle('response_parse');
       if (!response.ok || !payload?.success) {
-        console.warn('[GameShell] room move rejected', { status: response.status, payload });
         const rejection = String(payload?.error || '').trim();
         this.bus?.emit?.('chat:system-message', {
           speaker: 'System',
@@ -4156,69 +4286,139 @@ export class GameShell {
         });
         return false;
       }
-      const placement = payload?.data?.stateData?.placement;
-      const serverH3 = String(
-        placement?.h3_index_res14
-        || placement?.hex?.h3_index_res14
-        || payload?.data?.position?.h3_index_res14
-        || ''
-      ).trim().toLowerCase();
-      const serverRoomId = String(payload?.data?.locationRef || '').trim();
-      if (!serverRoomId || !Number.isInteger(placement?.hex?.q) || !Number.isInteger(placement?.hex?.r)
-        || placement?.room_id !== serverRoomId) {
-        throw new Error('Movement succeeded, but the server returned an invalid actor placement. Refresh the map.');
+
+      const responseActorId = String(payload?.data?.actorId || '').trim();
+      const responseMoveId = String(payload?.data?.moveId || '').trim();
+      const responseStartH3 = String(payload?.data?.startH3 || '').trim().toLowerCase();
+      const responseRequestedTargetH3 = String(payload?.data?.requestedTargetH3 || '').trim().toLowerCase();
+      const responseTargetH3 = String(payload?.data?.targetH3 || '').trim().toLowerCase();
+      const expectedStartH3 = String(requestBody.startH3 || '').trim().toLowerCase();
+      const expectedTargetH3 = String(requestBody.targetH3 || '').trim().toLowerCase();
+      if (responseMoveId !== moveId
+        || responseActorId !== instanceId
+        || responseStartH3 !== expectedStartH3
+        || responseRequestedTargetH3 !== expectedTargetH3
+        || !responseTargetH3) {
+        throw new Error('The server returned a result for a different movement request.');
       }
-      roomId = serverRoomId;
-      q = placement.hex.q;
-      r = placement.hex.r;
-      const targetMapId = String(payload?.data?.mapId || '').trim();
-      const currentMapId = String(this.dungeonData?.map_id || this.launchContext?.map_id || '').trim();
-      if (targetMapId && targetMapId !== currentMapId) {
-        await this.loadRuntimeStateBundle({
-          map_id: targetMapId,
-          room_id: roomId,
-        });
+      const path = Array.isArray(payload?.data?.path) ? payload.data.path : [];
+      const finalH3 = responseTargetH3;
+      const animationStepCount = Math.max(path.length, 1);
+      let finalClientPlacement = null;
+      let requiresAuthoritativeRefresh = false;
+      moveLog('animation-start', { animationStepCount, finalH3 });
+      this.bus?.emit?.('chat:system-message', {
+        speaker: 'System',
+        kind: 'info',
+        text: `Server confirmed ${actorLabel}'s move. Animating ${animationStepCount} ${animationStepCount === 1 ? 'hex' : 'hexes'}.`,
+      });
+      if (path.length > 0) {
+        lifecycleTimings.path_step_ms = [];
+        for (const step of path) {
+          const stepStartedAt = typeof performance !== 'undefined' && performance.now
+            ? performance.now()
+            : Date.now();
+          const stepH3 = String(step || '').trim().toLowerCase();
+          const renderedHex = this.canvas?.app?.findHexByH3(stepH3);
+          const stepData = renderedHex?.roomHexData || null;
+          const stepQ = Number(stepData?.q ?? renderedHex?.hexData?.q);
+          const stepR = Number(stepData?.r ?? renderedHex?.hexData?.r);
+          const stepRoomId = String(stepData?.room_id || roomId).trim();
+          if (!stepH3) {
+            throw new Error(`The movement path hex ${stepH3 || 'unknown'} is not loaded.`);
+          }
+          if (!stepData || !Number.isFinite(stepQ) || !Number.isFinite(stepR)) {
+            requiresAuthoritativeRefresh = true;
+            moveLog('path-step-skipped-unloaded', { h3: stepH3 });
+            continue;
+          }
+          moveLog('path-step-start', { h3: stepH3, q: stepQ, r: stepR, roomId: stepRoomId });
+          this.applyLocalEntityPlacement(
+            entity,
+            stepRoomId || roomId,
+            stepQ,
+            stepR,
+            stepH3,
+            { suppressNativeMovementRefresh: true }
+          );
+          finalClientPlacement = {
+            roomId: stepRoomId || roomId,
+            q: stepQ,
+            r: stepR,
+            h3Index: stepH3,
+          };
+          await waitForMoveMotion();
+          moveLog('path-step-complete', { h3: stepH3 });
+          const stepNow = typeof performance !== 'undefined' && performance.now
+            ? performance.now()
+            : Date.now();
+          lifecycleTimings.path_step_ms.push(Number((stepNow - stepStartedAt).toFixed(3)));
+        }
       } else {
-        this.applyLocalEntityPlacement(entity, roomId, q, r, serverH3);
+        const renderedHex = this.canvas?.app?.findHexByH3(finalH3);
+        const finalData = renderedHex?.roomHexData || null;
+        const finalQ = Number(finalData?.q ?? renderedHex?.hexData?.q);
+        const finalR = Number(finalData?.r ?? renderedHex?.hexData?.r);
+        if (!finalData || !Number.isFinite(finalQ) || !Number.isFinite(finalR)) {
+          requiresAuthoritativeRefresh = true;
+          moveLog('destination-skipped-unloaded', { h3: finalH3 });
+        }
+        else {
+          this.applyLocalEntityPlacement(
+            entity,
+            String(finalData.room_id || roomId),
+            finalQ,
+            finalR,
+            finalH3,
+            { suppressNativeMovementRefresh: true }
+          );
+          finalClientPlacement = {
+            roomId: String(finalData.room_id || roomId),
+            q: finalQ,
+            r: finalR,
+            h3Index: finalH3,
+          };
+          await waitForMoveMotion();
+        }
       }
       movementConfirmed = true;
-      const launchActor = this.findLaunchPlayerEntity?.() || null;
-      const fallbackActorRef = this.getEntityInstanceRef(launchActor);
-      const fallbackCharacterId = this.getEntityCharacterId(launchActor) || this.resolveLaunchCharacterStateId() || null;
-      const canResyncAsEntity = this.canResyncCoordinatorForSelectedEntity(entity);
-      await this.syncCoordinatorStateFromServer(canResyncAsEntity ? roomId : this.resolveActiveRoomId(), {
-        actor: canResyncAsEntity ? instanceId : fallbackActorRef,
-        characterId: canResyncAsEntity ? (this.getEntityCharacterId(entity) || null) : fallbackCharacterId,
-      });
-      const hazardEvents = Array.isArray(payload?.data?.hazardEvents) ? payload.data.hazardEvents : [];
-      hazardEvents.forEach((hazardEvent = {}) => {
-        const hazardName = String(hazardEvent?.name || 'Hazard').trim() || 'Hazard';
-        const effect = hazardEvent?.effect && typeof hazardEvent.effect === 'object' ? hazardEvent.effect : {};
-        const effectDescription = String(effect?.description || '').trim();
-        const resolvedDamage = Number(effect?.damage_applied ?? effect?.resolved_damage);
-        const damageText = Number.isFinite(resolvedDamage) && resolvedDamage > 0
-          ? String(Math.floor(resolvedDamage))
-          : String(effect?.damage || '').trim();
-        const damageType = String(effect?.damage_type || '').trim();
-        const effectSuffixParts = [];
-        if (effectDescription) {
-          effectSuffixParts.push(effectDescription);
-        }
-        if (damageText) {
-          effectSuffixParts.push(`${damageText}${damageType ? ` ${damageType}` : ''}`.trim());
-        }
-        const effectSuffix = effectSuffixParts.length > 0 ? ` ${effectSuffixParts.join(' ')}` : '';
-        this.bus?.emit('chat:system-message', {
-          text: `${hazardName} triggers as ${actorLabel} moves to (${Number(q)}, ${Number(r)}).${effectSuffix}`,
-          speaker: 'System',
-          kind: 'system',
-          view: 'room',
-          channel: 'room',
-          source: 'hazard-system',
-          authority: 'authoritative',
-          messageClass: 'authoritative_transcript',
+      if (requiresAuthoritativeRefresh
+        || !finalClientPlacement
+        || finalClientPlacement.h3Index !== finalH3) {
+        this._h3MovementSequence = (this._h3MovementSequence || 0) + 1;
+        this._h3LatestActorPosition = {
+          roomId: finalClientPlacement?.roomId || this.resolveActiveRoomId() || roomId,
+          q: finalClientPlacement?.q ?? 0,
+          r: finalClientPlacement?.r ?? 0,
+        };
+        this._h3ForceRefresh = true;
+        void this._refreshNativeScopeAfterMovement();
+        moveLog('authoritative-refresh-required', {
+          finalH3,
+          renderedH3: finalClientPlacement?.h3Index || null,
         });
-      });
+        this.bus?.emit?.('chat:system-message', {
+          speaker: 'System',
+          kind: 'info',
+          text: `${actorLabel} moved to a destination outside the current map slice. Refreshing the authoritative map.`,
+        });
+      }
+      else {
+        this._onNativeActorMovement(
+          entity,
+          finalClientPlacement.roomId,
+          finalClientPlacement.q,
+          finalClientPlacement.r
+        );
+        moveLog('scope-refresh-requested', finalClientPlacement);
+      }
+      moveLog('accepted', { finalH3, pathStepCount: path.length });
+      markLifecycle('path_animation');
+      lifecycleTimings.server_stage_timings_ms = payload?.data?.stageTimingsMs || null;
+      lifecycleTimings.total_ms = Number((
+        (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now()) - lifecycleStartedAt
+      ).toFixed(3));
+      console.info('[GameShell] move lifecycle timings', lifecycleTimings);
       this.bus?.emit?.('chat:system-message', {
         speaker: 'System',
         kind: 'system',
@@ -4226,6 +4426,7 @@ export class GameShell {
       });
       return true;
     } catch (error) {
+      moveLog('failed', { error: error?.message || String(error) });
       console.warn('[GameShell] room move failed', error);
       this.bus?.emit?.('chat:system-message', {
         speaker: 'System',
@@ -4235,6 +4436,13 @@ export class GameShell {
       return false;
     } finally {
       actorMovesPending.delete(instanceId);
+      moveLog('released', {
+        pendingRemaining: actorMovesPending.size,
+        movementConfirmed,
+      });
+      if (typeof document !== 'undefined') {
+        document.body.classList.remove('hexmap-move-pending');
+      }
       if (pendingShown) {
         this.canvas?.tokens?.clearPendingMove?.(entity, movementConfirmed);
       }
@@ -4557,16 +4765,52 @@ export class GameShell {
       });
       return Promise.resolve(false);
     }
+    const rawActor = (Array.isArray(this.dungeonData?.entities) ? this.dungeonData.entities : [])
+      .find((candidate) => String(
+        candidate?.instance_id || candidate?.entity_instance_id || candidate?.id || ''
+      ).trim() === resolvedEntityRef) || null;
+    const actorEntity = this._resolveEntityForAuthoritativeRef(resolvedEntityRef) || rawActor;
+    const startH3 = this.getEntityH3(actorEntity);
+    const dungeonId = String(
+      this.mapVisualState?.map_meta?.h3_scope?.dungeon_id
+      || this.dungeonData?.map_id
+      || this.launchContext?.map_id
+      || ''
+    ).trim();
+    if (!startH3 || !dungeonId) {
+      this.bus?.emit?.('chat:system-message', {
+        speaker: 'System',
+        kind: 'error',
+        text: 'Cannot save an actor position without its current H3 and dungeon scope.',
+      });
+      return Promise.resolve(false);
+    }
 
     return fetch(`/api/campaign/${campaignId}/entity/${encodeURIComponent(resolvedEntityRef)}/move`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
       credentials: 'same-origin',
-      body: JSON.stringify({ targetH3 }),
+      body: JSON.stringify({
+        moveId: globalThis.crypto?.randomUUID?.()
+          || `move-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        actorId: resolvedEntityRef,
+        startH3,
+        targetH3,
+        dungeonId,
+      }),
     })
       .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(`Entity move persist failed (${response.status}).`);
+        const payload = await response.json().catch(() => null);
+        if (!response.ok || !payload?.success) {
+          throw new Error(
+            payload?.error || `Entity move persist failed (${response.status}).`
+          );
+        }
+        if (String(payload?.data?.actorId || '') !== resolvedEntityRef
+          || String(payload?.data?.moveId || '') === ''
+          || String(payload?.data?.startH3 || '').toLowerCase() !== startH3
+          || String(payload?.data?.requestedTargetH3 || '').toLowerCase() !== targetH3) {
+          throw new Error('Entity move persist returned a different movement result.');
         }
         if (isLaunchActor && String(this.resolveActiveRoomId() || '').trim() === String(nextRoomId).trim()) {
           this.updateLaunchLocationContext(nextRoomId, q, r);

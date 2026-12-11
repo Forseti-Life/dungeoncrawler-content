@@ -53,11 +53,16 @@ export class ExplorationPhaseHandler {
     // 1. Room transition check (always takes priority). Active runtime is
     // server-authoritative; do not locally switch rooms before server success.
     const capability = this.hexmap.resolveNavigationCapabilityAtHex?.(q, r);
-    if (capability?.target_room_id) {
+    if (capability?.target_h3_index_res14
+      && capability?.world_id
+      && Number.isInteger(Number(capability?.target_level_id))) {
       this._notifyServer('transition', selectedEntity, {
         target_room_id: capability.target_room_id,
         connection_id: capability.connection_id || null,
         target_hex: { q, r },
+        targetH3: capability.target_h3_index_res14,
+        worldId: capability.world_id,
+        targetLevelId: Number(capability.target_level_id),
       });
       return true;
     }

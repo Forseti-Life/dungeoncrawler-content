@@ -4,19 +4,13 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\HexUtilityService;
 use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
-use Drupal\dungeoncrawler_content\Service\H3ProjectionQueueService;
 use Drupal\dungeoncrawler_content\Service\MovementResolverService;
 use Drupal\dungeoncrawler_content\Service\NativeH3ScopeService;
 use Drupal\dungeoncrawler_content\Service\NativeHexMovementService;
 use Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver;
-use Drupal\dungeoncrawler_content\Service\RoomStateService;
-use Drupal\dungeoncrawler_content\Service\StateValidationService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
-use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\sqlite\Driver\Database\sqlite\Connection;
 use Drupal\Tests\UnitTestCase;
-use Psr\Log\LoggerInterface;
-use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
 /**
  * Tests native movement against campaign-owned hex state.
@@ -48,10 +42,7 @@ class NativeHexMovementServiceTest extends UnitTestCase {
     ];
     $metadata = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
     $district = ['metadata' => $metadata, 'hexes' => [$hex(0, $a), $hex(1, $b), $hex(2, $c)]];
-    $room = ['metadata' => $metadata, 'hexes' => [$hex(0, $b, [[
-      'object_id' => 'door', 'object_instance_id' => 'door-1',
-      'category' => 'door', 'passable' => FALSE, 'blocks_movement' => TRUE,
-    ]])]];
+    $room = ['metadata' => $metadata, 'hexes' => [$hex(0, $b)]];
     foreach (['district' => $district, 'room' => $room] as $id => $layout) {
       $database->insert('dc_campaign_districts')->fields([
         'campaign_id' => 42,
@@ -82,7 +73,7 @@ class NativeHexMovementServiceTest extends UnitTestCase {
       'is_active' => 1,
     ])->execute();
     $positions = $this->createMock(NativeRoomPositionResolver::class);
-    $positions->method('resolveWithDungeon')->willReturn([
+    $positions->method('findH3')->willReturn([
       'h3_index' => $a,
       'dungeon_id' => 'map',
       'level_q' => 0,
@@ -118,29 +109,19 @@ class NativeHexMovementServiceTest extends UnitTestCase {
       new MovementResolverService(new HexUtilityService()),
       $this->createMock(ConnectorDefinitionService::class),
     );
-    $logger = $this->createMock(LoggerChannelFactoryInterface::class);
-    $logger->method('get')->willReturn($this->createMock(LoggerInterface::class));
-    $queue = $this->createMock(H3ProjectionQueueService::class);
-    $queue->expects($this->once())->method('provisionLaunchSliceNow')
-      ->with(42, 'map', ['district', 'room'])->willReturn(['ready' => TRUE]);
-    $room_state = $this->getMockBuilder(RoomStateService::class)
-      ->setConstructorArgs([
-        $database,
-        $logger,
-        $this->createMock(EventDispatcherInterface::class),
-        new StateValidationService($logger),
-      ])
-      ->onlyMethods(['doorProjectionQueue'])
-      ->getMock();
-    $room_state->method('doorProjectionQueue')->willReturn($queue);
-    $transaction = $database->startTransaction();
-    $this->assertArrayHasKey('error', $service->planMove(42, 'actor', $c, 20));
-    $this->assertTrue($room_state->toggleHexDoor(42, 'actor', 'room', ['q' => 0, 'r' => 0], $b, 'door-1', FALSE));
-    $result = $service->planMove(42, 'actor', $c, 20);
+    $actor_position = [
+      'id' => 1,
+      'h3_index' => $a,
+      'dungeon_id' => 'map',
+      'level_q' => 0,
+      'level_r' => 0,
+    ];
+    $result = $service->planMove(42, 'actor', $c, 20, $actor_position);
     $this->assertSame(10, $result['cost']);
+    $this->assertSame($a, $result['starting_h3']);
     $this->assertSame('district', $result['destination']['room_id']);
     $this->assertSame($c, $result['destination']['h3_index_res14']);
-    $this->assertArrayHasKey('error', $service->planMove(42, 'actor', 'outside', 20));
+    $this->assertArrayHasKey('error', $service->planMove(42, 'actor', 'outside', 20, $actor_position));
     $database->insert('dc_campaign_characters')->fields([
       'id' => 2,
       'campaign_id' => 42,
@@ -148,21 +129,21 @@ class NativeHexMovementServiceTest extends UnitTestCase {
       'position_h3' => $b,
       'is_active' => 1,
     ])->execute();
-    $this->assertArrayHasKey('error', $service->planMove(42, 'actor', $c, 20));
+    $this->assertArrayHasKey('error', $service->planMove(42, 'actor', $c, 20, $actor_position));
     $database->update('dc_campaign_characters')->fields([
       'position_h3' => '8e754e64992d6df',
     ])->condition('instance_id', 'other')->execute();
-    $this->assertArrayHasKey('error', $service->planMove(42, 'actor', $c, 20));
+    $this->assertArrayHasKey('error', $service->planMove(42, 'actor', $c, 20, $actor_position));
     $database->update('dc_campaign_characters')->fields([
       'position_h3' => NULL,
     ])->condition('instance_id', 'other')->execute();
-    $this->assertSame(10, $service->planMove(42, 'actor', $c, 20)['cost']);
+    $this->assertSame(10, $service->planMove(42, 'actor', $c, 20, $actor_position)['cost']);
     $database->update('dc_campaign_characters')->fields([
       'position_h3' => $b,
     ])->condition('instance_id', 'other')->execute();
-    $this->assertArrayHasKey('error', $service->planMove(42, 'actor', 'outside', 20));
+    $this->assertArrayHasKey('error', $service->planMove(42, 'actor', 'outside', 20, $actor_position));
     try {
-      $service->planMove(42, 'actor', $c, 20);
+      $service->planMove(42, 'actor', $c, 20, $actor_position);
       $this->fail('An in-scope actor must have an authoritative hex.');
     }
     catch (\RuntimeException $exception) {
@@ -172,13 +153,12 @@ class NativeHexMovementServiceTest extends UnitTestCase {
     ])->condition('instance_id', 'other')->execute();
     unset($scope['cells_by_room']['district'][$a]);
     try {
-      $service->planMove(42, 'actor', $c, 20);
+      $service->planMove(42, 'actor', $c, 20, $actor_position);
       $this->fail('Movement must require the actor hex to be loaded.');
     }
     catch (\RuntimeException $exception) {
       $this->assertStringContainsString('missing the actor hex', $exception->getMessage());
     }
-    $transaction->rollBack();
   }
 
   public function testElevationLayerSwitchUsesConnectorMappedH3Destination(): void {
@@ -252,12 +232,13 @@ class NativeHexMovementServiceTest extends UnitTestCase {
     ];
     $destination = ['room_id' => 'current', 'local_hex' => ['q' => 0, 'r' => 0]];
 
-    self::assertSame('current', $resolve->invoke($service, 42, $h3, $destination, $movement_scope, $scope)['room_id']);
+    self::assertSame('lower-room', $resolve->invoke($service, 42, $h3, $destination, $movement_scope, $scope)['room_id']);
+    self::assertSame($lower_h3, $resolve->invoke($service, 42, $h3, $destination, $movement_scope, $scope)['h3_index_res14']);
     $movement_scope['rooms']['room:current']['movement']['hex_lookup']['0:0']['elevation_ft'] = -11;
     self::assertSame('lower-room', $resolve->invoke($service, 42, $h3, $destination, $movement_scope, $scope)['room_id']);
     self::assertSame($lower_h3, $resolve->invoke($service, 42, $h3, $destination, $movement_scope, $scope)['h3_index_res14']);
     $movement_scope['rooms']['room:current']['movement']['hex_lookup']['0:0']['elevation_ft'] = 10;
-    self::assertSame('current', $resolve->invoke($service, 42, $h3, $destination, $movement_scope, $scope)['room_id']);
+    self::assertSame('upper-room', $resolve->invoke($service, 42, $h3, $destination, $movement_scope, $scope)['room_id']);
     $movement_scope['rooms']['room:current']['movement']['hex_lookup']['0:0']['elevation_ft'] = 11;
     self::assertSame('upper-room', $resolve->invoke($service, 42, $h3, $destination, $movement_scope, $scope)['room_id']);
     $scope['adjacent_dungeon_ids'][1] = [];

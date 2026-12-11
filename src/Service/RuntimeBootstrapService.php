@@ -86,6 +86,19 @@ class RuntimeBootstrapService {
     ) {
       return;
     }
+    if (
+      $phase === self::INIT_PHASE_STRUCTURAL_READY
+      && ($campaign_data['init']['context']['source_kind'] ?? NULL) === 'published_district_copy'
+    ) {
+      $this->ensureTrustedCopyRuntimeReady(
+        $campaign_id,
+        $runtime_character_id,
+        $runtime_row,
+        $campaign_data,
+        $instance_id,
+      );
+      return;
+    }
 
     $dungeon = $this->loadAuthoritativeDungeonRowForBootstrap($campaign_id, $campaign_data, $runtime_row);
     $dungeon_data = json_decode((string) ($dungeon['dungeon_data'] ?? '{}'), TRUE);
@@ -238,6 +251,107 @@ class RuntimeBootstrapService {
       'campaign_id' => $campaign_id,
       'character_id' => $runtime_character_id,
     ]);
+  }
+
+  /**
+   * Materialize only the selected actor over a trusted copied district.
+   */
+  private function ensureTrustedCopyRuntimeReady(
+    int $campaign_id,
+    int $runtime_character_id,
+    array $runtime_row,
+    array $campaign_data,
+    string $instance_id,
+  ): void {
+    $started_at = hrtime(TRUE);
+    $dungeon = $this->loadAuthoritativeDungeonRowForBootstrap($campaign_id, $campaign_data, $runtime_row);
+    $dungeon_data = json_decode((string) ($dungeon['dungeon_data'] ?? '{}'), TRUE);
+    if (!is_array($dungeon_data)) {
+      throw new \RuntimeException(sprintf(
+        'Trusted copy runtime bootstrap contract violation: campaign %d payload is invalid JSON.',
+        $campaign_id,
+      ));
+    }
+    $active_room_id = trim((string) (
+      $dungeon_data['active_room_id']
+      ?? $campaign_data['init']['runtime_active_room_id']
+      ?? $campaign_data['init']['context']['runtime_active_room_id']
+      ?? ''
+    ));
+    if ($active_room_id === '') {
+      throw new \RuntimeException(sprintf(
+        'Trusted copy runtime bootstrap contract violation: campaign %d has no active room.',
+        $campaign_id,
+      ));
+    }
+    $dungeon_data['campaign_id'] = $campaign_id;
+    $dungeon_data['active_room_id'] = $active_room_id;
+    $dungeon_data = $this->campaignCharacterRuntimeSync->syncActiveRoomPlayerEntities(
+      $dungeon_data,
+      $campaign_id,
+      $instance_id,
+      [
+        'trace_id' => 'trusted_copy_actor_insert',
+        'membership_projection_mode' => 'trusted_copy',
+        'skip_npc_sync' => TRUE,
+      ],
+      TRUE,
+    );
+    $this->assertActivePlayerParticipant(
+      $dungeon_data,
+      $active_room_id,
+      $instance_id,
+      $campaign_id,
+      $runtime_character_id,
+    );
+    $dungeon_data['game_state'] = $this->normalizeGameState($dungeon_data, $active_room_id);
+    $updated = $this->dungeonPayloadStatePersistence->mutateStateByRowId(
+      $campaign_id,
+      (int) ($dungeon['id'] ?? 0),
+      static fn(array $payload): array => $dungeon_data,
+    );
+    if (!$updated) {
+      throw new \RuntimeException(sprintf(
+        'Trusted copy runtime bootstrap contract violation: campaign %d dungeon row was not updated.',
+        $campaign_id,
+      ));
+    }
+    if (!$this->campaignRuntimeStateStore->persistGameState(
+      $campaign_id,
+      $dungeon_data['game_state'],
+      $active_room_id,
+    )) {
+      throw new \RuntimeException(sprintf(
+        'Trusted copy runtime bootstrap contract violation: campaign %d runtime state was not persisted.',
+        $campaign_id,
+      ));
+    }
+    if (is_array($dungeon_data['entities'] ?? NULL)) {
+      $this->actorRuntimeStateStore->syncFromEntities($campaign_id, $dungeon_data['entities']);
+    }
+    if (is_array($dungeon_data['rooms'] ?? NULL)) {
+      $this->roomRuntimeStateStore->syncFromRooms($campaign_id, $dungeon_data['rooms']);
+    }
+    $this->connectionRuntimeStateStore->syncFromConnections(
+      $campaign_id,
+      $this->collectRuntimeConnectionsFromPayload($dungeon_data),
+    );
+    $this->persistInitPhase($campaign_id, $campaign_data, self::INIT_PHASE_RUNTIME_READY, [
+      'runtime_ready_for_character_id' => $runtime_character_id,
+      'runtime_ready_for_instance_id' => $instance_id,
+      'runtime_active_room_id' => $active_room_id,
+      'runtime_dungeon_id' => (string) ($dungeon['dungeon_id'] ?? ''),
+      'runtime_ready_at' => gmdate('c'),
+      'runtime_bootstrap_mode' => 'trusted_copy_actor_overlay',
+    ]);
+    $this->logger->notice(
+      'Trusted-copy runtime bootstrap: campaign={campaign_id} actor={character_id} duration_ms={duration_ms}',
+      [
+        'campaign_id' => $campaign_id,
+        'character_id' => $runtime_character_id,
+        'duration_ms' => (int) round((hrtime(TRUE) - $started_at) / 1000000),
+      ],
+    );
   }
 
   /**

@@ -4372,6 +4372,28 @@ function dungeoncrawler_content_schema() {
       'source' => ['source'],
     ],
   ];
+  $schema['dungeoncrawler_content_district_copy_packages'] = [
+    'description' => 'Publication-ready trusted district copy payloads.',
+    'fields' => [
+      'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+      'version_id' => ['type' => 'varchar', 'length' => 36, 'not null' => TRUE],
+      'dungeon_id' => ['type' => 'varchar', 'length' => 100, 'not null' => TRUE],
+      'package_payload' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'world_id' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
+      'level_id' => ['type' => 'int', 'not null' => FALSE],
+      'map_context_id' => ['type' => 'varchar', 'length' => 191, 'not null' => FALSE],
+      'published_at' => ['type' => 'int', 'not null' => TRUE],
+    ],
+    'primary key' => ['id'],
+    'unique keys' => [
+      'version_id' => ['version_id'],
+    ],
+    'indexes' => [
+      'dungeon_id' => ['dungeon_id'],
+      'world_level_context' => ['world_id', 'level_id', 'map_context_id'],
+      'published_at' => ['published_at'],
+    ],
+  ];
   $schema['dungeoncrawler_content_dungeon_editor_drafts'] = [
     'description' => 'Mutable dungeon editor drafts.',
     'fields' => [
@@ -8630,4 +8652,64 @@ function dungeoncrawler_content_update_10284(): string {
   }
 
   return sprintf('Removed legacy runtime placement fields and normalized %d campaign actor states.', $actors_removed);
+}
+
+/**
+ * Stores trusted published district copy packages.
+ */
+function dungeoncrawler_content_update_10285(): string {
+  $schema = \Drupal::database()->schema();
+  $table = 'dungeoncrawler_content_district_copy_packages';
+  if (!$schema->tableExists($table)) {
+    $schema->createTable($table, [
+      'description' => 'Publication-ready trusted district copy payloads.',
+      'fields' => [
+        'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+        'version_id' => ['type' => 'varchar', 'length' => 36, 'not null' => TRUE],
+        'dungeon_id' => ['type' => 'varchar', 'length' => 100, 'not null' => TRUE],
+        'package_payload' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+        'world_id' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
+        'level_id' => ['type' => 'int', 'not null' => FALSE],
+        'map_context_id' => ['type' => 'varchar', 'length' => 191, 'not null' => FALSE],
+        'published_at' => ['type' => 'int', 'not null' => TRUE],
+      ],
+      'primary key' => ['id'],
+      'unique keys' => [
+        'version_id' => ['version_id'],
+      ],
+      'indexes' => [
+        'dungeon_id' => ['dungeon_id'],
+        'world_level_context' => ['world_id', 'level_id', 'map_context_id'],
+        'published_at' => ['published_at'],
+      ],
+    ]);
+  }
+  return 'Created published district copy package storage.';
+}
+
+/**
+ * Indexes published copy packages by canonical H3 world/layer context.
+ */
+function dungeoncrawler_content_update_10286(): string {
+  $schema = \Drupal::database()->schema();
+  $table = 'dungeoncrawler_content_district_copy_packages';
+  foreach ([
+    'world_id' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
+    'level_id' => ['type' => 'int', 'not null' => FALSE],
+    'map_context_id' => ['type' => 'varchar', 'length' => 191, 'not null' => FALSE],
+  ] as $field => $definition) {
+    if (!$schema->fieldExists($table, $field)) {
+      $schema->addField($table, $field, $definition);
+    }
+  }
+  if (!$schema->indexExists($table, 'world_level_context')) {
+    $definition = dungeoncrawler_content_schema()[$table];
+    $schema->addIndex(
+      $table,
+      'world_level_context',
+      $definition['indexes']['world_level_context'],
+      $definition,
+    );
+  }
+  return 'Indexed district copy packages by H3 context.';
 }

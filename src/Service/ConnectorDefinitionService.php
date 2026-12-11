@@ -407,10 +407,6 @@ class ConnectorDefinitionService {
       $this->assertConnectorLayerFieldsPresent('dc_campaign_connections');
     }
     $to_dungeon_id = trim((string) ($data['to_dungeon_id'] ?? ''));
-    if ($to_dungeon_id !== '') {
-      $this->assertCampaignGatewayColumnPresent();
-      $this->assertCampaignGatewayEndpointMembership($campaign_id, $data);
-    }
     $endpoint_hexes = $this->requireConnectorEndpointHexes($data);
     $endpoint_h3 = $this->resolveConnectorEndpointH3Indexes($data, $endpoint_hexes);
     $connection_id = $this->deriveConnectionId($data);
@@ -571,22 +567,26 @@ class ConnectorDefinitionService {
    *
    * @return array<int, array<string, mixed>>
    */
-  public function loadCampaignConnectorsForDungeon(int $campaign_id, string $dungeon_id): array {
+  public function loadCampaignConnectorsForDungeon(int $campaign_id, string $dungeon_id = ''): array {
     $campaign_query = $this->database->select('dc_campaign_connections', 'c')
       ->fields('c')
       ->condition('campaign_id', $campaign_id);
-    $campaign_query->condition(
-      $campaign_query->orConditionGroup()
-        ->condition('dungeon_id', $dungeon_id)
-        ->condition('to_dungeon_id', $dungeon_id)
-    );
+    if (trim($dungeon_id) !== '') {
+      $campaign_query->condition(
+        $campaign_query->orConditionGroup()
+          ->condition('dungeon_id', $dungeon_id)
+          ->condition('to_dungeon_id', $dungeon_id)
+      );
+    }
     $campaign_rows = $campaign_query->execute()
       ->fetchAllAssoc('connection_id', \PDO::FETCH_ASSOC);
 
-    $canonical_rows = $this->database->select('dungeoncrawler_content_connections', 'c')
-      ->fields('c')
-      ->condition('dungeon_id', $dungeon_id)
-      ->execute()
+    $canonical_query = $this->database->select('dungeoncrawler_content_connections', 'c')
+      ->fields('c');
+    if (trim($dungeon_id) !== '') {
+      $canonical_query->condition('dungeon_id', $dungeon_id);
+    }
+    $canonical_rows = $canonical_query->execute()
       ->fetchAllAssoc('connection_id', \PDO::FETCH_ASSOC);
 
     $merged_rows = $canonical_rows;
@@ -1013,7 +1013,7 @@ class ConnectorDefinitionService {
    * @throws \InvalidArgumentException
    */
   protected function validateConnectorData(array $data): void {
-    foreach (['dungeon_id', 'from_room_id', 'to_room_id'] as $required) {
+    foreach (['dungeon_id'] as $required) {
       if (empty($data[$required])) {
         throw new \InvalidArgumentException("ConnectorDefinitionService: '{$required}' is required.");
       }

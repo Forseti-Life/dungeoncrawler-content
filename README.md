@@ -170,6 +170,13 @@ Step 8 finalizes creation, with pending feature selections still blocking it.
 - **Theme** procedurally generates a new campaign from the selected setting style.
 - **Published dungeon** instantiates the selected current canonical dungeon version with its authored rooms, objects, and connections.
 
+Published districts use a dedicated trusted-copy path. District publication
+creates a `dungeoncrawler_content_district_copy_packages` row containing the
+launch-ready room, H3, object, and map payload. Campaign initialization copies
+that trusted payload without recompiling, revalidating, regenerating assets, or
+rebuilding a graph. The selected player actor and mutable campaign/storyline
+state are added separately.
+
 ## 1A. Hexmap UI API Ownership Contract
 
 Hexmap V2 panels must map directly to authoritative read/write API families.

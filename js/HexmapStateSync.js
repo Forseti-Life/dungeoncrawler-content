@@ -70,9 +70,7 @@ export class HexmapStateSync {
     const hm = this._hexmap;
     return {
       campaignId: hm.resolveCampaignId?.() ?? null,
-      roomId: hm.resolveActiveRoomId?.() ?? null,
       encounterId: hm.stateManager?.get('encounterId') || null,
-      mapId: hm.stateManager?.get('mapId') || null,
     };
   }
 

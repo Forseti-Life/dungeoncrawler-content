@@ -697,6 +697,7 @@ services:
       - '@dungeoncrawler_content.storyline_authoring_drafts'
       - '@dungeoncrawler_content.editor_warning_review'
       - '@dungeoncrawler_content.object_image_validation'
+      - '@dungeoncrawler_content.published_district_copy'
 
   dungeoncrawler_content.agent_harness_management:
     class: Drupal\dungeoncrawler_content\Service\AgentHarness\AgentHarnessManagementService
@@ -820,6 +821,12 @@ services:
       - '@database'
       - '@datetime.time'
       - '@dungeoncrawler_content.inventory_management'
+
+  dungeoncrawler_content.published_district_copy:
+    class: Drupal\dungeoncrawler_content\Service\PublishedDistrictCopyService
+    arguments:
+      - '@database'
+      - '@dungeoncrawler_content.canonical_room_projection'
 
   dungeoncrawler_content.runtime_canonical_room:
     class: Drupal\dungeoncrawler_content\Service\Generation\RuntimeCanonicalRoomService
@@ -2308,6 +2315,7 @@ services:
       - '@dungeoncrawler_content.campaign_membership'
       - '@dungeoncrawler_content.storyline_realization_service'
       - '@dungeoncrawler_content.storyline_institution_realization'
+      - '@dungeoncrawler_content.published_district_copy'
 
   dungeoncrawler_content.room_state_service:
     class: Drupal\dungeoncrawler_content\Service\RoomStateService

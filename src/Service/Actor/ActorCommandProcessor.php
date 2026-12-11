@@ -810,7 +810,7 @@ class ActorCommandProcessor {
       }
       if ($campaign_instance) {
         $fields = $this->withoutCampaignActorVersions($fields);
-        $now = $this->time->getRequestTime();
+        $now = (int) ($this->time->getRequestTime() ?? time());
         if ($storyline_add) {
           $fields['updated'] = $now;
         }
@@ -844,7 +844,7 @@ class ActorCommandProcessor {
       }
       $this->recordCanonicalVersion($row);
       $before = $this->converter->convertRow($row, self::decode($row['character_data']) ?? [], self::decode($row['state_data']) ?? []);
-      $now = $this->time->getRequestTime();
+      $now = (int) ($this->time->getRequestTime() ?? time());
       $new_revision = $expected_revision + 1;
       if ($storyline_add) {
         $fields['updated'] = $now;

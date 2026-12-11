@@ -20,67 +20,45 @@ class NativeHexMovementService {
   ) {}
 
   /**
-   * Lock active room actors in a consistent order for movement and occupancy.
-   */
-  public function lockActiveActors(int $campaign_id): array {
-    return CampaignActorLock::acquire($this->database, $campaign_id);
-  }
-
-  /**
-   * Plan an authorized actor's movement using locked campaign hex state.
-   *
-   * The caller owns the transaction and persists the resulting placement.
+   * Plan an authorized actor's movement using current campaign hex state.
    */
   public function planMove(
     int $campaign_id,
     string $actor_id,
     string $target_h3,
     int $max_distance,
+    array $actor_position,
     string $movement_type = 'land',
     int $diagonal_count = 0,
     ?array $participant = NULL,
   ): array {
     $this->expandNativeH3MemoryBudget();
-    if (!$this->database->inTransaction()) {
-      throw new \LogicException('Native hex movement requires a transaction.');
-    }
     if ($campaign_id <= 0 || $actor_id === '' || $target_h3 === '') {
       throw new \InvalidArgumentException('Native hex movement requires campaign, actor and target identities.');
     }
-    $occupants = $this->lockActiveActors($campaign_id);
-    $actors = array_values(array_filter($occupants, static fn(array $actor): bool => (string) $actor['instance_id'] === $actor_id));
-    if (count($actors) !== 1
-      || trim((string) ($actors[0]['position_h3'] ?? '')) === '') {
-      throw new \DomainException('The actor has no valid hex position.');
+    if (!isset($actor_position['id'], $actor_position['h3_index'], $actor_position['dungeon_id'], $actor_position['level_q'], $actor_position['level_r'])) {
+      throw new \InvalidArgumentException('Native hex movement requires the controller-resolved actor position.');
     }
-    $actor = $actors[0];
-    $authoritative_position = $this->positions->findH3(
+    $occupants = $this->database->select('dc_campaign_characters', 'c')
+      ->fields('c', [
+        'instance_id', 'position_h3', 'position_world_id',
+        'position_level_id', 'is_active',
+      ])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('instance_id', $actor_id, '<>')
+      ->condition('is_active', 1)
+      ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    $authoritative_position = $actor_position;
+    $native_scope = $this->scopes->forAuthorizedActor(
       $campaign_id,
-      strtolower((string) $actor['position_h3']),
+      (string) $authoritative_position['dungeon_id'],
+      (int) $authoritative_position['id'],
     );
-    if ($authoritative_position === NULL) {
-      throw new \DomainException('The actor has no valid hex position.');
-    }
-    $position = $this->positions->resolveWithDungeon(
-      $campaign_id,
-      (string) $authoritative_position['room_id'],
-      (int) $authoritative_position['q'],
-      (int) $authoritative_position['r'],
-      (string) $authoritative_position['dungeon_id']
-    );
-    if ($position === NULL || strtolower((string) $actor['position_h3']) !== $position['h3_index']) {
-      throw new \DomainException('The actor has no valid hex position.');
-    }
-    $native_scope = $this->scopes->forAuthorizedActor($campaign_id, $position['dungeon_id'], (int) $actor['id']);
     if ($native_scope === NULL
-      || ($native_scope['h3_index_res14'] ?? NULL) !== $position['h3_index']
-      || ($native_scope['level_q'] ?? NULL) !== $position['level_q']
-      || ($native_scope['level_r'] ?? NULL) !== $position['level_r']) {
+      || ($native_scope['h3_index_res14'] ?? NULL) !== (string) $authoritative_position['h3_index']
+      || ($native_scope['level_q'] ?? NULL) !== (int) $authoritative_position['level_q']
+      || ($native_scope['level_r'] ?? NULL) !== (int) $authoritative_position['level_r']) {
       throw new \RuntimeException('Native movement scope does not match the actor hex.');
-    }
-    if ((string) ($actor['position_world_id'] ?? '') !== (string) ($native_scope['world_id'] ?? '')
-      || (int) ($actor['position_level_id'] ?? 0) !== (int) ($native_scope['level_id'] ?? 0)) {
-      throw new \RuntimeException('Native movement actor layer does not match its H3 scope.');
     }
     $room_ids = array_keys($native_scope['cells_by_room']);
     sort($room_ids, SORT_STRING);
@@ -90,9 +68,9 @@ class NativeHexMovementService {
     $rows = $this->database->select('dc_campaign_districts', 'r')
       ->fields('r', ['room_id', 'layout_data', 'contents_data'])
       ->condition('campaign_id', $campaign_id)
-      ->condition('room_id', $room_ids, 'IN')
+      ->condition('r.room_id', $room_ids, 'IN')
       ->orderBy('room_id')
-      ->forUpdate()->execute();
+      ->execute();
     $rooms = [];
     while (($row = $rows->fetchAssoc()) !== FALSE) {
       $room_id = (string) $row['room_id'];
@@ -120,7 +98,7 @@ class NativeHexMovementService {
     }
     $target_h3 = strtolower($target_h3);
     $target = NULL;
-    $needed_cells = [$position['h3_index'] => TRUE, $target_h3 => TRUE];
+    $needed_cells = [$authoritative_position['h3_index'] => TRUE, $target_h3 => TRUE];
     foreach ($occupants as $occupant) {
       if ((string) $occupant['instance_id'] !== $actor_id) {
         $needed_cells[strtolower((string) ($occupant['position_h3'] ?? ''))] = TRUE;
@@ -137,7 +115,7 @@ class NativeHexMovementService {
         $target = ['q' => $q, 'r' => $r];
       }
     }
-    if (($positions_by_h3[$position['h3_index']] ?? NULL) !== ['q' => 0, 'r' => 0]) {
+    if (($positions_by_h3[$authoritative_position['h3_index']] ?? NULL) !== ['q' => 0, 'r' => 0]) {
       throw new \RuntimeException('Native movement scope is missing the actor hex.');
     }
     if ($target === NULL) {
@@ -153,7 +131,7 @@ class NativeHexMovementService {
         continue;
       }
       $cell = strtolower((string) ($occupant['position_h3'] ?? ''));
-      if ($cell === '' && isset($native_scope['cells_by_room'][$occupant['location_ref']])) {
+      if ($cell === '') {
         throw new \RuntimeException('An active actor in the movement scope has no hex position.');
       }
       if (isset($positions_by_h3[$cell])) {
@@ -172,7 +150,31 @@ class NativeHexMovementService {
     $destination['world_id'] = $native_scope['world_id'] ?? NULL;
     $destination['level_id'] = $native_scope['level_id'] ?? NULL;
     $destination = $this->resolveElevationLayerTransition($campaign_id, $target_h3, $destination, $scope, $native_scope);
-    return $route + ['destination' => $destination];
+    $h3_path = [];
+    foreach ((array) ($route['path'] ?? []) as $step) {
+      $key = (int) ($step['q'] ?? 0) . ':' . (int) ($step['r'] ?? 0);
+      $owner = $scope['indexed_owners'][$key] ?? NULL;
+      $h3 = is_array($owner) ? strtolower(trim((string) ($owner['h3_index_res14'] ?? ''))) : '';
+      if ($h3 !== '') {
+        $h3_path[] = [
+          'h3_index_res14' => $h3,
+          'q' => (int) ($step['q'] ?? 0),
+          'r' => (int) ($step['r'] ?? 0),
+        ];
+      }
+    }
+    $destination_h3 = strtolower(trim((string) (
+      $destination['h3_index_res14'] ?? $destination['h3_index'] ?? ''
+    )));
+    $last_path_h3 = (string) ($h3_path[array_key_last($h3_path)]['h3_index_res14'] ?? '');
+    if ($destination_h3 !== '' && $destination_h3 !== $last_path_h3) {
+      $h3_path[] = ['h3_index_res14' => $destination_h3];
+    }
+    return $route + [
+      'starting_h3' => (string) $authoritative_position['h3_index'],
+      'h3_path' => $h3_path,
+      'destination' => $destination,
+    ];
   }
 
   private function expandNativeH3MemoryBudget(): void {
@@ -278,11 +280,11 @@ class NativeHexMovementService {
     }
 
     $elevation = (float) $elevation;
-    if ($elevation < -self::LAYER_SWITCH_THRESHOLD_FT
+    if ($elevation <= -self::LAYER_SWITCH_THRESHOLD_FT
       && is_int($level_id) && $level_id > PHP_INT_MIN) {
       $target_level = $level_id - 1;
     }
-    elseif ($elevation > self::LAYER_SWITCH_THRESHOLD_FT
+    elseif ($elevation >= self::LAYER_SWITCH_THRESHOLD_FT
       && is_int($level_id) && $level_id < PHP_INT_MAX) {
       $target_level = $level_id + 1;
     }

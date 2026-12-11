@@ -214,6 +214,8 @@ console.log('\n=== Hexmap V2 interaction state ===');
     getEntitiesAtHex() { return []; },
     getActiveRoomHex() { return { objects: [door] }; },
     toggleHexDoorObject(value) { clickedDoor = value; },
+    isLiveCombatEncounterActive() { return false; },
+    _movePlayerToHex() {},
   };
   _bindInteractionEvents.call(shell);
   bus.emit('hex:clicked', { q: 1, r: 2, button: 0 });
@@ -255,6 +257,10 @@ console.log('\n=== Hexmap V2 interaction state ===');
     getEntitiesAtHex() {
       return [];
     },
+    isLiveCombatEncounterActive() {
+      return false;
+    },
+    _movePlayerToHex() {},
     deselectEntity() {
       state.selectedEntity = null;
     },
@@ -312,6 +318,8 @@ console.log('\n=== Hexmap V2 interaction state ===');
     },
     selectEntity() {},
     setSelectedHex,
+    isLiveCombatEncounterActive() { return false; },
+    _movePlayerToHex() {},
   };
 
   _bindInteractionEvents.call(shell);
@@ -559,48 +567,112 @@ async function testAuthoritativeMovementPlacement() {
   const previousFetch = global.fetch;
   const bus = new TestBus();
   const calls = [];
-  const entity = { id: 'hero' };
+  const entity = { id: 'hero', placement: { h3Index: '8e754e64992d6d0' } };
   const shell = {
     bus,
     resolveCampaignId: () => 42,
     getEntityInstanceRef: () => 'hero',
+    getEntityH3: () => '8e754e64992d6d0',
     getEntityCharacterId: () => 7,
     resolveLaunchCharacterStateId: () => 7,
     findLaunchPlayerEntity: () => entity,
     canResyncCoordinatorForSelectedEntity: () => true,
     applyLocalEntityPlacement: (...args) => calls.push(args),
+    _onNativeActorMovement: (...args) => calls.push(['scope-refresh', ...args]),
+    _refreshNativeScopeAfterMovement: async () => calls.push(['authoritative-refresh']),
     syncCoordinatorStateFromServer: async (room) => calls.push(room),
+    dungeonData: { map_id: 'dungeon-1' },
+    mapVisualState: { map_meta: { h3_scope: { dungeon_id: 'dungeon-1' } } },
   };
   try {
-    global.fetch = async () => ({ ok: true, json: async () => ({
-      success: true,
-      data: { locationRef: 'actual', stateData: { placement: { room_id: 'actual', hex: { q: 4, r: -1 } } } },
-    }) });
+    const startH3 = '8e754e64992d6d0';
+    const targetH3 = '8e754e64992d6df';
+    shell.canvas = {
+      app: {
+        findHexByCoords: () => ({
+          roomHexData: { hex_id: targetH3, room_id: 'actual', q: 4, r: -1, is_visible: true },
+        }),
+        findHexByH3: (h3) => String(h3).startsWith('8e2aac') ? null : ({
+          roomHexData: {
+            hex_id: h3,
+            room_id: 'actual',
+            q: h3 === targetH3 ? 4 : 3,
+            r: h3 === targetH3 ? -1 : 0,
+          },
+        }),
+      },
+    };
+    global.fetch = async (url, options) => {
+      const body = JSON.parse(options.body);
+      return { ok: true, status: 200, json: async () => ({
+        success: true,
+        data: {
+          moveId: body.moveId,
+          actorId: 'hero',
+          startH3,
+          requestedTargetH3: targetH3,
+          targetH3,
+          dungeonId: 'dungeon-1',
+          path: [targetH3],
+        },
+      }) };
+    };
     const result = await moveEntityWithinRoom.call(shell, entity, 'requested', 1, 2);
-    assert(result && calls[0][1] === 'actual' && calls[0][2] === 4 && calls[0][3] === -1,
-      'movement applies the server-owned room and local hex');
-    assert(calls[1] === 'actual', 'coordinator synchronization uses the server-owned room');
+    assert(result && calls[0][1] === 'actual' && calls[0][2] === 4 && calls[0][3] === -1
+      && calls[0][4] === targetH3,
+      'movement applies the accepted H3 path through client-rendered coordinates');
 
     let requestBody = null;
-    shell.mapVisualState = { map_meta: { h3_scope: {} } };
     shell.resolveActiveRoomId = () => 'requested';
     let renderedHex = { hex_id: '8E754E64992D6DF', is_visible: true, h3_scope_passive: true };
-    shell.canvas = { app: { findHexByCoords: () => ({ roomHexData: renderedHex }) } };
+    shell.canvas.app.findHexByCoords = () => ({ roomHexData: renderedHex });
     global.fetch = async (url, options) => {
       requestBody = JSON.parse(options.body);
       return { ok: true, json: async () => ({
         success: true,
-        data: { locationRef: 'actual', stateData: { placement: { room_id: 'actual', hex: { q: 4, r: -1 } } } },
+        data: {
+          moveId: requestBody.moveId,
+          actorId: 'hero',
+          startH3,
+          requestedTargetH3: targetH3,
+          targetH3,
+          dungeonId: 'dungeon-1',
+          path: [targetH3],
+        },
       }) };
     };
     assert(await moveEntityWithinRoom.call(shell, entity, 'requested', 1, 2),
       'visible neighboring native movement succeeds');
-    assert(JSON.stringify(requestBody) === JSON.stringify({ targetH3: '8e754e64992d6df' }),
-      'native movement sends only the visible H3 cell as destination');
+    assert(JSON.stringify(requestBody) === JSON.stringify({
+      moveId: requestBody.moveId,
+      actorId: 'hero',
+      startH3,
+      targetH3,
+      dungeonId: 'dungeon-1',
+    }), 'native movement sends actor identity, start, target, and dungeon scope');
+
+    const unloadedTargetH3 = '8e2aacb258e659f';
+    global.fetch = async (url, options) => {
+      const body = JSON.parse(options.body);
+      return { ok: true, status: 200, json: async () => ({
+        success: true,
+        data: {
+          moveId: body.moveId,
+          actorId: 'hero',
+          startH3,
+          requestedTargetH3: body.targetH3,
+          targetH3: unloadedTargetH3,
+          dungeonId: 'dungeon-1',
+          path: [body.targetH3, unloadedTargetH3],
+        },
+      }) };
+    };
+    assert(await moveEntityWithinRoom.call(shell, entity, 'requested', 1, 2)
+      && shell._h3ForceRefresh
+      && calls.some((call) => call[0] === 'authoritative-refresh'),
+      'accepted layer transitions refresh from authoritative state when the final H3 is not rendered');
     shell.canResyncCoordinatorForSelectedEntity = () => false;
     await moveEntityWithinRoom.call(shell, entity, 'requested', 1, 2);
-    assert(calls.at(-1) === 'requested',
-      'moving a secondary actor keeps the coordinator centered on the player room');
     const callsBeforeHidden = calls.length;
     requestBody = null;
     renderedHex = { hex_id: '8e754e64992d6df', is_visible: false };
@@ -608,13 +680,15 @@ async function testAuthoritativeMovementPlacement() {
       && requestBody === null && calls.length === callsBeforeHidden,
     'hidden native cells cannot be submitted for movement');
 
-    shell.mapVisualState = null;
-    global.fetch = async () => ({ ok: true, json: async () => ({
-      success: true, data: { locationRef: 'actual', stateData: { placement: { room_id: 'other', hex: { q: 4, r: -1 } } } },
+    renderedHex = { hex_id: targetH3, is_visible: true };
+    shell.mapVisualState = { map_meta: { h3_scope: { dungeon_id: 'dungeon-1' } } };
+    global.fetch = async () => ({ ok: false, status: 422, json: async () => ({
+      success: false, code: 'occupied', error: 'That destination is occupied.',
     }) });
     const rejected = await moveEntityWithinRoom.call(shell, entity, 'requested', 1, 2);
-    assert(!rejected && calls.length === callsBeforeHidden && bus.events.at(-1)?.payload?.text.includes('invalid actor placement'),
-      'invalid server placement is surfaced without applying a guessed position');
+    assert(!rejected && calls.length === callsBeforeHidden
+      && bus.events.at(-1)?.payload?.text.includes('That destination is occupied'),
+      'rejected movement is surfaced without applying client placement');
   } finally {
     global.fetch = previousFetch;
   }

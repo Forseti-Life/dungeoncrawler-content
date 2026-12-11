@@ -1,4 +1,4 @@
-import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261208-elevation-boundary-2';
+import { HexCanvas } from './v2/canvas/HexCanvas.js?v=20261211-move-contract-1';
 import { GameEventBus } from './v2/GameEventBus.js';
 
 const maps = new WeakMap();

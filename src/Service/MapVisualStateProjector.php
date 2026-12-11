@@ -1279,7 +1279,7 @@ class MapVisualStateProjector {
         continue;
       }
 
-      $anchor = $this->resolveVisualPlacementHexAnchor($placement);
+      $anchor = $this->resolveNativeVisualPlacementHexAnchor($native_hex_ids, $room_id, $placement);
       if ($anchor === NULL) {
         continue;
       }
@@ -1406,6 +1406,34 @@ class MapVisualStateProjector {
   }
 
   /**
+   * Resolve native placements from H3 before consulting presentation coordinates.
+   */
+  protected function resolveNativeVisualPlacementHexAnchor(array $native_hex_ids, string $room_id, array $placement): ?array {
+    $native_room = $native_hex_ids[$room_id] ?? NULL;
+    if (is_array($native_room)) {
+      $hex = is_array($placement['hex'] ?? NULL) ? $placement['hex'] : [];
+      $h3 = strtolower(trim((string) (
+        $hex['h3_index_res14']
+        ?? $hex['hex_id']
+        ?? $placement['h3_index_res14']
+        ?? ''
+      )));
+      if ($h3 !== '') {
+        $coordinate = $native_room['cells'][$h3] ?? NULL;
+        if (!is_string($coordinate) || $coordinate === '') {
+          return NULL;
+        }
+        $parts = array_map('intval', explode(':', $coordinate, 2));
+        if (count($parts) !== 2) {
+          throw new \DomainException(sprintf('Native H3 visual coordinate %s is invalid.', $coordinate));
+        }
+        return ['q' => $parts[0], 'r' => $parts[1]];
+      }
+    }
+    return $this->resolveVisualPlacementHexAnchor($placement);
+  }
+
+  /**
    * Merge object lists with stable de-duplication (by object_instance_id).
    */
   protected function mergeHexObjectLists(array $primary, array $secondary): array {
@@ -1487,7 +1515,7 @@ class MapVisualStateProjector {
       if ($occupant_id === '' || $room_id === '') {
         continue;
       }
-      $anchor = $this->resolveVisualPlacementHexAnchor($placement);
+      $anchor = $this->resolveNativeVisualPlacementHexAnchor($native_hex_ids, $room_id, $placement);
       if ($anchor === NULL) {
         continue;
       }

@@ -38,6 +38,11 @@ assert(
 );
 
 assert(
+  canvasSource.includes('findHexByH3(h3Index) {'),
+  'HexCanvas resolves server movement path H3 values to local rendered cells'
+);
+
+assert(
   tokenSource.includes("container.on('pointerdown', (event) => this._handleTokenPointerDown(container, entity, event));")
     && tokenSource.includes('_handleStagePointerMove(event) {')
     && tokenSource.includes('_handleStagePointerUp(event) {')

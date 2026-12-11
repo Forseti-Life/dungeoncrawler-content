@@ -51,6 +51,7 @@ class CampaignCharacterRuntimeResolverService {
     $row = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['dungeon_data'])
       ->condition('campaign_id', $campaign_id)
+      ->condition('level_id', 0)
       ->orderBy('updated', 'DESC')
       ->orderBy('id', 'DESC')
       ->range(0, 1)
@@ -903,23 +904,25 @@ class CampaignCharacterRuntimeResolverService {
    *   Normalized location fields.
    */
   protected function resolveRuntimeLocationFields(int $campaign_id, ?array $existing_row, object $selected_character, array $launch_context = []): array {
-    $position_h3 = strtolower(trim((string) (
-      $existing_row['position_h3']
-      ?? $selected_character->position_h3
-      ?? ''
-    )));
-    if (array_key_exists('start_h3_index_res14', $launch_context)) {
-      $launch_h3 = strtolower(trim((string) ($launch_context['start_h3_index_res14'] ?? '')));
-      if ($launch_h3 !== '') {
-        $position_h3 = $launch_h3;
-      }
-    }
+    $position_h3 = '';
     if ($position_h3 === '') {
-      $room_id = $this->resolveStarterRoomIdForCampaign($campaign_id);
-      if ($room_id !== '') {
-        $entry = (new NativeRoomPositionResolver($this->database))->resolveAnchorPosition($campaign_id, $room_id);
-        if (is_array($entry)) {
-          $position_h3 = strtolower(trim((string) ($entry['h3_index_res14'] ?? '')));
+      $maps = $this->database->select('dc_campaign_maps', 'm')
+        ->fields('m', ['dungeon_id', 'world_id', 'level_id'])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('world_id', 'Forseti')
+        ->condition('level_id', 0)
+        ->execute()
+        ->fetchAll(\PDO::FETCH_ASSOC);
+      if (count($maps) === 1) {
+        $anchors = $this->database->select('dungeoncrawler_content_h3_room_anchors', 'a')
+          ->fields('a', ['h3_index'])
+          ->condition('dungeon_id', (string) $maps[0]['dungeon_id'])
+          ->condition('h3_resolution', 14)
+          ->range(0, 2)
+          ->execute()
+          ->fetchCol();
+        if (count($anchors) === 1) {
+          $position_h3 = strtolower(trim((string) $anchors[0]));
         }
       }
     }

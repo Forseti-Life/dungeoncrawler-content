@@ -314,10 +314,25 @@ class CampaignInitializationServiceTest extends UnitTestCase {
     return [
       'unknown kind' => [['kind' => 'legacy']],
       'missing dungeon id' => [['kind' => 'published_dungeon', 'version_id' => '11111111-1111-4111-8111-111111111111']],
-      'missing version id' => [['kind' => 'published_dungeon', 'dungeon_id' => 'd2_fixture']],
       'missing module release id' => [['kind' => 'module_release']],
       'blank theme' => [['kind' => 'theme', 'theme' => '']],
     ];
+  }
+
+  public function testPublishedDungeonWithoutVersionResolvesCurrentPublishedContract(): void {
+    $service = (new \ReflectionClass(CampaignInitializationService::class))
+      ->newInstanceWithoutConstructor();
+    $method = new \ReflectionMethod(CampaignInitializationService::class, 'normalizeCampaignSource');
+    $method->setAccessible(TRUE);
+
+    $normalized = $method->invoke($service, [
+      'kind' => 'published_dungeon',
+      'dungeon_id' => 'd2_fixture',
+    ], 'classic_dungeon');
+
+    $this->assertSame('published_dungeon', $normalized['kind']);
+    $this->assertSame('d2_fixture', $normalized['dungeon_id']);
+    $this->assertArrayNotHasKey('version_id', $normalized);
   }
 
   public function testClassicStarterUsesCurrentPublishedDistrict(): void {

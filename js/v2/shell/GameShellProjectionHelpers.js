@@ -385,9 +385,20 @@ export function _normalizeAuthoritativeNavigationCapability(exit, activeRoomId) 
   const blockedReason = String(exit?.blocked_reason || '').trim() || null;
   const isDiscovered = Object.prototype.hasOwnProperty.call(exit || {}, 'is_discovered') ? Boolean(exit.is_discovered) : true;
   const isPassable = Object.prototype.hasOwnProperty.call(exit || {}, 'is_passable') ? Boolean(exit.is_passable) : true;
-  const available = typeof exit?.available === 'boolean'
-    ? exit.available
-    : (blockedReason === null && Boolean(targetRoomId) && isDiscovered && isPassable);
+  const targetH3 = String(
+    exit?.target_h3_index_res14
+    || exit?.to_h3_index_res14
+    || ''
+  ).trim();
+  const worldId = String(exit?.world_id || '').trim();
+  const targetLevelId = Number(exit?.target_level_id);
+  const immutableTarget = Boolean(targetH3)
+    && Boolean(worldId)
+    && Number.isInteger(targetLevelId);
+  const available = immutableTarget
+    && (typeof exit?.available === 'boolean'
+      ? exit.available
+      : (blockedReason === null && isDiscovered && isPassable));
   const originHex = _normalizeHexPayload(exit?.origin_hex) || _normalizeHexPayload(_getConnectionHex(exit, 'from'));
   const targetHex = _normalizeHexPayload(exit?.target_hex) || _normalizeHexPayload(_getConnectionHex(exit, 'to'));
 
@@ -416,6 +427,9 @@ export function _normalizeAuthoritativeNavigationCapability(exit, activeRoomId) 
       : [],
     origin_hex: originHex,
     target_hex: targetHex,
+    target_h3_index_res14: targetH3,
+    world_id: worldId,
+    target_level_id: Number.isInteger(targetLevelId) ? targetLevelId : null,
     destination_dungeon_id: String(exit?.destination_dungeon_id || '').trim(),
     dungeon_switch: exit?.dungeon_switch && typeof exit.dungeon_switch === 'object'
       ? { ...exit.dungeon_switch }

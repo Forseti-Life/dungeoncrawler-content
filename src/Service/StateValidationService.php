@@ -1011,27 +1011,6 @@ class StateValidationService {
       $template_instance_id = preg_replace('/^npc_/', '', $instance_id) ?? $instance_id;
       $template_actor_id = (int) ($template_actor_id_by_instance[$template_instance_id] ?? 0);
       $template_has_portrait = $template_actor_id > 0 && isset($template_actor_portrait_links[(string) $template_actor_id]);
-      $start_room_id = '';
-      $start_room_contract_id = '';
-      if ($campaign_id > 0 && $position_h3 !== '') {
-        $native = (new \Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver($this->database))
-          ->findH3($campaign_id, $position_h3);
-        if (is_array($native)) {
-          $start_room_id = (string) $native['room_id'];
-          $start_room_contract_id = $start_room_id;
-        }
-      }
-      if (
-        $start_room_contract_id !== ''
-        && !isset($canonical_room_hex_map[$start_room_contract_id])
-        && $campaign_id > 0
-      ) {
-        $mapped_start_room = trim((string) ($campaign_room_source_map[$campaign_id][$start_room_contract_id] ?? ''));
-        if ($mapped_start_room !== '') {
-          $start_room_contract_id = $mapped_start_room;
-        }
-      }
-      $uses_runtime_room_alias = FALSE;
       $allow_deferred_runtime_npc_portrait = $campaign_id > 0
         && $actor_type === 'npc'
         && str_starts_with($lifecycle_state, 'campaign_');

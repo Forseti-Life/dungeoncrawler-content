@@ -701,8 +701,6 @@ export class HexTokenRenderer {
         alpha: token.alpha,
       };
     }
-    token.x = position.x;
-    token.y = position.y;
     token.alpha = 0.62;
     token.zIndex = 9999;
     token.parent?.sortChildren?.();

@@ -550,6 +550,143 @@ class CanonicalRoomProjectionService {
     }
   }
 
+  private function canonicalizePublishedSparseRoomH3Mappings(string $runtime_dungeon_id, array $room): array {
+    $schema = $this->database->schema();
+    if (!$schema->tableExists('dc_campaign_maps')
+      || !$schema->tableExists('dungeoncrawler_content_h3_room_cells')) {
+      return $room;
+    }
+    $map = $this->database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['source_dungeon_id'])
+      ->condition('dungeon_id', $runtime_dungeon_id)
+      ->range(0, 2)
+      ->execute()
+      ->fetchAssoc();
+    $source_dungeon_id = is_array($map)
+      ? trim((string) ($map['source_dungeon_id'] ?? ''))
+      : '';
+    if ($source_dungeon_id === '') {
+      return $room;
+    }
+    $hexes = is_array($room['hexes'] ?? NULL) ? $room['hexes'] : [];
+    foreach ($hexes as $index => $hex) {
+      if (!is_array($hex)) {
+        continue;
+      }
+      $canonical = $this->findPublishedCanonicalH3(
+        $source_dungeon_id,
+        (int) ($hex['q'] ?? 0),
+        (int) ($hex['r'] ?? 0),
+      );
+      if ($canonical !== '') {
+        $hexes[$index]['h3_index_res14'] = $canonical;
+        $hexes[$index]['h3_index'] = $canonical;
+      }
+    }
+    $room['hexes'] = $hexes;
+    $anchor = is_array($room['anchor'] ?? NULL) ? $room['anchor'] : [];
+    $canonical = $this->findPublishedCanonicalH3(
+      $source_dungeon_id,
+      (int) ($anchor['q'] ?? 0),
+      (int) ($anchor['r'] ?? 0),
+    );
+    if ($canonical !== '' && $anchor !== []) {
+      $anchor['h3_index_res14'] = $canonical;
+      $anchor['h3_index'] = $canonical;
+      $room['anchor'] = $anchor;
+    }
+    return $room;
+  }
+
+  private function findPublishedCanonicalH3(string $source_dungeon_id, int $q, int $r): string {
+    $rows = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
+      ->fields('c', ['h3_index', 'metadata'])
+      ->condition('dungeon_id', $source_dungeon_id)
+      ->condition('source_q', $q)
+      ->condition('source_r', $r)
+      ->condition('h3_resolution', 14)
+      ->condition('cell_role', 'room_hex')
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    $fallback = '';
+    foreach ($rows as $row) {
+      $h3 = strtolower(trim((string) ($row['h3_index'] ?? '')));
+      if ($h3 === '') {
+        continue;
+      }
+      $metadata = json_decode((string) ($row['metadata'] ?? '{}'), TRUE);
+      if (is_array($metadata) && ($metadata['source'] ?? NULL) === 'canonical_dungeon_publication') {
+        return $h3;
+      }
+      if ($fallback === '') {
+        $fallback = $h3;
+      }
+    }
+    return $fallback;
+  }
+
+  private function rewriteRuntimeDistrictSparseH3Layouts(string $runtime_dungeon_id, array $sparse_h3_rooms): void {
+    $schema = $this->database->schema();
+    if (!$schema->tableExists('dc_campaign_maps')
+      || !$schema->tableExists('dc_campaign_districts')) {
+      return;
+    }
+    $map = $this->database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['campaign_id'])
+      ->condition('dungeon_id', $runtime_dungeon_id)
+      ->range(0, 2)
+      ->execute()
+      ->fetchAssoc();
+    if (!is_array($map) || (int) ($map['campaign_id'] ?? 0) <= 0) {
+      return;
+    }
+    $campaign_id = (int) $map['campaign_id'];
+    foreach ($sparse_h3_rooms as $room) {
+      if (!is_array($room)) {
+        continue;
+      }
+      $room_id = trim((string) ($room['room_id'] ?? ''));
+      $hex_h3 = [];
+      foreach ((array) ($room['hexes'] ?? []) as $hex) {
+        if (is_array($hex)) {
+          $hex_h3[(int) ($hex['q'] ?? 0) . ':' . (int) ($hex['r'] ?? 0)] =
+            strtolower(trim((string) ($hex['h3_index_res14'] ?? '')));
+        }
+      }
+      if ($room_id === '' || $hex_h3 === []) {
+        continue;
+      }
+      $record = $this->database->select('dc_campaign_districts', 'd')
+        ->fields('d', ['id', 'layout_data'])
+        ->condition('campaign_id', $campaign_id)
+        ->condition('room_id', $room_id)
+        ->range(0, 2)
+        ->execute()
+        ->fetchAssoc();
+      if (!is_array($record) || trim((string) ($record['layout_data'] ?? '')) === '') {
+        continue;
+      }
+      $layout = json_decode((string) $record['layout_data'], TRUE);
+      if (!is_array($layout) || !is_array($layout['hexes'] ?? NULL)) {
+        continue;
+      }
+      foreach ($layout['hexes'] as $index => $hex) {
+        if (!is_array($hex)) {
+          continue;
+        }
+        $key = (int) ($hex['q'] ?? 0) . ':' . (int) ($hex['r'] ?? 0);
+        if (($hex_h3[$key] ?? '') !== '') {
+          $layout['hexes'][$index]['h3_index_res14'] = $hex_h3[$key];
+          $layout['hexes'][$index]['h3_index'] = $hex_h3[$key];
+        }
+      }
+      $this->database->update('dc_campaign_districts')
+        ->fields(['layout_data' => json_encode($layout, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)])
+        ->condition('id', (int) $record['id'])
+        ->execute();
+    }
+  }
+
   /**
    * Materialize a published district as one campaign surface.
    *
@@ -698,10 +835,12 @@ class CanonicalRoomProjectionService {
       ->condition('dungeon_id', $runtime_dungeon_id)
       ->execute();
 
-    foreach ($sparse_h3_rooms as $room) {
+    foreach ($sparse_h3_rooms as $room_key => $room) {
       if (!is_array($room)) {
         throw new RuntimeGenerationException('campaign_source_room_instantiation_invalid', [$this->finding('campaign_source_room_instantiation_invalid', '/sparse_h3_rooms', 'Sparse H3 room payload must be an array.')]);
       }
+      $room = $this->canonicalizePublishedSparseRoomH3Mappings($runtime_dungeon_id, $room);
+      $sparse_h3_rooms[$room_key] = $room;
       $room_id = trim((string) ($room['room_id'] ?? ''));
       $anchor = is_array($room['anchor'] ?? NULL) ? $room['anchor'] : [];
       $hexes = is_array($room['hexes'] ?? NULL) ? $room['hexes'] : [];
@@ -764,6 +903,7 @@ class CanonicalRoomProjectionService {
           ->execute();
       }
     }
+    $this->rewriteRuntimeDistrictSparseH3Layouts($runtime_dungeon_id, $sparse_h3_rooms);
   }
 
   /**

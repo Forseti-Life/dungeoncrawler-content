@@ -174,6 +174,7 @@ class DungeonEditorService {
     protected ?StorylineAuthoringDraftService $storylines = NULL,
     protected ?EditorWarningReview $warningReview = NULL,
     protected ?ObjectImageValidationService $imageValidation = NULL,
+    protected ?PublishedDistrictCopyService $publishedDistrictCopy = NULL,
   ) {
     $this->schemaDirectory ??= dirname(__DIR__, 2) . '/config/schemas';
     $this->connectorProjection ??= new ConnectorProjectionService($database);
@@ -2457,6 +2458,19 @@ class DungeonEditorService {
         (int) $row['revision'],
       );
       if ($replay !== NULL) {
+        if (($dungeon['kind'] ?? NULL) === 'district') {
+          $this->publishedDistrictCopyService()->storePublishedPackage([
+            'source' => [
+              'dungeon_id' => $dungeon_id,
+              'version_id' => (string) $replay['version_id'],
+            ],
+            'version_row' => [
+              'version_id' => (string) $replay['version_id'],
+              'version' => (string) $replay['version'],
+            ],
+            'aggregate' => $dungeon,
+          ], (int) ($replay['published_at'] ?? time()));
+        }
         return [
           'schema_version' => 'dungeon-editor-publication-result-v1',
           'draft_id' => $draft_id,
@@ -2533,6 +2547,19 @@ class DungeonEditorService {
           ->execute();
       }
       $this->rebuildSparseH3Mappings($dungeon_id, $dungeon, $now);
+      if (($dungeon['kind'] ?? NULL) === 'district') {
+        $this->publishedDistrictCopyService()->storePublishedPackage([
+          'source' => [
+            'dungeon_id' => $dungeon_id,
+            'version_id' => $version_id,
+          ],
+          'version_row' => [
+            'version_id' => $version_id,
+            'version' => $version,
+          ],
+          'aggregate' => $dungeon,
+        ], $now);
+      }
 
       $this->database->update('dungeoncrawler_content_dungeons')
         ->fields([
@@ -4177,10 +4204,18 @@ class DungeonEditorService {
       if (!$row) {
         throw new \RuntimeException('district_surface_room_version_missing:' . $placement_id . ':' . $version_id);
       }
+
       $rooms[$placement_id] = RoomEditorService::decodePublishedRoomSource($version_id, $row);
     }
     $surface_id = $this->districtSurfaceId($dungeon);
     return DistrictSurfaceCompiler::compile($dungeon, $rooms, $surface_id);
+  }
+
+  private function publishedDistrictCopyService(): PublishedDistrictCopyService {
+    if ($this->publishedDistrictCopy === NULL) {
+      throw new \LogicException('Published district copy service is required.');
+    }
+    return $this->publishedDistrictCopy;
   }
 
   private function districtSurfaceId(array $dungeon): string {

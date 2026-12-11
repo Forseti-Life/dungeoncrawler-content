@@ -299,14 +299,15 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       $this->createMock(\Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService::class),
     );
     $transaction = $database->startTransaction();
-    self::assertArrayHasKey('error', $movement->planMove(1, 'hero', $second['h3_index'], 5));
+    $actor_position = $positions->resolveH3(1, $first['h3_index']) + ['id' => 1];
+    self::assertArrayHasKey('error', $movement->planMove(1, 'hero', $second['h3_index'], 5, $actor_position));
     $room = json_decode((string) $database->select('dc_campaign_districts', 'r')
       ->fields('r', ['layout_data'])->condition('room_id', 'neighbor')->execute()->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
     $room['hexes'][0]['objects'][0]['passable'] = TRUE;
     $database->update('dc_campaign_districts')->fields([
       'layout_data' => json_encode($room, JSON_THROW_ON_ERROR),
     ])->condition('room_id', 'neighbor')->execute();
-    $result = $movement->planMove(1, 'hero', $second['h3_index'], 5);
+    $result = $movement->planMove(1, 'hero', $second['h3_index'], 5, $actor_position);
     self::assertSame(5, $result['cost']);
     self::assertSame('neighbor', $result['destination']['room_id']);
     self::assertSame('neighbor-map', $result['destination']['dungeon_id']);
@@ -321,7 +322,7 @@ final class CanonicalRoomProjectionH3Test extends UnitTestCase {
       'location_ref' => 'neighbor',
       'position_h3' => $second['h3_index'],
     ])->execute();
-    self::assertArrayHasKey('error', $movement->planMove(1, 'hero', $second['h3_index'], 5));
+    self::assertArrayHasKey('error', $movement->planMove(1, 'hero', $second['h3_index'], 5, $actor_position));
     $transaction->rollBack();
     $room = json_decode((string) $database->select('dc_campaign_districts', 'r')
       ->fields('r', ['layout_data'])->condition('room_id', 'neighbor')->execute()->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
