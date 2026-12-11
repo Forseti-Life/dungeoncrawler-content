@@ -2091,7 +2091,11 @@ class QuestTrackerService {
     return array_values(array_filter(
       $this->getAvailableQuests($campaign_id, $location_id, $character_id),
       static function (array $quest): bool {
-        return strtolower((string) ($quest['status'] ?? '')) === 'offered';
+        return in_array(
+          strtolower((string) ($quest['status'] ?? '')),
+          ['offered', 'available'],
+          TRUE,
+        );
       }
     ));
   }
@@ -2593,7 +2597,7 @@ class QuestTrackerService {
       ->fields('q')
       ->condition('campaign_id', $campaign_id)
       ->condition('location_id', $location_id)
-      ->condition('status', ['offered', 'lead'], 'IN')
+      ->condition('status', ['offered', 'lead', 'available'], 'IN')
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
     return $quests;

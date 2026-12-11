@@ -3,7 +3,9 @@
 namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Controller\QuestTrackerController;
+use Drupal\dungeoncrawler_content\Service\QuestTrackerService;
 use Drupal\dungeoncrawler_content\Service\StorylineManagerService;
+use Drupal\sqlite\Driver\Database\sqlite\Connection as SqliteConnection;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -63,6 +65,36 @@ class StorylineQuestJournalStatusTest extends UnitTestCase {
     self::assertSame(
       'locked',
       $resolve_status->invoke($manager, ['questline' => ['quest_nodes' => []]], 'later-quest'),
+    );
+  }
+
+  public function testBootstrapIncludesAvailableQuestsAsOffers(): void {
+    $options = ['database' => ':memory:', 'prefix' => ''];
+    $database = new SqliteConnection(
+      SqliteConnection::open($options),
+      $options,
+    );
+    $database->query('CREATE TABLE {dc_campaign_quests} (quest_id TEXT, campaign_id INTEGER, location_id TEXT, status TEXT)');
+    foreach (['available', 'offered', 'lead', 'locked'] as $status) {
+      $database->insert('dc_campaign_quests')->fields([
+        'quest_id' => $status,
+        'campaign_id' => 7,
+        'location_id' => 'room-1',
+        'status' => $status,
+      ])->execute();
+    }
+    $tracker = (new \ReflectionClass(QuestTrackerService::class))
+      ->newInstanceWithoutConstructor();
+    (new \ReflectionProperty(QuestTrackerService::class, 'database'))
+      ->setValue($tracker, $database);
+
+    self::assertCount(
+      3,
+      $tracker->getAvailableQuests(7, 'room-1', 8),
+    );
+    self::assertEqualsCanonicalizing(
+      ['available', 'offered'],
+      array_column($tracker->getOfferQuests(7, 'room-1', 8), 'quest_id'),
     );
   }
 
