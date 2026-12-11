@@ -244,7 +244,7 @@ character-step-8:
 
 # Hex Map with PixiJS + ECS
 hexmap:
-  version: 20261211-r10-merchant-1
+  version: 20261211-r10-merchant-hydration-1
   js:
     # PixiJS CDN (version locked for stability)
     https://cdn.jsdelivr.net/npm/pixi.js@7.3.2/dist/pixi.min.js: { type: external, minified: true }

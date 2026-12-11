@@ -174,6 +174,7 @@ export class GameShell {
 
     /** @type {GameCoordinator|null} */
     this.gameCoordinator = null;
+    this._encounterHydrationReady = false;
     /** @type {GameShellFetchBridge|null} */
     this.fetchBridge = null;
     /** @type {GameShellCampaignSettingsCoordinator|null} */
@@ -403,6 +404,7 @@ export class GameShell {
     }
     this.gameCoordinator.init()
       .then(async () => {
+        this._encounterHydrationReady = true;
         const authoritativeRoomId = String(this.gameCoordinator?.phaseManager?.activeRoomId || '').trim();
         if (authoritativeRoomId && authoritativeRoomId !== this.activeRoomId) {
           // Keep room authority and navigation capabilities atomic: coordinator
@@ -425,6 +427,9 @@ export class GameShell {
           }
         }
         this.panels?.actionRail?.refreshActionRail?.();
+        if (this.activeGameShellTab === 'merchant') {
+          await this._loadMerchantStock();
+        }
       })
       .catch((error) => {
         console.warn('GameCoordinator init failed; coordinator-driven action dispatch disabled:', error?.message || error);
@@ -700,7 +705,7 @@ export class GameShell {
     // CharacterPanel requests inventory refresh from API
     this.bus.on('character:inventory-refresh-requested', (ctx) => {
       if (ctx) void this.refreshCharacterInventoryFromApi(ctx);
-      if (this.activeGameShellTab === 'merchant') {
+      if (this.activeGameShellTab === 'merchant' && this._encounterHydrationReady) {
         void this._loadMerchantStock(true);
       }
     });
@@ -812,7 +817,15 @@ export class GameShell {
     console.log('[GameShell] _onTabChanged', { tabId, prevTab });
     if (tabId === 'map') this._refreshMapCanvasViewport();
     if (tabId === 'view')      this._loadRoomView({ preserveExisting: this._roomViewHasContent });
-    if (tabId === 'merchant')  this._loadMerchantStock();
+    if (tabId === 'merchant' && this._encounterHydrationReady) {
+      this._loadMerchantStock();
+    }
+    else if (tabId === 'merchant') {
+      this.panels?.merchant?.setMerchantStatus?.(
+        'Waiting for the authoritative encounter state before loading merchant stock.',
+        'pending',
+      );
+    }
     if (tabId !== 'view' && prevTab === 'view') this._clearRoomViewRetry();
     if (tabId === 'chat' && !this._chatHistoryLoaded) this._loadChatHistory();
     if (tabId === 'party' || tabId === 'character') {
@@ -1843,6 +1856,7 @@ export class GameShell {
               : 'Showing Tactical view (r14); neighboring cells are shaded.';
           }
         }).catch((error) => {
+          this._encounterHydrationReady = false;
           if (requestSequence !== this._h3ResolutionRequestSequence) {
             return;
           }
