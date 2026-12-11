@@ -4,6 +4,7 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Service;
 
 use Drupal\dungeoncrawler_content\Service\AreaResolverService;
 use Drupal\dungeoncrawler_content\Service\HexUtilityService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -14,12 +15,14 @@ class AreaResolverServiceCubeTest extends UnitTestCase {
 
   public function testFiveFootCubeSelectsOnlyTheOriginHex(): void {
     $resolver = new AreaResolverService(new HexUtilityService());
+    $origin_h3 = '8e754e64992d6df';
+    $other_h3 = H3SpatialHelper::h3CellAtOffset($origin_h3, 1, 0);
     $ids = $resolver->resolveCube(
-      ['q' => 2, 'r' => 3],
+      ['h3_index_res14' => $origin_h3],
       5,
       [
-        ['id' => 1, 'position_q' => 2, 'position_r' => 3],
-        ['id' => 2, 'position_q' => 3, 'position_r' => 3],
+        ['id' => 1, 'position_h3' => $origin_h3],
+        ['id' => 2, 'position_h3' => $other_h3],
       ]
     );
 
@@ -28,13 +31,16 @@ class AreaResolverServiceCubeTest extends UnitTestCase {
 
   public function testDoubleCubeSelectsOriginAndDirectionalNeighbor(): void {
     $resolver = new AreaResolverService(new HexUtilityService());
+    $origin_h3 = '8e754e64992d6df';
+    $neighbor_h3 = H3SpatialHelper::h3GridDisk($origin_h3, 1)[1];
+    $far_h3 = H3SpatialHelper::h3GridDisk($origin_h3, 2)[1];
     $ids = $resolver->resolveDoubleCube(
-      ['q' => 2, 'r' => 3],
+      ['h3_index_res14' => $origin_h3],
       'E',
       [
-        ['id' => 1, 'position_q' => 2, 'position_r' => 3],
-        ['id' => 2, 'position_q' => 3, 'position_r' => 3],
-        ['id' => 3, 'position_q' => 2, 'position_r' => 4],
+        ['id' => 1, 'position_h3' => $origin_h3],
+        ['id' => 2, 'position_h3' => $neighbor_h3],
+        ['id' => 3, 'position_h3' => $far_h3],
       ]
     );
 

@@ -2171,19 +2171,21 @@ trait RoomChatServiceNpcDialogueAndQuestLeadTrait {
     $normalized_display_name = $this->normalizeQuestgiverIdentityToken($display_name);
     $room_slug = $this->resolveRoomSlugForQuery($campaign_id, $room_id, $dungeon_data);
     $query = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'name', 'role', 'instance_id', 'last_room_id', 'location_ref'])
+      ->fields('c', ['id', 'name', 'role', 'instance_id', 'position_h3'])
       ->condition('campaign_id', $campaign_id)
       ->condition('type', 'npc');
-
-    if ($room_id !== '' || $room_slug) {
-      $room_match = $query->orConditionGroup();
-      if ($room_id !== '') {
-        $room_match->condition('last_room_id', $room_id);
+    $room_h3 = [];
+    $room_node = is_array($dungeon_data['rooms'][$room_id] ?? NULL)
+      ? $dungeon_data['rooms'][$room_id]
+      : NULL;
+    foreach ((array) ($room_node['hexes'] ?? []) as $hex) {
+      $h3 = strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? '')));
+      if ($h3 !== '') {
+        $room_h3[$h3] = TRUE;
       }
-      if ($room_slug) {
-        $room_match->condition('location_ref', $room_slug);
-      }
-      $query->condition($room_match);
+    }
+    if ($room_h3 !== []) {
+      $query->condition('position_h3', array_keys($room_h3), 'IN');
     }
 
     $rows = $query->range(0, 16)->execute()->fetchAll();
@@ -2237,7 +2239,7 @@ trait RoomChatServiceNpcDialogueAndQuestLeadTrait {
     }
 
     $row = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'name', 'role', 'instance_id', 'last_room_id', 'location_ref'])
+      ->fields('c', ['id', 'name', 'role', 'instance_id', 'position_h3'])
       ->condition('campaign_id', $campaign_id)
       ->condition('id', $giver_npc_id)
       ->condition('type', 'npc')
@@ -2487,16 +2489,24 @@ trait RoomChatServiceNpcDialogueAndQuestLeadTrait {
       return [];
     }
 
+    $room_h3 = [];
+    $room_node = is_array($dungeon_data['rooms'][$room_id] ?? NULL)
+      ? $dungeon_data['rooms'][$room_id]
+      : NULL;
+    foreach ((array) ($room_node['hexes'] ?? []) as $hex) {
+      $h3 = strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? '')));
+      if ($h3 !== '') {
+        $room_h3[$h3] = TRUE;
+      }
+    }
     $query = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['name', 'role', 'instance_id'])
+      ->fields('c', ['name', 'role', 'instance_id', 'position_h3'])
       ->condition('campaign_id', $campaign_id)
       ->condition('type', 'npc');
-    // An NPC is where its location says it is; the room it was last seen in
-    // does not make it present.
-    return $query
-      ->condition('location_ref', $location_candidates, 'IN')
-      ->execute()
-      ->fetchAll();
+    if ($room_h3 !== []) {
+      $query->condition('position_h3', array_keys($room_h3), 'IN');
+    }
+    return $query->execute()->fetchAll();
   }
 
   /**

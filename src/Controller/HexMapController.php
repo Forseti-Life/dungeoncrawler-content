@@ -15,6 +15,7 @@ use Drupal\dungeoncrawler_content\Service\MapVisualStateProjector;
 use Drupal\dungeoncrawler_content\Service\NavigationRuntimeService;
 use Drupal\dungeoncrawler_content\Service\NavigationService;
 use Drupal\dungeoncrawler_content\Service\NativeH3ScopeService;
+use Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver;
 use Drupal\dungeoncrawler_content\Service\InventoryManagementService;
 use Drupal\dungeoncrawler_content\Service\ItemStateService;
 use Drupal\dungeoncrawler_content\Service\QuestGeneratorService;
@@ -1277,26 +1278,29 @@ class HexMapController extends ControllerBase {
       (int) ($launch_context['character_id'] ?? 0),
       NULL,
       [
-      'position_q',
-      'position_r',
-      'last_room_id',
-      'location_ref',
+      'position_h3',
+      'position_world_id',
+      'position_level_id',
       ]
     );
     if (!$record) {
       return $launch_context;
     }
 
-    $persisted_room_id = (string) ($record['last_room_id'] ?? $record['location_ref'] ?? '');
+    $h3 = strtolower(trim((string) ($record['position_h3'] ?? '')));
+    $native = $h3 !== ''
+      ? (new NativeRoomPositionResolver($this->database))->findH3((int) ($launch_context['campaign_id'] ?? 0), $h3)
+      : NULL;
+    $persisted_room_id = is_array($native) ? (string) $native['room_id'] : '';
     if ((!$room_explicit || trim((string) ($launch_context['room_id'] ?? '')) === '') && $persisted_room_id !== '') {
       $launch_context['room_id'] = $persisted_room_id;
     }
 
     if (!$start_q_explicit) {
-      $launch_context['start_q'] = (int) ($record['position_q'] ?? $launch_context['start_q'] ?? 0);
+      $launch_context['start_q'] = is_array($native) ? (int) $native['q'] : 0;
     }
     if (!$start_r_explicit) {
-      $launch_context['start_r'] = (int) ($record['position_r'] ?? $launch_context['start_r'] ?? 0);
+      $launch_context['start_r'] = is_array($native) ? (int) $native['r'] : 0;
     }
 
     return $launch_context;
@@ -1360,16 +1364,19 @@ class HexMapController extends ControllerBase {
     $this->campaignCharacterRuntimeResolver->assertRuntimePcIdentityContract($record, $campaign_id);
     $launch_context['character_id'] = (int) ($record['id'] ?? $requested_character_id);
 
-    $persisted_room_id = (string) ($record['last_room_id'] ?? $record['location_ref'] ?? '');
+    $h3 = strtolower(trim((string) ($record['position_h3'] ?? '')));
+    $native = $h3 !== ''
+      ? (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3)
+      : NULL;
+    $persisted_room_id = is_array($native) ? (string) $native['room_id'] : '';
     if ((!$room_explicit || trim((string) ($launch_context['room_id'] ?? '')) === '') && $persisted_room_id !== '') {
       $launch_context['room_id'] = $persisted_room_id;
     }
 
     if (!$start_q_explicit) {
-      $launch_context['start_q'] = (int) ($record['position_q'] ?? $launch_context['start_q'] ?? 0);
+      $launch_context['start_q'] = is_array($native) ? (int) $native['q'] : 0;
     }
     if (!$start_r_explicit) {
-      $launch_context['start_r'] = (int) ($record['position_r'] ?? $launch_context['start_r'] ?? 0);
     }
 
     return $launch_context;
@@ -1816,16 +1823,16 @@ class HexMapController extends ControllerBase {
   protected function resolveNativeLaunchScope(int $campaign_id, string $dungeon_id, int $actor_id, string $candidate_room_id, string $explicit_room_id, int $display_resolution = 14): ?array {
     $actor = $actor_id > 0
       ? $this->database->select('dc_campaign_characters', 'c')
-        ->fields('c', ['location_ref', 'location_type'])
+        ->fields('c', ['position_h3'])
         ->condition('campaign_id', $campaign_id)
         ->condition('id', $actor_id)
         ->condition('type', 'pc')
         ->condition('is_active', 1)
         ->execute()->fetchAssoc()
       : FALSE;
-    $actor_room = is_array($actor) && ($actor['location_type'] ?? '') === 'room'
-      ? trim((string) ($actor['location_ref'] ?? ''))
-      : '';
+    $actor_h3 = is_array($actor) ? strtolower(trim((string) ($actor['position_h3'] ?? ''))) : '';
+    $actor_native = $actor_h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $actor_h3) : NULL;
+    $actor_room = is_array($actor_native) ? (string) $actor_native['room_id'] : '';
     $room_ids = array_values(array_unique(array_filter([$actor_room, trim($candidate_room_id)])));
     if ($room_ids === []) {
       return NULL;
@@ -1856,6 +1863,7 @@ class HexMapController extends ControllerBase {
       (int) $this->currentUser()->id(),
       $display_resolution,
       $this->h3ScopeBudget ??= new H3ScopeBudget(),
+      TRUE,
       TRUE,
     );
     if ($scope === NULL) {
@@ -3603,14 +3611,21 @@ class HexMapController extends ControllerBase {
     }
 
     $rows = $this->database->select('dc_campaign_characters', 'cc')
-      ->fields('cc', ['id', 'name', 'portrait', 'state_data'])
+      ->fields('cc', ['id', 'name', 'portrait', 'state_data', 'position_h3'])
       ->condition('cc.campaign_id', $campaign_id)
-      ->condition('cc.location_ref', $room_id)
       ->condition('cc.type', 'npc')
       ->orderBy('cc.updated', 'DESC')
       ->orderBy('cc.id', 'DESC')
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
+    $rows = array_values(array_filter($rows, function (array $row) use ($campaign_id, $room_id): bool {
+      $h3 = strtolower(trim((string) ($row['position_h3'] ?? '')));
+      if ($h3 === '') {
+        return FALSE;
+      }
+      $native = (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3);
+      return is_array($native) && (string) $native['room_id'] === $room_id;
+    }));
 
     if (!is_array($rows) || $rows === []) {
       return [];

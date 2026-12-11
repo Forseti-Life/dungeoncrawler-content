@@ -73,21 +73,18 @@ final class ReactionHandlerDimTheLightTest extends TestCase {
         'id' => 1,
         'entity_id' => 'attacker',
         'reaction_available' => 0,
-        'position_q' => 0,
-        'position_r' => 0,
+        'position_h3' => '8e754e64992d6df',
       ], [
         'id' => 2,
         'entity_id' => 'defender',
         'reaction_available' => 0,
-        'position_q' => 1,
-        'position_r' => 0,
+        'position_h3' => '8e754e64992d6df',
       ], [
         'id' => 3,
         'entity_id' => 'sorcerer',
         'name' => 'Sorcerer',
         'reaction_available' => 1,
-        'position_q' => 4,
-        'position_r' => 0,
+        'position_h3' => '8e754e64992d6df',
         'entity_ref' => json_encode([
           'instance_id' => 'sorcerer',
           'focus_spells' => ['genies_veil'],
@@ -142,13 +139,11 @@ final class ReactionHandlerDimTheLightTest extends TestCase {
       'participants' => [[
         'id' => 1,
         'entity_id' => 'enemy',
-        'position_q' => 0,
-        'position_r' => 0,
+        'position_h3' => '8e754e64992d6df',
       ], [
         'id' => 2,
         'entity_id' => 'familiar',
-        'position_q' => 2,
-        'position_r' => 0,
+        'position_h3' => '8e754e64992d6df',
         'entity_ref' => json_encode([
           'owner_character_id' => 'witch',
           'traits' => ['familiar'],
@@ -158,8 +153,7 @@ final class ReactionHandlerDimTheLightTest extends TestCase {
         'entity_id' => 'witch',
         'name' => 'Witch',
         'reaction_available' => 1,
-        'position_q' => 5,
-        'position_r' => 0,
+        'position_h3' => '8e754e64992d6df',
         'entity_ref' => json_encode([
           'character_id' => 'witch',
           'focus_spells' => ['phase_familiar'],
@@ -216,15 +210,13 @@ final class ReactionHandlerDimTheLightTest extends TestCase {
       'participants' => [[
         'id' => 1,
         'entity_id' => 'attacker',
-        'position_q' => 0,
-        'position_r' => 0,
+        'position_h3' => '8e754e64992d6df',
       ], [
         'id' => 2,
         'entity_id' => 'oracle',
         'name' => 'Oracle',
         'reaction_available' => 1,
-        'position_q' => 4,
-        'position_r' => 0,
+        'position_h3' => '8e754e64992d6df',
         'entity_ref' => json_encode([
           'known_spells' => ['blood_vendetta'],
         ], JSON_THROW_ON_ERROR),

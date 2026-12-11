@@ -110,8 +110,7 @@ class EncounterActorContextBuilder {
           'entity_id' => $cid,
           'name' => $combatant['name'] ?? $cid,
           'hp_ratio' => $this->hpRatio($combatant),
-          'position_q' => (int) ($combatant['position_q'] ?? 0),
-          'position_r' => (int) ($combatant['position_r'] ?? 0),
+          'position_h3' => strtolower(trim((string) ($combatant['position_h3'] ?? ''))),
           'ac' => (int) ($combatant['ac'] ?? 10),
         ];
       }
@@ -160,8 +159,7 @@ class EncounterActorContextBuilder {
         'max_hp' => (int) ($actor['max_hp'] ?? 0),
         'hp_ratio' => $this->hpRatio($actor ?? []),
         'ac' => (int) ($actor['ac'] ?? 12),
-        'position_q' => (int) ($actor['position_q'] ?? 0),
-        'position_r' => (int) ($actor['position_r'] ?? 0),
+        'position_h3' => strtolower(trim((string) ($actor['position_h3'] ?? ''))),
         'actions_remaining' => $game_state['turn']['entity'] === $entity_id
           ? (int) $game_state['turn']['actions_remaining']
           : 0,

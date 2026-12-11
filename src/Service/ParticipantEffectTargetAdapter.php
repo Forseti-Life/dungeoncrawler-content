@@ -43,6 +43,30 @@ final class ParticipantEffectTargetAdapter implements EffectTargetAdapterInterfa
     ];
   }
 
+  private function resolveH3PresentationHex(array $dungeon_data, string $h3): array {
+    if ($h3 === '') {
+      throw new \RuntimeException('Movement mutation requires a canonical source H3 position.');
+    }
+    foreach ((array) ($dungeon_data['rooms'] ?? []) as $room) {
+      if (!is_array($room)) {
+        continue;
+      }
+      foreach ((array) ($room['hexes'] ?? []) as $hex) {
+        if (!is_array($hex)) {
+          continue;
+        }
+        if (strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? ''))) === $h3) {
+          $q = $hex['q'] ?? NULL;
+          $r = $hex['r'] ?? NULL;
+          if (is_numeric($q) && is_numeric($r)) {
+            return ['q' => (int) $q, 'r' => (int) $r];
+          }
+        }
+      }
+    }
+    throw new \RuntimeException(sprintf('Movement mutation H3 %s is not present in dungeon geometry.', $h3));
+  }
+
   public function applyMutation(
     array $target,
     array $mutation,
@@ -504,10 +528,15 @@ final class ParticipantEffectTargetAdapter implements EffectTargetAdapterInterfa
       $position = is_array($mutation['to'] ?? NULL)
         ? $mutation['to']
         : [];
-      if (!array_key_exists('q', $position)
-        || !array_key_exists('r', $position)) {
+      $target_h3 = strtolower(trim((string) (
+        $position['target_h3']
+        ?? $position['h3_index_res14']
+        ?? $position['h3_index']
+        ?? ''
+      )));
+      if ($target_h3 === '') {
         throw new \InvalidArgumentException(
-          "{$kind} mutation requires to.q and to.r."
+          "{$kind} mutation requires to.targetH3."
         );
       }
       if ($this->movement !== NULL
@@ -529,6 +558,12 @@ final class ParticipantEffectTargetAdapter implements EffectTargetAdapterInterfa
             "Movement target participant {$participant_id} is unavailable."
           );
         }
+        $source_h3 = strtolower(trim((string) ($participant['position_h3'] ?? '')));
+        $dungeon = is_array($context['runtime_context']['dungeon_data'] ?? NULL)
+          ? $context['runtime_context']['dungeon_data']
+          : [];
+        $source_position = $this->resolveH3PresentationHex($dungeon, $source_h3);
+        $target_position = $this->resolveH3PresentationHex($dungeon, $target_h3);
         $dungeon = is_array(
           $context['runtime_context']['dungeon_data'] ?? NULL
         ) ? $context['runtime_context']['dungeon_data'] : [];
@@ -542,17 +577,14 @@ final class ParticipantEffectTargetAdapter implements EffectTargetAdapterInterfa
         if (!empty($mutation['ignore_difficult_terrain'])) {
           $scope['ignore_difficult_terrain'] = TRUE;
         }
-        if (!$this->movement->isPassable($position, $scope)) {
+        if (!$this->movement->isPassable($target_position, $scope)) {
           throw new \InvalidArgumentException(
             'Movement destination is outside the active room or impassable.'
           );
         }
         $cost = $this->movement->calculateMovementCost(
-          [
-            'q' => (int) ($participant['position_q'] ?? 0),
-            'r' => (int) ($participant['position_r'] ?? 0),
-          ],
-          $position,
+          $source_position,
+          $target_position,
           $scope,
           0,
           (string) ($mutation['movement_type'] ?? 'land')
@@ -572,10 +604,9 @@ final class ParticipantEffectTargetAdapter implements EffectTargetAdapterInterfa
         }
       }
       $this->store->updateParticipant($participant_id, [
-        'position_q' => (int) $position['q'],
-        'position_r' => (int) $position['r'],
+        'position_h3' => $target_h3,
       ]);
-      return ['kind' => $kind, 'to' => $position];
+      return ['kind' => $kind, 'to' => ['target_h3' => $target_h3]];
     }
     if ($kind === 'action_pool') {
       $this->store->updateParticipant($participant_id, [

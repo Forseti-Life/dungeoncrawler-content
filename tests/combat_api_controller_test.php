@@ -92,8 +92,7 @@ function create_participant($db, $encounter_id, $name, $hp, $max_hp, $options = 
       'actions_remaining' => $options['actions_remaining'] ?? 3,
       'attacks_this_turn' => 0,
       'reaction_available' => 1,
-      'position_q' => $options['position_q'] ?? NULL,
-      'position_r' => $options['position_r'] ?? NULL,
+      'position_h3' => $options['position_h3'] ?? NULL,
       'is_defeated' => 0,
       'created' => time(),
       'updated' => time(),
@@ -433,18 +432,16 @@ echo "\n--- Test 22: updateParticipant ---\n";
 // ============================================================================
 $req = make_request([
   'ac' => 22,
-  'position_q' => 5,
-  'position_r' => 3,
+  'position_h3' => '8e754e64992d6df',
 ]);
 $res = decode_response($controller->updateParticipant($test_encounter_id, $fighter_id, $req));
 
 assert_true(in_array('ac', $res['updated_fields']), 'updateParticipant: ac in updated_fields');
-assert_true(in_array('position_q', $res['updated_fields']), 'updateParticipant: position_q in updated_fields');
-assert_true(in_array('position_r', $res['updated_fields']), 'updateParticipant: position_r in updated_fields');
+assert_true(in_array('position_h3', $res['updated_fields']), 'updateParticipant: position_h3 in updated_fields');
 
 $row = load_participant($db, $fighter_id);
 assert_equals('22', $row['ac'], 'updateParticipant DB: ac = 22');
-assert_equals('5', $row['position_q'], 'updateParticipant DB: position_q = 5');
+assert_equals('8e754e64992d6df', $row['position_h3'], 'updateParticipant DB: position_h3');
 
 // ============================================================================
 echo "\n--- Test 23: updateParticipant — no valid fields ---\n";

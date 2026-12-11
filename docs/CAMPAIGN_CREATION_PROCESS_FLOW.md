@@ -87,7 +87,7 @@ This document traces the **existing** campaign creation flow from the moment a p
 **Key writes / side-effects (in order):**
 - Upsert `dc_campaign_characters` (runtime campaign character row)
   - sets `instance_id = pc-{campaign_id}-{canonical_character_id}`
-  - persists location fields (`last_room_id`, `position_q`, `position_r`, etc.)
+  - persists canonical placement fields (`position_h3`, `position_world_id`, `position_level_id`)
 - Update `dc_campaigns.active_character_id = $canonical_character_id`
 - Sync institution memberships
   - `InstitutionMembershipService::syncCampaignCharacterMemberships(...)`

@@ -79,6 +79,41 @@ final class RuntimeCanonicalContentResolverTest extends TestCase {
     $this->assertSame('current', $resolver->resolvePublishedDungeonSource(['dungeon_id' => 'site', 'version_id' => 'current'])['version_row']['version_id']);
   }
 
+  public function testCompiledDistrictDoesNotRehydratePlacementRoomVersions(): void {
+    [$resolver, $database] = $this->dungeonFixture();
+    $payload = json_encode([
+      'dungeon_id' => 'site',
+      'kind' => 'district',
+      'room_placements' => [[
+        'placement_id' => 'placement',
+        'room_id' => 'removed-room',
+        'version_id' => 'removed-version',
+        'is_level_entrance' => TRUE,
+      ]],
+      'metadata' => [
+        'compiled_surface' => [
+          'schema_version' => 'district-surface-v1',
+          'surface_id' => 'district-surface-site',
+          'hexes' => [['q' => 0, 'r' => 0, 'group_id' => 'placement']],
+          'groups' => [['group_id' => 'placement', 'location_id' => 'site']],
+        ],
+      ],
+    ], JSON_THROW_ON_ERROR);
+    $database->update('dungeoncrawler_content_dungeon_versions')
+      ->fields([
+        'dungeon_payload' => $payload,
+        'payload_hash' => hash('sha256', $payload),
+      ])
+      ->condition('dungeon_id', 'site')
+      ->execute();
+
+    $resolved = $resolver->resolvePinnedPublishedDungeonSource([
+      'dungeon_id' => 'site',
+      'version_id' => 'old',
+    ]);
+    $this->assertSame([], $resolved['room_versions_by_placement']);
+  }
+
   public function testMissingCanonicalDistrictIsNotGenerated(): void {
     [$resolver] = $this->dungeonFixture();
     $this->expectException(RuntimeGenerationException::class);

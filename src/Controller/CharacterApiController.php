@@ -173,9 +173,6 @@ class CharacterApiController extends ControllerBase {
           'hp_max' => (int) ($hot['hp_max'] ?: ($existing->hp_max ?? 0)),
           'armor_class' => (int) ($hot['armor_class'] ?: ($existing->armor_class ?? 10)),
           'experience_points' => (int) ($hot['experience_points'] ?: ($existing->experience_points ?? 0)),
-          'position_q' => (int) ($character_data['position']['q'] ?? $existing->position_q ?? 0),
-          'position_r' => (int) ($character_data['position']['r'] ?? $existing->position_r ?? 0),
-          'last_room_id' => (string) ($character_data['position']['room_id'] ?? $existing->last_room_id ?? ''),
           'character_data' => json_encode($character_data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE),
         ];
 
@@ -225,9 +222,6 @@ class CharacterApiController extends ControllerBase {
               'hp_max' => $hot['hp_max'],
               'armor_class' => $hot['armor_class'],
               'experience_points' => $hot['experience_points'],
-              'position_q' => (int) ($character_data['position']['q'] ?? 0),
-              'position_r' => (int) ($character_data['position']['r'] ?? 0),
-              'last_room_id' => (string) ($character_data['position']['room_id'] ?? ''),
               'character_data' => json_encode($character_data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE),
               'default_locations' => NULL,
               'portrait' => NULL,

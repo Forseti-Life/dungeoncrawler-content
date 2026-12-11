@@ -23,7 +23,7 @@
  * 3. **Database Hot Columns** (dc_campaign_characters table): Query optimization
  *    - Core identity: name, level, ancestry, class
  *    - Combat/gameplay: hp_current, hp_max, armor_class, experience_points
- *    - Position tracking: position_q, position_r, last_room_id
+ *    - Position tracking: position_h3, position_world_id, position_level_id
  *    - Enables fast filtering without JSON path queries
  *    - Synchronized with JSON payload by PHP service
  *    - Note: Position fields managed by ECS PositionComponent, not CharacterState
@@ -524,11 +524,10 @@ export interface UpdateOperation {
  * 
  * Position Tracking
  * -----------------
- * Character position data (hex coordinates, room location) is managed by the ECS 
+ * Character position data (H3/world/level) is managed by the ECS
  * (Entity Component System) using PositionComponent, not directly in CharacterState.
  * These fields are stored in database hot columns for performance:
- * - position_q, position_r: Hex axial coordinates
- * - last_room_id: Most recent room location
+ * - position_h3, position_world_id, position_level_id: Canonical placement tuple
  * 
  * @see js/ecs/components/PositionComponent.js
  * @see js/ecs/index.js for component-to-schema mapping
@@ -542,7 +541,7 @@ export interface UpdateOperation {
  * Complete hot column list:
  * - Core identity: name, level, ancestry, class
  * - Combat/gameplay: hp_current, hp_max, armor_class, experience_points
- * - Position tracking: position_q, position_r, last_room_id (ECS-managed)
+ * - Position tracking: position_h3, position_world_id, position_level_id (ECS-managed)
  * 
  * @see js/SCHEMA_ALIGNMENT.md for detailed field mapping
  */

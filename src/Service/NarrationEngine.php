@@ -857,7 +857,7 @@ class NarrationEngine {
     if (in_array($event_type, $speech_events, TRUE)
       && $speaker_actor !== []
       && (is_array($character['position'] ?? NULL)
-        || is_numeric($character['position_q'] ?? NULL))) {
+        || is_string($character['position_h3'] ?? NULL))) {
       $speech_volume = match ($volume) {
         'whisper' => 'whisper',
         'shout' => 'projected',

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
+
 /**
  * Projects canonical active effect instances into combat-stat modifiers.
  */
@@ -1425,10 +1427,7 @@ final class CombatEffectModifierService {
       ?? $target['id']
       ?? ''
     ));
-    $target_hex = [
-      'q' => (int) ($target['position_q'] ?? 0),
-      'r' => (int) ($target['position_r'] ?? 0),
-    ];
+    $target_h3 = $this->resolveParticipantH3($target);
     $participant_by_ref = [];
     foreach ($participants as $participant) {
       if (!is_array($participant)) {
@@ -1524,12 +1523,10 @@ final class CombatEffectModifierService {
           (string) ($target['team'] ?? '')) {
         continue;
       }
-      $source_hex = [
-        'q' => (int) ($source['position_q'] ?? 0),
-        'r' => (int) ($source['position_r'] ?? 0),
-      ];
+      $source_h3 = $this->resolveParticipantH3($source);
       $radius_ft = max(0, (int) ($payload['radius_ft'] ?? 0));
-      if ($this->hexDistance($source_hex, $target_hex) * 5 > $radius_ft) {
+      if ($source_h3 !== '' && $target_h3 !== ''
+        && H3SpatialHelper::h3GridDistance($source_h3, $target_h3) * 5 > $radius_ft) {
         continue;
       }
       $modifiers[] = [
@@ -1557,10 +1554,7 @@ final class CombatEffectModifierService {
     array $target,
     array $participants
   ): ?string {
-    $target_hex = [
-      'q' => (int) ($target['position_q'] ?? 0),
-      'r' => (int) ($target['position_r'] ?? 0),
-    ];
+    $target_h3 = $this->resolveParticipantH3($target);
     $participant_by_ref = [];
     foreach ($participants as $participant) {
       if (!is_array($participant)) {
@@ -1591,11 +1585,9 @@ final class CombatEffectModifierService {
       if (!is_array($source)) {
         continue;
       }
-      $source_hex = [
-        'q' => (int) ($source['position_q'] ?? 0),
-        'r' => (int) ($source['position_r'] ?? 0),
-      ];
-      if ($this->hexDistance($source_hex, $target_hex) * 5
+      $source_h3 = $this->resolveParticipantH3($source);
+      if ($source_h3 !== '' && $target_h3 !== ''
+        && H3SpatialHelper::h3GridDistance($source_h3, $target_h3) * 5
         > max(0, (int) ($payload['radius_ft'] ?? 0))) {
         continue;
       }
@@ -1634,10 +1626,7 @@ final class CombatEffectModifierService {
         $participant_by_ref[$ref] = $participant;
       }
     }
-    $target_hex = [
-      'q' => (int) ($target['position_q'] ?? 0),
-      'r' => (int) ($target['position_r'] ?? 0),
-    ];
+    $target_h3 = $this->resolveParticipantH3($target);
     $resolved = [];
     foreach ($this->effects->activeTargetEffectsByPayloadKind(
       'start_turn_damage_aura'
@@ -1655,11 +1644,9 @@ final class CombatEffectModifierService {
             === (string) ($target['team'] ?? ''))) {
         continue;
       }
-      $source_hex = [
-        'q' => (int) ($source['position_q'] ?? 0),
-        'r' => (int) ($source['position_r'] ?? 0),
-      ];
-      if ($this->hexDistance($source_hex, $target_hex) * 5
+      $source_h3 = $this->resolveParticipantH3($source);
+      if ($source_h3 !== '' && $target_h3 !== ''
+        && H3SpatialHelper::h3GridDistance($source_h3, $target_h3) * 5
         > max(0, (int) ($payload['radius_ft'] ?? 0))) {
         continue;
       }
@@ -1702,10 +1689,7 @@ final class CombatEffectModifierService {
       }
     }
     $resolved = [];
-    $target_hex = [
-      'q' => (int) ($target['position_q'] ?? 0),
-      'r' => (int) ($target['position_r'] ?? 0),
-    ];
+    $target_h3 = $this->resolveParticipantH3($target);
     $aura_instances = array_merge(
       $this->effects->activeTargetEffectsByPayloadKind('save_area_aura'),
       array_values(array_filter(
@@ -1741,11 +1725,9 @@ final class CombatEffectModifierService {
       )) {
         continue;
       }
-      $source_hex = [
-        'q' => (int) ($source['position_q'] ?? 0),
-        'r' => (int) ($source['position_r'] ?? 0),
-      ];
-      if ($this->hexDistance($source_hex, $target_hex) * 5
+      $source_h3 = $this->resolveParticipantH3($source);
+      if ($source_h3 !== '' && $target_h3 !== ''
+        && H3SpatialHelper::h3GridDistance($source_h3, $target_h3) * 5
         > max(0, (int) ($payload['radius_ft'] ?? 0))) {
         continue;
       }
@@ -1858,16 +1840,12 @@ final class CombatEffectModifierService {
     )) {
       return FALSE;
     }
-    $distance = $this->hexDistance(
-      [
-        'q' => (int) ($source['position_q'] ?? 0),
-        'r' => (int) ($source['position_r'] ?? 0),
-      ],
-      [
-        'q' => (int) ($target['position_q'] ?? 0),
-        'r' => (int) ($target['position_r'] ?? 0),
-      ]
-    ) * 5;
+    $source_h3 = $this->resolveParticipantH3($source);
+    $target_h3 = $this->resolveParticipantH3($target);
+    if ($source_h3 === '' || $target_h3 === '') {
+      return FALSE;
+    }
+    $distance = H3SpatialHelper::h3GridDistance($source_h3, $target_h3) * 5;
     return $distance <= max(0, (int) ($payload['radius_ft'] ?? 0));
   }
 
@@ -1901,14 +1879,19 @@ final class CombatEffectModifierService {
     return $multiplier;
   }
 
-  private function hexDistance(array $a, array $b): int {
-    $dq = (int) $a['q'] - (int) $b['q'];
-    $dr = (int) $a['r'] - (int) $b['r'];
-    return (int) max(
-      abs($dq),
-      abs($dr),
-      abs($dq + $dr)
-    );
+  private function resolveParticipantH3(array $participant): string {
+    $h3 = strtolower(trim((string) (
+      $participant['position_h3']
+      ?? $participant['placement']['h3_index_res14']
+      ?? ''
+    )));
+    if ($h3 === '') {
+      throw new \RuntimeException(sprintf(
+        'Combat effect participant %s has no canonical H3 placement.',
+        (string) ($participant['entity_id'] ?? $participant['id'] ?? 'unknown')
+      ));
+    }
+    return $h3;
   }
 
   /**

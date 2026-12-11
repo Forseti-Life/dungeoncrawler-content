@@ -47,9 +47,9 @@ Enhanced `toJSON()` to extract hot columns from components:
     "hp_max": 20,            // From StatsComponent.maxHp
     "armor_class": 16,       // From StatsComponent.ac
     "experience_points": 0,  // From StatsComponent.experiencePoints
-    "position_q": 5,         // From PositionComponent.q or placement.q
-    "position_r": 3,         // From PositionComponent.r or placement.r
-    "last_room_id": "room-1" // From placement.roomId
+    "position_h3": "8e754e64992d6df", // Canonical placement H3
+    "position_world_id": "Forseti",   // Canonical world
+    "position_level_id": 0             // Canonical level
   }
 }
 ```

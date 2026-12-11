@@ -94,7 +94,7 @@ The Room & Dungeon Generator system procedurally creates game content that is:
 │  ┌──────────────────────────────────────────────────┐   │
 │  │dc_campaign_characters (entity placement)         │   │
 │  │ - campaign_id, room_id                           │   │
-│  │ - position_q, position_r (hex coordinates)       │   │
+│  │ - position_h3/world/level (canonical placement) │   │
 │  │ - entity_type (creature/item/obstacle)           │   │
 │  └──────────────────────────────────────────────────┘   │
 └────────────────────────────────────────────────────────────┘
@@ -477,7 +477,7 @@ class EntityPlacerService {
 ```sql
 INSERT INTO dc_campaign_characters (
   campaign_id, dungeon_id, room_id, entity_id, entity_type, entity_ref,
-  position_q, position_r, placement_data, entity_state, created, updated
+  position_h3, position_world_id, position_level_id, entity_state, created, updated
 ) VALUES (
   :campaign_id, :dungeon_id, :room_id, :entity_id, :type, :ref,
   :q, :r, :placement_json, :state_json, :now, :now
@@ -942,8 +942,9 @@ CREATE TABLE dc_campaign_rooms (
 
 Hot columns for O(1) access:
 ```
-position_q INT,        -- Hex axial Q
-position_r INT,        -- Hex axial R
+position_h3 VARCHAR(32),       -- Canonical H3
+position_world_id VARCHAR(128), -- Canonical world
+position_level_id INT,          -- Canonical level
 entity_type VARCHAR(32),  -- creature|item|obstacle|trap|hazard
 entity_ref VARCHAR(100),   -- Reference to definition
 ```

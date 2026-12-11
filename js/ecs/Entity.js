@@ -10,7 +10,7 @@
  * 
  * Database Hot Columns (dc_campaign_characters):
  * - hp_current, hp_max, armor_class, experience_points
- * - position_q, position_r, last_room_id
+ * - position_h3, position_world_id, position_level_id
  * 
  * Entity Type Enum (database & API):
  * - 'pc' (player character), 'npc' (non-player character)
@@ -142,8 +142,7 @@ export class Entity {
    * - hp_current, hp_max from StatsComponent
    * - armor_class from StatsComponent
    * - experience_points from StatsComponent or metadata
-   * - position_q, position_r from PositionComponent or placement
-   * - last_room_id from placement
+   * - position_h3, position_world_id, position_level_id from canonical placement
    * 
    * @returns {object} Serialized entity data with hot columns
    */
@@ -288,24 +287,27 @@ export class Entity {
     // Extract from PositionComponent if present
     const position = this.getComponent('PositionComponent');
     if (position) {
-      if (position.q !== undefined) {
-        hotColumns.position_q = position.q;
-      }
-      if (position.r !== undefined) {
-        hotColumns.position_r = position.r;
+      const h3 = position.h3Index
+        || position.h3_index_res14
+        || position.h3;
+      if (h3) {
+        hotColumns.position_h3 = String(h3).trim().toLowerCase();
       }
     }
 
     // Extract from placement metadata if present
     if (this.placement) {
-      if (this.placement.roomId !== undefined) {
-        hotColumns.last_room_id = this.placement.roomId;
+      const h3 = this.placement.h3_index_res14
+        || this.placement.h3Index
+        || this.placement.h3;
+      if (h3) {
+        hotColumns.position_h3 = String(h3).trim().toLowerCase();
       }
-      if (this.placement.q !== undefined && hotColumns.position_q === undefined) {
-        hotColumns.position_q = this.placement.q;
+      if (this.placement.world_id) {
+        hotColumns.position_world_id = String(this.placement.world_id);
       }
-      if (this.placement.r !== undefined && hotColumns.position_r === undefined) {
-        hotColumns.position_r = this.placement.r;
+      if (Number.isInteger(Number(this.placement.level_id))) {
+        hotColumns.position_level_id = Number(this.placement.level_id);
       }
     }
 

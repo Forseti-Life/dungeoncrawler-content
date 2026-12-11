@@ -34,6 +34,17 @@ try {
     || (int) $owner['source_character_id'] !== (int) $familiar['source_character_id']) {
     throw new \RuntimeException('Smoke fixture owner/familiar source rows are unavailable.');
   }
+  $origin_h3 = (string) $db->select('dungeoncrawler_content_h3_room_cells', 'h')
+    ->fields('h', ['h3_index'])
+    ->condition('room_id', $origin)
+    ->condition('h3_resolution', 14)
+    ->range(0, 1)
+    ->execute()
+    ->fetchField();
+  if ($origin_h3 === '') {
+    throw new \RuntimeException('Smoke fixture origin room has no H3 placement.');
+  }
+  $origin_h3 = strtolower($origin_h3);
   foreach ([$owner, $familiar] as $index => $source) {
     unset($source['id']);
     $source['campaign_id'] = $campaign_id;
@@ -41,12 +52,9 @@ try {
       ? "pc-{$campaign_id}-{$owner['source_character_id']}"
       : (string) $familiar['instance_id'];
     $source['uuid'] = \Drupal::service('uuid')->generate();
-    $source['location_type'] = 'room';
-    $source['location_ref'] = $origin;
-    $source['last_room_id'] = $origin;
-    $source['position_h3'] = NULL;
-    $source['position_q'] = 0;
-    $source['position_r'] = 0;
+    $source['position_h3'] = $origin_h3;
+    $source['position_world_id'] = 'Forseti';
+    $source['position_level_id'] = 0;
     $source['is_active'] = 1;
     $inserted = (int) $db->insert('dc_campaign_characters')->fields($source)->execute();
     if ($index === 0) {
@@ -76,14 +84,14 @@ try {
       'character_id' => $owner_id,
       'target_room_id' => $destination,
       'connection_id' => (string) $exit['connection_id'],
-      'target_hex' => $exit['origin_hex'],
+      'target_h3' => (string) ($exit['origin_h3'] ?? $exit['target_h3'] ?? $origin_h3),
     ],
   ]);
   if (empty($response['success'])) {
     throw new \RuntimeException('Fresh-campaign transition failed: ' . json_encode($response['error'] ?? NULL));
   }
   $locations = $db->select('dc_campaign_characters', 'c')
-    ->fields('c', ['instance_id', 'last_room_id'])
+    ->fields('c', ['instance_id', 'position_h3'])
     ->condition('campaign_id', $campaign_id)
     ->condition('source_character_id', (int) $owner['source_character_id'])
     ->execute()->fetchAllKeyed();
@@ -91,8 +99,11 @@ try {
     ->fields('c', ['campaign_data'])->condition('id', $campaign_id)->execute()->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
   $stored_dungeon = json_decode((string) $db->select('dc_campaign_maps', 'd')
     ->fields('d', ['dungeon_data'])->condition('campaign_id', $campaign_id)->execute()->fetchField(), TRUE, 512, JSON_THROW_ON_ERROR);
-  if (($locations[$actor_id] ?? NULL) !== $destination
-    || ($locations[$familiar['instance_id']] ?? NULL) !== $destination
+  $resolver = new \Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver($db);
+  $owner_native = $resolver->findH3($campaign_id, (string) ($locations[$actor_id] ?? ''));
+  $familiar_native = $resolver->findH3($campaign_id, (string) ($locations[$familiar['instance_id']] ?? ''));
+  if ((is_array($owner_native) ? (string) $owner_native['room_id'] : '') !== $destination
+    || (is_array($familiar_native) ? (string) $familiar_native['room_id'] : '') !== $destination
     || ($campaign_data['state']['active']['room_id'] ?? NULL) !== $destination
     || ($stored_dungeon['active_room_id'] ?? NULL) !== $destination) {
     throw new \RuntimeException('Fresh-campaign follower or active-state placement did not converge.');

@@ -20,12 +20,9 @@ final class CachedActorPlacementServiceTest extends TestCase {
     $database->insert('dc_campaign_characters')->fields([
       'campaign_id' => 7,
       'instance_id' => 'pet-1',
-      'position_q' => 4,
-      'position_r' => 2,
       'position_h3' => 'hex',
-      'last_room_id' => 'room-a',
-      'location_type' => 'room',
-      'location_ref' => 'room-a',
+      'position_world_id' => 'Forseti',
+      'position_level_id' => 0,
       'is_active' => 1,
       'state_data' => '{"name":"Familiar"}',
     ])->execute();
@@ -61,8 +58,7 @@ final class CachedActorPlacementServiceTest extends TestCase {
       'status' => 'active',
       'initiative' => 10,
       'actions_remaining' => 3,
-      'position_q' => 4,
-      'position_r' => 2,
+      'position_h3' => 'hex',
       'created' => 1,
       'updated' => 1,
     ])->execute();
@@ -84,7 +80,6 @@ final class CachedActorPlacementServiceTest extends TestCase {
       'c'
     )->fields('c')->condition('instance_id', 'pet-1')
       ->execute()->fetchAssoc();
-    $this->assertSame('cached_actor', $cached['location_type']);
     $this->assertSame(0, (int) $cached['is_active']);
 
     $result = $service->restore(
@@ -99,9 +94,7 @@ final class CachedActorPlacementServiceTest extends TestCase {
       'c'
     )->fields('c')->condition('instance_id', 'pet-1')
       ->execute()->fetchAssoc();
-    $this->assertSame('room', $restored['location_type']);
-    $this->assertSame('room-a', $restored['location_ref']);
-    $this->assertSame(4, (int) $restored['position_q']);
+    $this->assertSame('hex', $restored['position_h3']);
     $this->assertSame(1, (int) $restored['is_active']);
   }
 
@@ -117,9 +110,8 @@ final class CachedActorPlacementServiceTest extends TestCase {
     $database->query(
       'CREATE TABLE {dc_campaign_characters} ('
       . 'id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INTEGER, '
-      . 'instance_id TEXT, position_q INTEGER, position_r INTEGER, '
-      . 'position_h3 TEXT, last_room_id TEXT, location_type TEXT, '
-      . 'location_ref TEXT, is_active INTEGER, state_data TEXT, '
+      . 'instance_id TEXT, position_h3 TEXT, position_world_id TEXT, '
+      . 'position_level_id INTEGER, is_active INTEGER, state_data TEXT, '
       . 'updated INTEGER, changed INTEGER)'
     );
     $database->query(
@@ -140,7 +132,7 @@ final class CachedActorPlacementServiceTest extends TestCase {
       . 'id INTEGER PRIMARY KEY AUTOINCREMENT, encounter_id INTEGER, '
       . 'entity_id TEXT, entity_ref TEXT, name TEXT, team TEXT, '
       . 'status TEXT, initiative INTEGER, actions_remaining INTEGER, '
-      . 'position_q INTEGER, position_r INTEGER, created INTEGER, '
+      . 'position_h3 TEXT, position_world_id TEXT, position_level_id INTEGER, created INTEGER, '
       . 'updated INTEGER)'
     );
     $database->query(

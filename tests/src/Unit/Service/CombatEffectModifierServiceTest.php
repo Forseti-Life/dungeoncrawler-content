@@ -66,14 +66,14 @@ class CombatEffectModifierServiceTest extends UnitTestCase {
             'id' => 1,
             'entity_id' => 'caster',
             'team' => 'players',
-            'position_q' => 0,
-            'position_r' => 0,
+            'position_h3' => '8e754e64992d6df',
           ], [
             'id' => 2,
             'entity_id' => 'enemy',
             'team' => 'foes',
-            'position_q' => $target_position,
-            'position_r' => 0,
+            'position_h3' => $target_position === 1
+              ? '8e754e64992d6df'
+              : H3SpatialHelper::h3GridDisk('8e754e64992d6df', $target_position)[1],
           ]],
         ];
       }
@@ -127,21 +127,18 @@ class CombatEffectModifierServiceTest extends UnitTestCase {
       'id' => 1,
       'entity_id' => 'caster',
       'team' => 'players',
-      'position_q' => 0,
-      'position_r' => 0,
+      'position_h3' => '8e754e64992d6df',
     ], [
       'id' => 2,
       'entity_id' => 'enemy',
       'team' => 'foes',
-      'position_q' => 1,
-      'position_r' => 0,
+      'position_h3' => H3SpatialHelper::h3GridDisk('8e754e64992d6df', 1)[1],
       'entity_ref' => '{"entity_id":"enemy"}',
     ], [
       'id' => 3,
       'entity_id' => 'ally',
       'team' => 'players',
-      'position_q' => 1,
-      'position_r' => 0,
+      'position_h3' => H3SpatialHelper::h3GridDisk('8e754e64992d6df', 1)[1],
       'entity_ref' => '{"entity_id":"ally"}',
     ]];
 
@@ -200,20 +197,19 @@ class CombatEffectModifierServiceTest extends UnitTestCase {
             'id' => 1,
             'entity_id' => 'caster',
             'team' => 'players',
-            'position_q' => 0,
-            'position_r' => 0,
+            'position_h3' => '8e754e64992d6df',
           ], [
             'id' => 2,
             'entity_id' => 'ally',
             'team' => 'players',
-            'position_q' => $target_position,
-            'position_r' => 0,
+            'position_h3' => $target_position <= 1
+              ? '8e754e64992d6df'
+              : H3SpatialHelper::h3GridDisk('8e754e64992d6df', $target_position)[1],
           ], [
             'id' => 3,
             'entity_id' => 'enemy',
             'team' => 'foes',
-            'position_q' => 1,
-            'position_r' => 0,
+            'position_h3' => H3SpatialHelper::h3GridDisk('8e754e64992d6df', 1)[1],
           ]],
         ];
       }
@@ -273,20 +269,17 @@ class CombatEffectModifierServiceTest extends UnitTestCase {
         'id' => 1,
         'entity_id' => 'caster',
         'team' => 'players',
-        'position_q' => 0,
-        'position_r' => 0,
+        'position_h3' => '8e754e64992d6df',
       ], [
         'id' => 2,
         'entity_id' => 'ally',
         'team' => 'players',
-        'position_q' => 1,
-        'position_r' => 0,
+        'position_h3' => H3SpatialHelper::h3GridDisk('8e754e64992d6df', 1)[1],
       ], [
         'id' => 3,
         'entity_id' => 'enemy',
         'team' => 'foes',
-        'position_q' => 0,
-        'position_r' => 0,
+        'position_h3' => '8e754e64992d6df',
       ]],
     ]);
     $service = new CombatEffectModifierService(
@@ -682,16 +675,13 @@ class CombatEffectModifierServiceTest extends UnitTestCase {
     );
     $participants = [[
       'entity_id' => 'oracle',
-      'position_q' => 0,
-      'position_r' => 0,
+      'position_h3' => '8e754e64992d6df',
     ], [
       'entity_id' => 'near',
-      'position_q' => 2,
-      'position_r' => 0,
+      'position_h3' => H3SpatialHelper::h3GridDisk('8e754e64992d6df', 2)[1],
     ], [
       'entity_id' => 'far',
-      'position_q' => 3,
-      'position_r' => 0,
+      'position_h3' => H3SpatialHelper::h3GridDisk('8e754e64992d6df', 3)[1],
     ]];
 
     $this->assertSame(
@@ -772,13 +762,11 @@ class CombatEffectModifierServiceTest extends UnitTestCase {
     $participants = [[
       'entity_id' => 'sorcerer',
       'team' => 'player',
-      'position_q' => 0,
-      'position_r' => 0,
+      'position_h3' => '8e754e64992d6df',
     ], [
       'entity_id' => 'enemy',
       'team' => 'enemy',
-      'position_q' => 2,
-      'position_r' => 0,
+      'position_h3' => H3SpatialHelper::h3GridDisk('8e754e64992d6df', 2)[1],
     ]];
 
     $auras = $service->resolveStartTurnDamageAuras(
@@ -1631,18 +1619,15 @@ class CombatEffectModifierServiceTest extends UnitTestCase {
     $participants = [[
       'entity_id' => 'halo-caster',
       'team' => 'player',
-      'position_q' => 0,
-      'position_r' => 0,
+      'position_h3' => '8e754e64992d6df',
     ], [
       'entity_id' => 'ally',
       'team' => 'player',
-      'position_q' => 2,
-      'position_r' => 0,
+      'position_h3' => H3SpatialHelper::h3GridDisk('8e754e64992d6df', 2)[1],
     ], [
       'entity_id' => 'enemy',
       'team' => 'enemy',
-      'position_q' => 1,
-      'position_r' => 0,
+      'position_h3' => H3SpatialHelper::h3GridDisk('8e754e64992d6df', 1)[1],
     ]];
 
     $this->assertSame(

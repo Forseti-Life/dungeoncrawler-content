@@ -4,6 +4,7 @@ namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\dungeoncrawler_content\Service\HexUtilityService;
 use Drupal\dungeoncrawler_content\Service\LineOfEffectService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
  * Resolves areas of effect (burst, cone, emanation, line) on the hex grid.
@@ -44,18 +45,22 @@ class AreaResolverService {
         "Unsupported cube size '{$size_ft}'; native rooms use five-foot cubes."
       );
     }
-    return array_values(array_map(
-      static fn(array $participant): int => (int) ($participant['id'] ?? 0),
-      array_filter(
-        $participants,
-        static function (array $participant) use ($origin): bool {
-          return is_numeric($participant['position_q'] ?? NULL)
-            && is_numeric($participant['position_r'] ?? NULL)
-            && (int) $participant['position_q'] === (int) $origin['q']
-            && (int) $participant['position_r'] === (int) $origin['r'];
-        }
-      )
-    ));
+    $origin_h3 = strtolower(trim((string) (
+      $origin['h3_index_res14'] ?? $origin['h3_index'] ?? $origin['position_h3'] ?? ''
+    )));
+    if ($origin_h3 !== '') {
+      return array_values(array_map(
+        static fn(array $participant): int => (int) ($participant['id'] ?? 0),
+        array_filter(
+          $participants,
+          static function (array $participant) use ($origin_h3): bool {
+            $h3 = strtolower(trim((string) ($participant['position_h3'] ?? $participant['h3_index_res14'] ?? '')));
+            return $h3 !== '' && H3SpatialHelper::h3GridDistance($origin_h3, $h3) === 0;
+          }
+        )
+      ));
+    }
+    return [];
   }
 
   /**
@@ -68,22 +73,31 @@ class AreaResolverService {
     string $direction,
     array $participants
   ): array {
-    $second = $this->hexUtility->getNeighbor(
-      $origin,
-      $this->directionToInt($direction)
-    );
-    $cells = [
-      $origin['q'] . ':' . $origin['r'] => TRUE,
-      $second['q'] . ':' . $second['r'] => TRUE,
-    ];
+    $origin_h3 = strtolower(trim((string) (
+      $origin['h3_index_res14'] ?? $origin['h3_index'] ?? $origin['position_h3'] ?? ''
+    )));
+    if ($origin_h3 !== '') {
+      $neighbors = H3SpatialHelper::h3GridDisk($origin_h3, 1);
+      $cells = array_fill_keys(array_slice($neighbors, 0, 2), TRUE);
+      return array_values(array_map(
+        static fn(array $participant): int => (int) ($participant['id'] ?? 0),
+        array_filter(
+          $participants,
+          static function (array $participant) use ($origin_h3, $cells): bool {
+            $h3 = strtolower(trim((string) ($participant['position_h3'] ?? $participant['h3_index_res14'] ?? '')));
+            return isset($cells[$h3]) || $h3 === $origin_h3;
+          }
+        )
+      ));
+    }
     return array_values(array_map(
       static fn(array $participant): int => (int) ($participant['id'] ?? 0),
       array_filter(
         $participants,
         static function (array $participant) use ($cells): bool {
-          $key = (int) ($participant['position_q'] ?? PHP_INT_MAX)
+          $key = (int) ($participant['q'] ?? PHP_INT_MAX)
             . ':'
-            . (int) ($participant['position_r'] ?? PHP_INT_MAX);
+            . (int) ($participant['r'] ?? PHP_INT_MAX);
           return isset($cells[$key]);
         }
       )
@@ -103,7 +117,7 @@ class AreaResolverService {
    * @param int $radius
    *   Radius in hex units.
    * @param array $participants
-   *   All encounter participants with position_q/position_r fields.
+   *   All encounter participants with derived q/r presentation coordinates.
    *
    * @return array
    *   Participant IDs (int[]) whose position falls within the burst.
@@ -255,10 +269,10 @@ class AreaResolverService {
    *   ['q' => int, 'r' => int] or NULL if position is missing.
    */
   private function participantPos(array $p): ?array {
-    if (!isset($p['position_q']) || !isset($p['position_r'])) {
+    if (!is_numeric($p['q'] ?? NULL) || !is_numeric($p['r'] ?? NULL)) {
       return NULL;
     }
-    return ['q' => (int) $p['position_q'], 'r' => (int) $p['position_r']];
+    return ['q' => (int) $p['q'], 'r' => (int) $p['r']];
   }
 
   /**

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
+
 /**
  * Resolves mind-control effects into canonical actor-harness actions.
  */
@@ -180,22 +182,19 @@ class MindControlSubsystemService {
           'directive' => $directive,
         ];
       }
-      $source_hex = [
-        'q' => (int) ($actor['position_q'] ?? 0),
-        'r' => (int) ($actor['position_r'] ?? 0),
-      ];
-      $target_hex = [
-        'q' => (int) ($movement_target['position_q'] ?? 0),
-        'r' => (int) ($movement_target['position_r'] ?? 0),
-      ];
-      $old_distance = $this->hexDistance($source_hex, $target_hex);
-      $new_distance = $this->hexDistance(
-        [
-          'q' => (int) ($to_hex['q'] ?? 0),
-          'r' => (int) ($to_hex['r'] ?? 0),
-        ],
-        $target_hex
-      );
+      $source_h3 = strtolower(trim((string) ($actor['position_h3'] ?? '')));
+      $target_h3 = strtolower(trim((string) ($movement_target['position_h3'] ?? '')));
+      $to_h3 = strtolower(trim((string) (
+        $to_hex['h3_index_res14']
+        ?? $to_hex['h3_index']
+        ?? $to_hex['target_h3']
+        ?? ''
+      )));
+      if ($source_h3 === '' || $target_h3 === '' || $to_h3 === '') {
+        throw new \RuntimeException('Mind-control movement requires source, target, and destination H3 positions.');
+      }
+      $old_distance = H3SpatialHelper::h3GridDistance($source_h3, $target_h3);
+      $new_distance = H3SpatialHelper::h3GridDistance($to_h3, $target_h3);
       if (($relation === 'toward_source'
           && $new_distance >= $old_distance)
         || ($relation === 'away_from_source'

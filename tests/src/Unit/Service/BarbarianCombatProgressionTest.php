@@ -535,13 +535,12 @@ class BarbarianCombatProgressionTest extends UnitTestCase {
     ]);
     $refs = $resolve->invoke($executor, [
       'participants' => [
-        ['id' => 11, 'entity_id' => 'ally', 'team' => 'player', 'position_q' => 1, 'position_r' => 0],
-        ['id' => 12, 'entity_id' => 'enemy-a', 'team' => 'enemy', 'position_q' => 2, 'position_r' => 0],
-        ['id' => 13, 'entity_id' => 'enemy-b', 'team' => 'enemy', 'position_q' => 3, 'position_r' => 0],
+        ['id' => 11, 'entity_id' => 'ally', 'team' => 'player', 'position_h3' => '8e754e64992d6df'],
+        ['id' => 12, 'entity_id' => 'enemy-a', 'team' => 'enemy', 'position_h3' => '8e754e64992d6df'],
+        ['id' => 13, 'entity_id' => 'enemy-b', 'team' => 'enemy', 'position_h3' => '8e754e64992d6df'],
       ],
     ], [
-      'position_q' => 0,
-      'position_r' => 0,
+      'position_h3' => '8e754e64992d6df',
       'team' => 'player',
     ], [], $template);
 
@@ -554,9 +553,9 @@ class BarbarianCombatProgressionTest extends UnitTestCase {
     $store = $this->createMock(CombatEncounterStore::class);
     $store->method('loadEncounter')->willReturn([
       'participants' => [
-        ['id' => 77, 'entity_id' => 'barbarian-runtime', 'team' => 'player', 'position_q' => 0, 'position_r' => 0, 'entity_ref' => '{"class_dc":17}'],
-        ['id' => 88, 'entity_id' => 'enemy-a', 'team' => 'enemy', 'position_q' => 1, 'position_r' => 0],
-        ['id' => 99, 'entity_id' => 'enemy-b', 'team' => 'enemy', 'position_q' => 2, 'position_r' => 0],
+        ['id' => 77, 'entity_id' => 'barbarian-runtime', 'team' => 'player', 'position_h3' => '8e754e64992d6df', 'entity_ref' => '{"class_dc":17}'],
+        ['id' => 88, 'entity_id' => 'enemy-a', 'team' => 'enemy', 'position_h3' => '8e754e64992d6df'],
+        ['id' => 99, 'entity_id' => 'enemy-b', 'team' => 'enemy', 'position_h3' => '8e754e64992d6df'],
       ],
     ]);
     $spell_effect = $this->createMock(SpellEffectResolverService::class);

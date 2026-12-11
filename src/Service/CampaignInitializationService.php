@@ -3523,12 +3523,9 @@ class CampaignInitializationService {
       $npc_role = (string) ($npc['role'] ?? 'npc');
       $npc_class = (string) ($npc['class'] ?? 'npc');
       $npc_ancestry = (string) ($npc['ancestry'] ?? 'humanoid');
-      $npc_position_q = is_numeric($npc['position']['q'] ?? NULL) ? (int) $npc['position']['q'] : 0;
-      $npc_position_r = is_numeric($npc['position']['r'] ?? NULL) ? (int) $npc['position']['r'] : 0;
-      $npc_position_key = $npc_position_q . ':' . $npc_position_r;
       $npc_position_h3 = strtolower(trim((string) ($npc['position']['h3_index_res14'] ?? $npc['position']['h3_index'] ?? '')));
-      if ($npc_position_h3 === '' && isset($runtime_hex_h3_by_qr[$npc_position_key])) {
-        $npc_position_h3 = $runtime_hex_h3_by_qr[$npc_position_key];
+      if ($npc_position_h3 === '') {
+        throw new \RuntimeException('Campaign NPC placement requires H3; q/r is not an authority.');
       }
       $npc_seed_payload = [
         'content_id' => $content_id,
@@ -3581,12 +3578,9 @@ class CampaignInitializationService {
           'hp_max' => $npc_hp_max,
           'armor_class' => $npc_ac,
           'experience_points' => 0,
-          'position_q' => $npc_position_q,
-          'position_r' => $npc_position_r,
           'position_h3' => $npc_position_h3,
-          'position_world_id' => (string) ($published['aggregate']['metadata']['world_id'] ?? ''),
+          'position_world_id' => (string) ($published['aggregate']['metadata']['world_id'] ?? 'Forseti'),
           'position_level_id' => (int) ($published['aggregate']['metadata']['level_id'] ?? 0),
-          'last_room_id' => $runtime_room_id,
           'instance_id' => $instance_id,
           'type' => 'npc',
           'lifecycle_state' => 'campaign_npc',
@@ -3612,8 +3606,6 @@ class CampaignInitializationService {
           'state_data' => json_encode($state_data),
           'default_locations' => NULL,
           'portrait' => NULL,
-          'location_type' => 'room',
-          'location_ref' => $runtime_room_id,
           'is_active' => 1,
           'uid' => 0,
           'role' => $npc_role,
@@ -3682,7 +3674,7 @@ class CampaignInitializationService {
       }
       $fields[$column] = json_encode(array_replace_recursive($canonical, $overlay), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     }
-    foreach (['name', 'level', 'ancestry', 'class', 'role', 'hp_current', 'hp_max', 'armor_class', 'experience_points', 'position_q', 'position_r', 'position_h3', 'last_room_id', 'location_type', 'location_ref', 'is_active', 'joined', 'updated'] as $key) {
+    foreach (['name', 'level', 'ancestry', 'class', 'role', 'hp_current', 'hp_max', 'armor_class', 'experience_points', 'position_h3', 'position_world_id', 'position_level_id', 'is_active', 'joined', 'updated'] as $key) {
       if (array_key_exists($key, $legacy_fields)) {
         $fields[$key] = $legacy_fields[$key];
       }

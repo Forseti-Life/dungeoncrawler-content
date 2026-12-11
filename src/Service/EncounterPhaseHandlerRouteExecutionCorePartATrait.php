@@ -2,6 +2,8 @@
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
+
 /**
  * Core route execution methods part A.
  */
@@ -1256,10 +1258,10 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       if (!is_array($target) || !is_array($source) || !$this->movementResolver) {
         throw new \RuntimeException('Post-reaction forced movement participants are unavailable.');
       }
-      $from_hex = [
-        'q' => (int) ($target['position_q'] ?? 0),
-        'r' => (int) ($target['position_r'] ?? 0),
-      ];
+      $from_h3 = strtolower(trim((string) ($target['position_h3'] ?? '')));
+      if ($from_h3 === '') {
+        throw new \RuntimeException('Post-reaction forced movement target has no H3 position.');
+      }
       $destination = [
         'q' => (int) ($to_hex['q'] ?? 0),
         'r' => (int) ($to_hex['r'] ?? 0),
@@ -1282,12 +1284,15 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         throw new \RuntimeException('Post-reaction forced movement exceeds its configured maximum.');
       }
       if (($effect['destination_constraint'] ?? '') === 'within_source_reach') {
-        $source_hex = [
-          'q' => (int) ($source['position_q'] ?? 0),
-          'r' => (int) ($source['position_r'] ?? 0),
-        ];
+        $source_h3 = strtolower(trim((string) ($source['position_h3'] ?? '')));
+        $destination_h3 = strtolower(trim((string) (
+          $destination['target_h3'] ?? $destination['h3_index_res14'] ?? $destination['h3_index'] ?? ''
+        )));
+        if ($source_h3 === '' || $destination_h3 === '') {
+          throw new \RuntimeException('Within-source-reach constraint requires source/destination H3 positions.');
+        }
         $reach = $this->movementResolver->resolveCreatureReachFeet($source);
-        if (!$this->movementResolver->isWithinReach($source_hex, $destination, $reach)) {
+        if (H3SpatialHelper::h3GridDistance($source_h3, $destination_h3) * 5 > $reach) {
           throw new \RuntimeException('Post-reaction destination must remain within source reach.');
         }
       }
@@ -4725,10 +4730,10 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         ],
       ];
     }
-    $actor_hex = [
-      'q' => (int) ($actor['position_q'] ?? 0),
-      'r' => (int) ($actor['position_r'] ?? 0),
-    ];
+    $actor_h3 = strtolower(trim((string) ($actor['position_h3'] ?? '')));
+    if ($actor_h3 === '') {
+      throw new \RuntimeException('Action target selection requires an actor H3 position.');
+    }
     $distance = [];
     foreach ((array) ($encounter['participants'] ?? []) as $candidate) {
       if (!is_array($candidate)
@@ -4736,10 +4741,9 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
         || !empty($candidate['is_defeated'])) {
         continue;
       }
-      $dq = $actor_hex['q'] - (int) ($candidate['position_q'] ?? 0);
-      $dr = $actor_hex['r'] - (int) ($candidate['position_r'] ?? 0);
+      $candidate_h3 = strtolower(trim((string) ($candidate['position_h3'] ?? '')));
       $distance[(string) ($candidate['entity_id'] ?? '')] =
-        max(abs($dq), abs($dr), abs($dq + $dr));
+        $candidate_h3 === '' ? PHP_INT_MAX : H3SpatialHelper::h3GridDistance($actor_h3, $candidate_h3);
     }
     $minimum = $distance !== [] ? min($distance) : PHP_INT_MAX;
     if (($distance[$target_id] ?? PHP_INT_MAX) > $minimum) {
@@ -5738,15 +5742,40 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
   /**
    * Resolve one forced shove destination from actor and target encounter positions.
    */
+  protected function resolvePresentationHexH3(array $dungeon_data, array $hex): string {
+    $q = $hex['q'] ?? NULL;
+    $r = $hex['r'] ?? NULL;
+    if (!is_numeric($q) || !is_numeric($r)) {
+      throw new \RuntimeException('Presentation hex lacks q/r.');
+    }
+    foreach ((array) ($dungeon_data['rooms'] ?? []) as $room) {
+      if (!is_array($room)) {
+        continue;
+      }
+      foreach ((array) ($room['hexes'] ?? []) as $room_hex) {
+        if (!is_array($room_hex)) {
+          continue;
+        }
+        if ((int) ($room_hex['q'] ?? PHP_INT_MIN) === (int) $q
+          && (int) ($room_hex['r'] ?? PHP_INT_MIN) === (int) $r) {
+          $h3 = strtolower(trim((string) ($room_hex['h3_index_res14'] ?? $room_hex['h3_index'] ?? '')));
+          if ($h3 !== '') {
+            return $h3;
+          }
+        }
+      }
+    }
+    throw new \RuntimeException(sprintf('Presentation hex %d:%d has no H3 index.', (int) $q, (int) $r));
+  }
+
   protected function resolveForcedShoveDestinationHex(array $actor_participant, array $target_participant, int $push_ft, array $dungeon_data): ?array {
-    $actor_hex = [
-      'q' => (int) ($actor_participant['position_q'] ?? 0),
-      'r' => (int) ($actor_participant['position_r'] ?? 0),
-    ];
-    $target_hex = [
-      'q' => (int) ($target_participant['position_q'] ?? 0),
-      'r' => (int) ($target_participant['position_r'] ?? 0),
-    ];
+    $actor_h3 = strtolower(trim((string) ($actor_participant['position_h3'] ?? '')));
+    $target_h3 = strtolower(trim((string) ($target_participant['position_h3'] ?? '')));
+    if ($actor_h3 === '' || $target_h3 === '') {
+      throw new \RuntimeException('Forced shove requires canonical H3 positions.');
+    }
+    $actor_hex = $this->resolveH3PresentationHex($dungeon_data, $actor_h3);
+    $target_hex = $this->resolveH3PresentationHex($dungeon_data, $target_h3);
     $direction_hex = [
       'q' => (int) ($target_hex['q'] + ($target_hex['q'] - $actor_hex['q'])),
       'r' => (int) ($target_hex['r'] + ($target_hex['r'] - $actor_hex['r'])),
@@ -5760,10 +5789,12 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
       );
       $final_hex = is_array($forced['final_hex'] ?? NULL) ? $forced['final_hex'] : NULL;
       if ($final_hex !== NULL) {
+        $final_h3 = $this->resolvePresentationHexH3($dungeon_data, $final_hex);
         return [
           'to_hex' => [
             'q' => (int) ($final_hex['q'] ?? $target_hex['q']),
             'r' => (int) ($final_hex['r'] ?? $target_hex['r']),
+            'target_h3' => $final_h3,
           ],
           'distance_ft' => (int) ($forced['actual_feet'] ?? 0),
           'stopped_by_obstacle' => (int) ($forced['actual_feet'] ?? 0) < max(0, $push_ft),
@@ -5772,7 +5803,7 @@ trait EncounterPhaseHandlerRouteExecutionCorePartATrait {
     }
 
     return [
-      'to_hex' => $direction_hex,
+      'to_hex' => $direction_hex + ['target_h3' => $this->resolvePresentationHexH3($dungeon_data, $direction_hex)],
       'distance_ft' => 5,
       'stopped_by_obstacle' => FALSE,
     ];

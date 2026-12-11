@@ -43,6 +43,27 @@ class RuntimeGraphAssemblerService {
 
     $active_room_id = trim((string) ($options['active_room_id'] ?? $base_payload['active_room_id'] ?? ''));
     $requested_room_id = trim((string) ($options['requested_room_id'] ?? ''));
+    if ($active_room_id === '') {
+      $campaign_row = $this->database->select('dc_campaigns', 'c')
+        ->fields('c', ['campaign_data'])
+        ->condition('id', $campaign_id)
+        ->range(0, 1)
+        ->execute()
+        ->fetchAssoc();
+      $campaign_data = is_array($campaign_row)
+        ? json_decode((string) ($campaign_row['campaign_data'] ?? '{}'), TRUE)
+        : NULL;
+      $campaign_data = is_array($campaign_data) ? $campaign_data : [];
+      $active_room_id = trim((string) (
+        $campaign_data['state']['active']['room_id']
+        ?? $campaign_data['init']['runtime_active_room_id']
+        ?? $campaign_data['init']['context']['runtime_active_room_id']
+        ?? ''
+      ));
+      if ($active_room_id === '' && isset($campaign_data['profile']['launch_policy']['default_active_room_id'])) {
+        $active_room_id = trim((string) $campaign_data['profile']['launch_policy']['default_active_room_id']);
+      }
+    }
     $scope_depth = array_key_exists('room_scope_depth', $options)
       ? max(0, (int) $options['room_scope_depth'])
       : -1;

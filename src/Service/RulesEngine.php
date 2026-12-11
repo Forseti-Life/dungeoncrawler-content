@@ -5,6 +5,7 @@ namespace Drupal\dungeoncrawler_content\Service;
 use Drupal\Core\Database\Connection;
 use Drupal\dungeoncrawler_content\Service\Calculator;
 use Drupal\dungeoncrawler_content\Service\LineOfEffectService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
  * Rules Engine service - Validates actions against PF2e rules.
@@ -414,13 +415,10 @@ class RulesEngine {
     }
 
     // 5. Range validation (hex distance).
-    $aq = $attacker['position_q'] ?? NULL;
-    $ar = $attacker['position_r'] ?? NULL;
-    $tq = $target['position_q'] ?? NULL;
-    $tr = $target['position_r'] ?? NULL;
-
-    if ($aq !== NULL && $ar !== NULL && $tq !== NULL && $tr !== NULL) {
-      $distance = $this->hexDistance((int) $aq, (int) $ar, (int) $tq, (int) $tr);
+    $attacker_h3 = strtolower(trim((string) ($attacker['position_h3'] ?? '')));
+    $target_h3 = strtolower(trim((string) ($target['position_h3'] ?? '')));
+    if ($attacker_h3 !== '' && $target_h3 !== '') {
+      $distance = H3SpatialHelper::h3GridDistance($attacker_h3, $target_h3);
       $weapon_type = strtolower($weapon['type'] ?? 'melee');
       $weapon_range = (int) ($weapon['range'] ?? ($weapon_type === 'melee' ? 1 : 6));
 
@@ -655,12 +653,10 @@ class RulesEngine {
       }
 
       // Range check if positions available.
-      $cq = $caster['position_q'] ?? NULL;
-      $cr = $caster['position_r'] ?? NULL;
-      $tq = $target['position_q'] ?? NULL;
-      $tr = $target['position_r'] ?? NULL;
-      if ($cq !== NULL && $cr !== NULL && $tq !== NULL && $tr !== NULL) {
-        $distance = $this->hexDistance((int) $cq, (int) $cr, (int) $tq, (int) $tr);
+      $caster_h3 = strtolower(trim((string) ($caster['position_h3'] ?? '')));
+      $target_h3 = strtolower(trim((string) ($target['position_h3'] ?? '')));
+      if ($caster_h3 !== '' && $target_h3 !== '') {
+        $distance = H3SpatialHelper::h3GridDistance($caster_h3, $target_h3);
         if ($distance > $spell_range) {
           $name = $target['name'] ?? 'Target';
           return ['is_valid' => FALSE, 'reason' => "{$name} is out of spell range (distance: {$distance}, range: {$spell_range})."];

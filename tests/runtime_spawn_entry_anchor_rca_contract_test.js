@@ -42,12 +42,10 @@ assert(
 );
 
 assert(
-  resolverSource.includes('$fields[\'position_q\'] = 0;')
-    && resolverSource.includes('$fields[\'position_r\'] = 0;')
-    && resolverSource.includes('$fields[\'position_h3\'] = \'\';')
-    && resolverSource.includes('$fields[\'last_room_id\'] = \'\';')
-    && resolverSource.includes('$fields[\'location_ref\'] = \'\';'),
-  'follower clone upsert clears source-campaign placement fields before target-campaign hydration'
+  resolverSource.includes('$fields[\'position_h3\'] = \'\';')
+    && resolverSource.includes('$fields[\'position_world_id\'] = \'\';')
+    && resolverSource.includes('$fields[\'position_level_id\'] = 0;'),
+  'follower clone upsert clears source-campaign H3 placement fields before target-campaign hydration'
 );
 
 assert(

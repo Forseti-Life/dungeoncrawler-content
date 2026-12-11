@@ -561,8 +561,7 @@ final class SensoryPerceptionService {
     };
     $position = $this->entityHex($actor);
     if ($position === NULL) {
-      $actor['position_q'] = 0;
-      $actor['position_r'] = 0;
+      throw new \RuntimeException('Speech sensory context requires an H3 or placement hex.');
     }
     return $this->resolveCheckContext(
       $actor,
@@ -1315,13 +1314,11 @@ final class SensoryPerceptionService {
         : (is_array($entity['placement'] ?? NULL)
           ? $entity['placement']
           : []));
-    $q = $entity['position_q']
-      ?? $position['q']
+    $q = $position['q']
       ?? $position['target_q']
       ?? $entity['q']
       ?? NULL;
-    $r = $entity['position_r']
-      ?? $position['r']
+    $r = $position['r']
       ?? $position['target_r']
       ?? $entity['r']
       ?? NULL;

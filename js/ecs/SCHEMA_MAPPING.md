@@ -19,9 +19,9 @@ Entity.js now supports extraction of **hot columns** for database query optimiza
 | `hp_max` | `StatsComponent.maxHp` | Maximum hit points |
 | `armor_class` | `StatsComponent.ac` | Armor class |
 | `experience_points` | `StatsComponent.experiencePoints` | Experience points |
-| `position_q` | `PositionComponent.q` or `placement.q` | Hex Q coordinate |
-| `position_r` | `PositionComponent.r` or `placement.r` | Hex R coordinate |
-| `last_room_id` | `placement.roomId` | Last known room ID |
+| `position_h3` | `PositionComponent.h3Index` or `placement.h3_index_res14` | Canonical H3 index |
+| `position_world_id` | `placement.world_id` | Canonical world |
+| `position_level_id` | `placement.level_id` | Canonical level |
 
 **Hot Column Extraction**:
 - Hot columns are extracted during `toJSON()` serialization
@@ -102,9 +102,9 @@ const entity = new Entity(1, { entityType: DatabaseEntityType.NPC });
     "hp_current": 15,
     "hp_max": 20,
     "armor_class": 16,
-    "position_q": 5,
-    "position_r": 3,
-    "last_room_id": "room-1"
+    "position_h3": "8e754e64992d6df",
+    "position_world_id": "Forseti",
+    "position_level_id": 0
   }
 }
 ```

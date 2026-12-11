@@ -2,6 +2,8 @@
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
+
 /**
  * Support route execution methods split from EncounterPhaseHandlerRouteExecutionTrait.
  */
@@ -458,15 +460,16 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
       return FALSE;
     }
 
-    $npc_q = (int) ($npc['position_q'] ?? 0);
-    $npc_r = (int) ($npc['position_r'] ?? 0);
+    $npc_h3 = strtolower(trim((string) ($npc['position_h3'] ?? '')));
+    if ($npc_h3 === '') {
+      throw new \RuntimeException('NPC adjacency requires canonical H3 position.');
+    }
     foreach (($game_state['initiative_order'] ?? []) as $combatant) {
       if ($this->normalizeCombatTeam((string) ($combatant['team'] ?? '')) !== 'player' || !empty($combatant['is_defeated'])) {
         continue;
       }
-      $pq = (int) ($combatant['position_q'] ?? 0);
-      $pr = (int) ($combatant['position_r'] ?? 0);
-      if ($this->hexDistance($npc_q, $npc_r, $pq, $pr) <= 1) {
+      $player_h3 = strtolower(trim((string) ($combatant['position_h3'] ?? '')));
+      if ($player_h3 !== '' && H3SpatialHelper::h3GridDistance($npc_h3, $player_h3) <= 1) {
         return TRUE;
       }
     }
@@ -487,15 +490,16 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
       return FALSE;
     }
 
-    $npc_q = (int) ($npc['position_q'] ?? 0);
-    $npc_r = (int) ($npc['position_r'] ?? 0);
+    $npc_h3 = strtolower(trim((string) ($npc['position_h3'] ?? '')));
+    if ($npc_h3 === '') {
+      throw new \RuntimeException('NPC adjacency requires canonical H3 position.');
+    }
     foreach (($game_state['initiative_order'] ?? []) as $combatant) {
       if (!$this->combatantMatchesAnyTeam($combatant, $opposition_teams) || !empty($combatant['is_defeated'])) {
         continue;
       }
-      $pq = (int) ($combatant['position_q'] ?? 0);
-      $pr = (int) ($combatant['position_r'] ?? 0);
-      if ($this->hexDistance($npc_q, $npc_r, $pq, $pr) <= 1) {
+      $opponent_h3 = strtolower(trim((string) ($combatant['position_h3'] ?? '')));
+      if ($opponent_h3 !== '' && H3SpatialHelper::h3GridDistance($npc_h3, $opponent_h3) <= 1) {
         return TRUE;
       }
     }
@@ -737,8 +741,10 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
     if (!$npc) {
       return $nearest;
     }
-    $npc_q = (int) ($npc['position_q'] ?? 0);
-    $npc_r = (int) ($npc['position_r'] ?? 0);
+    $npc_h3 = strtolower(trim((string) ($npc['position_h3'] ?? '')));
+    if ($npc_h3 === '') {
+      throw new \RuntimeException('NPC target selection requires canonical H3 position.');
+    }
 
     $best_target = NULL;
     $best_ratio = 2.0;
@@ -749,9 +755,11 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
         continue;
       }
 
-      $pq = (int) ($combatant['position_q'] ?? 0);
-      $pr = (int) ($combatant['position_r'] ?? 0);
-      $distance = $this->hexDistance($npc_q, $npc_r, $pq, $pr);
+      $target_h3 = strtolower(trim((string) ($combatant['position_h3'] ?? '')));
+      if ($target_h3 === '') {
+        continue;
+      }
+      $distance = H3SpatialHelper::h3GridDistance($npc_h3, $target_h3);
 
       if ($action_type === 'strike' && $distance > 1) {
         continue;
@@ -796,8 +804,10 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
       return $this->findFirstAlivePlayer($game_state);
     }
 
-    $npc_q = (int) ($npc['position_q'] ?? 0);
-    $npc_r = (int) ($npc['position_r'] ?? 0);
+    $npc_h3 = strtolower(trim((string) ($npc['position_h3'] ?? '')));
+    if ($npc_h3 === '') {
+      throw new \RuntimeException('NPC closest-player selection requires canonical H3 position.');
+    }
     $closest = NULL;
     $closest_dist = PHP_INT_MAX;
 
@@ -805,9 +815,11 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
       if ($this->normalizeCombatTeam((string) ($combatant['team'] ?? '')) !== 'player' || !empty($combatant['is_defeated'])) {
         continue;
       }
-      $pq = (int) ($combatant['position_q'] ?? 0);
-      $pr = (int) ($combatant['position_r'] ?? 0);
-      $dist = $this->hexDistance($npc_q, $npc_r, $pq, $pr);
+      $target_h3 = strtolower(trim((string) ($combatant['position_h3'] ?? '')));
+      if ($target_h3 === '') {
+        continue;
+      }
+      $dist = H3SpatialHelper::h3GridDistance($npc_h3, $target_h3);
 
       if ($dist < $closest_dist) {
         $closest_dist = $dist;
@@ -832,8 +844,10 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
       return NULL;
     }
 
-    $npc_q = (int) ($npc['position_q'] ?? 0);
-    $npc_r = (int) ($npc['position_r'] ?? 0);
+    $npc_h3 = strtolower(trim((string) ($npc['position_h3'] ?? '')));
+    if ($npc_h3 === '') {
+      throw new \RuntimeException('NPC opponent selection requires canonical H3 position.');
+    }
     $closest = NULL;
     $closest_dist = PHP_INT_MAX;
 
@@ -841,9 +855,11 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
       if (!$this->combatantMatchesAnyTeam($combatant, $opposition_teams) || !empty($combatant['is_defeated'])) {
         continue;
       }
-      $pq = (int) ($combatant['position_q'] ?? 0);
-      $pr = (int) ($combatant['position_r'] ?? 0);
-      $dist = $this->hexDistance($npc_q, $npc_r, $pq, $pr);
+      $target_h3 = strtolower(trim((string) ($combatant['position_h3'] ?? '')));
+      if ($target_h3 === '') {
+        continue;
+      }
+      $dist = H3SpatialHelper::h3GridDistance($npc_h3, $target_h3);
 
       if ($dist < $closest_dist) {
         $closest_dist = $dist;
@@ -867,9 +883,11 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
       if ($candidate_team !== '' && $candidate_team === $actor_team) {
         continue;
       }
-      $pq = (int) ($combatant['position_q'] ?? 0);
-      $pr = (int) ($combatant['position_r'] ?? 0);
-      $dist = $this->hexDistance($npc_q, $npc_r, $pq, $pr);
+      $target_h3 = strtolower(trim((string) ($combatant['position_h3'] ?? '')));
+      if ($target_h3 === '') {
+        continue;
+      }
+      $dist = H3SpatialHelper::h3GridDistance($npc_h3, $target_h3);
       if ($dist < $closest_dist) {
         $closest_dist = $dist;
         $closest = $candidate_id;
@@ -1832,8 +1850,11 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
           'max_hp' => $entity['state']['hit_points']['max'] ?? ($stats['maxHp'] ?? 20),
           'ac' => $entity['state']['armor_class'] ?? ($stats['ac'] ?? 10),
           'perception' => $perception,
-          'position_q' => $entity['placement']['hex']['q'] ?? 0,
-          'position_r' => $entity['placement']['hex']['r'] ?? 0,
+          'position_h3' => strtolower(trim((string) (
+            $entity['placement']['h3_index_res14']
+            ?? $entity['placement']['hex']['h3_index_res14']
+            ?? ''
+          ))),
         ];
       }
       elseif ($team !== NULL) {
@@ -1855,8 +1876,11 @@ trait EncounterPhaseHandlerRouteExecutionSupportTrait {
           'max_hp' => $entity['state']['hit_points']['max'] ?? ($stats['maxHp'] ?? 10),
           'ac' => $entity['state']['armor_class'] ?? ($stats['ac'] ?? 12),
           'perception' => $perception,
-          'position_q' => $entity['placement']['hex']['q'] ?? 0,
-          'position_r' => $entity['placement']['hex']['r'] ?? 0,
+          'position_h3' => strtolower(trim((string) (
+            $entity['placement']['h3_index_res14']
+            ?? $entity['placement']['hex']['h3_index_res14']
+            ?? ''
+          ))),
         ];
       }
     }

@@ -176,7 +176,7 @@ interface Action {
 ```
 
 **Storage:**
-Components are stored as JSON in the unified `state_data` column of the `dc_campaign_characters` table. This approach uses hot columns (hp_current, hp_max, armor_class, position_q, position_r) for frequently accessed data, while component state is serialized into the flexible JSON `state_data` field.
+Components are stored as JSON in the unified `state_data` column of the `dc_campaign_characters` table. This approach uses H3 placement hot columns (position_h3, position_world_id, position_level_id) plus combat HP/armor hot columns, while component state is serialized into the flexible JSON `state_data` field.
 
 **JSON Structure Example:**
 ```json

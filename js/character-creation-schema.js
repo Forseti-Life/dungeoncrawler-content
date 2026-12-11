@@ -9,7 +9,7 @@
  * 
  * Schema Conformance Notes:
  * - Database uses hot columns (hp_current, hp_max, armor_class, experience_points,
- *   position_q, position_r, last_room_id) for high-frequency gameplay reads/writes
+ *   position_h3, position_world_id, position_level_id) for high-frequency gameplay reads/writes
  * - character.schema.json uses nested structure (hit_points.max, hit_points.current)
  * - CharacterCreationStepForm.php converts between flat DB columns and nested JSON
  * - Step schemas (character_options_step*.json) use 'default' and 'enum' instead of 'const'

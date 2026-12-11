@@ -20,8 +20,7 @@ class ParticipantEffectTargetAdapterMovementTest extends UnitTestCase {
     $store->expects($this->once())
       ->method('updateParticipant')
       ->with(22, [
-        'position_q' => 4,
-        'position_r' => -1,
+        'position_h3' => '8e754e64992d6df',
       ]);
     $adapter = new ParticipantEffectTargetAdapter(
       $store,
@@ -50,8 +49,7 @@ class ParticipantEffectTargetAdapterMovementTest extends UnitTestCase {
   public function testMovementMutationUsesSpeedAndIgnoresTerrainPenalties(): void {
     $participant = [
       'id' => 22,
-      'position_q' => 0,
-      'position_r' => 0,
+      'position_h3' => '8e754e64992d6df',
       'entity_ref' => '{"entity_id":"cleric"}',
     ];
     $store = $this->createMock(CombatEncounterStore::class);
@@ -60,7 +58,7 @@ class ParticipantEffectTargetAdapterMovementTest extends UnitTestCase {
     ]);
     $store->expects($this->once())
       ->method('updateParticipant')
-      ->with(22, ['position_q' => 5, 'position_r' => 0]);
+      ->with(22, ['position_h3' => '8e754e64992d6df']);
     $movement = $this->createMock(MovementResolverService::class);
     $movement->method('buildMovementScope')->willReturn([]);
     $movement->method('isPassable')->willReturn(TRUE);

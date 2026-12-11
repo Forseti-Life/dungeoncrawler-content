@@ -31,12 +31,13 @@ final class EffectAreaTargetResolverService {
     array $policy = []
   ): array {
     $candidates = $this->collectCandidates($encounter, $dungeon_data);
-    $origin = is_array($template['origin_hex'] ?? NULL)
-      ? $template['origin_hex']
-      : [
-        'q' => (int) ($actor['position_q'] ?? 0),
-        'r' => (int) ($actor['position_r'] ?? 0),
-      ];
+    $origin_h3 = strtolower(trim((string) (
+      $template['origin_h3']
+      ?? $template['target_h3']
+      ?? $actor['position_h3']
+      ?? ''
+    )));
+    $origin = $this->resolveH3PresentationHex($dungeon_data, $origin_h3);
     $geometry_rows = [];
     foreach ($candidates as $index => $candidate) {
       if (!isset($candidate['hex']['q'], $candidate['hex']['r'])) {
@@ -44,8 +45,9 @@ final class EffectAreaTargetResolverService {
       }
       $geometry_rows[] = [
         'id' => $index + 1,
-        'position_q' => (int) $candidate['hex']['q'],
-        'position_r' => (int) $candidate['hex']['r'],
+        'q' => (int) $candidate['hex']['q'],
+        'r' => (int) $candidate['hex']['r'],
+        'position_h3' => strtolower(trim((string) ($candidate['hex']['h3_index_res14'] ?? $candidate['hex']['h3_index'] ?? ''))),
       ];
     }
     $shape = strtolower((string) ($template['shape'] ?? ''));
@@ -250,6 +252,30 @@ final class EffectAreaTargetResolverService {
     return $unique;
   }
 
+  private function resolveH3PresentationHex(array $dungeon_data, string $h3): array {
+    if ($h3 !== '') {
+      foreach ((array) ($dungeon_data['rooms'] ?? []) as $room) {
+        if (!is_array($room)) {
+          continue;
+        }
+        foreach ((array) ($room['hexes'] ?? []) as $hex) {
+          if (!is_array($hex)) {
+            continue;
+          }
+          if (strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? ''))) === $h3) {
+            $q = $hex['q'] ?? NULL;
+            $r = $hex['r'] ?? NULL;
+            if (is_numeric($q) && is_numeric($r)) {
+              return ['q' => (int) $q, 'r' => (int) $r];
+            }
+          }
+        }
+      }
+      throw new \RuntimeException(sprintf('H3 area origin %s is not present in the dungeon payload.', $h3));
+    }
+    throw new \RuntimeException('Area resolution requires an origin H3 index.');
+  }
+
   /**
    * @param array<string, mixed> $entity
    *
@@ -260,12 +286,8 @@ final class EffectAreaTargetResolverService {
       ? $entity['position']
       : [];
     return [
-      'q' => (int) (
-        $position['q'] ?? $entity['q'] ?? $entity['position_q'] ?? 0
-      ),
-      'r' => (int) (
-        $position['r'] ?? $entity['r'] ?? $entity['position_r'] ?? 0
-      ),
+      'q' => (int) ($position['q'] ?? $entity['q'] ?? 0),
+      'r' => (int) ($position['r'] ?? $entity['r'] ?? 0),
     ];
   }
 

@@ -145,9 +145,16 @@ try {
   $player['campaign_id'] = $campaign_id;
   $player['instance_id'] = \Drupal::service('uuid')->generate();
   $player['uuid'] = \Drupal::service('uuid')->generate();
-  $player['location_type'] = 'room';
-  $player['location_ref'] = $entrance;
-  $player['last_room_id'] = $entrance;
+  $entrance_h3 = (string) $database->select('dungeoncrawler_content_h3_room_cells', 'h')
+    ->fields('h', ['h3_index'])
+    ->condition('room_id', $entrance)
+    ->condition('h3_resolution', 14)
+    ->range(0, 1)
+    ->execute()
+    ->fetchField();
+  $player['position_h3'] = strtolower($entrance_h3);
+  $player['position_world_id'] = 'Forseti';
+  $player['position_level_id'] = 0;
   $player['name'] = 'Authored interaction audit player';
   $player['is_active'] = 1;
   $character_id = (int) $database->insert('dc_campaign_characters')->fields($player)->execute();

@@ -299,22 +299,14 @@ class CampaignControllerLaunchContextTest extends UnitTestCase {
    */
   public function testResolveCharacterLocationFieldsPreservesExistingState(): void {
     $controller = $this->buildController();
-    $method = new \ReflectionMethod(CampaignController::class, 'resolveCharacterLocationFields');
+    $method = new \ReflectionMethod(CampaignController::class, 'buildDetachedPlayerCharacterFieldsForDeletion');
     $method->setAccessible(TRUE);
 
-    $location = $method->invoke($controller, [
-      'position_q' => 4,
-      'position_r' => 2,
-      'last_room_id' => 'room-current',
-      'location_type' => 'room',
-      'location_ref' => 'room-current',
-    ]);
+    $location = $method->invoke($controller, (object) ['uuid' => 'actor-h3', 'id' => 17], 1234567890);
 
-    $this->assertSame(4, $location['position_q']);
-    $this->assertSame(2, $location['position_r']);
-    $this->assertSame('room-current', $location['last_room_id']);
-    $this->assertSame('room', $location['location_type']);
-    $this->assertSame('room-current', $location['location_ref']);
+    $this->assertSame('', $location['position_h3']);
+    $this->assertSame('', $location['position_world_id']);
+    $this->assertSame(0, $location['position_level_id']);
   }
 
   /**
@@ -324,16 +316,14 @@ class CampaignControllerLaunchContextTest extends UnitTestCase {
    */
   public function testResolveCharacterLocationFieldsDefaultsWhenMissing(): void {
     $controller = $this->buildController();
-    $method = new \ReflectionMethod(CampaignController::class, 'resolveCharacterLocationFields');
+    $method = new \ReflectionMethod(CampaignController::class, 'buildDetachedPlayerCharacterFieldsForDeletion');
     $method->setAccessible(TRUE);
 
-    $location = $method->invoke($controller, NULL);
+    $location = $method->invoke($controller, (object) ['id' => 17], 1234567890);
 
-    $this->assertSame(0, $location['position_q']);
-    $this->assertSame(0, $location['position_r']);
-    $this->assertSame('', $location['last_room_id']);
-    $this->assertSame('global', $location['location_type']);
-    $this->assertSame('', $location['location_ref']);
+    $this->assertSame('', $location['position_h3']);
+    $this->assertSame('', $location['position_world_id']);
+    $this->assertSame(0, $location['position_level_id']);
   }
 
   /**

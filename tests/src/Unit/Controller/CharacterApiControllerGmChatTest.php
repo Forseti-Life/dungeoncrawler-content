@@ -33,7 +33,7 @@ class CharacterApiControllerGmChatTest extends TestCase {
       id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT, campaign_id INTEGER, character_id INTEGER,
       source_character_id INTEGER, instance_id TEXT, uid INTEGER, name TEXT, level INTEGER,
       ancestry TEXT, class TEXT, hp_current INTEGER, hp_max INTEGER, armor_class INTEGER,
-      experience_points INTEGER, position_q INTEGER, position_r INTEGER, last_room_id TEXT,
+      experience_points INTEGER, position_h3 TEXT, position_world_id TEXT, position_level_id INTEGER,
       character_data TEXT, default_locations TEXT, portrait TEXT, lifecycle_state TEXT,
       status INTEGER, created INTEGER, changed INTEGER
     )');

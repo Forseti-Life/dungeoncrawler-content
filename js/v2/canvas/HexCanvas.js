@@ -826,6 +826,7 @@ export class HexCanvas {
       this._createHex(q, r, hexSize, style, roomHex);
     });
     this._renderH3TacticalConnections(mapVisualState, roomCells, renderedCells, hexSize);
+    this._renderH3ElevationBoundaries(mapVisualState, renderedCells, hexSize);
 
     const seenOccupants = new Set();
     const occupantGroups = mapVisualState?.occupants || {};
@@ -930,9 +931,105 @@ export class HexCanvas {
     lines.forEach(([fromCell, toCell, passable]) => {
       const from = this.axialToPixel(fromCell.q, fromCell.r, hexSize);
       const to = this.axialToPixel(toCell.q, toCell.r, hexSize);
-      overlay.lineStyle(3, passable ? 0x22c55e : 0xef4444, 0.75);
-      overlay.moveTo(from.x, from.y);
-      overlay.lineTo(to.x, to.y);
+      if (passable) {
+        overlay.lineStyle(3, 0x22c55e, 0.75);
+        overlay.moveTo(from.x, from.y);
+        overlay.lineTo(to.x, to.y);
+        return;
+      }
+
+      const deltaX = to.x - from.x;
+      const deltaY = to.y - from.y;
+      const distance = Math.hypot(deltaX, deltaY);
+      if (distance === 0) {
+        return;
+      }
+      const midpointX = (from.x + to.x) / 2;
+      const midpointY = (from.y + to.y) / 2;
+      const perpendicularX = -deltaY / distance;
+      const perpendicularY = deltaX / distance;
+      const halfEdge = hexSize / 2;
+      overlay.lineStyle(4, 0xef4444, 0.95);
+      overlay.moveTo(
+        midpointX + perpendicularX * halfEdge,
+        midpointY + perpendicularY * halfEdge
+      );
+      overlay.lineTo(
+        midpointX - perpendicularX * halfEdge,
+        midpointY - perpendicularY * halfEdge
+      );
+    });
+    this.hexContainer.addChild(overlay);
+  }
+
+  _renderH3ElevationBoundaries(mapVisualState, renderedCells, hexSize) {
+    const roomHexByAxial = new Map();
+    const presentationRooms = mapVisualState?.presentation?.rooms;
+    const roomPayloads = Array.isArray(presentationRooms)
+      ? presentationRooms
+      : (Array.isArray(mapVisualState?.rooms) ? mapVisualState.rooms : []);
+    roomPayloads.forEach((room) => {
+      if (!room || !Array.isArray(room.hexes)) return;
+      const roomId = String(room.room_id || room.id || '').trim();
+      room.hexes.forEach((hex) => {
+        if (!hex) return;
+        roomHexByAxial.set(`${roomId}:${Number(hex.q)}:${Number(hex.r)}`, {
+          ...hex,
+          room_id: roomId,
+        });
+      });
+    });
+
+    const overlay = new PIXI.Graphics();
+    overlay.eventMode = 'none';
+    overlay.lineStyle(4, 0xef4444, 0.95);
+
+    const offsets = [
+      [1, 0],
+      [1, -1],
+      [0, -1],
+      [-1, 0],
+      [-1, 1],
+      [0, 1],
+    ];
+    renderedCells.forEach((cell) => {
+      const q = Number(cell?.q);
+      const r = Number(cell?.r);
+      const roomId = String(cell?.roomHex?.room_id || '').trim();
+      const fromHex = roomHexByAxial.get(`${roomId}:${q}:${r}`) || cell?.roomHex;
+      const fromElevation = Number(fromHex?.elevation_ft);
+      if (!Number.isSafeInteger(q) || !Number.isSafeInteger(r) || !Number.isFinite(fromElevation)) {
+        return;
+      }
+      offsets.forEach(([dq, dr]) => {
+        const neighborKey = `${roomId}:${q + dq}:${r + dr}`;
+        const neighborHex = roomHexByAxial.get(neighborKey);
+        const neighborElevation = Number(neighborHex?.elevation_ft);
+        if (!neighborHex || !Number.isFinite(neighborElevation)) {
+          return;
+        }
+        if (Math.abs(neighborElevation - fromElevation) < 10) {
+          return;
+        }
+        const from = this.axialToPixel(q, r, hexSize);
+        const to = this.axialToPixel(q + dq, r + dr, hexSize);
+        const deltaX = to.x - from.x;
+        const deltaY = to.y - from.y;
+        const distance = Math.hypot(deltaX, deltaY);
+        if (distance === 0) return;
+        const midpointX = (from.x + to.x) / 2;
+        const midpointY = (from.y + to.y) / 2;
+        const perpendicularX = -deltaY / distance;
+        const perpendicularY = deltaX / distance;
+        overlay.moveTo(
+          midpointX + perpendicularX * (hexSize / 2),
+          midpointY + perpendicularY * (hexSize / 2)
+        );
+        overlay.lineTo(
+          midpointX - perpendicularX * (hexSize / 2),
+          midpointY - perpendicularY * (hexSize / 2)
+        );
+      });
     });
     this.hexContainer.addChild(overlay);
   }

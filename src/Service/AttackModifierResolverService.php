@@ -44,8 +44,8 @@ class AttackModifierResolverService {
     array $allies = [],
     array $dungeon_data = []
   ): array {
-    $attacker_hex = ['q' => (int) ($attacker['position_q'] ?? 0), 'r' => (int) ($attacker['position_r'] ?? 0)];
-    $target_hex = ['q' => (int) ($target['position_q'] ?? 0), 'r' => (int) ($target['position_r'] ?? 0)];
+    $attacker_hex = $this->resolvePresentationHex($attacker, $dungeon_data);
+    $target_hex = $this->resolvePresentationHex($target, $dungeon_data);
     $weapon_type = strtolower((string) ($weapon['type'] ?? 'melee'));
     $damage_type = strtolower((string) ($weapon['damage_type'] ?? ''));
     $is_melee_attack = $weapon_type === 'melee';
@@ -97,7 +97,7 @@ class AttackModifierResolverService {
           if (($ally['team'] ?? '') !== ($attacker['team'] ?? '')) {
             continue;
           }
-          $ally_hex = ['q' => (int) ($ally['position_q'] ?? 0), 'r' => (int) ($ally['position_r'] ?? 0)];
+          $ally_hex = $this->resolvePresentationHex($ally, $dungeon_data);
           $ally_reach_ft = $this->movementResolver->resolveCreatureReachFeet($ally, []);
           if ($this->combatEffectModifier !== NULL) {
             $ally_reach_ft = max(
@@ -177,7 +177,7 @@ class AttackModifierResolverService {
         )) === 'animal_companion'
           && $this->movementResolver
           && $this->movementResolver->isWithinReach(
-            ['q' => (int) ($ally['position_q'] ?? 0), 'r' => (int) ($ally['position_r'] ?? 0)],
+            $this->resolvePresentationHex($ally, $dungeon_data),
             $target_hex,
             5
           )
@@ -213,6 +213,34 @@ class AttackModifierResolverService {
         'target_underwater' => !empty($target_aquatic['is_underwater']),
       ],
     ];
+  }
+
+  private function resolvePresentationHex(array $actor, array $dungeon_data): array {
+    $h3 = strtolower(trim((string) (
+      $actor['position_h3']
+      ?? $actor['placement']['h3_index_res14']
+      ?? ''
+    )));
+    if ($h3 !== '') {
+      foreach ((array) ($dungeon_data['rooms'] ?? []) as $room) {
+        if (!is_array($room)) {
+          continue;
+        }
+        foreach ((array) ($room['hexes'] ?? []) as $hex) {
+          if (!is_array($hex)) {
+            continue;
+          }
+          if (strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? ''))) === $h3) {
+            $q = $hex['q'] ?? NULL;
+            $r = $hex['r'] ?? NULL;
+            if (is_numeric($q) && is_numeric($r)) {
+              return ['q' => (int) $q, 'r' => (int) $r];
+            }
+          }
+        }
+      }
+    }
+    throw new \RuntimeException(sprintf('Actor %s has no resolvable H3 presentation hex.', (string) ($actor['entity_id'] ?? $actor['id'] ?? 'unknown')));
   }
 
   private function isUnarmedStrike(array $weapon): bool {

@@ -67,13 +67,11 @@ class MindControlSubsystemServiceTest extends UnitTestCase {
       'participants' => [[
         'id' => 1,
         'entity_id' => 'caster',
-        'position_q' => 0,
-        'position_r' => 0,
+        'position_h3' => '8e754e64992d6df',
       ], [
         'id' => 2,
         'entity_id' => 'target',
-        'position_q' => 2,
-        'position_r' => 0,
+        'position_h3' => '8e754e64992d6df',
       ]],
     ]);
     $service = new MindControlSubsystemService($lifecycle, $state);

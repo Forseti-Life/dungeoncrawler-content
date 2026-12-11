@@ -34,12 +34,11 @@ assert(
 );
 
 assert(
-  source.includes('$update_fields = [')
-    && source.includes("'position_q' => $q")
-    && source.includes("'position_r' => $r")
-    && source.includes("$update_fields['last_room_id'] = $resolved_room_id;")
-    && source.includes("$state_data['placement']['hex'] = ["),
-  'dc_campaign_characters hot columns and state_data placement are updated together'
+  source.includes("'position_h3' => $h3")
+    && source.includes("'position_world_id'")
+    && source.includes("'position_level_id'")
+    && source.includes("$state_data['placement']"),
+  'dc_campaign_characters H3 tuple and state_data placement are updated together'
 );
 
 console.log('\n=======================================================');

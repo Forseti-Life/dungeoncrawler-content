@@ -1273,17 +1273,9 @@ export function _buildRuntimeBundleQueryForRoom(shell, roomId = '', options = {}
     || ''
   ).trim();
   const nextRoomId = String(options?.nextRoomId || '').trim();
-  const startQ = Number.isFinite(Number(options?.startQ))
-    ? Number(options.startQ)
-    : Number(shell?.launchContext?.start_q ?? 0);
-  const startR = Number.isFinite(Number(options?.startR))
-    ? Number(options.startR)
-    : Number(shell?.launchContext?.start_r ?? 0);
 
   const query = {
     campaign_id: campaignId,
-    start_q: Number.isFinite(startQ) ? startQ : 0,
-    start_r: Number.isFinite(startR) ? startR : 0,
   };
   if (characterId > 0) {
     query.character_id = characterId;

@@ -159,8 +159,8 @@ class ReactionWindowServiceTest extends TestCase {
     $store = $this->createMock(CombatEncounterStore::class);
     $store->method('loadEncounter')->willReturn([
       'participants' => [
-        ['id' => 1, 'entity_id' => 'reactor', 'position_q' => 0, 'position_r' => 0],
-        ['id' => 2, 'entity_id' => 'target', 'position_q' => 1, 'position_r' => 0],
+        ['id' => 1, 'entity_id' => 'reactor', 'position_h3' => '8e754e64992d6df'],
+        ['id' => 2, 'entity_id' => 'target', 'position_h3' => '8e754e64992d6df'],
       ],
     ]);
     $movement = $this->createMock(MovementResolverService::class);
@@ -225,8 +225,8 @@ class ReactionWindowServiceTest extends TestCase {
     $store = $this->createMock(CombatEncounterStore::class);
     $store->method('loadEncounter')->willReturn([
       'participants' => [
-        ['id' => 1, 'entity_id' => 'reactor', 'position_q' => 0, 'position_r' => 0],
-        ['id' => 2, 'entity_id' => 'target', 'position_q' => 1, 'position_r' => 0],
+        ['id' => 1, 'entity_id' => 'reactor', 'position_h3' => '8e754e64992d6df'],
+        ['id' => 2, 'entity_id' => 'target', 'position_h3' => '8e754e64992d6df'],
       ],
     ]);
     $movement = $this->createMock(MovementResolverService::class);

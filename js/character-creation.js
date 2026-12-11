@@ -12,7 +12,7 @@
  * Hot Columns (indexed, frequently accessed during gameplay):
  * - name, ancestry, class, level (identity/filtering)
  * - hp_current, hp_max, armor_class, experience_points (combat state)
- * - position_q, position_r, last_room_id (movement/location)
+ * - position_h3, position_world_id, position_level_id (canonical movement/location)
  * 
  * JSON Storage (character_data field, accessed during creation/viewing):
  * - concept, heritage, deity, alignment, age, gender (flavor/roleplay)

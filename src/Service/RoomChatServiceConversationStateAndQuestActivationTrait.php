@@ -21,10 +21,26 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
     if ($location_candidates === []) {
       return '';
     }
+    $room_h3 = [];
+    foreach ((array) ($dungeon_data['rooms'] ?? []) as $room_id => $room) {
+      if (!is_array($room) || !in_array((string) $room_id, $location_candidates, TRUE)) {
+        continue;
+      }
+      foreach ((array) ($room['hexes'] ?? []) as $hex) {
+        $h3 = strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? '')));
+        if ($h3 !== '') {
+          $room_h3[$h3] = TRUE;
+        }
+      }
+    }
+    if ($room_h3 === []) {
+      return '';
+    }
     $query = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['name', 'type', 'role', 'class', 'ancestry', 'instance_id', 'character_data', 'last_room_id', 'location_ref'])
+      ->fields('c', ['name', 'type', 'role', 'class', 'ancestry', 'instance_id', 'character_data', 'position_h3'])
       ->condition('campaign_id', $campaign_id)
       ->condition('type', ['pc', 'npc'], 'IN')
+      ->condition('position_h3', array_keys($room_h3), 'IN')
       ->range(0, 8);
     if ($allowed_actor_refs !== NULL) {
       $query->condition(
@@ -34,13 +50,7 @@ trait RoomChatServiceConversationStateAndQuestActivationTrait {
       );
     }
 
-    $room_match = $query->orConditionGroup()
-      ->condition('last_room_id', $location_candidates, 'IN')
-      ->condition('location_ref', $location_candidates, 'IN');
-    $rows = $query
-      ->condition($room_match)
-      ->execute()
-      ->fetchAll();
+    $rows = $query->execute()->fetchAll();
 
     if (!$rows) {
       return '';

@@ -2,6 +2,8 @@
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
+
 /**
  * Core route execution methods part C.
  */
@@ -2871,15 +2873,12 @@ trait EncounterPhaseHandlerRouteExecutionCorePartCTrait {
     array $source,
     int $feet
   ): bool {
-    if (!isset(
-      $target['position_q'], $target['position_r'],
-      $source['position_q'], $source['position_r']
-    )) {
-      return TRUE;
+    $target_h3 = strtolower(trim((string) ($target['position_h3'] ?? '')));
+    $source_h3 = strtolower(trim((string) ($source['position_h3'] ?? '')));
+    if ($target_h3 === '' || $source_h3 === '') {
+      throw new \RuntimeException('Aura range requires canonical H3 positions.');
     }
-    $dq = (int) $target['position_q'] - (int) $source['position_q'];
-    $dr = (int) $target['position_r'] - (int) $source['position_r'];
-    $distance = (int) ((abs($dq) + abs($dr) + abs($dq + $dr)) / 2);
+    $distance = H3SpatialHelper::h3GridDistance($target_h3, $source_h3);
     return $distance * 5 <= $feet;
   }
 

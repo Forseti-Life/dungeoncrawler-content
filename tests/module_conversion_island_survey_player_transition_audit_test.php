@@ -36,9 +36,16 @@ try {
   $source_player['campaign_id'] = $campaign_id;
   $source_player['instance_id'] = \Drupal::service('uuid')->generate();
   $source_player['uuid'] = \Drupal::service('uuid')->generate();
-  $source_player['location_type'] = 'room';
-  $source_player['location_ref'] = $entrance;
-  $source_player['last_room_id'] = $entrance;
+  $entrance_h3 = (string) $database->select('dungeoncrawler_content_h3_room_cells', 'h')
+    ->fields('h', ['h3_index'])
+    ->condition('room_id', $entrance)
+    ->condition('h3_resolution', 14)
+    ->range(0, 1)
+    ->execute()
+    ->fetchField();
+  $source_player['position_h3'] = strtolower($entrance_h3);
+  $source_player['position_world_id'] = 'Forseti';
+  $source_player['position_level_id'] = 0;
   $source_player['name'] = 'Island audit player';
   $source_player['is_active'] = 1;
   $character_id = (int) $database->insert('dc_campaign_characters')->fields($source_player)->execute();

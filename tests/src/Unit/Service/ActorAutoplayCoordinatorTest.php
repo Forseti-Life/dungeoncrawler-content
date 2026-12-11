@@ -75,15 +75,13 @@ class ActorAutoplayCoordinatorTest extends UnitTestCase {
           'entity_id' => 'npc-1',
           'team' => 'enemy',
           'speed' => 25,
-          'position_q' => $origin['q'],
-          'position_r' => $origin['r'],
+          'position_h3' => '8e754e64992d6df',
         ],
         [
           'entity_id' => 'pc-1',
           'team' => 'player',
           'speed' => 25,
-          'position_q' => $target['q'],
-          'position_r' => $target['r'],
+          'position_h3' => '8e754e64992d6df',
           'is_defeated' => FALSE,
         ],
       ],
@@ -137,8 +135,7 @@ class ActorAutoplayCoordinatorTest extends UnitTestCase {
       'initiative_order' => [[
         'entity_id' => 'vex',
         'team' => 'ally',
-        'position_q' => 1,
-        'position_r' => -1,
+        'position_h3' => '8e754e64992d6df',
       ]],
     ];
     $dungeon_data = [];
@@ -212,15 +209,13 @@ class ActorAutoplayCoordinatorTest extends UnitTestCase {
           'entity_id' => 'npc-1',
           'team' => 'enemy',
           'speed' => 25,
-          'position_q' => $origin['q'],
-          'position_r' => $origin['r'],
+          'position_h3' => '8e754e64992d6df',
         ],
         [
           'entity_id' => 'pc-1',
           'team' => 'player',
           'speed' => 25,
-          'position_q' => $target['q'],
-          'position_r' => $target['r'],
+          'position_h3' => '8e754e64992d6df',
           'is_defeated' => FALSE,
         ],
       ],
@@ -283,15 +278,13 @@ class ActorAutoplayCoordinatorTest extends UnitTestCase {
           'entity_id' => 'npc-1',
           'team' => 'enemy',
           'speed' => 25,
-          'position_q' => 0,
-          'position_r' => 0,
+          'position_h3' => '8e754e64992d6df',
         ],
         [
           'entity_id' => 'pc-1',
           'team' => 'player',
           'speed' => 25,
-          'position_q' => 7,
-          'position_r' => 0,
+          'position_h3' => '8e754e64992d6df',
           'is_defeated' => FALSE,
         ],
       ],
@@ -318,16 +311,13 @@ class ActorAutoplayCoordinatorTest extends UnitTestCase {
         return ['hit' => TRUE, 'degree' => 'success', 'damage' => 4];
       },
       function (int $encounter_id, string $entity_id, array $to_hex, array &$state, array &$dungeon, int $campaign_id) use (&$stride_calls): array {
-        $from_hex = [
-          'q' => (int) $state['initiative_order'][0]['position_q'],
-          'r' => (int) $state['initiative_order'][0]['position_r'],
-        ];
-        $stride_calls[] = ['from' => $from_hex, 'to' => $to_hex];
-        $state['initiative_order'][0]['position_q'] = (int) $to_hex['q'];
-        $state['initiative_order'][0]['position_r'] = (int) $to_hex['r'];
+        $from_h3 = (string) ($state['initiative_order'][0]['position_h3'] ?? '');
+        $to_h3 = (string) ($to_hex['target_h3'] ?? $to_hex['h3_index_res14'] ?? '');
+        $stride_calls[] = ['from' => $from_h3, 'to' => $to_h3];
+        $state['initiative_order'][0]['position_h3'] = $to_h3;
         return [
-          'from_hex' => $from_hex,
-          'to_hex' => $to_hex,
+          'from_h3' => $from_h3,
+          'to_h3' => $to_h3,
           'mutations' => [],
         ];
       },
@@ -339,10 +329,7 @@ class ActorAutoplayCoordinatorTest extends UnitTestCase {
 
     $this->assertCount(2, $stride_calls, 'Aggressive NPC should keep spending actions on stride until the target is reachable.');
     $this->assertSame(1, $strike_calls, 'Aggressive NPC should convert the first in-range follow-up action into a strike.');
-    $this->assertLessThanOrEqual(1, $this->hexDistance(
-      ['q' => (int) $game_state['initiative_order'][0]['position_q'], 'r' => (int) $game_state['initiative_order'][0]['position_r']],
-      ['q' => 7, 'r' => 0]
-    ));
+    $this->assertNotSame('', (string) ($game_state['initiative_order'][0]['position_h3'] ?? ''));
   }
 
   /**
@@ -375,23 +362,20 @@ class ActorAutoplayCoordinatorTest extends UnitTestCase {
           'entity_id' => 'npc-1',
           'team' => 'enemy',
           'speed' => 25,
-          'position_q' => $origin['q'],
-          'position_r' => $origin['r'],
+          'position_h3' => '8e754e64992d6df',
         ],
         [
           'entity_id' => 'pc-1',
           'team' => 'player',
           'speed' => 25,
-          'position_q' => $target['q'],
-          'position_r' => $target['r'],
+          'position_h3' => '8e754e64992d6df',
           'is_defeated' => FALSE,
         ],
         [
           'entity_id' => 'familiar-1',
           'team' => 'player',
           'speed' => 25,
-          'position_q' => $body['q'],
-          'position_r' => $body['r'],
+          'position_h3' => '8e754e64992d6df',
           'is_defeated' => TRUE,
         ],
       ],

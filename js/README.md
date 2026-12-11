@@ -31,8 +31,7 @@ The module uses a hybrid data model for performance:
   - `hp_current`, `hp_max` - Hit points
   - `armor_class` - AC calculation
   - `experience_points` - XP tracking
-  - `position_q`, `position_r` - Hex coordinates
-  - `last_room_id` - Location tracking
+  - `position_h3`, `position_world_id`, `position_level_id` - Canonical placement tuple
 
 - **JSON payloads** (flexible/nested data):
   - `character_data` - Full character sheet (character.schema.json structure)

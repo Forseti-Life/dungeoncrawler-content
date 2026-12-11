@@ -23,8 +23,7 @@ class EffectAreaTargetResolverServiceTest extends UnitTestCase {
       'participants' => [[
         'id' => 4,
         'entity_id' => 'enemy',
-        'position_q' => 1,
-        'position_r' => 0,
+        'position_h3' => '8e754e64992d6df',
       ]],
     ], [
       'items' => [[
@@ -33,13 +32,11 @@ class EffectAreaTargetResolverServiceTest extends UnitTestCase {
       ]],
       'objects' => [[
         'instance_id' => 'door-1',
-        'position_q' => 0,
-        'position_r' => 1,
+        'position_h3' => '8e754e64992d6df',
       ]],
       'hazards' => [[
         'instance_id' => 'trap-1',
-        'position_q' => 2,
-        'position_r' => 0,
+        'position_h3' => '8e754e64992d6df',
       ]],
       'hexes' => [[
         'id' => '1:1',
@@ -47,8 +44,7 @@ class EffectAreaTargetResolverServiceTest extends UnitTestCase {
         'r' => 1,
       ]],
     ], [
-      'position_q' => 0,
-      'position_r' => 0,
+      'position_h3' => '8e754e64992d6df',
     ], [
       'shape' => 'burst',
       'size_ft' => 10,

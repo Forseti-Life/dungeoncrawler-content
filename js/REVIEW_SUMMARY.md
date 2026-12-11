@@ -80,15 +80,15 @@ CREATE TABLE dc_campaign_characters (
   hp_max INT,                 -- Hot column (gameplay)
   armor_class INT,            -- Hot column (gameplay)
   experience_points INT,      -- Hot column (gameplay, indexed)
-  position_q INT,             -- Hot column (ECS-managed)
-  position_r INT,             -- Hot column (ECS-managed)
-  last_room_id VARCHAR(100),  -- Hot column (ECS-managed)
+  position_h3 VARCHAR(32),        -- Hot column (ECS-managed)
+  position_world_id VARCHAR(128),  -- Hot column (ECS-managed)
+  position_level_id INT,           -- Hot column (ECS-managed)
   character_data TEXT,        -- Full JSON payload
   state_data TEXT             -- Campaign runtime state
 );
 ```
 
-**Note**: The position hot columns (position_q, position_r, last_room_id) are managed
+**Note**: The position hot columns (position_h3/world/level) are managed
 by the ECS (Entity Component System) for gameplay tracking, not exposed in CharacterState.
 
 ## Schema Translation

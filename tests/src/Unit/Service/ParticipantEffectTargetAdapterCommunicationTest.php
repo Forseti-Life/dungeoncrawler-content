@@ -24,13 +24,12 @@ class ParticipantEffectTargetAdapterCommunicationTest extends UnitTestCase {
       'participants' => [[
         'id' => 2,
         'entity_id' => 'jumper',
-        'position_q' => 0,
-        'position_r' => 0,
+        'position_h3' => '8e754e64992d6df',
       ]],
     ]);
     $store->expects($this->once())
       ->method('updateParticipant')
-      ->with(2, ['position_q' => 5, 'position_r' => 0])
+      ->with(2, ['position_h3' => '8e754e64992d6df'])
       ->willReturn(TRUE);
     $movement = $this->createMock(MovementResolverService::class);
     $movement->method('buildMovementScope')->willReturn(['hexes' => []]);
@@ -51,7 +50,7 @@ class ParticipantEffectTargetAdapterCommunicationTest extends UnitTestCase {
       ],
       [
         'kind' => 'movement',
-        'to' => ['q' => 5, 'r' => 0],
+        'to' => ['target_h3' => '8e754e64992d6df'],
         'max_distance_ft' => 30,
         'movement_type' => 'leap',
       ],

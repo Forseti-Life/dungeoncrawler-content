@@ -24,7 +24,7 @@
  * and JSON columns (for full entity state).
  * 
  * Hot Columns (indexed, fast access):
- * - position_q, position_r: PositionComponent.q/.r (axial hex coordinates)
+ * - position_h3/world/level: Canonical placement tuple
  * - hp_current, hp_max: StatsComponent.currentHp/.maxHp
  * - armor_class: StatsComponent.ac
  * - type: Entity type identifier (see Type Mapping below)
@@ -59,8 +59,7 @@
  * 
  * 2. Modify component properties (hot column values):
  *    stats.currentHp -= damage;  // Will sync to hp_current column
- *    position.q = newQ;           // Will sync to position_q column
- *    position.r = newR;           // Will sync to position_r column
+ *    position.h3Index = targetH3; // Will sync to position_h3 column
  * 
  * 3. Hot column synchronization happens automatically on entity save/persist
  *    via EntityManager.toJSON() → backend save handler
@@ -92,7 +91,7 @@
  *       // Process entity - changes to hot column properties
  *       // (hp, position, ac) are synced automatically on save
  *       const position = entity.getComponent('PositionComponent');
- *       position.q += 1;  // Syncs to position_q column
+ *    position.h3Index = targetH3; // Syncs to position_h3 column
  *     }
  *   }
  * }

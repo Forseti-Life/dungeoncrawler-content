@@ -124,12 +124,7 @@ class CampaignCharacterRuntimeResolverService {
       'hp_max',
       'armor_class',
       'experience_points',
-      'position_q',
-      'position_r',
       'position_h3',
-      'last_room_id',
-      'location_type',
-      'location_ref',
       'state_data',
       'character_data',
       'default_character_data',
@@ -331,10 +326,9 @@ class CampaignCharacterRuntimeResolverService {
       'hp_max' => $hot['hp_max'],
       'armor_class' => $hot['armor_class'],
       'experience_points' => $hot['experience_points'],
-      'position_q' => $location_fields['position_q'],
-      'position_r' => $location_fields['position_r'],
       'position_h3' => $location_fields['position_h3'],
-      'last_room_id' => $location_fields['last_room_id'],
+      'position_world_id' => $location_fields['position_world_id'],
+      'position_level_id' => $location_fields['position_level_id'],
       'role' => 'player',
       'type' => 'pc',
       'lifecycle_state' => 'campaign_runtime',
@@ -343,8 +337,6 @@ class CampaignCharacterRuntimeResolverService {
       'default_character_data' => json_encode($default_character_data, JSON_UNESCAPED_UNICODE),
       'default_locations' => $default_locations,
       'portrait' => $portrait,
-      'location_type' => $location_fields['location_type'],
-      'location_ref' => $location_fields['location_ref'],
       'is_active' => 1,
       // Joining makes this campaign's row active; the library row's archive
       // state is its own.
@@ -722,11 +714,9 @@ class CampaignCharacterRuntimeResolverService {
     // Followers cloned into another campaign must not carry over stale room/hex
     // placement from the source campaign. They will be placed adjacent to owner.
     if ($target_campaign_id > 0) {
-      $fields['position_q'] = 0;
-      $fields['position_r'] = 0;
       $fields['position_h3'] = '';
-      $fields['last_room_id'] = '';
-      $fields['location_ref'] = '';
+      $fields['position_world_id'] = '';
+      $fields['position_level_id'] = 0;
     }
     $fields['source_character_id'] = $owner_character_id;
     $fields['campaign_id'] = $target_campaign_id;
@@ -909,173 +899,50 @@ class CampaignCharacterRuntimeResolverService {
    * @param array<string,mixed> $launch_context
    *   Optional launch overrides.
    *
-   * @return array{position_q:int,position_r:int,position_h3:string,last_room_id:string,location_type:string,location_ref:string}
+   * @return array{position_h3:string,position_world_id:string,position_level_id:int}
    *   Normalized location fields.
    */
   protected function resolveRuntimeLocationFields(int $campaign_id, ?array $existing_row, object $selected_character, array $launch_context = []): array {
-    $room_explicit = !empty($launch_context['room_explicit']);
-    $start_q_explicit = !empty($launch_context['start_q_explicit']);
-    $start_r_explicit = !empty($launch_context['start_r_explicit']);
-
-    $position_q = (int) ($existing_row['position_q'] ?? $selected_character->position_q ?? 0);
-    $position_r = (int) ($existing_row['position_r'] ?? $selected_character->position_r ?? 0);
     $position_h3 = strtolower(trim((string) (
       $existing_row['position_h3']
       ?? $selected_character->position_h3
       ?? ''
     )));
-
-    $is_new_runtime_row = $existing_row === NULL;
-    $existing_room_id = trim((string) ($existing_row['last_room_id'] ?? $existing_row['location_ref'] ?? ''));
-    $launch_room_id = trim((string) ($launch_context['room_id'] ?? ''));
-    $room_id = '';
-    if ($room_explicit) {
-      $room_id = $launch_room_id;
+    if (array_key_exists('start_h3_index_res14', $launch_context)) {
+      $launch_h3 = strtolower(trim((string) ($launch_context['start_h3_index_res14'] ?? '')));
+      if ($launch_h3 !== '') {
+        $position_h3 = $launch_h3;
+      }
     }
-    if ($room_id === '') {
-      $room_id = trim((string) ($existing_row['last_room_id'] ?? $existing_row['location_ref'] ?? ''));
-    }
-    if ($room_id === '' && !$is_new_runtime_row) {
-      $room_id = trim((string) ($selected_character->last_room_id ?? $selected_character->location_ref ?? ''));
-    }
-    if ($room_id === '' || ($is_new_runtime_row && !$room_explicit)) {
+    if ($position_h3 === '') {
       $room_id = $this->resolveStarterRoomIdForCampaign($campaign_id);
-    }
-    if ($room_id === '') {
-      $room_id = $this->resolveCampaignProfileDefaultRoomId($campaign_id);
-    }
-
-    // Preserve persisted intra-room movement on refresh. Launch start_q/start_r
-    // overrides should only apply on new runtime rows or when launching into a
-    // different room than the existing runtime row.
-    $launch_room_changed = $room_explicit
-      && $launch_room_id !== ''
-      && $existing_room_id !== ''
-      && $launch_room_id !== $existing_room_id;
-    $allow_launch_start_override = $is_new_runtime_row || $launch_room_changed;
-    if ($allow_launch_start_override) {
-      if ($start_q_explicit) {
-        $position_q = (int) ($launch_context['start_q'] ?? $position_q);
-      }
-      if ($start_r_explicit) {
-        $position_r = (int) ($launch_context['start_r'] ?? $position_r);
-      }
-      if (array_key_exists('start_h3_index_res14', $launch_context)) {
-        $position_h3 = strtolower(trim((string) ($launch_context['start_h3_index_res14'] ?? '')));
-      }
-    }
-
-    $location_type = $room_id !== ''
-      ? 'room'
-      : trim((string) ($existing_row['location_type'] ?? $selected_character->location_type ?? 'global'));
-    $location_ref = $room_id !== ''
-      ? $room_id
-      : trim((string) ($existing_row['location_ref'] ?? $selected_character->location_ref ?? ''));
-
-    if ($room_id !== '' && ($is_new_runtime_row || $position_h3 === '' || $launch_room_changed)) {
-      $native_positions = new NativeRoomPositionResolver($this->database);
-      if ($native_positions->nativeRoomHexes($campaign_id, $room_id) !== NULL) {
-        $source_id = (int) ($existing_row['source_character_id'] ?? 0);
-        if (!$is_new_runtime_row && !$launch_room_changed && $position_h3 === ''
-          && (($source_id > 0 && $source_id !== (int) ($existing_row['id'] ?? 0))
-            || $position_q !== 0 || $position_r !== 0)) {
-          throw new \RuntimeException(sprintf(
-            'Campaign %d character %d has no authoritative H3 position in native room %s.',
-            $campaign_id,
-            (int) ($existing_row['id'] ?? 0),
-            $room_id
-          ));
-        }
-        if ($allow_launch_start_override && ($start_q_explicit || $start_r_explicit)) {
-          if (!$start_q_explicit || !$start_r_explicit) {
-            throw new \InvalidArgumentException('Native launch placement requires both q and r coordinates.');
-          }
-          $native_position = $native_positions->resolveWithDungeon($campaign_id, $room_id, $position_q, $position_r);
-          $position_h3 = $native_position['h3_index'];
-        }
-        elseif (($is_new_runtime_row || (!$launch_room_changed && $position_h3 === ''))
-          && ($waypoint = $this->primaryCampaignArrival($campaign_id, $room_id)) !== NULL) {
-          $native_position = $native_positions->resolveWithDungeon($campaign_id, $room_id, $waypoint['q'], $waypoint['r']);
-          $position_q = $waypoint['q'];
-          $position_r = $waypoint['r'];
-          $position_h3 = $native_position['h3_index'];
-        }
-        else {
-          $entry_placement = $native_positions->resolveAnchorPosition($campaign_id, $room_id);
-          $position_q = $entry_placement['q'];
-          $position_r = $entry_placement['r'];
-          $position_h3 = $entry_placement['h3_index_res14'];
-        }
-      }
-      elseif ($is_new_runtime_row && !$start_q_explicit && !$start_r_explicit) {
-        $entry_placement = $this->resolveRoomEntryPlacementFromSparseStorage($room_id);
-        if (is_array($entry_placement)) {
-          $position_q = (int) $entry_placement['q'];
-          $position_r = (int) $entry_placement['r'];
-          $position_h3 = (string) $entry_placement['h3_index_res14'];
+      if ($room_id !== '') {
+        $entry = (new NativeRoomPositionResolver($this->database))->resolveAnchorPosition($campaign_id, $room_id);
+        if (is_array($entry)) {
+          $position_h3 = strtolower(trim((string) ($entry['h3_index_res14'] ?? '')));
         }
       }
     }
-
-    if ($position_h3 === '' && $room_id !== '') {
-      $position_h3 = $this->lookupRoomHexH3IndexRes14($room_id, $position_q, $position_r);
+    if ($position_h3 === '') {
+      throw new \RuntimeException(sprintf('Unable to resolve canonical H3 placement for campaign %d.', $campaign_id));
     }
-
-    if ($position_h3 === '' && $room_id !== '') {
-      $fallback = $this->resolveDefaultRoomPlacementFromSparseStorage($room_id, $position_q, $position_r);
-      if (is_array($fallback)) {
-        $position_q = $fallback['q'];
-        $position_r = $fallback['r'];
-        $position_h3 = $fallback['h3_index_res14'];
-      }
+    $native = (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $position_h3);
+    if (!is_array($native)) {
+      throw new \RuntimeException(sprintf('Unable to resolve canonical H3 %s in campaign %d.', $position_h3, $campaign_id));
     }
-    if ($room_id !== '' && $position_h3 === '') {
-      throw new \RuntimeException(sprintf(
-        'Unable to resolve canonical res14 H3 placement for campaign %d room %s (%d,%d).',
-        $campaign_id,
-        $room_id,
-        $position_q,
-        $position_r
-      ));
+    $map = $this->database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['world_id', 'level_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('dungeon_id', (string) $native['dungeon_id'])
+      ->range(0, 1)
+      ->execute()->fetchAssoc();
+    if (!is_array($map) || trim((string) ($map['world_id'] ?? '')) === '') {
+      throw new \RuntimeException(sprintf('H3 %s in campaign %d has no world/level.', $position_h3, $campaign_id));
     }
-    $position_world_id = '';
-    $position_level_id = 0;
-    if ($position_h3 !== '') {
-      $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'h');
-      $query->innerJoin('dc_campaign_maps', 'd', 'd.dungeon_id = h.dungeon_id');
-      $result = $query->fields('d', ['world_id', 'level_id'])
-        ->condition('d.campaign_id', $campaign_id)
-        ->condition('h.room_id', $room_id)
-        ->condition('h.h3_index', $position_h3)
-        ->condition('h.h3_resolution', 14)
-        ->condition('h.cell_role', 'room_hex')
-        ->range(0, 2)
-        ->execute()
-        ->fetchAll(\PDO::FETCH_ASSOC);
-      if (count($result) !== 1
-        || !is_string($result[0]['world_id'] ?? NULL)
-        || trim((string) $result[0]['world_id']) === ''
-        || !is_numeric($result[0]['level_id'] ?? NULL)) {
-        throw new \RuntimeException(sprintf(
-          'Unable to resolve canonical H3 world/level for campaign %d room %s cell %s.',
-          $campaign_id,
-          $room_id,
-          $position_h3,
-        ));
-      }
-      $position_world_id = (string) $result[0]['world_id'];
-      $position_level_id = (int) $result[0]['level_id'];
-    }
-
     return [
-      'position_q' => $position_q,
-      'position_r' => $position_r,
       'position_h3' => $position_h3,
-      'position_world_id' => $position_world_id,
-      'position_level_id' => $position_level_id,
-      'last_room_id' => $room_id,
-      'location_type' => $location_type,
-      'location_ref' => $location_ref,
+      'position_world_id' => (string) $map['world_id'],
+      'position_level_id' => (int) $map['level_id'],
     ];
   }
 

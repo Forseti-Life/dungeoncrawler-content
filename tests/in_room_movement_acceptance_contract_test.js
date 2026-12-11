@@ -52,6 +52,20 @@ assert(
 );
 
 assert(
+  shellSource.includes(': 1;')
+    && shellSource.includes('maxActions = this.isLiveCombatEncounterActive()')
+    && shellSource.includes('? Math.max(0, Math.min(3, combatActionsRemaining))'),
+  'outside combat movement highlights use one normal movement-rate click'
+);
+
+assert(
+  shellSource.includes('h3_index_res14')
+    && shellSource.includes('const serverH3')
+    && shellSource.includes('payload.placement.h3_index_res14 = projectedH3'),
+  'native placement projection retains R14 H3 as authority'
+);
+
+assert(
   mapArtifactsSource.includes("display_name: 'Burasco'")
     && mapArtifactsSource.includes("display_name: 'Mimi'")
     && mapArtifactsSource.includes("name: 'Burasco'")

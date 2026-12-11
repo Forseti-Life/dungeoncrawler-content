@@ -65,6 +65,7 @@ async function testLaunchActorAuthority() {
   const shell = {
     launchCharacter: actor,
     characterData: actor,
+    canvas: { app: { findHexByCoords: () => ({ roomHexData: { hex_id: '8e754e64992d6df', is_visible: true } }) } },
     resolveCampaignId: () => 1,
     resolveActiveRoomId: () => 'room',
     updateLaunchLocationContext: (...args) => calls.push(['location', ...args]),
@@ -155,8 +156,8 @@ async function testLaunchActorAuthority() {
       'runtime hydration can use the server actor position without invented coordinates');
     await load.call(loader, { room_id: 'room', start_q: 0, start_r: -2 });
     const explicitParams = new URL(requestedUrl, 'http://localhost').searchParams;
-    assert(explicitParams.get('start_q') === '0' && explicitParams.get('start_r') === '-2',
-      'explicit integer coordinates, including zero, remain supported');
+    assert(!explicitParams.has('start_q') && !explicitParams.has('start_r'),
+      'runtime hydration never treats legacy integer coordinates as authority');
     loader.mapVisualState = { map_meta: { h3_scope: { display_resolution: 9 } } };
     global.fetch = async (url) => {
       requestedUrl = url;
@@ -175,13 +176,6 @@ async function testLaunchActorAuthority() {
     await load.call(loader, { room_id: 'room', display_resolution: 14 });
     assert(new URL(requestedUrl, 'http://localhost').searchParams.get('display_resolution') === '14',
       'explicit resolution changes are sent to the server for acceptance');
-    let rejected = false;
-    try {
-      await load.call(loader, { start_q: 1 });
-    } catch (error) {
-      rejected = error.message.includes('both integer start coordinates');
-    }
-    assert(rejected, 'incomplete runtime coordinates are rejected');
     assert(source.includes('delete runtimeBundleQuery.start_q;')
       && source.includes('delete runtimeBundleQuery.start_r;'),
     'post-transition hydration requests the authoritative actor position');

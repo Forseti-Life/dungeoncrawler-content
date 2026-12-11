@@ -79,7 +79,7 @@ trait RoomChatServiceSensoryScopeTrait {
     int $character_id
   ): string {
     $row = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['location_ref', 'last_room_id'])
+      ->fields('c', ['position_h3'])
       ->condition('campaign_id', $campaign_id)
       ->condition('id', $character_id)
       ->condition('is_active', 1)
@@ -94,10 +94,9 @@ trait RoomChatServiceSensoryScopeTrait {
         )
       );
     }
-    $room_id = trim((string) ($row['location_ref'] ?? ''));
-    if ($room_id === '') {
-      $room_id = trim((string) ($row['last_room_id'] ?? ''));
-    }
+    $h3 = strtolower(trim((string) ($row['position_h3'] ?? '')));
+    $native = $h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3) : NULL;
+    $room_id = is_array($native) ? (string) $native['room_id'] : '';
     if ($room_id === '') {
       throw new \OutOfBoundsException(sprintf(
         'room_chat_character_not_positioned:%d:%d',
@@ -565,10 +564,7 @@ trait RoomChatServiceSensoryScopeTrait {
           'type',
           'role',
           'instance_id',
-          'location_ref',
-          'last_room_id',
-          'position_q',
-          'position_r',
+          'position_h3',
           'state_data',
         ])
         ->condition('campaign_id', $campaign_id)
@@ -593,25 +589,32 @@ trait RoomChatServiceSensoryScopeTrait {
             $ref
           ));
         }
-        $position = is_array($state['position'] ?? NULL)
-          ? $state['position']
-          : [];
-        if (!is_numeric($position['q'] ?? NULL)
-          && is_numeric($row['position_q'] ?? NULL)) {
-          $position['q'] = (int) $row['position_q'];
+        $h3 = strtolower(trim((string) (
+          $row['position_h3']
+          ?? $state['placement']['h3_index_res14']
+          ?? ''
+        )));
+        $position = NULL;
+        foreach ((array) ($dungeon_data['rooms'] ?? []) as $room) {
+          if (!is_array($room)) {
+            continue;
+          }
+          foreach ((array) ($room['hexes'] ?? []) as $hex) {
+            if (!is_array($hex)) {
+              continue;
+            }
+            if (strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? ''))) === $h3
+              && is_numeric($hex['q'] ?? NULL) && is_numeric($hex['r'] ?? NULL)) {
+              $position = ['q' => (int) $hex['q'], 'r' => (int) $hex['r']];
+              break 2;
+            }
+          }
         }
-        if (!is_numeric($position['r'] ?? NULL)
-          && is_numeric($row['position_r'] ?? NULL)) {
-          $position['r'] = (int) $row['position_r'];
-        }
-        if (!is_numeric($position['q'] ?? NULL)
-          || !is_numeric($position['r'] ?? NULL)) {
+        if (!is_array($position)) {
           continue;
         }
-        $room_id = trim((string) ($row['location_ref'] ?? ''));
-        if ($room_id === '') {
-          $room_id = trim((string) ($row['last_room_id'] ?? ''));
-        }
+        $native = $h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3) : NULL;
+        $room_id = is_array($native) ? (string) $native['room_id'] : '';
         $conditions = (array) ($state['conditions'] ?? []);
         $condition_lookup = array_fill_keys(
           $this->roomChatConditionNames($conditions),

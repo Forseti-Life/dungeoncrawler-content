@@ -423,9 +423,12 @@ export class EncounterSystem {
         return;
       }
 
-      const targetQ = Number(button.dataset.targetQ);
-      const targetR = Number(button.dataset.targetR);
-      const hasTargetHex = Number.isFinite(targetQ) && Number.isFinite(targetR);
+      const targetH3 = String(
+        button.dataset.targetH3
+        || context?.selectedHex?.hex_id
+        || context?.selectedHex?.h3_index_res14
+        || ''
+      ).trim().toLowerCase();
       const targetEntityId = button.dataset.targetEntityId || '';
       const targetName = button.dataset.targetName || 'target';
       let targetEntity = null;
@@ -436,36 +439,23 @@ export class EncounterSystem {
           return String(entity?.id || '') === targetEntityId || instanceId === targetEntityId;
         }) || null;
       }
-      if (!targetEntity && hasTargetHex && hexmap.getLiveEntitiesAtHex) {
-        targetEntity = hexmap.getLiveEntitiesAtHex(targetQ, targetR)?.[0] || null;
-      }
-
       if (targetEntity) {
         hexmap.selectEntity?.(actor);
         this.showEntityInfo(targetEntity);
       }
-
-      if (!hasTargetHex) {
-        this._appendChatLine('System', `Inspect ${targetName} in the room view or on the map for more detail.`, 'system');
+      if (!targetH3) {
+        this._appendChatLine('System', `Inspect ${targetName} using an H3 target location.`, 'system');
         return;
       }
-
-      hexmap.refreshSelectedHexContents?.(targetQ, targetR);
-
-      const actorPos = actor.getComponent?.('PositionComponent');
-      const distance = actorPos && hexmap.movementSystem?.hexDistance
-        ? hexmap.movementSystem.hexDistance(actorPos.q, actorPos.r, targetQ, targetR)
-        : null;
-
-      if (distance !== null && distance > 1) {
-        this._appendChatLine('System', `${targetName} is in hex (${targetQ}, ${targetR}). Move adjacent to use ${button.dataset.actionLabel || 'that interaction'}.`, 'system');
+      const targetRef = String(targetEntity?.dcEntityRef || targetEntity?.dcEntityInstanceId || targetEntityId || '').trim();
+      const coordinator = context.hexmap?.gameCoordinator || null;
+      if (!coordinator?.api) {
+        this._appendChatLine('System', `No authoritative interaction coordinator is available for ${targetName}.`, 'system');
         return;
       }
-
-      const interacted = hexmap.performInteractAtHex(actor, targetQ, targetR, targetEntity || undefined);
-      if (!interacted) {
-        this._appendChatLine('System', `No direct interaction resolved for ${targetName}. Inspect it or move closer if needed.`, 'system');
-      }
+      await this._sendCoordinatorActionWithResync(coordinator, 'interact', context.actorRef, {
+        target_h3: targetH3,
+      }, targetRef ? { target: targetRef } : {});
     } finally {
       this._endActionRailRequest(button);
     }
@@ -555,23 +545,20 @@ export class EncounterSystem {
         return;
       }
 
-      let targetQ = Number(button?.dataset?.targetQ);
-      let targetR = Number(button?.dataset?.targetR);
-      if (!Number.isFinite(targetQ) || !Number.isFinite(targetR)) {
-        const selectedHex = this.stateManager?.get?.('selectedHex') || null;
-        targetQ = Number(selectedHex?.q);
-        targetR = Number(selectedHex?.r);
-      }
-      if (!Number.isFinite(targetQ) || !Number.isFinite(targetR)) {
-        this._appendChatLine('System', `${actionType} requires a selected destination hex on the map.`, 'system');
+      const selectedHex = this.stateManager?.get?.('selectedHex') || null;
+      const targetH3 = String(
+        button?.dataset?.targetH3
+        || selectedHex?.hex_id
+        || selectedHex?.h3_index_res14
+        || ''
+      ).trim().toLowerCase();
+      if (!targetH3) {
+        this._appendChatLine('System', `${actionType} requires a selected destination H3 hex on the map.`, 'system');
         return;
       }
 
       const result = await this._sendCoordinatorActionWithResync(coordinator, actionType, actorRef, {
-        target_hex: {
-          q: Number(targetQ),
-          r: Number(targetR),
-        },
+        target_h3: targetH3,
       });
       if (!result?.success) {
         this._appendChatLine('System', result?.error || result?.result?.error || `Unable to resolve ${actionType}.`, 'system');
@@ -695,30 +682,17 @@ export class EncounterSystem {
     return targetRef;
   }
 
-  _resolveButtonTargetHex(context, button) {
+  _resolveButtonTargetH3(context, button) {
     const targets = this._resolveButtonTargets(context, button);
     const primaryTarget = targets[0] || null;
-    if (primaryTarget?.target_hex && Number.isFinite(Number(primaryTarget.target_hex.q)) && Number.isFinite(Number(primaryTarget.target_hex.r))) {
-      return {
-        q: Number(primaryTarget.target_hex.q),
-        r: Number(primaryTarget.target_hex.r),
-      };
-    }
-    let q = Number(button?.dataset?.targetQ);
-    let r = Number(button?.dataset?.targetR);
-    if (!Number.isFinite(q) || !Number.isFinite(r)) {
-      q = Number(button?.dataset?.areaOriginQ);
-      r = Number(button?.dataset?.areaOriginR);
-    }
-    if (!Number.isFinite(q) || !Number.isFinite(r)) {
-      const selectedHex = context?.selectedHex || context?.hexmap?.stateManager?.get?.('selectedHex') || null;
-      q = Number(selectedHex?.q);
-      r = Number(selectedHex?.r);
-    }
-    if (!Number.isFinite(q) || !Number.isFinite(r)) {
-      return null;
-    }
-    return { q: Number(q), r: Number(r) };
+    const targetH3 = String(
+      primaryTarget?.target_h3
+      || button?.dataset?.targetH3
+      || context?.selectedHex?.hex_id
+      || context?.selectedHex?.h3_index_res14
+      || ''
+    ).trim().toLowerCase();
+    return targetH3 || null;
   }
 
   _hasResolvedActionTarget(context, button) {
@@ -729,12 +703,7 @@ export class EncounterSystem {
     if (targetRef) {
       return true;
     }
-    const targetRoomId = String(button?.dataset?.targetRoomId || '').trim();
-    if (targetRoomId) {
-      return true;
-    }
-    const hex = this._resolveButtonTargetHex(context, button);
-    return Boolean(hex);
+    return Boolean(this._resolveButtonTargetH3(context, button));
   }
 
   _resolveButtonTargets(context, button) {
@@ -757,37 +726,17 @@ export class EncounterSystem {
 
     const targetRef = String(button?.dataset?.targetRef || '').trim();
     const targetEntityId = String(button?.dataset?.targetEntityId || button?.dataset?.targetId || '').trim();
-    const targetRoomId = String(button?.dataset?.targetRoomId || '').trim();
-    const targetHex = this._resolveButtonTargetHexLegacy(context, button);
-    if (!targetRef && !targetEntityId && !targetRoomId && !targetHex) {
+    const targetH3 = this._resolveButtonTargetH3(context, button);
+    if (!targetRef && !targetEntityId && !targetH3) {
       return [];
     }
     return [this._normalizeResolvedTarget({
-      target_kind: targetRoomId ? 'room' : (targetRef || targetEntityId ? 'entity' : 'hex'),
-      target_ref: targetRef || targetRoomId || null,
+      target_kind: targetRef || targetEntityId ? 'entity' : 'hex',
+      target_ref: targetRef || null,
       target_entity_id: targetEntityId || null,
-      target_room_id: targetRoomId || null,
-      target_hex: targetHex || null,
+      target_h3: targetH3,
       target_label: String(button?.dataset?.targetName || button?.dataset?.targetRoomName || '').trim() || null,
     })].filter(Boolean);
-  }
-
-  _resolveButtonTargetHexLegacy(context, button) {
-    let q = Number(button?.dataset?.targetQ);
-    let r = Number(button?.dataset?.targetR);
-    if (!Number.isFinite(q) || !Number.isFinite(r)) {
-      q = Number(button?.dataset?.areaOriginQ);
-      r = Number(button?.dataset?.areaOriginR);
-    }
-    if (!Number.isFinite(q) || !Number.isFinite(r)) {
-      const selectedHex = context?.selectedHex || context?.hexmap?.stateManager?.get?.('selectedHex') || null;
-      q = Number(selectedHex?.q);
-      r = Number(selectedHex?.r);
-    }
-    if (!Number.isFinite(q) || !Number.isFinite(r)) {
-      return null;
-    }
-    return { q: Number(q), r: Number(r) };
   }
 
   _normalizeResolvedTarget(entry) {
@@ -797,18 +746,12 @@ export class EncounterSystem {
     const targetKind = String(entry.target_kind || entry.targetKind || 'entity').trim().toLowerCase();
     const targetRef = String(entry.target_ref || entry.targetRef || '').trim() || null;
     const targetEntityId = String(entry.target_entity_id || entry.targetEntityId || '').trim() || null;
-    const targetRoomId = String(entry.target_room_id || entry.targetRoomId || '').trim() || null;
-    const q = Number(entry?.target_hex?.q ?? entry?.targetHex?.q);
-    const r = Number(entry?.target_hex?.r ?? entry?.targetHex?.r);
-    const targetHex = Number.isFinite(q) && Number.isFinite(r)
-      ? { q: Number(q), r: Number(r) }
-      : null;
+    const targetH3 = String(entry.target_h3 || entry.targetH3 || '').trim().toLowerCase() || null;
     return {
       target_kind: targetKind || 'entity',
       target_ref: targetRef,
       target_entity_id: targetEntityId,
-      target_room_id: targetRoomId,
-      target_hex: targetHex,
+      target_h3: targetH3,
       target_label: String(entry.target_label || entry.targetLabel || '').trim() || null,
     };
   }
@@ -846,10 +789,10 @@ export class EncounterSystem {
 
       const targetRequired = options?.targetRequired !== false;
       const targetRef = this._resolveButtonTargetRef(context, button);
-      const targetHex = this._resolveButtonTargetHex(context, button);
+      const targetH3 = this._resolveButtonTargetH3(context, button);
       const targets = this._resolveButtonTargets(context, button);
       const targetSelection = this._resolveTargetSelectionContract(button);
-      if (targetRequired && !targetRef && !targetHex) {
+      if (targetRequired && !targetRef && !targetH3) {
         this._appendChatLine('System', options?.missingTargetMessage || `${actionType} requires a selected target on the map.`, 'system');
         return;
       }
@@ -857,7 +800,7 @@ export class EncounterSystem {
       const params = {
         action_cost: getActionRailCost(button?.dataset?.actionCost, 1),
         targeting_mode: String(button?.dataset?.targeting || '').trim() || undefined,
-        target_hex: targetHex || undefined,
+        target_h3: targetH3 || undefined,
         targets: targets.length > 0 ? targets : undefined,
         ...targetSelection,
       };
@@ -940,10 +883,9 @@ export class EncounterSystem {
     const targetRequired = button.dataset.targetRequired === '1';
     const targetingMode = String(button.dataset.targeting || 'contextual').trim().toLowerCase();
     const selectedTargetRef = this._resolveButtonTargetRef(context, button);
-    const targetHex = this._resolveButtonTargetHex(context, button);
+    const targetH3 = this._resolveButtonTargetH3(context, button);
     const targets = this._resolveButtonTargets(context, button);
     const targetSelection = this._resolveTargetSelectionContract(button);
-    const targetRoomId = String(button?.dataset?.targetRoomId || '').trim();
     const labelBase = skillName || 'skill action';
     const label = `${labelBase}${Number.isFinite(skillModifier) ? ` (${skillModifier >= 0 ? '+' : ''}${skillModifier})` : ''}`;
 
@@ -973,8 +915,7 @@ export class EncounterSystem {
         skill_name: skillName,
         skill_bonus: Number.isFinite(skillModifier) ? skillModifier : null,
         targeting_mode: targetingMode,
-        target_hex: targetHex || undefined,
-        target_room_id: targetRoomId || undefined,
+        target_h3: targetH3 || undefined,
         targets: targets.length > 0 ? targets : undefined,
         ...targetSelection,
       }, (targetRequired && selectedTargetRef) ? { target: selectedTargetRef } : {});
@@ -1010,8 +951,7 @@ export class EncounterSystem {
           targetingMode,
           targetRef: selectedTargetRef || null,
           targets,
-          targetHex: targetHex || null,
-          targetRoomId: targetRoomId || null,
+          targetH3: targetH3 || null,
           targetSelection,
         },
         campaignId: runtimeContext.campaignId || null,
@@ -1060,14 +1000,10 @@ export class EncounterSystem {
       targetRequired: button.dataset.targetRequired === '1',
     };
     const selectedTargetRef = this._resolveButtonTargetRef(context, button);
-    const targetHex = this._resolveButtonTargetHex(context, button);
+    const targetH3 = this._resolveButtonTargetH3(context, button);
     const targets = this._resolveButtonTargets(context, button);
     const targetSelection = this._resolveTargetSelectionContract(button);
-    const targetRoomId = String(button?.dataset?.targetRoomId || '').trim();
     const spellTargetRef = selectedTargetRef;
-    const spellTargetHex = payload.targeting === 'self_area'
-      ? null
-      : targetHex;
     const damageTypeSelect = button
       ?.closest?.('.action-rail__entry')
       ?.querySelector?.('[data-spell-damage-type]');
@@ -1161,11 +1097,7 @@ export class EncounterSystem {
       return;
     }
     if (hasDestinationInput) {
-      spellRuntimeContext = {
-        ...(spellRuntimeContext || {}),
-        destination_hex: { q: destinationQ, r: destinationR },
-        destination_room_id: targetRoomId || context.runtimeContext?.activeRoomId || context.runtimeContext?.roomId || '',
-      };
+      throw new Error('Campaign item spell destinations require targetH3; q/r destination input is removed.');
     }
     console.info('[EncounterSystem] cast_spell prepared payload', {
       actorRef: context.actorRef || null,
@@ -1177,8 +1109,7 @@ export class EncounterSystem {
       targeting: payload.targeting,
       targetRequired: payload.targetRequired,
       targetRef: spellTargetRef || null,
-      targetHex: spellTargetHex || null,
-      targetRoomId: targetRoomId || null,
+      targetH3: targetH3 || null,
       targets,
       targetSelection,
     });
@@ -1206,8 +1137,7 @@ export class EncounterSystem {
         area_shape: selectedAreaShape || undefined,
         direction: selectedAreaDirection || undefined,
         character_id: context.characterId,
-        target_hex: spellTargetHex || undefined,
-        target_room_id: targetRoomId || undefined,
+        target_h3: targetH3 || undefined,
         targets: targets.length > 0 ? targets : undefined,
         spell_runtime_context: spellRuntimeContext,
         ...targetSelection,
@@ -1274,8 +1204,7 @@ export class EncounterSystem {
             area_shape: selectedAreaShape || undefined,
             direction: selectedAreaDirection || undefined,
             character_id: context.characterId,
-            target_hex: spellTargetHex || undefined,
-            target_room_id: targetRoomId || undefined,
+            target_h3: targetH3 || undefined,
             targets: targets.length > 0 ? targets : undefined,
             spell_runtime_context: spellRuntimeContext,
             ...targetSelection,
@@ -1406,9 +1335,7 @@ export class EncounterSystem {
         {
           spell_id: spellId,
           action_cost: 1,
-          ...(qInput && rInput ? {
-            target_hex: { q, r },
-          } : {}),
+          target_h3: this._resolveButtonTargetH3(context, button),
           ...(Object.keys(spellRuntimeContext).length > 0
             ? { spell_runtime_context: spellRuntimeContext }
             : {}),
@@ -1603,10 +1530,9 @@ export class EncounterSystem {
     const targetRequired = button.dataset.targetRequired === '1';
     const targetingMode = String(button.dataset.targeting || 'contextual').trim().toLowerCase();
     const selectedTargetRef = this._resolveButtonTargetRef(context, button);
-    const targetHex = this._resolveButtonTargetHex(context, button);
+    const targetH3 = this._resolveButtonTargetH3(context, button);
     const targets = this._resolveButtonTargets(context, button);
     const targetSelection = this._resolveTargetSelectionContract(button);
-    const targetRoomId = String(button?.dataset?.targetRoomId || '').trim();
     const characterId = Number(context.characterId || 0) || 0;
 
     if (!characterId) {
@@ -1631,8 +1557,7 @@ export class EncounterSystem {
         feat_name: featName,
         character_id: characterId,
         targeting_mode: targetingMode,
-        target_hex: targetHex || undefined,
-        target_room_id: targetRoomId || undefined,
+        target_h3: targetH3 || undefined,
         targets: targets.length > 0 ? targets : undefined,
         ...targetSelection,
       }, (targetRequired && selectedTargetRef) ? { target: selectedTargetRef } : {});
@@ -1668,8 +1593,7 @@ export class EncounterSystem {
           targetingMode,
           targetRef: selectedTargetRef || null,
           targets,
-          targetHex: targetHex || null,
-          targetRoomId: targetRoomId || null,
+          targetH3: targetH3 || null,
           targetSelection,
         },
         campaignId: runtimeContext.campaignId || null,
@@ -1703,10 +1627,9 @@ export class EncounterSystem {
     const targetRequired = button.dataset.targetRequired === '1';
     const targetingMode = String(button.dataset.targeting || 'self_or_target').trim().toLowerCase();
     const selectedTargetRef = this._resolveButtonTargetRef(context, button);
-    const targetHex = this._resolveButtonTargetHex(context, button);
+    const targetH3 = this._resolveButtonTargetH3(context, button);
     const targets = this._resolveButtonTargets(context, button);
     const targetSelection = this._resolveTargetSelectionContract(button);
-    const targetRoomId = String(button?.dataset?.targetRoomId || '').trim();
     let item = null;
     if (itemPayloadRaw !== '') {
       try {
@@ -1748,8 +1671,7 @@ export class EncounterSystem {
       action_cost: actionCost,
       character_id: characterId,
       targeting_mode: targetingMode,
-      target_hex: targetHex || undefined,
-      target_room_id: targetRoomId || undefined,
+      target_h3: targetH3 || undefined,
       targets: targets.length > 0 ? targets : undefined,
       ...targetSelection,
       item,

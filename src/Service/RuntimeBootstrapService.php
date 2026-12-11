@@ -154,7 +154,7 @@ class RuntimeBootstrapService {
         $active_room_id = $runtime_active_room_id;
       }
       if ($active_room_id === '') {
-        $active_room_id = trim((string) ($runtime_row['last_room_id'] ?? ''));
+        $active_room_id = $this->resolveRuntimeRowRoomId((int) ($runtime_row['campaign_id'] ?? $campaign_id), $runtime_row);
       }
       if ($active_room_id === '') {
         $rooms = is_array($dungeon_data['rooms'] ?? NULL) ? $dungeon_data['rooms'] : [];
@@ -424,7 +424,7 @@ class RuntimeBootstrapService {
     ));
     if ($expected_room_id === '' && $runtime_character_id !== NULL && $runtime_character_id > 0) {
       $runtime_row = $this->loadRuntimeCharacterRow($campaign_id, $runtime_character_id);
-      $runtime_row_room_id = trim((string) ($runtime_row['last_room_id'] ?? ''));
+      $runtime_row_room_id = $this->resolveRuntimeRowRoomId($campaign_id, $runtime_row);
       if ($runtime_row_room_id !== '') {
         $expected_room_id = $runtime_row_room_id;
       }
@@ -641,9 +641,18 @@ class RuntimeBootstrapService {
     return $campaign;
   }
 
+  private function resolveRuntimeRowRoomId(int $campaign_id, array $row): string {
+    $h3 = strtolower(trim((string) ($row['position_h3'] ?? '')));
+    if ($campaign_id <= 0 || $h3 === '') {
+      return '';
+    }
+    $native = (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3);
+    return is_array($native) ? (string) $native['room_id'] : '';
+  }
+
   protected function loadRuntimeCharacterRow(int $campaign_id, int $runtime_character_id): array {
     $row = $this->database->select('dc_campaign_characters', 'cc')
-      ->fields('cc', ['id', 'campaign_id', 'instance_id', 'last_room_id', 'type', 'status'])
+      ->fields('cc', ['id', 'campaign_id', 'instance_id', 'position_h3', 'type', 'status'])
       ->condition('id', $runtime_character_id)
       ->condition('campaign_id', $campaign_id)
       ->range(0, 1)
@@ -726,7 +735,7 @@ class RuntimeBootstrapService {
       return $this->loadLatestDungeonRowByDungeonId($campaign_id, $runtime_dungeon_id);
     }
 
-    $expected_room_id = trim((string) ($runtime_row['last_room_id'] ?? ''));
+    $expected_room_id = $this->resolveRuntimeRowRoomId($campaign_id, $runtime_row);
     if ($expected_room_id === '') {
       $expected_room_id = trim((string) ($init['runtime_active_room_id'] ?? $context['runtime_active_room_id'] ?? ''));
     }

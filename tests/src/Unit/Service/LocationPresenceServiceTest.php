@@ -79,19 +79,19 @@ class LocationPresenceServiceTest extends UnitTestCase {
     ];
     $perception = new SensoryPerceptionService();
 
-    $near = $perception->perceptionScope(['position_q' => 0, 'position_r' => 0], $room, 5);
+    $near = $perception->perceptionScope(['position_h3' => '8e754e64992d6df'], $room, 5);
     $this->assertEqualsCanonicalizing(['surface-1', 'tpl_city', 'street_ground', 'cellar_nook'], $near['location_ids']);
     $this->assertNotContains('3:1', $near['hex_keys']);
 
     // 2:0 is only reachable through the bar counter hex 1:0.
-    $past_counter = $perception->perceptionScope(['position_q' => 0, 'position_r' => 0], $room, 10);
+    $past_counter = $perception->perceptionScope(['position_h3' => '8e754e64992d6df'], $room, 10);
     $this->assertContains('2:0', $past_counter['hex_keys']);
 
-    $standing = $perception->standingLocationIds(['position_q' => 3, 'position_r' => 1], $room);
+    $standing = $perception->standingLocationIds(['position_h3' => '8e754e64992d6df'], $room);
     $this->assertEqualsCanonicalizing(['surface-1', 'tpl_city', 'cellar_nook'], $standing);
 
     // Walls at q 1..2 block the direct line; 15 ft around them is too short.
-    $inside = $perception->perceptionScope(['position_q' => 0, 'position_r' => 1], $room, 15);
+    $inside = $perception->perceptionScope(['position_h3' => '8e754e64992d6df'], $room, 15);
     $this->assertNotContains('3:1', $inside['hex_keys']);
   }
 

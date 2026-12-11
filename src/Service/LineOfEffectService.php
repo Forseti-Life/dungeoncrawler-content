@@ -3,6 +3,7 @@
 namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\dungeoncrawler_content\Service\HexUtilityService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
  * Checks Line of Effect (LoE) and Line of Sight (LoS) between hex positions.
@@ -51,14 +52,19 @@ class LineOfEffectService {
    *   TRUE if line of effect exists; FALSE if a solid obstacle intervenes.
    */
   public function hasLineOfEffect(array $from, array $to, array $terrain_obstacles): bool {
-    $line = $this->hexUtility->getLine($from, $to);
-    $solid_set = $this->buildSolidSet($terrain_obstacles);
-
-    // Skip first and last hex (origin/destination positions).
-    $intermediate = array_slice($line, 1, count($line) - 2);
-    foreach ($intermediate as $hex) {
-      $key = $hex['q'] . ',' . $hex['r'];
-      if (isset($solid_set[$key])) {
+    $from_h3 = strtolower(trim((string) (
+      $from['h3_index_res14'] ?? $from['h3_index'] ?? $from['position_h3'] ?? ''
+    )));
+    $to_h3 = strtolower(trim((string) (
+      $to['h3_index_res14'] ?? $to['h3_index'] ?? $to['position_h3'] ?? ''
+    )));
+    if ($from_h3 === '' || $to_h3 === '') {
+      throw new \InvalidArgumentException('Line of effect requires canonical source and target H3 positions.');
+    }
+    $solid_set = $this->buildSolidH3Set($terrain_obstacles);
+    $distance = H3SpatialHelper::h3GridDistance($from_h3, $to_h3);
+    foreach (H3SpatialHelper::h3GridDisk($from_h3, $distance) as $h3) {
+      if ($h3 !== $from_h3 && $h3 !== $to_h3 && isset($solid_set[$h3])) {
         return FALSE;
       }
     }
@@ -76,10 +82,10 @@ class LineOfEffectService {
    *   (concealed/hidden conditions handle that separately via flat checks).
    *
    * @param array $attacker
-   *   Participant with 'position_q', 'position_r', and optionally
+   *   Participant with 'position_h3', and optionally
    *   'has_darkvision' (bool).
    * @param array $target
-   *   Participant with 'position_q', 'position_r'.
+   *   Participant with 'position_h3'.
    * @param string $lighting
    *   Lighting condition: 'bright_light'|'dim_light'|'darkness'.
    * @param array $terrain_obstacles
@@ -94,14 +100,8 @@ class LineOfEffectService {
       return FALSE;
     }
 
-    $from = [
-      'q' => (int) ($attacker['position_q'] ?? 0),
-      'r' => (int) ($attacker['position_r'] ?? 0),
-    ];
-    $to = [
-      'q' => (int) ($target['position_q'] ?? 0),
-      'r' => (int) ($target['position_r'] ?? 0),
-    ];
+    $from = ['position_h3' => strtolower(trim((string) ($attacker['position_h3'] ?? '')))];
+    $to = ['position_h3' => strtolower(trim((string) ($target['position_h3'] ?? '')))];
 
     // LoS uses the same solid-obstacle check as LoE (req 2132).
     return $this->hasLineOfEffect($from, $to, $terrain_obstacles);
@@ -112,12 +112,16 @@ class LineOfEffectService {
    *
    * Semi-solid obstacles are excluded — they never block LoE or LoS.
    */
-  private function buildSolidSet(array $terrain_obstacles): array {
+  private function buildSolidH3Set(array $terrain_obstacles): array {
     $set = [];
     foreach ($terrain_obstacles as $obs) {
       if (!empty($obs['is_solid']) && empty($obs['is_semi_solid'])) {
-        $key = ((int) $obs['q']) . ',' . ((int) $obs['r']);
-        $set[$key] = TRUE;
+        $h3 = strtolower(trim((string) (
+          $obs['h3_index_res14'] ?? $obs['h3_index'] ?? ''
+        )));
+        if ($h3 !== '') {
+          $set[$h3] = TRUE;
+        }
       }
     }
     return $set;

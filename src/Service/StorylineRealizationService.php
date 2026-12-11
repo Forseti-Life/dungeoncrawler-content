@@ -1918,14 +1918,13 @@ class StorylineRealizationService {
       'hp_max' => max(1, (int) ($fields['hit_points'] ?? 1)),
       'armor_class' => max(10, (int) ($fields['armor_class'] ?? 10)),
       'experience_points' => (int) ($existing['experience_points'] ?? 0),
-      'position_q' => (int) ($existing['position_q'] ?? 0),
-      'position_r' => (int) ($existing['position_r'] ?? 0),
       'position_h3' => strtolower(trim((string) (
         $fields['position_h3']
         ?? $existing['position_h3']
         ?? ''
       ))),
-      'last_room_id' => $location_type === 'room' ? $location_ref : (string) ($existing['last_room_id'] ?? ''),
+      'position_world_id' => (string) ($fields['position_world_id'] ?? $existing['position_world_id'] ?? ''),
+      'position_level_id' => (int) ($fields['position_level_id'] ?? $existing['position_level_id'] ?? 0),
       'instance_id' => $instance_id,
       'type' => 'npc',
       'character_data' => json_encode($character_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
@@ -1934,8 +1933,6 @@ class StorylineRealizationService {
       'uid' => (int) ($existing['uid'] ?? 0),
       'role' => $role,
       'lifecycle_state' => $role === 'merchant' ? 'campaign_merchant' : 'campaign_npc',
-      'location_type' => $location_type,
-      'location_ref' => $location_ref,
       'is_active' => (int) ($existing['is_active'] ?? 1),
       'joined' => (int) ($existing['joined'] ?? $now),
       'updated' => $now,

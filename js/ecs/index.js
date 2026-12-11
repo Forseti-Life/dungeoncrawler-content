@@ -17,11 +17,10 @@
  * 
  * ### Hot Columns (dc_campaign_characters)
  * The following hot columns provide O(1) indexed access for high-frequency game operations:
- * - **position_q**, **position_r**: Hex axial coordinates (maps to placement.hex.{q,r} and PositionComponent.q, .r)
+ * - **position_h3/world/level**: Canonical placement tuple
  * - **hp_current**, **hp_max**: Hit points (maps to character_data.hit_points and StatsComponent.currentHp, .maxHp)
  * - **armor_class**: AC for combat calculations (maps to character_data.armor_class and StatsComponent.ac)
  * - **experience_points**: XP tracking for leveling (maps to character_data.experience_points)
- * - **last_room_id**: Most recent room location (metadata tracking, not high-frequency)
  * 
  * ### Unified JSON Structures
  * 
@@ -49,7 +48,7 @@
  * 
  * | Component | Hot Columns | JSON Fields | Schema Reference |
  * |-----------|-------------|-------------|------------------|
- * | PositionComponent | position_q, position_r | placement.hex.{q,r} | entity_instance.placement.hex |
+ * | PositionComponent | position_h3/world/level | placement.h3_index_res14/world_id/level_id | entity_instance.placement |
  * | StatsComponent | hp_current, hp_max, armor_class, experience_points | character_data.{abilities, hit_points, armor_class, experience_points} | character.abilities, character.hit_points, character.armor_class, character.experience_points |
  * | CombatComponent | — | state_data.metadata.{initiative, team, inCombat} | entity_instance.state.metadata |
  * | ActionsComponent | — | state_data.metadata.{actionsRemaining, attacksMade} | entity_instance.state.metadata |
@@ -60,7 +59,7 @@
  * All components implement `toJSON()` and `fromJSON()` for serialization to these structures.
  * 
  * ### Persistence Strategy
- * - **Hot columns**: Updated on every position/HP change for fast queries (position_q/r, hp_current/max, armor_class)
+ * - **Hot columns**: Updated on every position/HP change for fast queries (position_h3/world/level, hp_current/max, armor_class)
  * - **character_data**: Updated on character sheet changes (leveling, equipment, feats); includes mirrored fields (armor_class, experience_points)
  * - **state_data**: Updated on runtime state changes (combat, movement, metadata); used for campaign instances only
  * - **Hybrid model**: Balance between indexed access (hot columns) and flexible JSON storage (character_data, state_data)
@@ -84,8 +83,7 @@
  * 
  * // Hot column values (extracted conditionally based on component data)
  * const hotColumns = {
- *   position_q: position.q,
- *   position_r: position.r,
+ *   position_h3: position.h3Index,
  *   hp_current: stats.currentHp,
  *   hp_max: stats.maxHp,
  *   armor_class: stats.ac

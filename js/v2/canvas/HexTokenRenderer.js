@@ -686,6 +686,65 @@ export class HexTokenRenderer {
     return token ? { x: token._baseX, y: token._baseY } : null;
   }
 
+  showPendingMove(entity, q, r) {
+    const token = this._tokens.get(entity?.id);
+    if (!token) return false;
+    const position = this.hexCanvas?.axialToPixel?.(Number(q), Number(r), this.hexCanvas?.config?.hexSize);
+    if (!position) return false;
+
+    if (!token._pendingMoveOrigin) {
+      token._pendingMoveOrigin = {
+        x: token.x,
+        y: token.y,
+        baseX: token._baseX,
+        baseY: token._baseY,
+        alpha: token.alpha,
+      };
+    }
+    token.x = position.x;
+    token.y = position.y;
+    token.alpha = 0.62;
+    token.zIndex = 9999;
+    token.parent?.sortChildren?.();
+
+    const oldIndicator = token.getChildByName?.('pendingMoveIndicator');
+    if (oldIndicator) token.removeChild(oldIndicator);
+    const indicator = new PIXI.Graphics();
+    indicator.name = 'pendingMoveIndicator';
+    indicator.lineStyle(4, 0xfbbf24, 1);
+    indicator.drawPolygon(this.hexCanvas._createHexPolygonPoints(
+      0,
+      0,
+      Number(this.hexCanvas?.config?.hexSize || 30) * 0.58
+    ));
+    token.addChild(indicator);
+    return true;
+  }
+
+  clearPendingMove(entity, confirmed = false) {
+    const token = this._tokens.get(entity?.id);
+    if (!token) return;
+    const indicator = token.getChildByName?.('pendingMoveIndicator');
+    if (indicator) token.removeChild(indicator);
+    const origin = token._pendingMoveOrigin || null;
+    token._pendingMoveOrigin = null;
+    token.alpha = origin?.alpha ?? 1;
+    if (confirmed) {
+      token.alpha = 1;
+      return;
+    }
+    if (origin) {
+      token.x = origin.x;
+      token.y = origin.y;
+      token._baseX = origin.baseX;
+      token._baseY = origin.baseY;
+    }
+    else {
+      this._repositionToken(entity);
+    }
+    token.parent?.sortChildren?.();
+  }
+
   /**
    * Refresh the ring highlight on a token based on current selection/turn state.
    * @param {string|number} entityId

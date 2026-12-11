@@ -767,21 +767,13 @@ class StateValidationService {
         ['id' => 'instance_id_required', 'label' => 'instance_id is required.'],
         ['id' => 'type_required', 'label' => 'type is required.'],
         ['id' => 'lifecycle_state_required', 'label' => 'lifecycle_state is required.'],
-        ['id' => 'location_type_required', 'label' => 'location_type is required.'],
-        ['id' => 'location_ref_required_by_type', 'label' => 'location_ref is required for location_type values outside global/roster.'],
-        ['id' => 'last_room_id_required_by_type', 'label' => 'last_room_id is required for location_type values outside global/roster.'],
-        ['id' => 'last_room_id_matches_location_ref_for_room', 'label' => 'room-scoped actors must keep last_room_id aligned to location_ref.'],
-        ['id' => 'start_room_required', 'label' => 'every actor must define a canonical start room id.'],
-        ['id' => 'start_room_must_resolve_to_canonical_room', 'label' => 'every actor start room must resolve to dungeoncrawler_content_rooms.room_id.'],
-        ['id' => 'start_hex_coordinates_required', 'label' => 'every actor must define integer start hex coordinates (position_q/position_r).'],
-        ['id' => 'start_hex_must_exist_in_canonical_room_layout', 'label' => 'every actor start hex must exist in the canonical room layout hex set.'],
-        ['id' => 'start_hex_requires_canonical_h3_index', 'label' => 'every actor start hex must provide canonical h3_index_res14/h3_index in room layout data.'],
+        ['id' => 'position_h3_required', 'label' => 'every actor must persist position_h3.'],
+        ['id' => 'position_world_id_required', 'label' => 'every actor must persist position_world_id.'],
+        ['id' => 'position_level_id_required', 'label' => 'every actor must persist position_level_id.'],
         ['id' => 'facing_required', 'label' => 'every actor must persist facing direction.'],
         ['id' => 'facing_h3_direction_range', 'label' => 'facing must be an H3-valid hex edge direction integer (0-5).'],
-        ['id' => 'position_h3_owned_by_start_room_sparse_cells', 'label' => 'room-scoped actor position_h3 must be owned by the actor start room in sparse res14 room-cell authority.'],
-        ['id' => 'position_h3_matches_start_qr_sparse_mapping', 'label' => 'room-scoped actor position_h3 must match sparse room-cell mapping for position_q/position_r.'],
         ['id' => 'status_allowed', 'label' => 'status must be one of: -1, 0, 1, 2.'],
-        ['id' => 'quest_giver_requires_room_scope', 'label' => 'quest_giver NPC actors must be room-scoped with location_ref and last_room_id.'],
+        ['id' => 'quest_giver_requires_h3_placement', 'label' => 'quest_giver NPC actors must persist position_h3.'],
         ['id' => 'npc_portrait_required', 'label' => 'npc actor rows must provide a portrait via portrait column or portrait image link.'],
         ['id' => 'npc_template_portrait_required', 'label' => 'npc actor rows mapped to canonical templates must have a template portrait link.'],
         ['id' => 'pc_source_character_required', 'label' => 'pc actor rows must define source_character_id when campaign_id is non-zero.'],
@@ -827,13 +819,10 @@ class StateValidationService {
         'type',
         'role',
         'lifecycle_state',
-        'location_type',
-        'location_ref',
-        'position_q',
-        'position_r',
         'position_h3',
+        'position_world_id',
+        'position_level_id',
         'facing',
-        'last_room_id',
         'status',
         'portrait',
         'character_data',
@@ -1010,24 +999,28 @@ class StateValidationService {
       $actor_type = strtolower(trim((string) ($row['type'] ?? '')));
       $actor_role = strtolower(trim((string) ($row['role'] ?? '')));
       $lifecycle_state = strtolower(trim((string) ($row['lifecycle_state'] ?? '')));
-      $location_type = strtolower(trim((string) ($row['location_type'] ?? '')));
-      $location_ref = trim((string) ($row['location_ref'] ?? ''));
-      $position_q = isset($row['position_q']) && is_numeric($row['position_q']) ? (int) $row['position_q'] : NULL;
-      $position_r = isset($row['position_r']) && is_numeric($row['position_r']) ? (int) $row['position_r'] : NULL;
       $position_h3 = strtolower(trim((string) ($row['position_h3'] ?? '')));
+      $position_world_id = trim((string) ($row['position_world_id'] ?? ''));
+      $position_level_id = isset($row['position_level_id']) && is_numeric($row['position_level_id']) ? (int) $row['position_level_id'] : NULL;
       $facing = isset($row['facing']) && is_numeric($row['facing']) ? (int) $row['facing'] : NULL;
-      $last_room_id = trim((string) ($row['last_room_id'] ?? ''));
       $status = isset($row['status']) && is_numeric($row['status']) ? (int) $row['status'] : NULL;
       $portrait = trim((string) ($row['portrait'] ?? ''));
       $actor_errors = [];
-      $location_ref_optional_types = ['global', 'roster'];
       $has_runtime_portrait_link = isset($runtime_actor_portrait_links[(string) $actor_id]);
       $has_runtime_portrait = $portrait !== '' || $has_runtime_portrait_link;
       $template_instance_id = preg_replace('/^npc_/', '', $instance_id) ?? $instance_id;
       $template_actor_id = (int) ($template_actor_id_by_instance[$template_instance_id] ?? 0);
       $template_has_portrait = $template_actor_id > 0 && isset($template_actor_portrait_links[(string) $template_actor_id]);
-      $start_room_id = $last_room_id !== '' ? $last_room_id : $location_ref;
-      $start_room_contract_id = $start_room_id;
+      $start_room_id = '';
+      $start_room_contract_id = '';
+      if ($campaign_id > 0 && $position_h3 !== '') {
+        $native = (new \Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver($this->database))
+          ->findH3($campaign_id, $position_h3);
+        if (is_array($native)) {
+          $start_room_id = (string) $native['room_id'];
+          $start_room_contract_id = $start_room_id;
+        }
+      }
       if (
         $start_room_contract_id !== ''
         && !isset($canonical_room_hex_map[$start_room_contract_id])
@@ -1038,21 +1031,7 @@ class StateValidationService {
           $start_room_contract_id = $mapped_start_room;
         }
       }
-      $start_room_hexes = $start_room_contract_id !== '' ? ($canonical_room_hex_map[$start_room_contract_id] ?? NULL) : NULL;
-      $start_room_sparse_h3 = $start_room_contract_id !== '' ? ($sparse_room_h3_map[$start_room_contract_id] ?? []) : [];
-      $start_room_sparse_qr = $start_room_contract_id !== '' ? ($sparse_room_qr_map[$start_room_contract_id] ?? []) : [];
-      $start_hex_key = ($position_q !== NULL && $position_r !== NULL) ? ($position_q . ':' . $position_r) : '';
-      $start_hex = ($start_hex_key !== '' && is_array($start_room_hexes) && isset($start_room_hexes[$start_hex_key]))
-        ? $start_room_hexes[$start_hex_key]
-        : NULL;
-      $sparse_mapped_h3_from_qr = ($start_hex_key !== '' && is_array($start_room_sparse_qr))
-        ? strtolower(trim((string) ($start_room_sparse_qr[$start_hex_key] ?? '')))
-        : '';
-      $room_scoped = !in_array($location_type, $location_ref_optional_types, TRUE);
-      $uses_runtime_room_alias = $campaign_id > 0
-        && $start_room_id !== ''
-        && $start_room_contract_id !== ''
-        && $start_room_contract_id !== $start_room_id;
+      $uses_runtime_room_alias = FALSE;
       $allow_deferred_runtime_npc_portrait = $campaign_id > 0
         && $actor_type === 'npc'
         && str_starts_with($lifecycle_state, 'campaign_');
@@ -1106,60 +1085,6 @@ class StateValidationService {
           'error' => 'lifecycle_state is required.',
         ],
         [
-          'id' => 'location_type_required',
-          'label' => 'location_type is required.',
-          'passed' => $location_type !== '',
-          'error' => 'location_type is required.',
-        ],
-        [
-          'id' => 'location_ref_required_by_type',
-          'label' => 'location_ref is required for location_type values outside global/roster.',
-          'passed' => $location_ref !== '' || in_array($location_type, $location_ref_optional_types, TRUE),
-          'error' => 'location_ref is required for location_type values outside global/roster.',
-        ],
-        [
-          'id' => 'last_room_id_required_by_type',
-          'label' => 'last_room_id is required for location_type values outside global/roster.',
-          'passed' => $last_room_id !== '' || in_array($location_type, $location_ref_optional_types, TRUE),
-          'error' => 'last_room_id is required for location_type values outside global/roster.',
-        ],
-        [
-          'id' => 'last_room_id_matches_location_ref_for_room',
-          'label' => 'room-scoped actors must keep last_room_id aligned to location_ref.',
-          'passed' => !($location_type === 'room' && $location_ref !== '' && $last_room_id !== '' && $location_ref !== $last_room_id),
-          'error' => 'room-scoped actors must keep last_room_id aligned to location_ref.',
-        ],
-        [
-          'id' => 'start_room_required',
-          'label' => 'every actor must define a canonical start room id.',
-          'passed' => $start_room_id !== '',
-          'error' => 'every actor must define a canonical start room id.',
-        ],
-        [
-          'id' => 'start_room_must_resolve_to_canonical_room',
-          'label' => 'every actor start room must resolve to dungeoncrawler_content_rooms.room_id.',
-          'passed' => $start_room_contract_id !== '' && isset($canonical_room_hex_map[$start_room_contract_id]),
-          'error' => "start room '{$start_room_id}' must resolve to dungeoncrawler_content_rooms.room_id.",
-        ],
-        [
-          'id' => 'start_hex_coordinates_required',
-          'label' => 'every actor must define integer start hex coordinates (position_q/position_r).',
-          'passed' => $position_q !== NULL && $position_r !== NULL,
-          'error' => 'every actor must define integer start hex coordinates (position_q/position_r).',
-        ],
-        [
-          'id' => 'start_hex_must_exist_in_canonical_room_layout',
-          'label' => 'every actor start hex must exist in the canonical room layout hex set.',
-          'passed' => $position_q !== NULL && $position_r !== NULL && $start_room_contract_id !== '' && $start_hex !== NULL,
-          'error' => "start hex '{$start_hex_key}' must exist in canonical room '{$start_room_contract_id}' layout_data.hexes.",
-        ],
-        [
-          'id' => 'start_hex_requires_canonical_h3_index',
-          'label' => 'every actor start hex must provide canonical h3_index_res14/h3_index in room layout data.',
-          'passed' => is_array($start_hex) && !empty($start_hex['has_canonical_h3']),
-          'error' => "start hex '{$start_hex_key}' in canonical room '{$start_room_contract_id}' must provide canonical h3_index_res14/h3_index.",
-        ],
-        [
           'id' => 'position_h3_required',
           'label' => 'every actor must persist position_h3.',
           'passed' => $position_h3 !== '',
@@ -1172,15 +1097,16 @@ class StateValidationService {
           'error' => 'position_h3 must be a canonical H3 index value.',
         ],
         [
-          'id' => 'position_h3_matches_start_hex_canonical_h3',
-          'label' => 'position_h3 must match the canonical H3 index of the actor start hex.',
-          'passed' => $uses_runtime_room_alias || (
-            is_array($start_hex)
-            && !empty($start_hex['has_canonical_h3'])
-            && $position_h3 !== ''
-            && $position_h3 === strtolower(trim((string) ($start_hex['canonical_h3'] ?? '')))
-          ),
-          'error' => "position_h3 must match canonical start-hex h3 for '{$start_hex_key}' in room '{$start_room_contract_id}'.",
+          'id' => 'position_world_id_required',
+          'label' => 'every actor must persist position_world_id.',
+          'passed' => $position_world_id !== '',
+          'error' => 'every actor must persist position_world_id.',
+        ],
+        [
+          'id' => 'position_level_id_required',
+          'label' => 'every actor must persist position_level_id.',
+          'passed' => $position_level_id !== NULL,
+          'error' => 'every actor must persist position_level_id.',
         ],
         [
           'id' => 'facing_required',
@@ -1195,42 +1121,17 @@ class StateValidationService {
           'error' => 'facing must be an H3-valid hex edge direction integer (0-5).',
         ],
         [
-          'id' => 'position_h3_owned_by_start_room_sparse_cells',
-          'label' => 'room-scoped actor position_h3 must be owned by the actor start room in sparse res14 room-cell authority.',
-          'passed' => $uses_runtime_room_alias || !$room_scoped || ($position_h3 !== '' && isset($start_room_sparse_h3[$position_h3])),
-          'error' => "position_h3 '{$position_h3}' must be owned by start room '{$start_room_contract_id}' in sparse res14 room-cell authority.",
-        ],
-        [
-          'id' => 'position_h3_matches_start_qr_sparse_mapping',
-          'label' => 'room-scoped actor position_h3 must match sparse room-cell mapping for position_q/position_r.',
-          'passed' => $uses_runtime_room_alias || !$room_scoped || (
-            $position_q !== NULL
-            && $position_r !== NULL
-            && $position_h3 !== ''
-            && $sparse_mapped_h3_from_qr !== ''
-            && $position_h3 === $sparse_mapped_h3_from_qr
-          ),
-          'error' => "position_h3 '{$position_h3}' must match sparse mapping for start hex '{$start_hex_key}' in room '{$start_room_contract_id}'.",
-        ],
-        [
           'id' => 'status_allowed',
           'label' => 'status must be one of: -1, 0, 1, 2.',
           'passed' => $status !== NULL && in_array($status, [-1, 0, 1, 2], TRUE),
           'error' => 'status must be one of: -1, 0, 1, 2.',
         ],
         [
-          'id' => 'quest_giver_requires_room_scope',
-          'label' => 'quest_giver NPC actors must be room-scoped with location_ref and last_room_id.',
-          'passed' => !(
-            $actor_type === 'npc'
-            && $actor_role === 'quest_giver'
-            && (
-              $location_type !== 'room'
-              || $location_ref === ''
-              || $last_room_id === ''
-            )
-          ),
-          'error' => 'quest_giver NPC actors must be room-scoped with location_ref and last_room_id.',
+          'id' => 'quest_giver_requires_h3_placement',
+          'label' => 'quest_giver NPC actors must persist position_h3.',
+          'passed' => !($actor_type === 'npc' && $actor_role === 'quest_giver')
+            || $position_h3 !== '',
+          'error' => 'quest_giver NPC actors must persist position_h3.',
         ],
         [
           'id' => 'npc_portrait_required',
@@ -1292,16 +1193,10 @@ class StateValidationService {
             'level' => $level,
             'status' => $status,
             'lifecycle_state' => $lifecycle_state,
-            'location_type' => $location_type,
-            'location_ref' => $location_ref,
-            'position_q' => $position_q,
-            'position_r' => $position_r,
             'position_h3' => $position_h3,
+            'position_world_id' => $position_world_id,
+            'position_level_id' => $position_level_id,
             'facing' => $facing,
-            'sparse_mapped_h3_from_qr' => $sparse_mapped_h3_from_qr,
-            'last_room_id' => $last_room_id,
-            'start_room_id' => $start_room_id,
-            'start_room_contract_id' => $start_room_contract_id,
             'portrait' => $portrait,
             'has_runtime_portrait_link' => $has_runtime_portrait_link,
             'template_actor_id' => $template_actor_id > 0 ? $template_actor_id : NULL,

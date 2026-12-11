@@ -365,8 +365,7 @@ class MonkCombatProgressionTest extends UnitTestCase {
     $match = $reflection->getMethod('featReactionTriggerMatches');
     $reactor = [
       'id' => 77,
-      'position_q' => 0,
-      'position_r' => 0,
+      'position_h3' => '8e754e64992d6df',
       'entity_ref' => json_encode([
         'stance_state' => [
           'active_stances' => [['stance_id' => 'crane-stance']],
@@ -375,7 +374,7 @@ class MonkCombatProgressionTest extends UnitTestCase {
     ];
     $encounter = ['participants' => [
       $reactor,
-      ['id' => 9, 'position_q' => 1, 'position_r' => 0],
+      ['id' => 9, 'position_h3' => '8e754e64992d6df'],
     ]];
     $this->assertTrue($match->invoke(
       $handler,

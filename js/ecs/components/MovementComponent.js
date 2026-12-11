@@ -20,8 +20,7 @@
  * - `movementModes` → state_data.metadata.movementModes (available movement types/speeds)
  * 
  * ### Hot Columns:
- * No hot columns for MovementComponent. Position tracking uses PositionComponent's
- * position_q and position_r hot columns in dc_campaign_characters table.
+ * No movement hot columns. Canonical position uses position_h3/world/level.
  * 
  * ### Schema References:
  * - entity_instance.schema.json: state.metadata (extensible object)

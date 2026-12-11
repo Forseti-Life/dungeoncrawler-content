@@ -1680,15 +1680,6 @@ class SpellEffectResolverService {
       }
       if (($materialized['kind'] ?? '') === 'forced_movement') {
         $movement_target = $target;
-        if (!is_numeric($movement_target['position_q'] ?? NULL)
-          && is_array($movement_target['hex'] ?? NULL)) {
-          $movement_target['position_q'] = (int) (
-            $movement_target['hex']['q'] ?? 0
-          );
-          $movement_target['position_r'] = (int) (
-            $movement_target['hex']['r'] ?? 0
-          );
-        }
         $materialized = $this->materializeForcedMovement(
           $materialized,
           $source,
@@ -2483,6 +2474,56 @@ class SpellEffectResolverService {
     return $mutation;
   }
 
+  private function resolveH3PresentationHex(array $dungeon_data, string $h3): array {
+    if ($h3 === '') {
+      throw new \RuntimeException('Forced movement requires canonical H3 positions.');
+    }
+    foreach ((array) ($dungeon_data['rooms'] ?? []) as $room) {
+      if (!is_array($room)) {
+        continue;
+      }
+      foreach ((array) ($room['hexes'] ?? []) as $hex) {
+        if (!is_array($hex)) {
+          continue;
+        }
+        if (strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? ''))) === $h3) {
+          $q = $hex['q'] ?? NULL;
+          $r = $hex['r'] ?? NULL;
+          if (is_numeric($q) && is_numeric($r)) {
+            return ['q' => (int) $q, 'r' => (int) $r];
+          }
+        }
+      }
+    }
+    throw new \RuntimeException(sprintf('Forced movement H3 %s is not present in dungeon geometry.', $h3));
+  }
+
+  private function resolvePresentationHexH3(array $dungeon_data, array $hex): string {
+    $q = $hex['q'] ?? NULL;
+    $r = $hex['r'] ?? NULL;
+    if (!is_numeric($q) || !is_numeric($r)) {
+      throw new \RuntimeException('Forced movement result has no presentation hex.');
+    }
+    foreach ((array) ($dungeon_data['rooms'] ?? []) as $room) {
+      if (!is_array($room)) {
+        continue;
+      }
+      foreach ((array) ($room['hexes'] ?? []) as $room_hex) {
+        if (!is_array($room_hex)) {
+          continue;
+        }
+        if ((int) ($room_hex['q'] ?? PHP_INT_MIN) === (int) $q
+          && (int) ($room_hex['r'] ?? PHP_INT_MIN) === (int) $r) {
+          $h3 = strtolower(trim((string) ($room_hex['h3_index_res14'] ?? $room_hex['h3_index'] ?? '')));
+          if ($h3 !== '') {
+            return $h3;
+          }
+        }
+      }
+    }
+    throw new \RuntimeException(sprintf('Forced movement result hex %d:%d has no H3 index.', (int) $q, (int) $r));
+  }
+
   /**
    * Resolve a declarative forced-movement request against canonical geometry.
    *
@@ -2509,13 +2550,12 @@ class SpellEffectResolverService {
         "Spell '{$spell_id}' forced movement requires the movement resolver."
       );
     }
-    if (!is_array($source)
-      || !is_numeric($source['position_q'] ?? NULL)
-      || !is_numeric($source['position_r'] ?? NULL)
-      || !is_numeric($target['position_q'] ?? NULL)
-      || !is_numeric($target['position_r'] ?? NULL)) {
+    $source_h3 = strtolower(trim((string) ($source['position_h3'] ?? '')));
+    $target_h3 = strtolower(trim((string) ($target['position_h3'] ?? '')));
+    if (!is_array($source) || !is_array($target)
+      || $source_h3 === '' || $target_h3 === '') {
       throw new \RuntimeException(
-        "Spell '{$spell_id}' forced movement requires source and target positions."
+        "Spell '{$spell_id}' forced movement requires source and target H3 positions."
       );
     }
     if (!is_array($runtime_context['dungeon_data'] ?? NULL)) {
@@ -2537,26 +2577,24 @@ class SpellEffectResolverService {
         "Spell '{$spell_id}' forced movement requires a positive distance."
       );
     }
-    $target_hex = [
-      'q' => (int) $target['position_q'],
-      'r' => (int) $target['position_r'],
-    ];
+    $dungeon_data = $runtime_context['dungeon_data'];
+    $target_hex = $this->resolveH3PresentationHex($dungeon_data, $target_h3);
+    $source_hex = $this->resolveH3PresentationHex($dungeon_data, $source_h3);
     $direction_hex = $direction === 'away_from_source'
       ? [
-        'q' => 2 * $target_hex['q'] - (int) $source['position_q'],
-        'r' => 2 * $target_hex['r'] - (int) $source['position_r'],
+        'q' => 2 * $target_hex['q'] - $source_hex['q'],
+        'r' => 2 * $target_hex['r'] - $source_hex['r'],
       ]
-      : [
-        'q' => (int) $source['position_q'],
-        'r' => (int) $source['position_r'],
-      ];
+      : $source_hex;
     $movement = $this->movementResolver->computeForcedMovement(
       $target_hex,
       $direction_hex,
       $distance,
       $runtime_context['dungeon_data']
     );
-    $mutation['to'] = $movement['final_hex'];
+    $final_hex = is_array($movement['final_hex'] ?? NULL) ? $movement['final_hex'] : [];
+    $final_h3 = $this->resolvePresentationHexH3($dungeon_data, $final_hex);
+    $mutation['to'] = ['target_h3' => $final_h3];
     $mutation['actual_distance_ft'] = (int) (
       $movement['actual_feet'] ?? 0
     );

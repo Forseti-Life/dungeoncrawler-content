@@ -842,8 +842,8 @@ final class GmSpellAdjudicationService {
         : (is_array($entry['placement'] ?? NULL)
           ? $entry['placement']
           : []));
-    $q = $entry['position_q'] ?? $position['q'] ?? $entry['q'];
-    $r = $entry['position_r'] ?? $position['r'] ?? $entry['r'];
+    $q = $position['q'] ?? $entry['q'] ?? NULL;
+    $r = $position['r'] ?? $entry['r'] ?? NULL;
     return is_numeric($q) && is_numeric($r)
       ? ['q' => (int) $q, 'r' => (int) $r]
       : NULL;

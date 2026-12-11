@@ -32,10 +32,9 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
         'room_id' => 'room',
       ]);
 
-    self::assertSame(0, $position['position_q']);
-    self::assertSame(-3, $position['position_r']);
     self::assertSame('8e754e64b8ae8df', $position['position_h3']);
-    self::assertSame('room', $position['location_ref']);
+    self::assertSame('world-a', $position['position_world_id']);
+    self::assertSame(0, $position['position_level_id']);
   }
 
   public function testNewCharacterStartsAtPrimaryWaypointAndExistingPositionIsPreserved(): void {
@@ -61,21 +60,15 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
     $method = new \ReflectionMethod($resolver, 'resolveRuntimeLocationFields');
     $context = ['room_explicit' => TRUE, 'room_id' => 'room'];
     $position = $method->invoke($resolver, 7, NULL, (object) [], $context);
-    self::assertSame([1, -3, $cell], [$position['position_q'], $position['position_r'], $position['position_h3']]);
+    self::assertSame($cell, $position['position_h3']);
     $position = $method->invoke($resolver, 7, [
-      'position_q' => 0, 'position_r' => 0, 'position_h3' => '',
-      'last_room_id' => 'room', 'location_ref' => 'room',
+      'position_h3' => '',
     ], (object) []);
-    self::assertSame([1, -3, $cell], [$position['position_q'], $position['position_r'], $position['position_h3']]);
-    $position = $method->invoke($resolver, 7, NULL, (object) [], $context + [
-      'start_q_explicit' => TRUE, 'start_r_explicit' => TRUE, 'start_q' => 0, 'start_r' => -3,
-    ]);
-    self::assertSame([0, -3, '8e754e64b8ae8df'], [$position['position_q'], $position['position_r'], $position['position_h3']]);
+    self::assertSame($cell, $position['position_h3']);
     $position = $method->invoke($resolver, 7, [
-      'position_q' => 0, 'position_r' => -3, 'position_h3' => '8e754e64b8ae8df',
-      'last_room_id' => 'room', 'location_ref' => 'room',
+      'position_h3' => '8e754e64b8ae8df',
     ], (object) []);
-    self::assertSame([0, -3, '8e754e64b8ae8df'], [$position['position_q'], $position['position_r'], $position['position_h3']]);
+    self::assertSame('8e754e64b8ae8df', $position['position_h3']);
   }
 
   public function testNativeAnchorRequiresOwnedSparseCell(): void {
@@ -110,15 +103,9 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
     (new \ReflectionProperty($resolver, 'database'))->setValue($resolver, $database);
     $position = (new \ReflectionMethod($resolver, 'resolveRuntimeLocationFields'))
       ->invoke($resolver, 7, [
-        'position_q' => 0,
-        'position_r' => 0,
         'position_h3' => '',
-        'last_room_id' => 'room',
-        'location_ref' => 'room',
       ], (object) []);
 
-    self::assertSame(0, $position['position_q']);
-    self::assertSame(-3, $position['position_r']);
     self::assertSame('8e754e64b8ae8df', $position['position_h3']);
   }
 
@@ -131,15 +118,10 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
       ->invoke($resolver, 7, NULL, (object) ['position_h3' => '8e754e64b8ae00f'], [
         'room_explicit' => TRUE,
         'room_id' => 'room',
-        'start_q_explicit' => TRUE,
-        'start_r_explicit' => TRUE,
-        'start_q' => 0,
-        'start_r' => -3,
+        'start_h3_index_res14' => '8e754e64b8ae8df',
       ]);
 
     self::assertSame('8e754e64b8ae8df', $position['position_h3']);
-    self::assertSame(0, $position['position_q']);
-    self::assertSame(-3, $position['position_r']);
   }
 
   public function testExistingPlacedCharacterRetainsPosition(): void {
@@ -149,15 +131,9 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
     (new \ReflectionProperty($resolver, 'database'))->setValue($resolver, $database);
     $position = (new \ReflectionMethod($resolver, 'resolveRuntimeLocationFields'))
       ->invoke($resolver, 7, [
-        'position_q' => 3,
-        'position_r' => 2,
         'position_h3' => '8e754e64b8ae00f',
-        'last_room_id' => 'room',
-        'location_ref' => 'room',
       ], (object) []);
 
-    self::assertSame(3, $position['position_q']);
-    self::assertSame(2, $position['position_r']);
     self::assertSame('8e754e64b8ae00f', $position['position_h3']);
   }
 
@@ -171,11 +147,7 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
       ->invoke($resolver, 7, [
         'id' => 5,
         'source_character_id' => 6,
-        'position_q' => 0,
-        'position_r' => 0,
         'position_h3' => '',
-        'last_room_id' => 'room',
-        'location_ref' => 'room',
       ], (object) []);
   }
 
@@ -189,11 +161,7 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
       ->invoke($resolver, 7, [
         'id' => 5,
         'source_character_id' => NULL,
-        'position_q' => 3,
-        'position_r' => 2,
         'position_h3' => '',
-        'last_room_id' => 'room',
-        'location_ref' => 'room',
       ], (object) []);
   }
 
@@ -207,10 +175,7 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
       ->invoke($resolver, 7, NULL, (object) [], [
         'room_explicit' => TRUE,
         'room_id' => 'room',
-        'start_q_explicit' => TRUE,
-        'start_r_explicit' => TRUE,
-        'start_q' => -518,
-        'start_r' => -770,
+        'start_h3_index_res14' => '8e754e64b8ae00f',
       ]);
   }
 
@@ -377,7 +342,7 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
     $options = ['database' => ':memory:', 'prefix' => ''];
     $database = new SqliteConnection(SqliteConnection::open($options), $options);
     $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT, world_id TEXT, level_id INTEGER, map_context_id TEXT)');
-    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, location_type TEXT, location_ref TEXT, last_room_id TEXT, position_q INTEGER, position_r INTEGER, is_active INTEGER, type TEXT)');
+    $database->query('CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, position_h3 TEXT, position_world_id TEXT, position_level_id INTEGER, is_active INTEGER, type TEXT)');
     $database->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT)');
     $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (id INTEGER PRIMARY KEY, dungeon_id TEXT, room_id TEXT, h3_index TEXT, h3_chunk_res11 TEXT, source_q INTEGER, source_r INTEGER, cell_role TEXT, h3_resolution INTEGER, metadata TEXT)');
     $canonical_metadata = [
@@ -399,11 +364,9 @@ final class NativeH3ScopeServiceTest extends UnitTestCase {
       'id' => 8,
       'campaign_id' => 7,
       'instance_id' => 'actor-instance',
-      'location_type' => 'room',
-      'location_ref' => 'room',
-      'last_room_id' => 'room',
-      'position_q' => 0,
-      'position_r' => 0,
+      'position_h3' => '8e754e64b8ae8df',
+      'position_world_id' => 'world-a',
+      'position_level_id' => 0,
       'is_active' => 1,
       'type' => $actor_type,
     ])->execute();

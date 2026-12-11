@@ -369,18 +369,15 @@ class GmSpellAdjudicationServiceTest extends UnitTestCase {
             'entities' => [[
               'entity_instance_id' => 'caster',
               'team' => 'player',
-              'position_q' => 0,
-              'position_r' => 0,
+              'position_h3' => '8e754e64992d6df',
             ], [
               'entity_instance_id' => 'ally',
               'team' => 'player',
-              'position_q' => 2,
-              'position_r' => 0,
+              'position_h3' => '8e754e64992d6df',
             ], [
               'entity_instance_id' => 'enemy',
               'team' => 'enemy',
-              'position_q' => 3,
-              'position_r' => 0,
+              'position_h3' => '8e754e64992d6df',
               'inventory' => [
                 'carried' => [[
                   'item_instance_id' => 'enemy-wand',
@@ -398,8 +395,7 @@ class GmSpellAdjudicationServiceTest extends UnitTestCase {
                   'name' => 'Ward Stone',
                   'traits' => ['magical', 'abjuration'],
                   'item_level' => 3,
-                  'position_q' => 1,
-                  'position_r' => 0,
+                  'position_h3' => '8e754e64992d6df',
                 ]],
               ],
             ]],

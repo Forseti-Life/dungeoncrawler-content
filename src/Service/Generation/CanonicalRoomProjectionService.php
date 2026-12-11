@@ -382,6 +382,21 @@ class CanonicalRoomProjectionService {
     $character['name'] = $name;
     $character['type'] = 'npc';
     $character['step'] = 8;
+    $h3 = strtolower((string) $matches[0]['h3_index_res14']);
+    $world_id = '';
+    $level_id = 0;
+    $map_query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'h');
+    $map_query->innerJoin('dc_campaign_maps', 'm', 'm.dungeon_id = h.dungeon_id');
+    $map = $map_query->fields('m', ['world_id', 'level_id'])
+      ->condition('h.h3_index', $h3)
+      ->condition('h.h3_resolution', 14)
+      ->condition('m.campaign_id', $campaign_id)
+      ->range(0, 2)
+      ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($map) === 1) {
+      $world_id = (string) $map[0]['world_id'];
+      $level_id = (int) $map[0]['level_id'];
+    }
     return [
       'campaign_id' => $campaign_id,
       'type' => 'npc',
@@ -395,12 +410,9 @@ class CanonicalRoomProjectionService {
       'armor_class' => $state['ac'],
       'experience_points' => (int) ($state['experience_points'] ?? 0),
       'portrait' => $portrait,
-      'position_q' => $position['q'],
-      'position_r' => $position['r'],
-      'position_h3' => strtolower($matches[0]['h3_index_res14']),
-      'last_room_id' => $room_id,
-      'location_type' => 'room',
-      'location_ref' => $room_id,
+      'position_h3' => $h3,
+      'position_world_id' => $world_id,
+      'position_level_id' => $level_id,
       'is_active' => 1,
       'status' => 1,
       'lifecycle_state' => 'campaign_npc',
@@ -971,6 +983,30 @@ class CanonicalRoomProjectionService {
         );
         $snapshot = [];
         unset($contents['entities'][$index]['definition_snapshot'], $contents['entities'][$index]['definition_ref']['version']);
+      }
+      elseif (($room['room_type'] ?? '') === 'district') {
+        // The compiled district surface is the immutable campaign authority.
+        // It carries projected placements and canonical H3 locations; legacy
+        // individual room placement snapshots are not campaign inputs.
+        $snapshot = is_array($entity['definition_snapshot'] ?? NULL)
+          ? $entity['definition_snapshot']
+          : [];
+        if ($family === 'actor' && $snapshot === []) {
+          $definitions = \Drupal::service('dungeoncrawler_content.canonical_definitions');
+          if (!$definitions instanceof CanonicalDefinitionService) {
+            throw new \LogicException('Compiled district actor placement requires canonical definitions.');
+          }
+          $payload = $definitions->definitionPayload('actor', $definition_id);
+          $snapshot = [
+            'family' => 'actor',
+            'definition_id' => $definition_id,
+            'version' => (string) ($payload['version'] ?? ''),
+            'payload' => $payload,
+          ];
+        }
+        $item_payload = is_array($snapshot['payload'] ?? NULL)
+          ? $snapshot['payload']
+          : NULL;
       }
       else {
         $snapshot = $this->requirePlacementSnapshot($entity, $source_kind);

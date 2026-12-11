@@ -7,11 +7,11 @@
  * standard for hexagonal grids (https://www.redblobgames.com/grids/hexagons/).
  * 
  * Schema Conformance:
- * - PositionComponent: Uses q, r coordinates
- * - entity_instance.schema.json: placement.hex uses q, r
+ * - PositionComponent: Uses canonical H3 placement
+ * - entity_instance.schema.json: placement.h3_index_res14 plus presentation hex
  * - Database tables:
- *   - dc_campaign_characters: position_q, position_r (hot columns)
- *   - combat_participants: position_q, position_r (as of update 10009)
+ *   - dc_campaign_characters: position_h3/world/level
+ *   - combat_participants: position_h3/world/level
  * 
  * All movement calculations assume flat-top hex orientation with 6 directions.
  */

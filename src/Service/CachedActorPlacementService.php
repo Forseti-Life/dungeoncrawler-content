@@ -64,7 +64,16 @@ final class CachedActorPlacementService {
         ?? $entity['instance_id']
         ?? ''
       )) === $target_actor_id) {
-        $runtime_payload = $entity;
+        $runtime_payload = [
+          'entity_instance_id' => $target_actor_id,
+          'placement' => [
+            'h3_index_res14' => strtolower(trim((string) (
+              $entity['placement']['h3_index_res14']
+              ?? $entity['position_h3']
+              ?? ''
+            ))),
+          ],
+        ];
         break;
       }
     }
@@ -74,12 +83,9 @@ final class CachedActorPlacementService {
       'source_actor_id' => $source_actor_id,
       'target_actor_id' => $target_actor_id,
       'original' => [
-        'position_q' => (int) ($row['position_q'] ?? 0),
-        'position_r' => (int) ($row['position_r'] ?? 0),
         'position_h3' => (string) ($row['position_h3'] ?? ''),
-        'last_room_id' => (string) ($row['last_room_id'] ?? ''),
-        'location_type' => (string) ($row['location_type'] ?? ''),
-        'location_ref' => (string) ($row['location_ref'] ?? ''),
+        'position_world_id' => (string) ($row['position_world_id'] ?? ''),
+        'position_level_id' => (int) ($row['position_level_id'] ?? 0),
         'is_active' => (int) ($row['is_active'] ?? 1),
       ],
       'runtime_payload' => $runtime_payload,
@@ -95,8 +101,6 @@ final class CachedActorPlacementService {
               | JSON_UNESCAPED_SLASHES
               | JSON_THROW_ON_ERROR
           ),
-          'location_type' => 'cached_actor',
-          'location_ref' => $source_actor_id,
           'is_active' => 0,
           'updated' => $now,
           'changed' => $now,
@@ -164,8 +168,7 @@ final class CachedActorPlacementService {
       'c'
     )->fields('c')
       ->condition('campaign_id', $campaign_id)
-      ->condition('location_type', 'cached_actor')
-      ->condition('location_ref', $source_actor_id)
+      ->condition('is_active', 0)
       ->execute()->fetchAll(\PDO::FETCH_ASSOC);
     $restored = [];
     $transaction = $this->database->startTransaction();
@@ -196,16 +199,9 @@ final class CachedActorPlacementService {
                 | JSON_UNESCAPED_SLASHES
                 | JSON_THROW_ON_ERROR
             ),
-            'position_q' => (int) ($original['position_q'] ?? 0),
-            'position_r' => (int) ($original['position_r'] ?? 0),
             'position_h3' => (string) ($original['position_h3'] ?? ''),
-            'last_room_id' => (string) ($original['last_room_id'] ?? ''),
-            'location_type' => (string) (
-              $original['location_type'] ?? 'room'
-            ),
-            'location_ref' => (string) (
-              $original['location_ref'] ?? ''
-            ),
+            'position_world_id' => (string) ($original['position_world_id'] ?? ''),
+            'position_level_id' => (int) ($original['position_level_id'] ?? 0),
             'is_active' => (int) ($original['is_active'] ?? 1),
             'updated' => time(),
             'changed' => time(),
@@ -236,8 +232,7 @@ final class CachedActorPlacementService {
               [
                 'status' => 'active',
                 'entity_ref' => $entity_ref,
-                'position_q' => (int) ($original['position_q'] ?? 0),
-                'position_r' => (int) ($original['position_r'] ?? 0),
+                'position_h3' => (string) ($original['position_h3'] ?? ''),
               ]
             );
           }

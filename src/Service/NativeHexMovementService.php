@@ -50,15 +50,23 @@ class NativeHexMovementService {
     $occupants = $this->lockActiveActors($campaign_id);
     $actors = array_values(array_filter($occupants, static fn(array $actor): bool => (string) $actor['instance_id'] === $actor_id));
     if (count($actors) !== 1
-      || !is_numeric($actors[0]['position_q'] ?? NULL) || !is_numeric($actors[0]['position_r'] ?? NULL)) {
+      || trim((string) ($actors[0]['position_h3'] ?? '')) === '') {
       throw new \DomainException('The actor has no valid hex position.');
     }
     $actor = $actors[0];
+    $authoritative_position = $this->positions->findH3(
+      $campaign_id,
+      strtolower((string) $actor['position_h3']),
+    );
+    if ($authoritative_position === NULL) {
+      throw new \DomainException('The actor has no valid hex position.');
+    }
     $position = $this->positions->resolveWithDungeon(
       $campaign_id,
-      (string) $actor['location_ref'],
-      (int) $actor['position_q'],
-      (int) $actor['position_r']
+      (string) $authoritative_position['room_id'],
+      (int) $authoritative_position['q'],
+      (int) $authoritative_position['r'],
+      (string) $authoritative_position['dungeon_id']
     );
     if ($position === NULL || strtolower((string) $actor['position_h3']) !== $position['h3_index']) {
       throw new \DomainException('The actor has no valid hex position.');
@@ -188,6 +196,71 @@ class NativeHexMovementService {
   /**
    * Transfer an elevated destination to its adjacent layer beyond threshold.
    */
+  private function findStairThresholdH3(
+    array $target,
+    array $movement_scope,
+    int $campaign_id,
+    string $world_id,
+    int $from_level,
+    int $to_level,
+  ): ?string {
+    $q = $target['q'] ?? NULL;
+    $r = $target['r'] ?? NULL;
+    if (!is_int($q) || !is_int($r)) {
+      return NULL;
+    }
+    $owners = $movement_scope['indexed_owners'] ?? [];
+    $rooms = $movement_scope['rooms'] ?? [];
+    if (!is_array($owners) || !is_array($rooms)) {
+      return NULL;
+    }
+    $directions = [[1,0],[1,-1],[0,-1],[-1,0],[-1,1],[0,1]];
+    foreach ($directions as [$dq, $dr]) {
+      $owner = $owners[($q + $dq) . ':' . ($r + $dr)] ?? NULL;
+      if (!is_array($owner)) {
+        continue;
+      }
+      $roomKey = (string) ($owner['room_key'] ?? '');
+      $local = $owner['local_hex'] ?? NULL;
+      if ($roomKey === '' || !is_array($local)) {
+        continue;
+      }
+      $hexLookup = $rooms[$roomKey]['movement']['hex_lookup'] ?? [];
+      $hex = $hexLookup[(int) $local['q'] . ':' . (int) $local['r']] ?? NULL;
+      $elevation = is_array($hex) ? (float) ($hex['elevation_ft'] ?? 0) : NULL;
+      $terrain = is_array($hex) ? strtolower((string) ($hex['terrain_type'] ?? '')) : '';
+      if ($elevation !== NULL
+        && $elevation <= -10
+        && in_array($terrain, ['stairs', 'stairs_up', 'stairs_down'], TRUE)) {
+        $h3 = strtolower(trim((string) ($owner['h3_index_res14'] ?? '')));
+        if ($h3 !== '') {
+          return $h3;
+        }
+      }
+    }
+    $owner = $this->database->select('dc_campaign_connections', 'c')
+      ->fields('c', ['from_h3_index_res14'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('world_id', $world_id)
+      ->condition('from_level_id', $from_level)
+      ->condition('to_level_id', $to_level)
+      ->condition('kind', 'stairs')
+      ->condition('is_passable', 1)
+      ->execute()
+      ->fetchCol();
+    $unique = [];
+    foreach ($owner as $h3) {
+      $h3 = strtolower(trim((string) $h3));
+      if ($h3 !== '') {
+        $unique[$h3] = TRUE;
+      }
+    }
+    if (count($unique) === 1) {
+      return (string) array_key_first($unique);
+    }
+    return NULL;
+  }
+
   private function resolveElevationLayerTransition(
     int $campaign_id,
     string $target_h3,
@@ -226,15 +299,41 @@ class NativeHexMovementService {
     if (!is_string($world_id) || $world_id === '') {
       throw new \RuntimeException('Native layer transition is missing its world identity.');
     }
-    $transition = $this->connectors->resolveCampaignLevelTransition(
-      $campaign_id,
-      $world_id,
-      $level_id,
-      $target_level,
-      $target_h3,
-      array_values(array_filter((array) ($native_scope['dungeon_ids'] ?? []), 'is_string')),
-      $target_dungeon_ids,
-    );
+    $source_h3 = $target_h3;
+    $transition = NULL;
+    try {
+      $transition = $this->connectors->resolveCampaignLevelTransition(
+        $campaign_id,
+        $world_id,
+        $level_id,
+        $target_level,
+        $source_h3,
+        array_values(array_filter((array) ($native_scope['dungeon_ids'] ?? []), 'is_string')),
+        $target_dungeon_ids,
+      );
+    }
+    catch (\RuntimeException $exception) {
+      $source_h3 = $this->findStairThresholdH3(
+        $destination['local_hex'] ?? [],
+        $movement_scope,
+        $campaign_id,
+        $world_id,
+        $level_id,
+        $target_level,
+      );
+      if ($source_h3 === NULL) {
+        throw $exception;
+      }
+      $transition = $this->connectors->resolveCampaignLevelTransition(
+        $campaign_id,
+        $world_id,
+        $level_id,
+        $target_level,
+        $source_h3,
+        array_values(array_filter((array) ($native_scope['dungeon_ids'] ?? []), 'is_string')),
+        $target_dungeon_ids,
+      );
+    }
     $destination_h3 = (string) $transition['h3_index_res14'];
     $target_position = $this->positions->findH3($campaign_id, $destination_h3, $target_dungeon_ids);
     if ($target_position === NULL) {

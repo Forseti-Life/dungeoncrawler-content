@@ -80,9 +80,9 @@ These fields are **denormalized** in `dc_campaign_characters` for performance:
 - `experience_points` (int, indexed)
 
 **Position Tracking** (ECS-managed):
-- `position_q` (int) - Hex axial Q coordinate
-- `position_r` (int) - Hex axial R coordinate
-- `last_room_id` (varchar) - Most recent room location
+- `position_h3` (varchar) - Canonical H3 index
+- `position_world_id` (varchar) - Canonical world
+- `position_level_id` (int) - Canonical level
 
 **Note**: Position hot columns are managed by the ECS (Entity Component System) PositionComponent, 
 not directly exposed in CharacterState TypeScript interface. See `js/ecs/components/PositionComponent.js`.
@@ -118,9 +118,9 @@ When character state is saved:
 | `resources.hitPoints.current` | `hit_points.current`  | `hp_current`      | Hot column (indexed) |
 | `resources.hitPoints.max` | `hit_points.max`          | `hp_max`          | Hot column |
 | `defenses.armorClass.base` | `armor_class`            | `armor_class`     | Hot column |
-| N/A (ECS PositionComponent) | `placement.hex.q`       | `position_q`      | Hot column (ECS-managed) |
-| N/A (ECS PositionComponent) | `placement.hex.r`       | `position_r`      | Hot column (ECS-managed) |
-| N/A (ECS metadata)        | `state_data.location.roomId` | `last_room_id` | Hot column (ECS-managed) |
+| N/A (ECS PositionComponent) | `placement.h3_index_res14` | `position_h3` | Canonical H3 hot column |
+| N/A (ECS metadata) | `placement.world_id` | `position_world_id` | Canonical world hot column |
+| N/A (ECS metadata) | `placement.level_id` | `position_level_id` | Canonical level hot column |
 
 **Note on Abilities**: The TypeScript interface uses full property names (strength, dexterity, etc.)
 for better developer ergonomics, while the JSON schema uses traditional D&D abbreviations (str, dex, etc.).
@@ -128,7 +128,7 @@ The PHP service translates between these formats. In practice, the character_dat
 the full names to match the TypeScript format, with the JSON schema accepting abbreviated input during
 character creation.
 
-**Note on Position Fields**: The position_q, position_r, and last_room_id hot columns are managed by 
+**Note on Position Fields**: The position_h3/world/level hot columns are managed by
 the ECS (Entity Component System) through PositionComponent and are not directly exposed in the 
 CharacterState TypeScript interface. These fields track runtime gameplay position and are used for 
 spatial queries and entity management.
@@ -228,5 +228,5 @@ This separation allows:
 - JSON Schema: `config/schemas/character.schema.json`
 - PHP Service: `src/Service/CharacterStateService.php`
 - Database Schema: `dungeoncrawler_content.install`
-- ECS Architecture: `js/ecs/index.js` (for position_q, position_r, last_room_id hot columns)
+- ECS Architecture: `js/ecs/index.js` (for position_h3/world/level hot columns)
 - Position Component: `js/ecs/components/PositionComponent.js`

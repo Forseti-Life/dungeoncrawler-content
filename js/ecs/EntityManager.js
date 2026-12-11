@@ -9,7 +9,7 @@
  * uses a hybrid storage model:
  * 
  * Hot Columns (indexed for fast queries):
- * - position_q, position_r: Mirrors PositionComponent.q/.r
+ * - position_h3, position_world_id, position_level_id: Canonical placement tuple
  * - hp_current, hp_max: Mirrors StatsComponent.currentHp/.maxHp
  * - armor_class: Mirrors StatsComponent.ac
  * - type: Mirrors IdentityComponent.entityType (see EntityType enum)
@@ -268,7 +268,7 @@ export class EntityManager {
    * 
    * Storage Contract:
    * - This JSON is stored in dc_campaign_characters.character_data
-   * - Hot columns (hp_current, position_q/r, armor_class) must be synced separately
+   * - Hot columns (hp_current, position_h3/world/level, armor_class) must be synced separately
    * - Entity.id maps to dc_campaign_characters.instance_id
    * - IdentityComponent.entityType must map to dc_campaign_characters.type
    * 
@@ -305,7 +305,7 @@ export class EntityManager {
    * Data Merge Strategy:
    * - If only character_data provided: Load as-is
    * - If state_data provided: Merge state_data over character_data (deep merge)
-   * - Hot columns (hp_current, position_q/r) should already reflect state_data
+   * - Hot columns (hp_current, position_h3/world/level) should already reflect state_data
    * 
    * Migration Support:
    * - Checks data.version and applies migrations if needed

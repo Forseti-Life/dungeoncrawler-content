@@ -35,7 +35,7 @@ class NativeHexMovementServiceTest extends UnitTestCase {
     $database->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, fog_state TEXT)');
     $database->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
     $database->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, cell_role TEXT, h3_resolution INTEGER, source_q INTEGER, source_r INTEGER)');
-    $database->query("CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, location_type TEXT, location_ref TEXT, position_q INTEGER, position_r INTEGER, position_h3 TEXT, position_world_id TEXT DEFAULT '', position_level_id INTEGER DEFAULT 0, is_active INTEGER)");
+    $database->query("CREATE TABLE {dc_campaign_characters} (id INTEGER, campaign_id INTEGER, instance_id TEXT, position_h3 TEXT, position_world_id TEXT DEFAULT '', position_level_id INTEGER DEFAULT 0, is_active INTEGER)");
     $a = '8e754e64992d6df';
     $b = H3SpatialHelper::h3CellAtOffset($a, 1, 0);
     $c = H3SpatialHelper::h3CellAtOffset($a, 2, 0);
@@ -76,10 +76,6 @@ class NativeHexMovementServiceTest extends UnitTestCase {
       'id' => 1,
       'campaign_id' => 42,
       'instance_id' => 'actor',
-      'location_type' => 'room',
-      'location_ref' => 'district',
-      'position_q' => 0,
-      'position_r' => 0,
       'position_h3' => $a,
       'position_world_id' => '',
       'position_level_id' => 0,
@@ -149,16 +145,12 @@ class NativeHexMovementServiceTest extends UnitTestCase {
       'id' => 2,
       'campaign_id' => 42,
       'instance_id' => 'other',
-      'location_type' => 'room',
-      'location_ref' => 'room',
-      'position_q' => 0,
-      'position_r' => 0,
       'position_h3' => $b,
       'is_active' => 1,
     ])->execute();
     $this->assertArrayHasKey('error', $service->planMove(42, 'actor', $c, 20));
     $database->update('dc_campaign_characters')->fields([
-      'location_ref' => 'another-room',
+      'position_h3' => '8e754e64992d6df',
     ])->condition('instance_id', 'other')->execute();
     $this->assertArrayHasKey('error', $service->planMove(42, 'actor', $c, 20));
     $database->update('dc_campaign_characters')->fields([
@@ -166,7 +158,7 @@ class NativeHexMovementServiceTest extends UnitTestCase {
     ])->condition('instance_id', 'other')->execute();
     $this->assertSame(10, $service->planMove(42, 'actor', $c, 20)['cost']);
     $database->update('dc_campaign_characters')->fields([
-      'location_ref' => 'room',
+      'position_h3' => $b,
     ])->condition('instance_id', 'other')->execute();
     $this->assertArrayHasKey('error', $service->planMove(42, 'actor', 'outside', 20));
     try {
@@ -177,7 +169,6 @@ class NativeHexMovementServiceTest extends UnitTestCase {
       $this->assertStringContainsString('has no hex position', $exception->getMessage());
     }
     $database->update('dc_campaign_characters')->fields([
-      'location_ref' => 'another-room',
     ])->condition('instance_id', 'other')->execute();
     unset($scope['cells_by_room']['district'][$a]);
     try {

@@ -290,7 +290,10 @@ class PlayerSetupService {
     }
     $allowed = [];
     foreach ($room['hexes'] as $hex) {
-      $allowed[$hex['q'] . ':' . $hex['r']] = TRUE;
+      $h3 = strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? '')));
+      if ($h3 !== '') {
+        $allowed[$h3] = TRUE;
+      }
     }
     $participant_ids = array_column($participants, 'entity_id');
     foreach ($setup['positions'] as $id => $position) {
@@ -303,10 +306,13 @@ class PlayerSetupService {
       $id = (string) ($participant['entity_id'] ?? '');
       if (isset($setup['positions'][$id])) {
         $position = $setup['positions'][$id];
-        $participant['position_q'] = $position['q'];
-        $participant['position_r'] = $position['r'];
+        $h3 = strtolower(trim((string) ($position['h3_index_res14'] ?? $position['h3_index'] ?? $position['position_h3'] ?? '')));
+        if ($h3 === '') {
+          throw new \DomainException("Playersetup encounter placement requires H3: campaign=$campaign_id actor=$id.");
+        }
+        $participant['position_h3'] = $h3;
       }
-      $key = ($participant['position_q'] ?? '') . ':' . ($participant['position_r'] ?? '');
+      $key = strtolower(trim((string) ($participant['position_h3'] ?? '')));
       if (!isset($allowed[$key]) || isset($occupied[$key])) {
         throw new \DomainException("Playersetup encounter placement conflict: campaign=$campaign_id room={$room['room_id']} actor=$id hex=$key.");
       }

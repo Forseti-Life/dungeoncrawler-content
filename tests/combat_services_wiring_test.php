@@ -96,8 +96,7 @@ function add_participant($db, $enc_id, $name, $hp, $max_hp, $opts = []) {
       'actions_remaining' => $opts['actions_remaining'] ?? 3,
       'attacks_this_turn' => $opts['attacks_this_turn'] ?? 0,
       'reaction_available' => 1,
-      'position_q' => $opts['position_q'] ?? 0,
-      'position_r' => $opts['position_r'] ?? 0,
+      'position_h3' => $opts['position_h3'] ?? '',
       'is_defeated' => $opts['is_defeated'] ?? 0,
       'created' => time(),
       'updated' => time(),
@@ -131,8 +130,8 @@ echo "=== RulesEngine::validateAction ===\n\n";
 // --- Setup encounter + participants ---
 create_encounter($db, $test_enc_id);
 $fighter_ref = json_encode(['weapon' => ['name' => 'longsword', 'type' => 'melee'], 'attack_bonus' => 10]);
-$fighter_id = add_participant($db, $test_enc_id, 'Fighter', 50, 50, ['ac' => 18, 'actions_remaining' => 3, 'position_q' => 0, 'position_r' => 0, 'entity_ref' => $fighter_ref]);
-$goblin_id = add_participant($db, $test_enc_id, 'Goblin', 20, 20, ['ac' => 14, 'team' => 'enemy', 'position_q' => 1, 'position_r' => 0]);
+$fighter_id = add_participant($db, $test_enc_id, 'Fighter', 50, 50, ['ac' => 18, 'actions_remaining' => 3, 'position_h3' => '8e754e64992d6df', 'entity_ref' => $fighter_ref]);
+$goblin_id = add_participant($db, $test_enc_id, 'Goblin', 20, 20, ['ac' => 14, 'team' => 'enemy', 'position_h3' => '8e754e64992d6df']);
 
 // --- T1: Basic stride — should pass ---
 echo "--- validateAction: basic stride ---\n";

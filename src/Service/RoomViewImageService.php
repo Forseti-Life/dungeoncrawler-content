@@ -992,20 +992,11 @@ class RoomViewImageService {
       trim((string) ($room['room_id'] ?? '')),
       trim((string) ($room['id'] ?? '')),
     ])));
-
+    $target_room_ids = array_fill_keys($room_refs, TRUE);
     $query = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'character_id', 'name', 'type', 'portrait', 'state_data', 'location_type', 'location_ref'])
+      ->fields('c', ['id', 'character_id', 'name', 'type', 'portrait', 'state_data', 'position_h3'])
       ->condition('campaign_id', $campaign_id);
-
-    $conditions = $query->orConditionGroup();
-    if (!empty($room_refs)) {
-      $room_conditions = $query->andConditionGroup()
-        ->condition('location_type', 'room')
-        ->condition('location_ref', $room_refs, 'IN');
-      $conditions->condition($room_conditions);
-    }
-    $conditions->condition('type', 'pc');
-    $rows = $query->condition($conditions)
+    $rows = $query
       ->orderBy('name', 'ASC')
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
@@ -1013,6 +1004,19 @@ class RoomViewImageService {
     if (!is_array($rows) || empty($rows)) {
       return [];
     }
+
+    $resolver = new \Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver($this->database);
+    $rows = array_values(array_filter($rows, function (array $row) use ($campaign_id, $target_room_ids, $resolver): bool {
+      if ((string) ($row['type'] ?? '') === 'pc') {
+        return TRUE;
+      }
+      $h3 = strtolower(trim((string) ($row['position_h3'] ?? '')));
+      if ($h3 === '') {
+        return FALSE;
+      }
+      $native = $resolver->findH3($campaign_id, $h3);
+      return is_array($native) && isset($target_room_ids[(string) ($native['room_id'] ?? '')]);
+    }));
 
     $include_binary_data = $this->imageGenerationIntegration->getReadyProvider('gemini') === 'gemini';
     $references = [];

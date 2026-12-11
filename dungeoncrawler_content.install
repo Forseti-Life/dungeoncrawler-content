@@ -243,11 +243,17 @@ function dungeoncrawler_content_schema() {
         'not null' => TRUE,
         'default' => 0,
       ],
-      'position_q' => [
-        'type' => 'int',
+      'position_h3' => [
+        'type' => 'varchar',
+        'length' => 32,
         'not null' => FALSE,
       ],
-      'position_r' => [
+      'position_world_id' => [
+        'type' => 'varchar',
+        'length' => 128,
+        'not null' => FALSE,
+      ],
+      'position_level_id' => [
         'type' => 'int',
         'not null' => FALSE,
       ],
@@ -1384,16 +1390,6 @@ function dungeoncrawler_content_schema() {
         'not null' => TRUE,
         'default' => 0,
       ],
-      'position_q' => [
-        'type' => 'int',
-        'not null' => TRUE,
-        'default' => 0,
-      ],
-      'position_r' => [
-        'type' => 'int',
-        'not null' => TRUE,
-        'default' => 0,
-      ],
       'position_h3' => [
         'type' => 'varchar',
         'length' => 32,
@@ -1417,12 +1413,6 @@ function dungeoncrawler_content_schema() {
         'unsigned' => TRUE,
         'not null' => TRUE,
         'default' => 0,
-      ],
-      'last_room_id' => [
-        'type' => 'varchar',
-        'length' => 100,
-        'not null' => TRUE,
-        'default' => '',
       ],
       'instance_id' => [
         'type' => 'varchar',
@@ -1490,18 +1480,6 @@ function dungeoncrawler_content_schema() {
         'type' => 'text',
         'size' => 'big',
         'not null' => FALSE,
-      ],
-      'location_type' => [
-        'type' => 'varchar',
-        'length' => 32,
-        'not null' => TRUE,
-        'default' => 'global',
-      ],
-      'location_ref' => [
-        'type' => 'varchar',
-        'length' => 100,
-        'not null' => TRUE,
-        'default' => '',
       ],
       'is_active' => [
         'type' => 'int',
@@ -8521,4 +8499,135 @@ function dungeoncrawler_content_update_10280(): string {
     }
   }
   return 'Removed obsolete campaign source-binding tables.';
+}
+
+/**
+ * Adds canonical H3/world/level placement to combat participants.
+ */
+function dungeoncrawler_content_update_10283(): string {
+  $database = \Drupal::database();
+  $schema = $database->schema();
+  $definitions = dungeoncrawler_content_schema();
+
+  if (!$schema->tableExists('combat_participants')) {
+    return 'Combat participant table does not exist.';
+  }
+  foreach ([
+    'position_h3' => ['type' => 'varchar', 'length' => 32, 'not null' => FALSE],
+    'position_world_id' => ['type' => 'varchar', 'length' => 128, 'not null' => FALSE],
+    'position_level_id' => ['type' => 'int', 'not null' => FALSE],
+  ] as $field => $definition) {
+    if (!$schema->fieldExists('combat_participants', $field)) {
+      $schema->addField('combat_participants', $field, $definition);
+    }
+  }
+
+  $rows = $database->select('combat_participants', 'p')
+    ->fields('p', ['id', 'encounter_id', 'position_q', 'position_r'])
+    ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+  $migrated = 0;
+  foreach ($rows as $row) {
+    $encounter = $database->select('combat_encounters', 'e')
+      ->fields('e', ['campaign_id', 'room_id', 'map_id'])
+      ->condition('id', (int) $row['encounter_id'])
+      ->range(0, 1)
+      ->execute()->fetchAssoc();
+    if (!is_array($encounter)) {
+      continue;
+    }
+    $campaign_id = (int) ($encounter['campaign_id'] ?? 0);
+    $room_id = trim((string) ($encounter['room_id'] ?? ''));
+    if ($campaign_id <= 0 || $room_id === '' || !is_numeric($row['position_q']) || !is_numeric($row['position_r'])) {
+      continue;
+    }
+    $resolver = new \Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver($database);
+    if ($resolver->nativeRoomHexes($campaign_id, $room_id) === NULL) {
+      continue;
+    }
+    $resolved = $resolver->resolveWithDungeon($campaign_id, $room_id, (int) $row['position_q'], (int) $row['position_r'], (string) ($encounter['map_id'] ?? '') ?: NULL);
+    if (!is_array($resolved)) {
+      continue;
+    }
+    $map = $database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['world_id', 'level_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('dungeon_id', (string) $resolved['dungeon_id'])
+      ->range(0, 1)
+      ->execute()->fetchAssoc();
+    if (!is_array($map)) {
+      continue;
+    }
+    $affected = $database->update('combat_participants')
+      ->fields([
+        'position_h3' => strtolower((string) $resolved['h3_index']),
+        'position_world_id' => (string) $map['world_id'],
+        'position_level_id' => (int) $map['level_id'],
+      ])
+      ->condition('id', (int) $row['id'])
+      ->execute();
+    $migrated += $affected > 0 ? 1 : 0;
+  }
+  return sprintf('Added canonical combat placement columns and migrated %d participant positions.', $migrated);
+}
+
+/**
+ * Removes legacy q/r and room placement authority from campaign runtime tables.
+ */
+function dungeoncrawler_content_update_10284(): string {
+  $database = \Drupal::database();
+  $schema = $database->schema();
+  $actors_removed = 0;
+
+  $rows = $database->select('dc_campaign_characters', 'c')
+    ->fields('c', ['id', 'campaign_id', 'state_data', 'position_h3', 'position_world_id', 'position_level_id'])
+    ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+  foreach ($rows as $row) {
+    $h3 = strtolower(trim((string) ($row['position_h3'] ?? '')));
+    $state = json_decode((string) ($row['state_data'] ?? '{}'), TRUE);
+    if (!is_array($state)) {
+      $state = [];
+    }
+    $state_h3 = strtolower(trim((string) (
+      $state['placement']['h3_index_res14']
+      ?? $state['position']['h3_index_res14']
+      ?? ''
+    )));
+    if ($h3 === '' && $state_h3 !== '') {
+      $h3 = $state_h3;
+    }
+    if ((int) ($row['campaign_id'] ?? 0) > 0 && $h3 !== '') {
+      unset($state['position']);
+      if (isset($state['placement']) && is_array($state['placement'])) {
+        unset($state['placement']['room_id'], $state['placement']['hex']);
+        $state['placement']['h3_index_res14'] = $h3;
+      }
+      else {
+        $state['placement'] = ['h3_index_res14' => $h3];
+      }
+      $affected = $database->update('dc_campaign_characters')
+        ->fields([
+          'state_data' => json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+        ])
+        ->condition('id', (int) $row['id'])
+        ->execute();
+      $actors_removed += $affected > 0 ? 1 : 0;
+    }
+  }
+
+  if ($schema->tableExists('combat_participants')) {
+    foreach (['position_q', 'position_r'] as $field) {
+      if ($schema->fieldExists('combat_participants', $field)) {
+        $schema->dropField('combat_participants', $field);
+      }
+    }
+  }
+  if ($schema->tableExists('dc_campaign_characters')) {
+    foreach (['position_q', 'position_r', 'last_room_id', 'location_type', 'location_ref'] as $field) {
+      if ($schema->fieldExists('dc_campaign_characters', $field)) {
+        $schema->dropField('dc_campaign_characters', $field);
+      }
+    }
+  }
+
+  return sprintf('Removed legacy runtime placement fields and normalized %d campaign actor states.', $actors_removed);
 }

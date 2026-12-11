@@ -219,9 +219,9 @@ class CampaignControllerTest extends BrowserTestBase {
           'hp_max' => 10,
           'armor_class' => 16,
           'experience_points' => 0,
-          'position_q' => 0,
-          'position_r' => 0,
-          'last_room_id' => '',
+          'position_h3' => '',
+          'position_world_id' => '',
+          'position_level_id' => 0,
           'type' => 'pc',
           'status' => 1,
           'character_data' => json_encode(['step' => 8, 'personality' => ['alignment' => 'Neutral Good']]),
@@ -312,9 +312,9 @@ class CampaignControllerTest extends BrowserTestBase {
         'hp_max' => 10,
         'armor_class' => 10,
         'experience_points' => 0,
-        'position_q' => 0,
-        'position_r' => 0,
-        'last_room_id' => '',
+        'position_h3' => '',
+        'position_world_id' => '',
+        'position_level_id' => 0,
         'type' => 'pc',
         'status' => 1,
         'character_data' => json_encode([]),
@@ -420,15 +420,13 @@ class CampaignControllerTest extends BrowserTestBase {
         'hp_max' => 24,
         'armor_class' => 17,
         'experience_points' => 90,
-        'position_q' => 4,
-        'position_r' => 2,
-        'last_room_id' => 'room-current',
+        'position_h3' => '8e754e64992d6df',
+        'position_world_id' => 'Forseti',
+        'position_level_id' => 0,
         'role' => 'player',
         'type' => 'pc',
         'state_data' => json_encode(['step' => 8]),
         'character_data' => json_encode(['step' => 8]),
-        'location_type' => 'room',
-        'location_ref' => 'room-current',
         'is_active' => 1,
         'status' => 1,
         'joined' => $now,
@@ -443,16 +441,15 @@ class CampaignControllerTest extends BrowserTestBase {
     $this->assertSession()->pageTextContains('Map');
 
     $refreshed_character = $database->select('dc_campaign_characters', 'cc')
-      ->fields('cc', ['position_q', 'position_r', 'last_room_id', 'location_ref'])
+      ->fields('cc', ['position_h3', 'position_world_id', 'position_level_id'])
       ->condition('id', $character_row_id)
       ->range(0, 1)
       ->execute()
       ->fetchAssoc();
 
-    $this->assertSame('room-current', $refreshed_character['last_room_id'] ?? '');
-    $this->assertSame('room-current', $refreshed_character['location_ref'] ?? '');
-    $this->assertSame('4', (string) ($refreshed_character['position_q'] ?? ''));
-    $this->assertSame('2', (string) ($refreshed_character['position_r'] ?? ''));
+    $this->assertSame('8e754e64992d6df', $refreshed_character['position_h3'] ?? '');
+    $this->assertSame('Forseti', $refreshed_character['position_world_id'] ?? '');
+    $this->assertSame(0, (int) ($refreshed_character['position_level_id'] ?? -1));
 
     $settings_script = $this->getSession()->getPage()->find('css', 'script[data-drupal-selector="drupal-settings-json"]');
     $this->assertNotNull($settings_script);
@@ -541,9 +538,9 @@ class CampaignControllerTest extends BrowserTestBase {
         'hp_max' => 12,
         'armor_class' => 15,
         'experience_points' => 0,
-        'position_q' => 0,
-        'position_r' => 0,
-        'last_room_id' => '',
+        'position_h3' => '',
+        'position_world_id' => '',
+        'position_level_id' => 0,
         'type' => 'pc',
         'status' => 1,
         'character_data' => json_encode([

@@ -3688,6 +3688,26 @@ class StorylineManagerService {
     $runtime_context = $this->loadRuntimeCampaignContext($campaign_id);
     $runtime_dungeon_id = $runtime_context['runtime_dungeon_id'];
     $active_room_id = $runtime_context['runtime_active_room_id'];
+    $active_surface_row = $this->database->select('dc_campaign_districts', 'd')
+      ->fields('d', ['layout_data'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('room_id', $active_room_id)
+      ->range(0, 1)
+      ->execute()
+      ->fetchAssoc();
+    if (is_array($active_surface_row)) {
+      $active_surface_layout = json_decode((string) ($active_surface_row['layout_data'] ?? '{}'), TRUE);
+      $active_surface = is_array($active_surface_layout['district_surface'] ?? NULL)
+        ? $active_surface_layout['district_surface']
+        : (is_array($active_surface_layout['metadata']['district_surface'] ?? NULL)
+          ? $active_surface_layout['metadata']['district_surface']
+          : []);
+      if (($active_surface['schema_version'] ?? '') === 'district-surface-v1'
+        && is_array($active_surface['groups'] ?? NULL)
+        && $active_surface['groups'] !== []) {
+        return;
+      }
+    }
     if (count($room_ids) === 1 && $room_ids[0] === $active_room_id) {
       return;
     }

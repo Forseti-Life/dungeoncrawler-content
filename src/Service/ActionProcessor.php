@@ -69,7 +69,12 @@ class ActionProcessor {
 
     switch ($action_type) {
       case 'stride':
-        return $this->executeStride($participant_id, $action_data['distance'] ?? 0, $action_data['path'] ?? [], $encounter_id);
+        return $this->executeStride(
+          $participant_id,
+          $action_data['distance'] ?? 0,
+          $action_data['target_h3'] ?? $action_data['targetH3'] ?? '',
+          $encounter_id
+        );
 
       case 'strike':
         throw new \DomainException(
@@ -235,7 +240,11 @@ class ActionProcessor {
    *
    * @see /docs/dungeoncrawler/issues/combat-engine-service.md#executestride
    */
-  public function executeStride($participant_id, $distance, array $path, $encounter_id) {
+  public function executeStride($participant_id, $distance, string $target_h3, $encounter_id) {
+    $target_h3 = strtolower(trim($target_h3));
+    if ($target_h3 === '') {
+      throw new \InvalidArgumentException('Stride requires targetH3.');
+    }
     $state = $this->loadEncounterState($encounter_id);
     if ($state['status'] === 'error') {
       return $state;
@@ -256,17 +265,15 @@ class ActionProcessor {
       return ['status' => 'error', 'message' => $economy['reason']];
     }
 
-    $end = $this->lastPathCoordinate($path);
     $actions_left = $economy['actions_after'];
 
     $this->store->updateParticipant($participant_id, [
       'actions_remaining' => $actions_left,
-      'position_q' => $end['q'],
-      'position_r' => $end['r'],
+      'position_h3' => $target_h3,
     ]);
 
-    $this->logAction($encounter_id, $participant_id, 'stride', NULL, ['distance' => $distance, 'path' => $path], [
-      'end_position' => $end,
+    $this->logAction($encounter_id, $participant_id, 'stride', NULL, ['distance' => $distance], [
+      'target_h3' => $target_h3,
     ]);
 
     return [
@@ -331,7 +338,17 @@ class ActionProcessor {
     // Area of effect: override targets when spell has an area_type (reqs 2125–2128).
     $area_type = $spell['area_type'] ?? NULL;
     if ($area_type && $this->areaResolver) {
-      $caster_pos = ['q' => (int) ($caster['position_q'] ?? 0), 'r' => (int) ($caster['position_r'] ?? 0)];
+      $caster_h3 = strtolower(trim((string) ($caster['position_h3'] ?? '')));
+      if ($caster_h3 === '') {
+        throw new \RuntimeException('Spell caster has no canonical H3 placement.');
+      }
+      $campaign_id = (int) ($encounter['campaign_id'] ?? 0);
+      if ($campaign_id <= 0) {
+        throw new \RuntimeException('Spell caster campaign placement is unavailable.');
+      }
+      $native = (new \Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver(\Drupal::database()))
+        ->findH3($campaign_id, $caster_h3);
+      $caster_pos = ['q' => (int) $native['q'], 'r' => (int) $native['r']];
       $area_ids = [];
       switch ($area_type) {
         case 'burst':

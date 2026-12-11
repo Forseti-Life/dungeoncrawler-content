@@ -3,13 +3,14 @@
   "policies": [
     {
       "policy_id": "npc-tavern-keeper",
-      "giver_ids": ["npc_tavern_keeper"],
+      "giver_ids": ["npc_tavern_keeper", "tavern_keeper"],
       "allowed_quest_template_ids": [
         "tavern_storyline_leads",
         "gather_wine",
         "gather_torch_components",
         "gather_two_room_items",
         "ltba-enter-the-vault",
+        "travel_the_road",
         "ltba-clear-the-tomb",
         "ltba-accept-the-task",
         "ltba-retrieve-hedge-trimmer",
@@ -23,7 +24,8 @@
       "allowed_storyline_template_ids": [
         "little-trouble-in-big-absalom",
         "threshold-of-knowledge",
-        "torment-and-legacy"
+        "torment-and-legacy",
+        "introduction-to-game-mechanics"
       ],
       "notes": "The tavern keeper brokers starter errands and storyline leads."
     },

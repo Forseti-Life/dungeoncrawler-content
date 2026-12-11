@@ -2,6 +2,8 @@
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
+
 use Drupal\Core\Database\Connection;
 
 /**
@@ -1752,15 +1754,12 @@ class ReactionHandler {
     array $target,
     int $maximum_feet
   ): bool {
-    $dq = (int) ($source['position_q'] ?? 0)
-      - (int) ($target['position_q'] ?? 0);
-    $dr = (int) ($source['position_r'] ?? 0)
-      - (int) ($target['position_r'] ?? 0);
-    $distance = max(
-      abs($dq),
-      abs($dr),
-      abs($dq + $dr)
-    ) * 5;
+    $source_h3 = strtolower(trim((string) ($source['position_h3'] ?? '')));
+    $target_h3 = strtolower(trim((string) ($target['position_h3'] ?? '')));
+    if ($source_h3 === '' || $target_h3 === '') {
+      throw new \RuntimeException('Reaction range requires canonical H3 positions.');
+    }
+    $distance = H3SpatialHelper::h3GridDistance($source_h3, $target_h3) * 5;
     return $distance <= max(0, $maximum_feet);
   }
 
@@ -2939,15 +2938,12 @@ class ReactionHandler {
    * Check a 5-foot-hex-grid range between participants.
    */
   protected function isWithinFeet(array $a, array $b, int $feet): bool {
-    if (!isset($a['position_q'], $a['position_r'], $b['position_q'], $b['position_r'])) {
-      return TRUE;
+    $a_h3 = strtolower(trim((string) ($a['position_h3'] ?? '')));
+    $b_h3 = strtolower(trim((string) ($b['position_h3'] ?? '')));
+    if ($a_h3 === '' || $b_h3 === '') {
+      throw new \RuntimeException('Reaction range requires canonical H3 positions.');
     }
-    return $this->hexDistance(
-      (int) $a['position_q'],
-      (int) $a['position_r'],
-      (int) $b['position_q'],
-      (int) $b['position_r']
-    ) * 5 <= $feet;
+    return H3SpatialHelper::h3GridDistance($a_h3, $b_h3) * 5 <= $feet;
   }
 
   /**
@@ -3117,7 +3113,7 @@ class ReactionHandler {
   /**
    * Check if actor is within melee reach of the reactor.
    *
-   * Uses hex distance (position_q, position_r). Default reach = 1 hex (5ft).
+   * Uses H3 grid distance. Default reach = 1 hex (5ft).
    *
    * @param array $reactor
    * @param int $actor_id
@@ -3137,17 +3133,12 @@ class ReactionHandler {
       return FALSE;
     }
 
-    // If positions aren't set, assume in reach (theater of mind).
-    $rq = $reactor['position_q'] ?? NULL;
-    $rr = $reactor['position_r'] ?? NULL;
-    $aq = $actor['position_q'] ?? NULL;
-    $ar = $actor['position_r'] ?? NULL;
-
-    if ($rq === NULL || $rr === NULL || $aq === NULL || $ar === NULL) {
-      return TRUE;
+    $reactor_h3 = strtolower(trim((string) ($reactor['position_h3'] ?? '')));
+    $actor_h3 = strtolower(trim((string) ($actor['position_h3'] ?? '')));
+    if ($reactor_h3 === '' || $actor_h3 === '') {
+      throw new \RuntimeException('Melee reach requires canonical H3 positions.');
     }
-
-    $distance = $this->hexDistance((int) $rq, (int) $rr, (int) $aq, (int) $ar);
+    $distance = H3SpatialHelper::h3GridDistance($reactor_h3, $actor_h3);
     $entity_ref = $this->decodeEntityRef($reactor);
     $reach = (int) ($entity_ref['reach'] ?? 1);
 

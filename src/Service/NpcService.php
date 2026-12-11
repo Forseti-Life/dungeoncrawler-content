@@ -1201,15 +1201,10 @@ class NpcService {
         'is_active' => 1,
         'joined' => $now,
         'created' => $now,
-        'location_type' => 'global',
-        'location_ref' => '',
         'ancestry' => '',
         'class' => '',
         'experience_points' => 0,
-        'position_q' => 0,
-        'position_r' => 0,
         'position_h3' => $position_h3,
-        'last_room_id' => '',
         'version' => 1,
       ];
     }

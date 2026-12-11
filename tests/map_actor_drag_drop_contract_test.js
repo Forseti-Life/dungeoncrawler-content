@@ -76,7 +76,7 @@ assert(
 assert(
   shellSource.includes('moveEntityWithinRoom(entity, roomId, q, r) {')
     && shellSource.includes('/entity/${encodeURIComponent(instanceId)}/move')
-    && shellSource.includes("locationType: 'room'")
+  && shellSource.includes('body: JSON.stringify(requestBody)')
     && shellSource.includes('const canResyncAsEntity = this.canResyncCoordinatorForSelectedEntity(entity);')
     && shellSource.includes('await this.syncCoordinatorStateFromServer(roomId, {')
     && shellSource.includes('actor: canResyncAsEntity ? instanceId : fallbackActorRef,')

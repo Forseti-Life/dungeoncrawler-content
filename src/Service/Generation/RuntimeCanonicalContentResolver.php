@@ -281,6 +281,7 @@ class RuntimeCanonicalContentResolver {
 
     $room_versions_by_placement = [];
     $seen_placements = [];
+    $is_district = ($aggregate['kind'] ?? NULL) === 'district';
     foreach ((array) ($aggregate['room_placements'] ?? []) as $placement) {
       if (!is_array($placement)) {
         throw new RuntimeGenerationException('campaign_source_room_instantiation_invalid', [
@@ -294,6 +295,9 @@ class RuntimeCanonicalContentResolver {
         ]);
       }
       $seen_placements[$placement_id] = TRUE;
+      if ($is_district) {
+        continue;
+      }
       $room_versions_by_placement[$placement_id] = $this->loadPublishedRoomVersionForPlacement($placement);
     }
 

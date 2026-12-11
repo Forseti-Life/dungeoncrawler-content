@@ -1510,10 +1510,22 @@ class EncounterActionExecutor {
     array &$dungeon_data,
     ?int $campaign_id = NULL
   ): array {
-    $to_hex = $params['to_hex'] ?? NULL;
-    if (!$to_hex) {
-      return ['error' => 'Missing to_hex.', 'mutations' => []];
+    $target_h3 = strtolower(trim((string) (
+      $params['target_h3'] ?? $params['targetH3'] ?? ''
+    )));
+    if ($target_h3 === '') {
+      return ['error' => 'Combat movement requires targetH3.', 'mutations' => []];
     }
+    if (($campaign_id ?? 0) <= 0) {
+      throw new \InvalidArgumentException('Combat movement requires a campaign.');
+    }
+    $native_position = (new \Drupal\dungeoncrawler_content\Service\NativeRoomPositionResolver(
+      \Drupal::database()
+    ))->findH3($campaign_id, $target_h3);
+    if (!is_array($native_position)) {
+      throw new \RuntimeException(sprintf('Combat movement H3 %s is not available in campaign %d.', $target_h3, $campaign_id));
+    }
+    $to_hex = ['q' => (int) $native_position['q'], 'r' => (int) $native_position['r']];
 
     $is_forced = !empty($params['is_forced']);
     $movement_type = $params['movement_type'] ?? 'land';
@@ -1548,9 +1560,16 @@ class EncounterActionExecutor {
             ? (int) ($speed * (int) $params['speed_multiplier'])
             : $speed * $action_cost);
 
-        $from_q = (int) ($actor_participant['position_q'] ?? 0);
-        $from_r = (int) ($actor_participant['position_r'] ?? 0);
-        $from_hex_calc = ['q' => $from_q, 'r' => $from_r];
+        $from_h3 = strtolower(trim((string) ($actor_participant['position_h3'] ?? '')));
+        if ($from_h3 === '') {
+          throw new \RuntimeException('Combat actor has no canonical H3 placement.');
+        }
+        $from_native = (new NativeRoomPositionResolver(\Drupal::database()))
+          ->findH3($campaign_id, $from_h3);
+        $from_hex_calc = [
+          'q' => (int) ($from_native['q'] ?? 0),
+          'r' => (int) ($from_native['r'] ?? 0),
+        ];
 
         $diagonal_count = (int) ($game_state['turn']['diagonal_count'] ?? 0);
         $cost_info = $this->movementResolver->calculateMovementCost(
@@ -1620,8 +1639,7 @@ class EncounterActionExecutor {
         $candidate_hex = $this->resolveParticipantHex($candidate_participant);
         if (
           $candidate_hex !== NULL
-          && (int) $candidate_hex['q'] === (int) $to_hex['q']
-          && (int) $candidate_hex['r'] === (int) $to_hex['r']
+          && strtolower(trim((string) ($candidate_participant['position_h3'] ?? ''))) === $target_h3
         ) {
           $blocker_name = trim((string) ($candidate_participant['name'] ?? ''));
           return [
@@ -1639,24 +1657,16 @@ class EncounterActionExecutor {
       $participant_id = (int) ($actor_participant['id'] ?? 0);
       if ($participant_id > 0) {
         $updated = $this->encounterStore->updateParticipant($participant_id, [
-          'position_q' => (int) $to_hex['q'],
-          'position_r' => (int) $to_hex['r'],
+          'position_h3' => $target_h3,
         ]);
-        if (!$updated && \Drupal::database()->select('combat_participants', 'p')
-          ->fields('p', ['id'])
-          ->condition('id', $participant_id)
-          ->condition('position_q', (int) $to_hex['q'])
-          ->condition('position_r', (int) $to_hex['r'])
-          ->execute()->fetchField() === FALSE) {
+        if (!$updated) {
           throw new \RuntimeException(sprintf('Combat participant %d position update failed.', $participant_id));
         }
       }
       $native_h3 = $this->syncCampaignCharacterPlacement(
         $campaign_id ?? 0,
         $actor_id,
-        (int) $to_hex['q'],
-        (int) $to_hex['r'],
-        (string) ($entity['placement']['room_id'] ?? $game_state['active_room_id'] ?? $dungeon_data['current_room_id'] ?? '')
+        $target_h3
       );
     }
     catch (\Throwable $e) {
@@ -1706,8 +1716,7 @@ class EncounterActionExecutor {
         if (!is_array($participant) || (string) ($participant['entity_id'] ?? '') !== $actor_id) {
           continue;
         }
-        $participant['position_q'] = $resolved_to_hex['q'];
-        $participant['position_r'] = $resolved_to_hex['r'];
+        $participant['position_h3'] = $target_h3;
         break;
       }
       unset($participant);
@@ -1892,12 +1901,14 @@ class EncounterActionExecutor {
   protected function syncCampaignCharacterPlacement(
     int $campaign_id,
     string $actor_id,
-    int $q,
-    int $r,
-    string $room_id
+    string $h3
   ): ?string {
     if ($campaign_id <= 0 || $actor_id === '') {
       return NULL;
+    }
+    $h3 = strtolower(trim($h3));
+    if ($h3 === '') {
+      throw new \InvalidArgumentException('Campaign actor placement requires H3.');
     }
 
     $database = \Drupal::database();
@@ -1906,7 +1917,7 @@ class EncounterActionExecutor {
     }
 
     $rows = $database->select('dc_campaign_characters', 'cc')
-      ->fields('cc', ['id', 'instance_id', 'state_data', 'last_room_id', 'location_ref'])
+      ->fields('cc', ['id', 'instance_id', 'state_data'])
       ->condition('campaign_id', $campaign_id)
       ->condition('instance_id', $actor_id)
       ->range(0, 2)
@@ -1925,67 +1936,43 @@ class EncounterActionExecutor {
     if (!is_array($state_data)) {
       $state_data = [];
     }
-    $resolved_room_id = trim($room_id);
-    if ($resolved_room_id === '') {
-      $resolved_room_id = trim((string) (
-        $state_data['placement']['room_id']
-        ?? $existing_state['last_room_id']
-        ?? $existing_state['location_ref']
-        ?? ''
-      ));
+    $native = (new NativeRoomPositionResolver($database))->findH3($campaign_id, $h3);
+    if (!is_array($native)) {
+      throw new \RuntimeException(sprintf('Campaign %d H3 %s is not available.', $campaign_id, $h3));
     }
-    $state_data['placement'] = is_array($state_data['placement'] ?? NULL) ? $state_data['placement'] : [];
-    $had_h3_alias = array_key_exists('h3_index', (array) ($state_data['placement']['hex'] ?? []));
-    $state_data['placement']['hex'] = [
-      'q' => $q,
-      'r' => $r,
+    $map = $database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['world_id', 'level_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('dungeon_id', (string) $native['dungeon_id'])
+      ->range(0, 1)
+      ->execute()->fetchAssoc();
+    if (!is_array($map) || trim((string) ($map['world_id'] ?? '')) === '') {
+      throw new \RuntimeException(sprintf('Campaign %d H3 %s has no world/level.', $campaign_id, $h3));
+    }
+    $world_id = (string) $map['world_id'];
+    $level_id = (int) $map['level_id'];
+
+    unset($state_data['position'], $state_data['placement']);
+    $state_data['placement'] = [
+      'h3_index_res14' => $h3,
+      'world_id' => $world_id,
+      'level_id' => $level_id,
     ];
-    if ($resolved_room_id !== '') {
-      $state_data['placement']['room_id'] = $resolved_room_id;
-    }
-    $native_h3 = $resolved_room_id !== ''
-      ? (new NativeRoomPositionResolver($database))->resolve($campaign_id, $resolved_room_id, $q, $r)
-      : NULL;
-    if ($native_h3 !== NULL) {
-      $state_data['placement']['h3_index_res14'] = $native_h3;
-      if (array_key_exists('h3_index', $state_data['placement'])) {
-        $state_data['placement']['h3_index'] = $native_h3;
-      }
-      $state_data['placement']['hex']['h3_index_res14'] = $native_h3;
-      if ($had_h3_alias) {
-        $state_data['placement']['hex']['h3_index'] = $native_h3;
-      }
-      if (is_array($state_data['position'] ?? NULL)) {
-        $state_data['position']['q'] = $q;
-        $state_data['position']['r'] = $r;
-        $state_data['position']['h3_index_res14'] = $native_h3;
-        if (array_key_exists('h3_index', $state_data['position'])) {
-          $state_data['position']['h3_index'] = $native_h3;
-        }
-      }
-    }
 
     $update_fields = [
-      'position_q' => $q,
-      'position_r' => $r,
+      'position_h3' => $h3,
+      'position_world_id' => $world_id,
+      'position_level_id' => $level_id,
       'state_data' => json_encode($state_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
       'updated' => time(),
     ];
-    if ($resolved_room_id !== '') {
-      $update_fields['last_room_id'] = $resolved_room_id;
-      $update_fields['location_type'] = 'room';
-      $update_fields['location_ref'] = $resolved_room_id;
-    }
-    if ($native_h3 !== NULL) {
-      $update_fields['position_h3'] = $native_h3;
-    }
 
     $database->update('dc_campaign_characters')
       ->fields($update_fields)
       ->condition('campaign_id', $campaign_id)
       ->condition('id', (int) $existing_state['id'])
       ->execute();
-    return $native_h3;
+    return $h3;
   }
 
   public function processInteract(
@@ -6587,10 +6574,17 @@ class EncounterActionExecutor {
     $participants = (array) ($encounter['participants'] ?? []);
     $origin = is_array($template['origin_hex'] ?? NULL)
       ? $template['origin_hex']
-      : [
-          'q' => (int) ($actor['position_q'] ?? 0),
-          'r' => (int) ($actor['position_r'] ?? 0),
-        ];
+      : NULL;
+    if (!is_array($origin)) {
+      $actor_h3 = strtolower(trim((string) ($actor['position_h3'] ?? '')));
+      $campaign_id = (int) ($encounter['campaign_id'] ?? 0);
+      if ($actor_h3 === '' || $campaign_id <= 0) {
+        throw new \RuntimeException('Area origin requires canonical campaign H3 placement.');
+      }
+      $native = (new NativeRoomPositionResolver(\Drupal::database()))
+        ->findH3($campaign_id, $actor_h3);
+      $origin = ['q' => (int) $native['q'], 'r' => (int) $native['r']];
+    }
     $size_hexes = max(1, (int) ceil((int) $template['size_ft'] / 5));
     $ids = match ((string) $template['shape']) {
       'burst' => $this->areaResolver->resolveBurst(
@@ -6655,21 +6649,16 @@ class EncounterActionExecutor {
   }
 
   /**
-   * Resolve participant axial hex from encounter participant payload.
+   * Resolve participant placement H3 from encounter participant payload.
    *
-   * @return array{q:int, r:int}|null
-   *   Normalized hex payload or NULL when unavailable.
+   * @return array{h3_index_res14:string}|null
    */
   protected function resolveParticipantHex(array $participant): ?array {
-    $q = $participant['position_q'] ?? NULL;
-    $r = $participant['position_r'] ?? NULL;
-    if (!is_scalar($q) || !is_scalar($r)) {
+    $h3 = strtolower(trim((string) ($participant['position_h3'] ?? '')));
+    if ($h3 === '') {
       return NULL;
     }
-    return [
-      'q' => (int) $q,
-      'r' => (int) $r,
-    ];
+    return ['h3_index_res14' => $h3];
   }
 
   /**

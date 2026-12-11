@@ -664,6 +664,7 @@ class MovementResolverService {
     $diagonals = [$start => $diagonal_count];
     $positions = [$start => $from_hex];
     $previous = [];
+    $elevationBorderBlocked = FALSE;
     while (!$queue->isEmpty()) {
       $entry = $queue->extract();
       $current = $entry['data']['position'];
@@ -689,6 +690,20 @@ class MovementResolverService {
         if (isset($blocked[$next_key]) || !$this->isPassable($next, $scope)) {
           continue;
         }
+        $currentHex = $this->findHex($current, $scope);
+        $nextHex = $this->findHex($next, $scope);
+        $currentElevation = is_array($currentHex)
+          ? (float) ($currentHex['elevation_ft'] ?? 0)
+          : NULL;
+        $nextElevation = is_array($nextHex)
+          ? (float) ($nextHex['elevation_ft'] ?? 0)
+          : NULL;
+        if ($currentElevation !== NULL
+          && $nextElevation !== NULL
+          && abs($nextElevation - $currentElevation) >= 10) {
+          $elevationBorderBlocked = TRUE;
+          continue;
+        }
         $step = $this->calculateMovementCost($current, $next, $scope, $diagonals[$key], $movement_type);
         $next_cost = $current_cost + $step['cost'];
         if ($next_cost > $max_distance || (isset($costs[$next_key]) && $costs[$next_key] <= $next_cost)) {
@@ -702,7 +717,9 @@ class MovementResolverService {
         $queue->insert(['position' => $next, 'cost' => $next_cost], [-$estimate, -$next_cost, -++$sequence]);
       }
     }
-    return ['error' => 'No passable route is available within the movement range.'];
+    return $elevationBorderBlocked
+      ? ['error' => 'Movement crosses a non-traversable elevation border (10 ft or more).']
+      : ['error' => 'No passable route is available within the movement range.'];
   }
 
   /**

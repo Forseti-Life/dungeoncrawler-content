@@ -2,10 +2,35 @@
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
+
 /**
  * Core route execution methods part B.
  */
 trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
+  protected function resolveH3PresentationHex(array $dungeon_data, string $h3): array {
+    if ($h3 === '') {
+      throw new \RuntimeException('Encounter movement requires a canonical H3 position.');
+    }
+    foreach ((array) ($dungeon_data['rooms'] ?? []) as $room) {
+      if (!is_array($room)) {
+        continue;
+      }
+      foreach ((array) ($room['hexes'] ?? []) as $hex) {
+        if (!is_array($hex)) {
+          continue;
+        }
+        if (strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? ''))) === $h3) {
+          $q = $hex['q'] ?? NULL;
+          $r = $hex['r'] ?? NULL;
+          if (is_numeric($q) && is_numeric($r)) {
+            return ['q' => (int) $q, 'r' => (int) $r];
+          }
+        }
+      }
+    }
+    throw new \RuntimeException(sprintf('Encounter H3 %s is missing from dungeon geometry.', $h3));
+  }
   protected function routeTripIntentExecution(
     ?int $encounter_id,
     ?string $actor_id,
@@ -3314,10 +3339,11 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
         ],
       ];
     }
-    $dist = $this->movementResolver ? $this->movementResolver->hexDistance(
-      ['q' => (int) ($participant['position_q'] ?? 0), 'r' => (int) ($participant['position_r'] ?? 0)],
-      ['q' => (int) ($mount_participant['position_q'] ?? 0), 'r' => (int) ($mount_participant['position_r'] ?? 0)]
-    ) : 1;
+    $participant_h3 = strtolower(trim((string) ($participant['position_h3'] ?? '')));
+    $mount_h3 = strtolower(trim((string) ($mount_participant['position_h3'] ?? '')));
+    $dist = $participant_h3 !== '' && $mount_h3 !== ''
+      ? H3SpatialHelper::h3GridDistance($participant_h3, $mount_h3)
+      : 1;
     if ($dist > 1) {
       return [
         'abort_response' => [
@@ -3407,8 +3433,16 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
     $dismount_to = $params['to_hex'] ?? NULL;
     $update = ['entity_ref' => json_encode($actor_entity)];
     if ($dismount_to) {
-      $update['position_q'] = (int) ($dismount_to['q'] ?? $participant['position_q'] ?? 0);
-      $update['position_r'] = (int) ($dismount_to['r'] ?? $participant['position_r'] ?? 0);
+      $dismount_h3 = strtolower(trim((string) (
+        $dismount_to['target_h3']
+        ?? $dismount_to['h3_index_res14']
+        ?? $dismount_to['h3_index']
+        ?? ''
+      )));
+      if ($dismount_h3 === '') {
+        throw new \InvalidArgumentException('Dismount movement requires targetH3.');
+      }
+      $update['position_h3'] = $dismount_h3;
     }
     $this->encounterStore->updateParticipant((int) $participant['id'], $update);
     $game_state['turn']['actions_remaining'] = max(0, ($game_state['turn']['actions_remaining'] ?? 0) - 1);
@@ -4916,10 +4950,8 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
           throw new \RuntimeException('Sudden Charge actor participant missing for movement preflight.');
         }
         $movement_scope = $this->movementResolver->buildMovementScope($dungeon_data);
-        $simulated_position = [
-          'q' => (int) ($movement_participant['position_q'] ?? 0),
-          'r' => (int) ($movement_participant['position_r'] ?? 0),
-        ];
+        $movement_h3 = strtolower(trim((string) ($movement_participant['position_h3'] ?? '')));
+        $simulated_position = $this->resolveH3PresentationHex($dungeon_data, $movement_h3);
         $diagonal_count = (int) ($game_state['turn']['diagonal_count'] ?? 0);
         $movement_results = [];
         foreach ($movement_steps as $step_index => $step) {
@@ -6380,14 +6412,12 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
         $collateral_participant = $encounter
           ? $this->findEncounterParticipantByEntityId($encounter, $collateral_target_id)
           : NULL;
-        $actor_positioned = is_array($participant)
-          && isset($participant['position_q'], $participant['position_r']);
-        $target_positioned = is_array($collateral_participant)
-          && isset($collateral_participant['position_q'], $collateral_participant['position_r']);
+        $actor_h3 = is_array($participant) ? strtolower(trim((string) ($participant['position_h3'] ?? ''))) : '';
+        $target_h3 = is_array($collateral_participant) ? strtolower(trim((string) ($collateral_participant['position_h3'] ?? ''))) : '';
+        $actor_positioned = $actor_h3 !== '';
+        $target_positioned = $target_h3 !== '';
         if ($actor_positioned && $target_positioned) {
-          $dq = (int) $participant['position_q'] - (int) $collateral_participant['position_q'];
-          $dr = (int) $participant['position_r'] - (int) $collateral_participant['position_r'];
-          $distance = (int) ((abs($dq) + abs($dr) + abs($dq + $dr)) / 2);
+          $distance = H3SpatialHelper::h3GridDistance($actor_h3, $target_h3);
           if ($distance > 1) {
             throw new \RuntimeException('Collateral Thrash secondary target must be adjacent.');
           }
@@ -7224,13 +7254,10 @@ trait EncounterPhaseHandlerRouteExecutionCorePartBTrait {
       if ($owner_team !== '' && $target_team !== '' && strtolower($owner_team) !== strtolower($target_team)) {
         throw new \RuntimeException('Share Rage requires a willing ally.');
       }
-      if (isset(
-        $participant['position_q'], $participant['position_r'],
-        $target_participant['position_q'], $target_participant['position_r']
-      )) {
-        $dq = (int) $participant['position_q'] - (int) $target_participant['position_q'];
-        $dr = (int) $participant['position_r'] - (int) $target_participant['position_r'];
-        $distance = (int) ((abs($dq) + abs($dr) + abs($dq + $dr)) / 2);
+      $participant_h3 = strtolower(trim((string) ($participant['position_h3'] ?? '')));
+      $target_h3 = strtolower(trim((string) ($target_participant['position_h3'] ?? '')));
+      if ($participant_h3 !== '' && $target_h3 !== '') {
+        $distance = H3SpatialHelper::h3GridDistance($participant_h3, $target_h3);
         if ($distance > (int) floor((int) ($shared_feat_action['range_feet'] ?? 30) / 5)) {
           throw new \RuntimeException('Share Rage target is outside the 30-foot range.');
         }

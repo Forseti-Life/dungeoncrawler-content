@@ -61,8 +61,7 @@ class EncounterActorContextBuilderTest extends UnitTestCase {
           'hp' => 16,
           'max_hp' => 18,
           'ac' => 18,
-          'position_q' => 0,
-          'position_r' => 0,
+          'position_h3' => '8e754e64992d6df',
         ],
       ],
     ], [], []);

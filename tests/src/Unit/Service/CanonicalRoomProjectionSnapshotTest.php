@@ -194,7 +194,7 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
     $db->query('CREATE TABLE {dc_campaign_districts} (campaign_id INTEGER, room_id TEXT, name TEXT, description TEXT, environment_tags TEXT, layout_data TEXT, contents_data TEXT, source_room_id TEXT, created INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
     $db->query('CREATE TABLE {dc_campaign_district_states} (campaign_id INTEGER, room_id TEXT, is_cleared INTEGER, fog_state TEXT, last_visited INTEGER, updated INTEGER, UNIQUE(campaign_id, room_id))');
     $db->query('CREATE TABLE {dc_campaign_maps} (campaign_id INTEGER, dungeon_id TEXT, dungeon_data TEXT)');
-    $db->query("CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, instance_id TEXT, location_type TEXT, location_ref TEXT, position_q INTEGER, position_r INTEGER, position_h3 TEXT, position_world_id TEXT DEFAULT '', position_level_id INTEGER DEFAULT 0, is_active INTEGER)");
+    $db->query("CREATE TABLE {dc_campaign_characters} (id INTEGER PRIMARY KEY, campaign_id INTEGER, instance_id TEXT, position_h3 TEXT, position_world_id TEXT DEFAULT '', position_level_id INTEGER DEFAULT 0, is_active INTEGER)");
     $db->query('CREATE TABLE {dungeoncrawler_content_h3_room_cells} (dungeon_id TEXT, room_id TEXT, h3_index TEXT, cell_role TEXT, h3_resolution INTEGER, source_q INTEGER, source_r INTEGER)');
     $db->insert('dc_campaign_maps')->fields(['campaign_id' => 1, 'dungeon_id' => 'district', 'dungeon_data' => '{}'])->execute();
     $db->insert('dungeoncrawler_content_h3_room_cells')->fields([
@@ -202,8 +202,11 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
       'cell_role' => 'room_hex', 'h3_resolution' => 14, 'source_q' => 0, 'source_r' => 0,
     ])->execute();
     $db->insert('dc_campaign_characters')->fields([
-      'campaign_id' => 1, 'instance_id' => 'hero', 'location_type' => 'room', 'location_ref' => 'tavern',
-      'position_q' => 0, 'position_r' => 0, 'position_h3' => '8e754e64992d6df', 'is_active' => 1,
+      'campaign_id' => 1, 'instance_id' => 'hero',
+      'position_h3' => '8e754e64992d6df',
+      'position_world_id' => 'Forseti',
+      'position_level_id' => 0,
+      'is_active' => 1,
     ])->execute();
     $runtime['_layout_data']['metadata']['campaign_source']['h3_normalization'] = 'native_h3_level_space';
     $store = new CanonicalRoomProjectionService($db);
@@ -259,10 +262,7 @@ class CanonicalRoomProjectionSnapshotTest extends TestCase {
         $this->assertSame('actor-placement', $state['_spawn']['placement_instance_id']);
         $this->assertArrayNotHasKey('definition_version', $state['_spawn']);
         $this->assertArrayNotHasKey('definition_hash', $state['_spawn']);
-        $this->assertSame(-3, $fields['position_q']);
-        $this->assertSame(2, $fields['position_r']);
         $this->assertSame('8e754e64b8ae8df', $fields['position_h3']);
-        $this->assertSame('room-placement', $fields['location_ref']);
         $this->assertSame(12, $fields['hp_current']);
         $this->assertSame(12, $state['hp_current']);
         $this->assertTrue($state['hidden']);

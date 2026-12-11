@@ -504,7 +504,7 @@ class CombatApiController extends ControllerBase {
     // Whitelist of updatable fields.
     $allowed = [
       'name', 'ac',
-      'position_q', 'position_r',
+      'position_h3', 'position_world_id', 'position_level_id',
     ];
 
     $fields = [];

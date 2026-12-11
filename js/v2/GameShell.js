@@ -25,8 +25,8 @@
  * @see systems/EncounterSystem
  */
 import { GameEventBus } from './GameEventBus.js';
-import { HexCanvas } from './canvas/HexCanvas.js?v=20261207-underworld-slope-1';
-import { HexTokenRenderer } from './canvas/HexTokenRenderer.js?v=20261206-actor-glide-1';
+import { HexCanvas } from './canvas/HexCanvas.js?v=20261208-blocked-edge-1';
+import { HexTokenRenderer } from './canvas/HexTokenRenderer.js?v=20261208-elevation-boundary-2';
 import { HexFogOfWar } from './canvas/HexFogOfWar.js?v=20261206-los-2';
 import { HexInputHandler } from './canvas/HexInputHandler.js?v=20261206-explore-controls-1';
 import { EncounterSystem } from './systems/EncounterSystem.js?v=20261205-protect-companion-1';
@@ -194,6 +194,8 @@ export class GameShell {
 
     /** @type {Array} Latest flat occupant list for the active room (used by merchant stock loader) */
     this._currentOccupants = [];
+    /** @type {Set<string>} authoritative actor movement requests currently in flight */
+    this._actorMovesPending = new Set();
 
     /** @type {Map<string, number>} merchantRef → request token (prevent stale responses) */
     this._merchantRequestTokens = new Map();
@@ -2682,8 +2684,6 @@ export class GameShell {
     const mapId = String(query.map_id || query.mapId || '').trim();
     const dungeonLevelId = String(query.dungeon_level_id || query.dungeonLevelId || '').trim();
     const nextRoomId = String(query.next_room_id || query.nextRoomId || '').trim();
-    const startQ = query.start_q ?? query.startQ;
-    const startR = query.start_r ?? query.startR;
     const displayResolution = Number(
       query.display_resolution
       ?? this.mapVisualState?.map_meta?.h3_scope?.display_resolution
@@ -2714,13 +2714,6 @@ export class GameShell {
     }
     if (nextRoomId) {
       params.set('next_room_id', nextRoomId);
-    }
-    if (startQ != null || startR != null) {
-      if (startQ == null || startR == null || !Number.isInteger(Number(startQ)) || !Number.isInteger(Number(startR))) {
-        throw new Error('Runtime state requires both integer start coordinates.');
-      }
-      params.set('start_q', String(Number(startQ)));
-      params.set('start_r', String(Number(startR)));
     }
 
     const requestSequence = (this._runtimeStateRequestSequence || 0) + 1;
@@ -3625,7 +3618,7 @@ export class GameShell {
     return { valid: true, reason: '' };
   }
 
-  applyLocalEntityPlacement(entity, roomId, q, r) {
+  applyLocalEntityPlacement(entity, roomId, q, r, h3Index = '') {
     if (!entity) {
       return;
     }
@@ -3642,6 +3635,10 @@ export class GameShell {
       entity.placement.roomId = roomId;
       entity.placement.q = Number(q);
       entity.placement.r = Number(r);
+      if (h3Index) {
+        entity.placement.h3Index = h3Index;
+        entity.placement.h3_index_res14 = h3Index;
+      }
     }
 
     const payloadCandidates = [
@@ -3657,6 +3654,15 @@ export class GameShell {
       }
       payload.placement.room_id = roomId;
       payload.placement.hex = { q: Number(q), r: Number(r) };
+      const projectedH3 = h3Index
+        || String(payload?.placement?.h3_index_res14 || payload?.placement?.hex?.h3_index_res14 || payload?.position?.h3_index_res14 || '').trim().toLowerCase();
+      if (projectedH3) {
+        payload.placement.h3_index_res14 = projectedH3;
+        payload.placement.hex.h3_index_res14 = projectedH3;
+        if (payload.position && typeof payload.position === 'object') {
+          payload.position.h3_index_res14 = projectedH3;
+        }
+      }
       if (payload.state && typeof payload.state === 'object') {
         if (!payload.state.placement || typeof payload.state.placement !== 'object') {
           payload.state.placement = {};
@@ -3841,8 +3847,21 @@ export class GameShell {
         || this.activeRoomId
         || ''
       ).trim();
-      const q = Number(participant.position_q);
-      const r = Number(participant.position_r);
+      const h3 = String(participant.position_h3 || participant.h3_index_res14 || '').trim().toLowerCase();
+      let q = NaN;
+      let r = NaN;
+      if (h3) {
+        for (const room of Object.values(this.mapVisualState?.topology?.rooms || {})) {
+          const hex = Array.isArray(room?.hexes)
+            ? room.hexes.find((entry) => String(entry?.h3_index_res14 || entry?.h3_index || '').trim().toLowerCase() === h3)
+            : null;
+          if (hex && Number.isFinite(Number(hex.q)) && Number.isFinite(Number(hex.r))) {
+            q = Number(hex.q);
+            r = Number(hex.r);
+            break;
+          }
+        }
+      }
       if (!actorRef || !roomId || !Number.isFinite(q) || !Number.isFinite(r)) {
         continue;
       }
@@ -3918,6 +3937,7 @@ export class GameShell {
       ).trim();
       const q = Number(toHex?.q);
       const r = Number(toHex?.r);
+      const h3Index = String(toHex?.h3_index_res14 || toHex?.h3_index || '').trim().toLowerCase();
       if (!actorRef || !roomId || !Number.isFinite(q) || !Number.isFinite(r)) {
         continue;
       }
@@ -3927,7 +3947,7 @@ export class GameShell {
         continue;
       }
 
-      this.applyLocalEntityPlacement(entity, roomId, q, r);
+      this.applyLocalEntityPlacement(entity, roomId, q, r, h3Index);
       applied = true;
     }
 
@@ -4010,7 +4030,7 @@ export class GameShell {
     const combatActionsRemaining = Number(this.gameCoordinator?.phaseManager?.turn?.actions_remaining ?? 0) || 0;
     const maxActions = this.isLiveCombatEncounterActive()
       ? Math.max(0, Math.min(3, combatActionsRemaining))
-      : 3;
+      : 1;
     const maxHexes = Number.isFinite(movementSpeed) && movementSpeed > 0
       ? Math.floor((movementSpeed * maxActions) / hexCost)
       : 0;
@@ -4083,6 +4103,18 @@ export class GameShell {
     if (!campaignId || !roomId || !instanceId) {
       return false;
     }
+    const actorMovesPending = this._actorMovesPending ??= new Set();
+    if (actorMovesPending.has(instanceId)) {
+      this.bus?.emit?.('chat:system-message', {
+        speaker: 'System',
+        kind: 'info',
+        text: 'Waiting for the server to finish the current move.',
+      });
+      return false;
+    }
+    let pendingShown = false;
+    let movementConfirmed = false;
+    actorMovesPending.add(instanceId);
     try {
       let requestBody;
       if (this.mapVisualState?.map_meta?.h3_scope) {
@@ -4093,20 +4125,15 @@ export class GameShell {
         }
         requestBody = { targetH3 };
       } else {
-        requestBody = {
-          locationType: 'room',
-          locationRef: roomId,
-          stateData: {
-            placement: {
-              room_id: roomId,
-              hex: {
-                q: Number(q),
-                r: Number(r),
-              },
-            },
-          },
-        };
+        throw new Error('Native H3 movement scope is unavailable.');
       }
+      const actorLabel = _getEntityDisplayName(entity);
+      pendingShown = this.canvas?.tokens?.showPendingMove?.(entity, q, r) === true;
+      this.bus?.emit?.('chat:system-message', {
+        speaker: 'System',
+        kind: 'info',
+        text: `Moving ${actorLabel}. Waiting for server confirmation…`,
+      });
       const response = await fetch(`/api/campaign/${campaignId}/entity/${encodeURIComponent(instanceId)}/move`, {
         method: 'POST',
         headers: {
@@ -4119,14 +4146,23 @@ export class GameShell {
       const payload = await response.json().catch(() => null);
       if (!response.ok || !payload?.success) {
         console.warn('[GameShell] room move rejected', { status: response.status, payload });
+        const rejection = String(payload?.error || '').trim();
         this.bus?.emit?.('chat:system-message', {
           speaker: 'System',
           kind: 'error',
-          text: String(payload?.error || '').trim() || 'Move rejected by the server.',
+          text: rejection
+            ? `Move rejected (${response.status}): ${rejection}`
+            : `Move rejected by the server (${response.status}).`,
         });
         return false;
       }
       const placement = payload?.data?.stateData?.placement;
+      const serverH3 = String(
+        placement?.h3_index_res14
+        || placement?.hex?.h3_index_res14
+        || payload?.data?.position?.h3_index_res14
+        || ''
+      ).trim().toLowerCase();
       const serverRoomId = String(payload?.data?.locationRef || '').trim();
       if (!serverRoomId || !Number.isInteger(placement?.hex?.q) || !Number.isInteger(placement?.hex?.r)
         || placement?.room_id !== serverRoomId) {
@@ -4141,12 +4177,11 @@ export class GameShell {
         await this.loadRuntimeStateBundle({
           map_id: targetMapId,
           room_id: roomId,
-          start_q: q,
-          start_r: r,
         });
       } else {
-        this.applyLocalEntityPlacement(entity, roomId, q, r);
+        this.applyLocalEntityPlacement(entity, roomId, q, r, serverH3);
       }
+      movementConfirmed = true;
       const launchActor = this.findLaunchPlayerEntity?.() || null;
       const fallbackActorRef = this.getEntityInstanceRef(launchActor);
       const fallbackCharacterId = this.getEntityCharacterId(launchActor) || this.resolveLaunchCharacterStateId() || null;
@@ -4155,7 +4190,6 @@ export class GameShell {
         actor: canResyncAsEntity ? instanceId : fallbackActorRef,
         characterId: canResyncAsEntity ? (this.getEntityCharacterId(entity) || null) : fallbackCharacterId,
       });
-      const actorLabel = _getEntityDisplayName(entity);
       const hazardEvents = Array.isArray(payload?.data?.hazardEvents) ? payload.data.hazardEvents : [];
       hazardEvents.forEach((hazardEvent = {}) => {
         const hazardName = String(hazardEvent?.name || 'Hazard').trim() || 'Hazard';
@@ -4185,6 +4219,11 @@ export class GameShell {
           messageClass: 'authoritative_transcript',
         });
       });
+      this.bus?.emit?.('chat:system-message', {
+        speaker: 'System',
+        kind: 'system',
+        text: `${actorLabel} move confirmed.`,
+      });
       return true;
     } catch (error) {
       console.warn('[GameShell] room move failed', error);
@@ -4194,6 +4233,11 @@ export class GameShell {
         text: error?.message || 'Unable to move the actor.',
       });
       return false;
+    } finally {
+      actorMovesPending.delete(instanceId);
+      if (pendingShown) {
+        this.canvas?.tokens?.clearPendingMove?.(entity, movementConfirmed);
+      }
     }
   }
 
@@ -4467,12 +4511,8 @@ export class GameShell {
       params.set('character_id', String(characterId));
     }
     params.set('room_id', String(nextRoomId));
-    if (q != null && Number.isFinite(Number(q))) {
-      params.set('start_q', String(Number(q)));
-    }
-    if (r != null && Number.isFinite(Number(r))) {
-      params.set('start_r', String(Number(r)));
-    }
+    params.delete('start_q');
+    params.delete('start_r');
 
     window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`);
   }
@@ -4503,7 +4543,17 @@ export class GameShell {
       this.bus?.emit?.('chat:system-message', {
         speaker: 'System',
         kind: 'error',
-        text: 'Cannot save an actor position without integer hex coordinates.',
+        text: 'Cannot save an actor position without a native H3 resolution.',
+      });
+      return Promise.resolve(false);
+    }
+    const hex = this.canvas?.app?.findHexByCoords(Number(q), Number(r))?.roomHexData;
+    const targetH3 = String(hex?.hex_id || '').trim().toLowerCase();
+    if (!targetH3) {
+      this.bus?.emit?.('chat:system-message', {
+        speaker: 'System',
+        kind: 'error',
+        text: 'Cannot save an actor position because it has no canonical H3 identity.',
       });
       return Promise.resolve(false);
     }
@@ -4512,19 +4562,7 @@ export class GameShell {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
       credentials: 'same-origin',
-      body: JSON.stringify({
-        locationType: 'room',
-        locationRef: nextRoomId,
-        stateData: {
-          placement: {
-            room_id: nextRoomId,
-            hex: {
-              q: Number(q),
-              r: Number(r),
-            },
-          },
-        },
-      }),
+      body: JSON.stringify({ targetH3 }),
     })
       .then(async (response) => {
         if (!response.ok) {
@@ -4918,6 +4956,7 @@ export class GameShell {
         String(this.resolveActiveRoomId() || ''),
         Number(options.targetHex.q),
         Number(options.targetHex.r),
+        String(options.targetHex.h3_index_res14 || options.targetHex.h3_index || '').trim().toLowerCase(),
       );
     }
     const questUpdates = Array.isArray(data?.quest_updates) ? data.quest_updates : [];

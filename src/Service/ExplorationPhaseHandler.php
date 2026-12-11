@@ -435,6 +435,31 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
       case 'move':
         $result = $this->processMove($actor_id, $params, $game_state, $dungeon_data, $campaign_id);
         $mutations = $result['mutations'] ?? [];
+        if (!empty($result['encounter_contacts'])) {
+          $contact_names = array_values(array_filter(array_map(
+            static fn(array $contact): string => (string) ($contact['name'] ?? $contact['entity_ref'] ?? ''),
+            $result['encounter_contacts'],
+          )));
+          $phase_transition = [
+            'from' => 'exploration',
+            'to' => 'encounter',
+            'reason' => $contact_names !== []
+              ? 'Sensory contact: ' . implode(', ', $contact_names) . '. Resolve the encounter by talking or engaging in combat.'
+              : 'Sensory contact detected. Resolve the encounter by talking or engaging in combat.',
+            'encounter_context' => [
+              'trigger' => 'sensory_contact',
+              'sensory_contacts' => $result['encounter_contacts'],
+              'participants' => array_map(
+                static fn(array $contact): array => [
+                  'entity_ref' => (string) ($contact['entity_ref'] ?? ''),
+                  'name' => (string) ($contact['name'] ?? ''),
+                  'detected_state' => (string) ($contact['detected_state'] ?? 'observed'),
+                ],
+                $result['encounter_contacts'],
+              ),
+            ],
+          ];
+        }
         $this->advanceExplorationTime($game_state, 1, $this->buildTimeEffectContext($actor_id, $params, 'move'));
         $events[] = GameEventLogger::buildEvent('move', 'exploration', $actor_id, [
           'from' => $params['from_hex'] ?? NULL,
@@ -2417,6 +2442,25 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
 
     // AC-004: Resolve light level at destination hex.
     $result['visibility'] = $this->resolveCharacterVisibility($entity, $to_hex, $dungeon_data);
+
+    $sensory_events = $this->resolveMovementSensoryEvents(
+      $actor_id,
+      $entity,
+      $from_hex,
+      $to_hex,
+      $dungeon_data,
+      $game_state,
+    );
+    if (!empty($sensory_events['discoveries'])) {
+      $result['automatic_search_discoveries'] = $sensory_events['discoveries'];
+      $result['narration'] = $sensory_events['narration'];
+    }
+    if (!empty($sensory_events['encounter_contacts'])) {
+      $result['encounter_contacts'] = $sensory_events['encounter_contacts'];
+    }
+    if (!empty($sensory_events['mutations'])) {
+      $mutations = array_merge($mutations, $sensory_events['mutations']);
+    }
 
     $result['mutations'] = $mutations;
 
@@ -6365,6 +6409,163 @@ class ExplorationPhaseHandler implements MutationContextPhaseHandlerInterface {
     }
 
     return sprintf('%s carries a subtle pressure that makes the space feel close and intent.', $room_name !== '' ? $room_name : 'The room');
+  }
+
+  /**
+   * Resolves automatic sensory contacts and hidden-object discovery on movement.
+   */
+  protected function resolveMovementSensoryEvents(
+    string $actor_id,
+    array $actor,
+    array $from_hex,
+    array $to_hex,
+    array &$dungeon_data,
+    array $game_state,
+  ): array {
+    $room_id = (string) ($dungeon_data['active_room_id'] ?? '');
+    $discoveries = [];
+    $contacts = [];
+    $mutations = [];
+    $search_dc = 15;
+    $room = $this->getActiveRoom($dungeon_data);
+    if (is_array($room)) {
+      $search_dc = (int) ($room['gameplay_state']['search_dc'] ?? 15);
+    }
+    $perception_bonus = (int) $this->resolveEntityPerceptionBonus($actor);
+    $perception = $this->sensoryPerception
+      ?? new SensoryPerceptionService($this->combatEffectModifier);
+
+    foreach ((array) ($dungeon_data['entities'] ?? []) as &$entity) {
+      if (!is_array($entity)) {
+        continue;
+      }
+      $entity_room = (string) (
+        $entity['placement']['room_id']
+        ?? $room_id
+      );
+      if ($entity_room !== '' && $room_id !== '' && $entity_room !== $room_id) {
+        continue;
+      }
+      $target_ref = (string) (
+        $entity['entity_instance_id']
+        ?? $entity['instance_id']
+        ?? $entity['id']
+        ?? ''
+      );
+      if ($target_ref === '' || $target_ref === $actor_id) {
+        continue;
+      }
+      $target_hex = $entity['placement']['hex']
+        ?? $entity['position']
+        ?? NULL;
+      if (!is_array($target_hex)
+        || !is_numeric($target_hex['q'] ?? NULL)
+        || !is_numeric($target_hex['r'] ?? NULL)) {
+        continue;
+      }
+      $target = [
+        'q' => (int) $target_hex['q'],
+        'r' => (int) $target_hex['r'],
+      ];
+      $before_distance = $this->axialHexDistanceFeet($from_hex, $target);
+      $after_distance = $this->axialHexDistanceFeet($to_hex, $target);
+
+      if ($this->isMovementRuntimeActor($entity)) {
+        $detected_before = $perception->resolveDetectionState(
+          $actor,
+          $entity,
+          [
+            'distance_ft' => $before_distance,
+            'light_level' => (string) ($room['lighting']['level'] ?? 'bright'),
+          ]
+        );
+        $detected_after = $perception->resolveDetectionState(
+          $actor,
+          $entity,
+          [
+            'distance_ft' => $after_distance,
+            'light_level' => (string) ($room['lighting']['level'] ?? 'bright'),
+          ]
+        );
+        if ($detected_before === 'observed'
+          || $detected_before === $detected_after
+          || !in_array($detected_after, ['observed', 'hidden'], TRUE)) {
+          continue;
+        }
+        $contacts[] = [
+          'entity_ref' => $target_ref,
+          'name' => (string) ($entity['name'] ?? $entity['display_name'] ?? $target_ref),
+          'detected_state' => $detected_after,
+          'distance_ft' => $after_distance,
+        ];
+        continue;
+      }
+
+      $hidden = !empty($entity['hidden'])
+        || !empty($entity['state']['hidden'])
+        || !empty($entity['state']['metadata']['hidden']);
+      if (!$hidden || $before_distance <= self::SEARCH_SCOPE_FEET || $after_distance > self::SEARCH_SCOPE_FEET) {
+        continue;
+      }
+      $roll = $this->numberGenerationService->rollPathfinderDie(20);
+      $total = $roll + $perception_bonus;
+      $degree = $this->calculateDegreeOfSuccess($total, $search_dc, $roll);
+      if (!in_array($degree, ['critical_success', 'success'], TRUE)) {
+        continue;
+      }
+      $entity['hidden'] = FALSE;
+      if (isset($entity['state']) && is_array($entity['state'])) {
+        if (isset($entity['state']['hidden'])) {
+          $entity['state']['hidden'] = FALSE;
+        }
+        if (isset($entity['state']['metadata']) && is_array($entity['state']['metadata'])) {
+          $entity['state']['metadata']['hidden'] = FALSE;
+        }
+      }
+      $discoveries[] = [
+        'instance_id' => $target_ref,
+        'content_id' => (string) ($entity['content_id'] ?? 'unknown'),
+        'name' => (string) ($entity['name'] ?? $entity['display_name'] ?? 'Unknown object'),
+      ];
+      $mutations[] = [
+        'entity_id' => $target_ref,
+        'field' => 'state.metadata.hidden',
+        'from' => TRUE,
+        'to' => FALSE,
+      ];
+    }
+    unset($entity);
+
+    $narration = $discoveries !== []
+      ? 'Your movement brings ' . implode(', ', array_map(
+        static fn(array $discovery): string => (string) ($discovery['name'] ?? 'an object'),
+        $discoveries,
+      )) . ' into your senses.'
+      : NULL;
+
+    return [
+      'discoveries' => $discoveries,
+      'encounter_contacts' => $contacts,
+      'mutations' => $mutations,
+      'narration' => $narration,
+    ];
+  }
+
+  protected function isMovementRuntimeActor(array $entity): bool {
+    $type = strtolower(trim((string) (
+      $entity['entity_type']
+      ?? $entity['type']
+      ?? $entity['entity_ref']['content_type']
+      ?? ''
+    )));
+    return in_array($type, ['actor', 'character', 'pc', 'player', 'npc', 'creature'], TRUE)
+      || is_numeric($entity['character_id'] ?? NULL);
+  }
+
+  protected function axialHexDistanceFeet(array $a, array $b): int {
+    $dq = (int) $b['q'] - (int) $a['q'];
+    $dr = (int) $b['r'] - (int) $a['r'];
+    return max(abs($dq), abs($dr), abs($dq + $dr)) * SensoryPerceptionService::HEX_FEET;
   }
 
   /**

@@ -44,7 +44,7 @@ const entities = this.entityManager.getEntitiesWith('PositionComponent', 'Render
 
 **Status**: ✅ **COMPLIANT**
 
-Hot columns (`hp_current`, `hp_max`, `armor_class`, `position_q`, `position_r`, `last_room_id`, `experience_points`) are **NOT referenced** in RenderSystem.js.
+Hot columns (`hp_current`, `hp_max`, `armor_class`, `position_h3`, `position_world_id`, `position_level_id`, `experience_points`) are **NOT referenced** in RenderSystem.js.
 
 **Why this is correct**:
 - Hot columns are serialization optimization (Entity.js responsibility)

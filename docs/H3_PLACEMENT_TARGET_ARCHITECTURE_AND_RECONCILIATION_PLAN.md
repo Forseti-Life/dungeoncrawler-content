@@ -29,7 +29,7 @@ implementation contract or permission to add fallback repairs.
 
 The current placement model is split between:
 
-- actor/runtime storage that persists `room_id + position_q + position_r`
+- actor/runtime storage that persists room/H3 authority inconsistently
 - sparse room-cell authority that persists `room_id + h3_index + source_q + source_r`
 - runtime payloads that sometimes carry both `placement.hex` and `placement.h3_index_res14`
 
@@ -52,7 +52,7 @@ Today the codebase uses two placement authorities:
 
 | Surface | Current authority | Problem |
 |---|---|---|
-| `dc_campaign_characters` | `last_room_id/location_ref` + `position_q/position_r` | actors are not H3-native |
+| `dc_campaign_characters` | `position_h3/world/level` | actors are H3-native |
 | `dungeoncrawler_content_h3_room_cells` | `dungeon_id + room_id + h3_index + source_q/source_r` | canonical room-cell authority exists but is not actor-native |
 | `dc_campaign_connections` | endpoint `from_hex_q/from_hex_r/to_hex_q/to_hex_r` | connectors are not H3-native |
 | runtime payloads | `placement.hex` and often `placement.h3_index_res14` | runtime shape is ahead of persisted storage |
@@ -85,9 +85,7 @@ This architecture therefore already assumes **res14 is the active gameplay place
 Runtime actor rows in `dc_campaign_characters` currently persist:
 
 - `location_ref`
-- `last_room_id`
-- `position_q`
-- `position_r`
+- legacy room/location and q/r hot columns removed
 
 They do **not** persist a canonical actor H3 identifier.
 
@@ -198,14 +196,13 @@ That ownership model becomes authoritative for:
 
 `dc_campaign_characters` should persist:
 
-- `last_room_id`
+- legacy room/location hot columns
 - `location_ref`
 - `position_h3` (res14 authority)
 
 ### Optional cached projection fields
 
-- `position_q`
-- `position_r`
+- legacy q/r placement fields
 
 These may remain for performance or compatibility during migration, but they are no longer authoritative.
 
@@ -339,8 +336,8 @@ If needed later, consider explicit runtime tables for actor placement and connec
 
 For each runtime actor row:
 
-1. resolve room from `last_room_id` or `location_ref`
-2. read `position_q/position_r`
+1. resolve room from the canonical H3 index
+2. derive presentation q/r only for rendering
 3. resolve matching sparse room cell by:
    - `dungeon_id`
    - `room_id`
@@ -408,7 +405,7 @@ Require builders to emit canonical H3 placement for:
 
 After backfill and reader cutover:
 
-1. stop treating `position_q/position_r` as authoritative for actors
+1. treat H3/world/level as the only actor placement authority
 2. stop treating `from_hex_* / to_hex_*` as authoritative for connectors
 3. keep them only as cached projection, or remove them in a later cleanup migration
 
@@ -443,7 +440,7 @@ Validation must be expanded to enforce:
 
 ### Additional consistency checks
 
-1. detect rows where `position_q/position_r` no longer project to persisted H3
+1. detect rows where world/level/H3 placement is inconsistent
 2. detect connector endpoints whose cached `q/r` no longer project to endpoint H3
 3. detect sparse room-cell rows at a non-active resolution when runtime expects res14 placement
 

@@ -101,15 +101,22 @@ class LocationPresenceService {
 
     $standing = [];
     $players = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'position_q', 'position_r'])
+      ->fields('c', ['id', 'position_h3'])
       ->condition('c.campaign_id', $campaign_id)
       ->condition('c.type', 'pc')
       ->condition('c.role', 'player')
-      ->condition('c.location_ref', $room_id)
       ->execute()->fetchAll(\PDO::FETCH_ASSOC);
     foreach ($players as $player) {
+      $h3 = strtolower(trim((string) ($player['position_h3'] ?? '')));
+      if ($h3 === '') {
+        continue;
+      }
+      $native = (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3);
+      if (!is_array($native) || (string) $native['room_id'] !== $room_id) {
+        continue;
+      }
       $standing[(int) $player['id']] = $this->sensoryPerception->standingLocationIds(
-        ['position_q' => (int) $player['position_q'], 'position_r' => (int) $player['position_r'], 'id' => (string) $player['id']],
+        ['position_h3' => $h3, 'q' => (int) $native['q'], 'r' => (int) $native['r'], 'id' => (string) $player['id']],
         $room
       );
     }

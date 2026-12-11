@@ -259,18 +259,11 @@ final class SummonedCreatureService {
       ),
       'armor_class' => (int) ($state['ac'] ?? 10),
       'experience_points' => 0,
-      'position_q' => (int) (
-        $spawn_hex['q'] ?? $source['position_q'] ?? 0
-      ),
-      'position_r' => (int) (
-        $spawn_hex['r'] ?? $source['position_r'] ?? 0
-      ),
       'position_h3' => strtolower(trim((string) (
         $source_entity['position_h3']
         ?? $source_entity['placement']['h3_index_res14']
         ?? ''
       ))),
-      'last_room_id' => $room_id,
       'instance_id' => $instance_id,
       'type' => 'npc',
       'character_data' => json_encode(
@@ -292,8 +285,6 @@ final class SummonedCreatureService {
           | JSON_UNESCAPED_SLASHES
           | JSON_THROW_ON_ERROR
       ),
-      'location_type' => 'room',
-      'location_ref' => $room_id,
       'is_active' => 1,
       'joined' => $now,
       'updated' => $now,
@@ -359,11 +350,6 @@ final class SummonedCreatureService {
         'owner_character_id' => $source_actor_id,
         'entity_ref' => ['content_id' => $definition_id],
         'placement' => [
-          'room_id' => $room_id,
-          'hex' => [
-            'q' => (int) $row['position_q'],
-            'r' => (int) $row['position_r'],
-          ],
           'h3_index_res14' => (string) $row['position_h3'],
         ],
         'traits' => array_map(
@@ -425,8 +411,7 @@ final class SummonedCreatureService {
           'hp' => (int) $row['hp_current'],
           'max_hp' => (int) $row['hp_max'],
           'actions_remaining' => $commands_remaining,
-          'position_q' => (int) $row['position_q'],
-          'position_r' => (int) $row['position_r'],
+          'position_h3' => (string) $row['position_h3'],
           'is_defeated' => 0,
         ]
       );

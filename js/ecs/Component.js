@@ -13,9 +13,8 @@
  * **Hot Columns** (dc_campaign_characters table):
  * - `hp_current`, `hp_max` (int) - Direct column storage for fast combat queries
  * - `armor_class` (int) - AC value for combat resolution
- * - `position_q`, `position_r` (int) - Hex grid coordinates for movement
+ * - `position_h3`, `position_world_id`, `position_level_id` - Canonical placement tuple
  * - `experience_points` (int) - XP tracking
- * - `last_room_id` (varchar) - Current location
  * 
  * **JSON Payload Columns**:
  * - `character_data` (TEXT) - Full character sheet as JSON
@@ -25,7 +24,7 @@
  * PHP services extract hot-column values from nested state structure:
  * - `state.resources.hitPoints.current` → `hp_current` column
  * - `state.defenses.armorClass.total` → `armor_class` column
- * - `state.position.{q,r}` → `position_q`, `position_r` columns
+ * - `state.placement.{h3_index_res14, world_id, level_id}` → H3/world/level columns
  * 
  * Component.toJSON() produces the JSON payload structure. Hot-column extraction
  * is handled by PHP services (CharacterStateService) during database writes.
@@ -74,7 +73,7 @@ export class Component {
    * and excluded from the output with a console warning.
    * 
    * **Schema Conformance Note**: This method produces JSON for database TEXT columns
-   * (character_data, state_data). Hot-column extraction (hp_current, position_q, etc.)
+   * (character_data, state_data). Hot-column extraction (hp_current, position_h3, etc.)
    * is handled server-side by PHP services. Components should structure data to match
    * the expected nested format:
    * - Health data: `resources.hitPoints.{current, max}`

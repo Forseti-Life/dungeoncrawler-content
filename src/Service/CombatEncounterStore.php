@@ -51,6 +51,7 @@ class CombatEncounterStore {
 
       foreach ($participants as $participant) {
         $participant = $this->normalizeParticipantRow($participant);
+        $placement = $this->resolveParticipantPlacement($encounter_id, $participant);
         $this->database->insert('combat_participants')
           ->fields([
             'encounter_id' => $encounter_id,
@@ -67,8 +68,9 @@ class CombatEncounterStore {
             'actions_remaining' => $participant['actions_remaining'] ?? 3,
             'attacks_this_turn' => $participant['attacks_this_turn'] ?? 0,
             'reaction_available' => isset($participant['reaction_available']) ? (int) $participant['reaction_available'] : 1,
-            'position_q' => $participant['position_q'] ?? NULL,
-            'position_r' => $participant['position_r'] ?? NULL,
+            'position_h3' => $placement['position_h3'] ?? NULL,
+            'position_world_id' => $placement['position_world_id'] ?? NULL,
+            'position_level_id' => $placement['position_level_id'] ?? NULL,
             'is_defeated' => !empty($participant['is_defeated']) ? 1 : 0,
             'created' => $now,
             'updated' => $now,
@@ -104,6 +106,7 @@ class CombatEncounterStore {
       ->execute()
       ->fetchField();
     $now = time();
+    $placement = $this->resolveParticipantPlacement($encounter_id, $participant);
     $fields = [
       'entity_ref' => $participant['entity_ref'] ?? NULL,
       'name' => $participant['name'] ?? 'Entity',
@@ -117,8 +120,9 @@ class CombatEncounterStore {
       'actions_remaining' => $participant['actions_remaining'] ?? 3,
       'attacks_this_turn' => $participant['attacks_this_turn'] ?? 0,
       'reaction_available' => isset($participant['reaction_available']) ? (int) $participant['reaction_available'] : 1,
-      'position_q' => $participant['position_q'] ?? NULL,
-      'position_r' => $participant['position_r'] ?? NULL,
+      'position_h3' => $placement['position_h3'] ?? NULL,
+      'position_world_id' => $placement['position_world_id'] ?? NULL,
+      'position_level_id' => $placement['position_level_id'] ?? NULL,
       'is_defeated' => !empty($participant['is_defeated']) ? 1 : 0,
       'updated' => $now,
     ];
@@ -233,6 +237,7 @@ class CombatEncounterStore {
       $now = time();
       foreach ($participants as $participant) {
         $participant = $this->normalizeParticipantRow($participant);
+        $placement = $this->resolveParticipantPlacement($encounter_id, $participant);
         $this->database->insert('combat_participants')
           ->fields([
             'encounter_id' => $encounter_id,
@@ -249,8 +254,9 @@ class CombatEncounterStore {
             'actions_remaining' => $participant['actions_remaining'] ?? 3,
             'attacks_this_turn' => $participant['attacks_this_turn'] ?? 0,
             'reaction_available' => isset($participant['reaction_available']) ? (int) $participant['reaction_available'] : 1,
-            'position_q' => $participant['position_q'] ?? NULL,
-            'position_r' => $participant['position_r'] ?? NULL,
+            'position_h3' => $placement['position_h3'] ?? NULL,
+            'position_world_id' => $placement['position_world_id'] ?? NULL,
+            'position_level_id' => $placement['position_level_id'] ?? NULL,
             'is_defeated' => !empty($participant['is_defeated']) ? 1 : 0,
             'created' => $now,
             'updated' => $now,
@@ -285,9 +291,22 @@ class CombatEncounterStore {
     if (empty($fields)) {
       return TRUE;
     }
-
     if (array_key_exists('entity_ref', $fields)) {
       $fields['entity_ref'] = $this->normalizeEntityRef($fields['entity_ref']);
+    }
+    if (array_key_exists('position_h3', $fields)) {
+      $participant = $this->database->select('combat_participants', 'p')
+        ->fields('p')
+        ->condition('id', $participant_id)
+        ->range(0, 1)
+        ->execute()->fetchAssoc();
+      if (is_array($participant)) {
+        $merged = array_merge($participant, $fields);
+        $placement = $this->resolveParticipantPlacement((int) $participant['encounter_id'], $merged);
+        foreach ($placement as $field => $value) {
+          $fields[$field] = $value;
+        }
+      }
     }
 
     $fields['updated'] = time();
@@ -308,6 +327,53 @@ class CombatEncounterStore {
     }
     $participant['status'] = (string) ($participant['status'] ?? 'active');
     return $participant;
+  }
+
+  /**
+   * Resolve presentation coordinates or H3 back to the canonical placement tuple.
+   *
+   * @return array{position_h3:string,position_world_id:string,position_level_id:int}
+   */
+  protected function resolveParticipantPlacement(int $encounter_id, array $participant): array {
+    $h3 = strtolower(trim((string) ($participant['position_h3'] ?? '')));
+    if ($h3 === '') {
+      return [];
+    }
+
+    $encounter = $this->database->select('combat_encounters', 'e')
+      ->fields('e', ['campaign_id', 'room_id', 'map_id'])
+      ->condition('id', $encounter_id)
+      ->range(0, 1)
+      ->execute()->fetchAssoc();
+    $campaign_id = is_array($encounter) ? (int) ($encounter['campaign_id'] ?? 0) : 0;
+    $map_id = is_array($encounter) ? trim((string) ($encounter['map_id'] ?? '')) : '';
+    if ($campaign_id <= 0) {
+      throw new \RuntimeException(sprintf('Combat participant %s requires a campaign-owned encounter.', (string) ($participant['entity_id'] ?? '')));
+    }
+
+    $resolver = new NativeRoomPositionResolver($this->database);
+    $native = $resolver->findH3($campaign_id, $h3, $map_id !== '' ? [$map_id] : NULL);
+    if (!is_array($native)) {
+      throw new \RuntimeException(sprintf('Combat participant %s has no canonical H3 placement.', (string) ($participant['entity_id'] ?? '')));
+    }
+
+    $h3 = strtolower(trim((string) ($native['h3_index'] ?? '')));
+    $dungeon_id = trim((string) ($native['dungeon_id'] ?? $map_id));
+    $map = $this->database->select('dc_campaign_maps', 'm')
+      ->fields('m', ['world_id', 'level_id'])
+      ->condition('campaign_id', $campaign_id)
+      ->condition('dungeon_id', $dungeon_id)
+      ->range(0, 1)
+      ->execute()->fetchAssoc();
+    if (!is_array($map) || trim((string) ($map['world_id'] ?? '')) === '') {
+      throw new \RuntimeException(sprintf('Combat participant %s H3 %s has no world/level projection.', (string) ($participant['entity_id'] ?? ''), $h3));
+    }
+
+    return [
+      'position_h3' => $h3,
+      'position_world_id' => (string) $map['world_id'],
+      'position_level_id' => (int) $map['level_id'],
+    ];
   }
 
   /**

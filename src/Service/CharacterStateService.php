@@ -395,10 +395,6 @@ class CharacterStateService {
       $state['characterId'] = (string) $campaign_row['id'];
       $state['campaignId'] = (string) $campaign_row['campaign_id'];
       $state['instanceId'] = $campaign_row['instance_id'];
-      $state['location'] = [
-        'type' => $campaign_row['location_type'] ?? 'global',
-        'ref' => $campaign_row['location_ref'] ?? '',
-      ];
       unset($state['metadata']['version']);
       $state['metadata']['updatedAt'] = $campaign_row['updated'] ? date('c', (int) $campaign_row['updated']) : date('c');
     }
@@ -1977,16 +1973,14 @@ class CharacterStateService {
     $hpMax = (int) ($hitPoints['max'] ?? 0);
     $armorClass = (int) ($armorClassState['total'] ?? ($armorClassState['value'] ?? 10));
     $experiencePoints = (int) ($persisted_state['basicInfo']['experiencePoints'] ?? 0);
-    $positionQ = (int) ($position['q'] ?? 0);
-    $positionR = (int) ($position['r'] ?? 0);
-    $lastRoomId = (string) ($location['roomId'] ?? ($persisted_state['roomId'] ?? ''));
     $positionH3 = strtolower(trim((string) (
       $position['h3_index_res14']
       ?? $position['h3_index']
+      ?? $persisted_state['placement']['h3_index_res14']
       ?? ''
     )));
-    if ($positionH3 === '' && $lastRoomId !== '') {
-      $positionH3 = $this->lookupRoomHexH3IndexRes14($lastRoomId, $positionQ, $positionR);
+    if ($positionH3 === '') {
+      throw new \InvalidArgumentException('Campaign actor state requires placement.h3_index_res14.');
     }
 
     if ($campaign_row) {
@@ -2006,10 +2000,7 @@ class CharacterStateService {
           'hp_max' => $hpMax,
           'armor_class' => $armorClass,
           'experience_points' => $experiencePoints,
-          'position_q' => $positionQ,
-          'position_r' => $positionR,
           'position_h3' => $positionH3,
-          'last_room_id' => $lastRoomId,
           'changed' => $now,
         ])
         ->condition('id', $campaign_row['id'])
@@ -2031,10 +2022,7 @@ class CharacterStateService {
           'hp_max' => $hpMax,
           'armor_class' => $armorClass,
           'experience_points' => $experiencePoints,
-          'position_q' => $positionQ,
-          'position_r' => $positionR,
           'position_h3' => $positionH3,
-          'last_room_id' => $lastRoomId,
           'character_data' => json_encode($character_data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE),
           'changed' => $now,
         ])
@@ -2084,10 +2072,7 @@ class CharacterStateService {
       'hp_max' => $hpMax,
       'armor_class' => $armorClass,
       'experience_points' => $experiencePoints,
-      'position_q' => $positionQ,
-      'position_r' => $positionR,
       'position_h3' => $positionH3,
-      'last_room_id' => $lastRoomId,
       'character_data' => json_encode($character_data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE),
       'changed' => $now,
     ];
@@ -2117,7 +2102,7 @@ class CharacterStateService {
    */
   private function loadCampaignCharacter(?int $campaign_id, ?string $instance_id, int $character_id): ?array {
     $query = $this->database->select('dc_campaign_characters', 'cc')
-      ->fields('cc', ['id', 'campaign_id', 'character_id', 'source_character_id', 'instance_id', 'type', 'state_data', 'location_type', 'location_ref', 'updated'])
+      ->fields('cc', ['id', 'campaign_id', 'character_id', 'source_character_id', 'instance_id', 'type', 'state_data', 'updated'])
       ->condition('cc.campaign_id', 0, '>')
       ->condition('cc.id', $character_id);
 

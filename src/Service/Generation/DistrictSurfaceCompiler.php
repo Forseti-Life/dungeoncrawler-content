@@ -61,22 +61,55 @@ final class DistrictSurfaceCompiler {
     $hexes = [];
     $owner = [];
     $groups = [];
+    $district_ground = NULL;
+    foreach ($ordered as $entry) {
+      $room = $entry['room'];
+      $room_type = strtolower(trim((string) ($room['room_type'] ?? '')));
+      $hex_count = count((array) ($room['hexes'] ?? []));
+      $is_ground = $room_type === 'street'
+        || (str_contains(strtolower((string) ($room['room_id'] ?? '')), 'district-ground'))
+        || (str_contains(strtolower((string) ($room['room_id'] ?? '')), 'district-streets'))
+        || (in_array($hex_count, [2001, 2401], TRUE)
+          && !empty($entry['placement']['is_level_entrance']))
+        || (str_contains(strtolower((string) ($room['metadata']['purpose'] ?? '')), 'district ground'));
+      if ($is_ground) {
+        if ($district_ground !== NULL) {
+          throw new \UnexpectedValueException('district_surface_multiple_ground_placements');
+        }
+        $district_ground = $entry;
+      }
+    }
+    if ($district_ground === NULL) {
+      $district_ground = NULL;
+    }
+    if ($district_ground !== NULL) {
+      $ground_count = count((array) ($district_ground['room']['hexes'] ?? []));
+      if (!in_array($ground_count, [2001, 2401], TRUE)) {
+        throw new \UnexpectedValueException('district_surface_ground_hex_count_invalid:' . $ground_count);
+      }
+    }
+
     foreach ($ordered as $entry) {
       $placement = $entry['placement'];
       $room = $entry['room'];
       $group_id = (string) $placement['placement_id'];
-      foreach ($room['hexes'] as $hex) {
-        if (!is_array($hex) || !is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL)) {
-          throw new \UnexpectedValueException('district_surface_hex_invalid:' . $group_id);
+      if ($district_ground === NULL || $entry === $district_ground) {
+        foreach ($room['hexes'] as $hex) {
+          if (!is_array($hex) || !is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL)) {
+            throw new \UnexpectedValueException('district_surface_hex_invalid:' . $group_id);
+          }
+          $level = RoomPlacementTransformer::toLevel($hex, $placement);
+          $key = RoomPlacementTransformer::hexKey($level);
+          unset($hex['h3_index'], $hex['h3_index_res14'], $hex['lat'], $hex['lng']);
+          $hex['q'] = $level['q'];
+          $hex['r'] = $level['r'];
+          $hex['group_id'] = $group_id;
+          $hexes[$key] = $hex;
+          $owner[$key] = $group_id;
         }
-        $level = RoomPlacementTransformer::toLevel($hex, $placement);
-        $key = RoomPlacementTransformer::hexKey($level);
-        unset($hex['h3_index'], $hex['h3_index_res14'], $hex['lat'], $hex['lng']);
-        $hex['q'] = $level['q'];
-        $hex['r'] = $level['r'];
-        $hex['group_id'] = $group_id;
-        $hexes[$key] = $hex;
-        $owner[$key] = $group_id;
+      }
+      if ($district_ground !== NULL && $entry !== $district_ground) {
+        continue;
       }
       $groups[$group_id] = [
         'group_id' => $group_id,
@@ -106,8 +139,9 @@ final class DistrictSurfaceCompiler {
           throw new \UnexpectedValueException('district_surface_entity_invalid:' . $group_id);
         }
         $anchor = RoomPlacementTransformer::toLevel($entity['anchor_hex'], $placement);
-        if (($owner[RoomPlacementTransformer::hexKey($anchor)] ?? NULL) !== $group_id) {
-          // Covered by an inner room.
+        $anchor_key = RoomPlacementTransformer::hexKey($anchor);
+        if (!isset($hexes[$anchor_key])) {
+          // The placement is outside this district's standard 2401-hex ground.
           continue;
         }
         $entity['anchor_hex'] = $anchor;
@@ -129,6 +163,10 @@ final class DistrictSurfaceCompiler {
         $entity['room_id'] = $surface_id;
         $entity['group_id'] = $group_id;
         $entities[] = $entity;
+      }
+
+      if ($district_ground !== NULL && $entry !== $district_ground) {
+        continue;
       }
 
       foreach ((array) ($room['entry_ports'] ?? []) as $port) {
@@ -159,7 +197,7 @@ final class DistrictSurfaceCompiler {
     foreach ($groups as $group_id => $group) {
       if ($group['entry_hex'] === NULL) {
         foreach ($hexes as $key => $hex) {
-          if ($owner[$key] === $group_id) {
+          if (isset($owner[$key]) && $owner[$key] === $group_id) {
             $groups[$group_id]['entry_hex'] = ['q' => $hex['q'], 'r' => $hex['r']];
             break;
           }

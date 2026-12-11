@@ -9,6 +9,7 @@ use Drupal\dungeoncrawler_content\Service\ConditionManager;
 use Drupal\dungeoncrawler_content\Service\HPManager;
 use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
 use Drupal\dungeoncrawler_content\Service\ReactionHandler;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -25,15 +26,13 @@ final class ReactionHandlerCounterPerformanceTest extends TestCase {
         'entity_id' => 'caster',
         'team' => 'foes',
         'reaction_available' => 1,
-        'position_q' => 0,
-        'position_r' => 0,
+        'position_h3' => '8e754e64992d6df',
       ], [
         'id' => 2,
         'entity_id' => 'target',
         'team' => 'players',
         'reaction_available' => 1,
-        'position_q' => 2,
-        'position_r' => 0,
+        'position_h3' => H3SpatialHelper::h3GridDisk('8e754e64992d6df', 2)[1],
         'entity_ref' => '{"entity_id":"target"}',
       ], [
         'id' => 3,
@@ -41,8 +40,7 @@ final class ReactionHandlerCounterPerformanceTest extends TestCase {
         'name' => 'Bard',
         'team' => 'players',
         'reaction_available' => 1,
-        'position_q' => 1,
-        'position_r' => 0,
+        'position_h3' => H3SpatialHelper::h3GridDisk('8e754e64992d6df', 1)[1],
         'entity_ref' => json_encode([
           'entity_id' => 'bard',
           'focus_spells' => ['counter_performance'],

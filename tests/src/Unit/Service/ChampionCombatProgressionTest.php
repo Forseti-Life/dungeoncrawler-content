@@ -16,6 +16,7 @@ use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
 use Drupal\dungeoncrawler_content\Service\ReactionHandler;
 use Drupal\dungeoncrawler_content\Service\AnimalCompanionService;
 use Drupal\dungeoncrawler_content\Service\MovementResolverService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\Tests\UnitTestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 
@@ -127,6 +128,9 @@ class ChampionCombatProgressionTest extends UnitTestCase {
   }
 
   public function testRedeemerReactionHealsAllyAndAppliesSharedCondition(): void {
+    $origin_h3 = '8e754e64992d6df';
+    $player_h3 = H3SpatialHelper::h3CellAtOffset($origin_h3, 1, 0);
+    $enemy_h3 = H3SpatialHelper::h3CellAtOffset($origin_h3, 2, 0);
     $database = $this->createMock(\Drupal\Core\Database\Connection::class);
     $calculator = $this->createMock(CombatCalculator::class);
     $number = $this->createMock(NumberGenerationService::class);
@@ -135,9 +139,9 @@ class ChampionCombatProgressionTest extends UnitTestCase {
     $store = $this->createMock(CombatEncounterStore::class);
     $store->method('loadEncounter')->willReturn([
       'participants' => [
-        ['id' => 77, 'team' => 'player', 'position_q' => 0, 'position_r' => 0],
-        ['id' => 88, 'team' => 'player', 'position_q' => 1, 'position_r' => 0],
-        ['id' => 9, 'team' => 'enemy', 'position_q' => 2, 'position_r' => 0],
+        ['id' => 77, 'team' => 'player', 'position_h3' => $origin_h3],
+        ['id' => 88, 'team' => 'player', 'position_h3' => $player_h3],
+        ['id' => 9, 'team' => 'enemy', 'position_h3' => $enemy_h3],
       ],
     ]);
     $runtime = new ChampionRuntimeService();
@@ -149,8 +153,7 @@ class ChampionCombatProgressionTest extends UnitTestCase {
       'id' => 77,
       'team' => 'player',
       'entity_ref' => json_encode($state),
-      'position_q' => 0,
-      'position_r' => 0,
+      'position_h3' => $origin_h3,
     ];
     $handler = new class(
       $database,
@@ -352,6 +355,8 @@ class ChampionCombatProgressionTest extends UnitTestCase {
   }
 
   public function testChampionAuraShieldAndMovementConsumersResolveSharedEffects(): void {
+    $origin_h3 = '8e754e64992d6df';
+    $ally_h3 = H3SpatialHelper::h3CellAtOffset($origin_h3, 1, 0);
     $engine = (new \ReflectionClass(CombatEngine::class))
       ->newInstanceWithoutConstructor();
     $resolve_aura = (new \ReflectionClass($engine))
@@ -359,14 +364,12 @@ class ChampionCombatProgressionTest extends UnitTestCase {
     $target = [
       'id' => 88,
       'team' => 'player',
-      'position_q' => 1,
-      'position_r' => 0,
+      'position_h3' => $ally_h3,
     ];
     $ally = [
       'id' => 77,
       'team' => 'player',
-      'position_q' => 0,
-      'position_r' => 0,
+      'position_h3' => $origin_h3,
       'entity_ref' => json_encode([
         'features' => [
           'featEffects' => [

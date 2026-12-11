@@ -100,11 +100,9 @@ class CampaignDeleteFormTest extends UnitTestCase {
     $this->assertSame(0, $fields['campaign_id']);
     $this->assertSame(0, $fields['character_id']);
     $this->assertSame('library-uuid-42', $fields['instance_id']);
-    $this->assertSame('roster', $fields['location_type']);
-    $this->assertSame('', $fields['location_ref']);
-    $this->assertSame(0, $fields['position_q']);
-    $this->assertSame(0, $fields['position_r']);
-    $this->assertSame('', $fields['last_room_id']);
+    $this->assertSame('', $fields['position_h3']);
+    $this->assertSame('', $fields['position_world_id']);
+    $this->assertSame(0, $fields['position_level_id']);
     $this->assertSame(0, $fields['is_active']);
     $this->assertSame(1234567890, $fields['updated']);
     $this->assertSame(1234567890, $fields['changed']);

@@ -1013,7 +1013,7 @@ Package status: in_progress.
   the persisted H3 position so local `(0,0)` remains a valid placement and
   stale state data cannot override it. It also reads the same authoritative
   location reference used for other actors instead of relying on a stale
-  `last_room_id`. This does not resolve cross-room
+  canonical H3 placement. This does not resolve cross-room
   follower relocation. Followers are standard actors, not a separate
   harness: in exploration, use a deterministic, no-LLM shortcut to move a
   follower toward its owner when more than 30 feet away, through the same

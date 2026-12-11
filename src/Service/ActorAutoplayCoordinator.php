@@ -1212,12 +1212,25 @@ class ActorAutoplayCoordinator {
   }
 
   protected function resolveCombatantHex(string $entity_id, ?array $combatant, array $dungeon_data): ?array {
-    $initiative_hex = $this->normalizeAutoplayHex([
-      'q' => $combatant['position_q'] ?? NULL,
-      'r' => $combatant['position_r'] ?? NULL,
-    ]);
-    if ($initiative_hex !== NULL) {
-      return $initiative_hex;
+    $initiative_h3 = strtolower(trim((string) ($combatant['position_h3'] ?? '')));
+    if ($initiative_h3 !== '') {
+      foreach ((array) ($dungeon_data['rooms'] ?? []) as $room) {
+        if (!is_array($room)) {
+          continue;
+        }
+        foreach ((array) ($room['hexes'] ?? []) as $hex) {
+          if (!is_array($hex)) {
+            continue;
+          }
+          if (strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? ''))) === $initiative_h3) {
+            $q = $hex['q'] ?? NULL;
+            $r = $hex['r'] ?? NULL;
+            if (is_numeric($q) && is_numeric($r)) {
+              return ['q' => (int) $q, 'r' => (int) $r];
+            }
+          }
+        }
+      }
     }
 
     $entity_id = trim($entity_id);
@@ -1234,30 +1247,33 @@ class ActorAutoplayCoordinator {
         continue;
       }
 
-      $entity_hex = $this->normalizeAutoplayHex($entity['placement']['hex'] ?? NULL);
-      if ($entity_hex !== NULL) {
-        return $entity_hex;
+      $entity_h3 = strtolower(trim((string) (
+        $entity['placement']['h3_index_res14']
+        ?? $entity['placement']['hex']['h3_index_res14']
+        ?? ''
+      )));
+      if ($entity_h3 !== '') {
+        foreach ((array) ($dungeon_data['rooms'] ?? []) as $room) {
+          if (!is_array($room)) {
+            continue;
+          }
+          foreach ((array) ($room['hexes'] ?? []) as $hex) {
+            if (!is_array($hex)) {
+              continue;
+            }
+            if (strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? ''))) === $entity_h3) {
+              $q = $hex['q'] ?? NULL;
+              $r = $hex['r'] ?? NULL;
+              if (is_numeric($q) && is_numeric($r)) {
+                return ['q' => (int) $q, 'r' => (int) $r];
+              }
+            }
+          }
+        }
       }
     }
 
     return NULL;
-  }
-
-  protected function normalizeAutoplayHex(?array $hex): ?array {
-    if (!is_array($hex)) {
-      return NULL;
-    }
-
-    $q = $hex['q'] ?? NULL;
-    $r = $hex['r'] ?? NULL;
-    if (!is_numeric($q) || !is_numeric($r)) {
-      return NULL;
-    }
-
-    return [
-      'q' => (int) $q,
-      'r' => (int) $r,
-    ];
   }
 
   protected function hexesEqual(?array $left, ?array $right): bool {

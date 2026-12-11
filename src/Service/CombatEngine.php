@@ -13,6 +13,7 @@ use Drupal\dungeoncrawler_content\Service\AfflictionManager;
 use Drupal\dungeoncrawler_content\Service\RelationshipAttitudeService;
 use Drupal\dungeoncrawler_content\Service\InstitutionMembershipService;
 use Drupal\dungeoncrawler_content\Service\RelationshipsActorIdentityResolverService;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
  * Combat Engine service - Main orchestrator for combat operations.
@@ -1543,10 +1544,16 @@ class CombatEngine {
     $cover = ['tier' => 'none', 'ac_bonus' => 0];
     $aquatic_info = ['is_underwater' => FALSE, 'attack_blocked' => FALSE];
     $target_aquatic = ['is_underwater' => FALSE];
-    $attacker_hex = ['q' => (int) ($attacker['position_q'] ?? 0), 'r' => (int) ($attacker['position_r'] ?? 0)];
+    $attacker_h3 = strtolower(trim((string) ($attacker['position_h3'] ?? '')));
+    $target_h3 = strtolower(trim((string) ($target['position_h3'] ?? '')));
+    if ($attacker_h3 === '' || $target_h3 === '') {
+      throw new \RuntimeException('Combat range requires canonical H3 participant positions.');
+    }
+    $attacker_hex = $this->resolveCombatPresentationHex($dungeon_data, $attacker_h3);
+    $target_hex = $this->resolveCombatPresentationHex($dungeon_data, $target_h3);
 
     $allies = $this->database->select('combat_participants', 'p')
-      ->fields('p', ['id', 'team', 'position_q', 'position_r', 'is_defeated', 'entity_ref'])
+      ->fields('p', ['id', 'team', 'position_h3', 'is_defeated', 'entity_ref'])
       ->condition('encounter_id', $encounter_id)
       ->condition('is_defeated', 0)
       ->condition('id', [$participant_id, $target_id], 'NOT IN')
@@ -2532,14 +2539,11 @@ class CombatEngine {
         && in_array($degree, ['success', 'critical_success'], TRUE)
         && strtolower((string) ($weapon['type'] ?? 'melee')) === 'melee'
         && empty($weapon['defer_damage'])) {
-        $attacker_hex = [
-          'q' => (int) ($attacker['position_q'] ?? 0),
-          'r' => (int) ($attacker['position_r'] ?? 0),
-        ];
-        $target_hex = [
-          'q' => (int) ($target['position_q'] ?? 0),
-          'r' => (int) ($target['position_r'] ?? 0),
-        ];
+        $attacker_h3 = strtolower(trim((string) ($attacker['position_h3'] ?? '')));
+        $target_h3 = strtolower(trim((string) ($target['position_h3'] ?? '')));
+        if ($attacker_h3 === '' || $target_h3 === '') {
+          throw new \RuntimeException('Combat contact damage requires canonical H3 positions.');
+        }
         $contact = $this->combatEffectModifier
           ->resolveContactDamagePolicy(
             (string) ($target['entity_id'] ?? $target_id),
@@ -3107,14 +3111,34 @@ class CombatEngine {
   /**
    * Check a participant range in canonical five-foot hexes.
    */
-  protected function participantsWithinFeet(array $a, array $b, int $feet): bool {
-    if (!isset($a['position_q'], $a['position_r'], $b['position_q'], $b['position_r'])) {
-      return TRUE;
+  private function resolveCombatPresentationHex(array $dungeon_data, string $h3): array {
+    foreach ((array) ($dungeon_data['rooms'] ?? []) as $room) {
+      if (!is_array($room)) {
+        continue;
+      }
+      foreach ((array) ($room['hexes'] ?? []) as $hex) {
+        if (!is_array($hex)) {
+          continue;
+        }
+        if (strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? ''))) === strtolower($h3)) {
+          $q = $hex['q'] ?? NULL;
+          $r = $hex['r'] ?? NULL;
+          if (is_numeric($q) && is_numeric($r)) {
+            return ['q' => (int) $q, 'r' => (int) $r];
+          }
+        }
+      }
     }
-    $dq = (int) $a['position_q'] - (int) $b['position_q'];
-    $dr = (int) $a['position_r'] - (int) $b['position_r'];
-    $distance = (int) ((abs($dq) + abs($dr) + abs($dq + $dr)) / 2);
-    return $distance * 5 <= $feet;
+    throw new \RuntimeException(sprintf('Combat participant H3 %s is not present in dungeon payload.', $h3));
+  }
+
+  protected function participantsWithinFeet(array $a, array $b, int $feet): bool {
+    $a_h3 = strtolower(trim((string) ($a['position_h3'] ?? '')));
+    $b_h3 = strtolower(trim((string) ($b['position_h3'] ?? '')));
+    if ($a_h3 === '' || $b_h3 === '') {
+      throw new \RuntimeException('Participant range requires canonical H3 positions.');
+    }
+    return H3SpatialHelper::h3GridDistance($a_h3, $b_h3) * 5 <= $feet;
   }
 
   /**

@@ -15,6 +15,7 @@ use Drupal\dungeoncrawler_content\Service\CombatCalculator;
 use Drupal\dungeoncrawler_content\Service\CombatEngine;
 use Drupal\dungeoncrawler_content\Service\NumberGenerationService;
 use Drupal\dungeoncrawler_content\Service\RulesEngine;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 $GLOBALS['tests_passed'] = 0;
 $GLOBALS['tests_failed'] = 0;
@@ -375,17 +376,20 @@ $atk_self = $rulesEngine->validateAttack(
 assert_test($atk_self['is_valid'] === FALSE, 'Cannot attack self');
 
 // Range check.
+$range_origin = '8e754e64992d6df';
+$range_near = H3SpatialHelper::h3GridDisk($range_origin, 1)[1];
+$range_far = H3SpatialHelper::h3GridDisk($range_origin, 5)[5];
 $atk_range = $rulesEngine->validateAttack(
-  ['id' => 1, 'is_defeated' => 0, 'position_q' => 0, 'position_r' => 0],
-  ['id' => 2, 'is_defeated' => 0, 'position_q' => 5, 'position_r' => 0],
+  ['id' => 1, 'is_defeated' => 0, 'position_h3' => $range_origin],
+  ['id' => 2, 'is_defeated' => 0, 'position_h3' => $range_far],
   ['type' => 'melee', 'range' => 1],
   0
 );
 assert_test($atk_range['is_valid'] === FALSE, 'Melee attack at distance 5 = out of range');
 
 $atk_in_range = $rulesEngine->validateAttack(
-  ['id' => 1, 'is_defeated' => 0, 'position_q' => 0, 'position_r' => 0],
-  ['id' => 2, 'is_defeated' => 0, 'position_q' => 1, 'position_r' => 0],
+  ['id' => 1, 'is_defeated' => 0, 'position_h3' => $range_origin],
+  ['id' => 2, 'is_defeated' => 0, 'position_h3' => $range_near],
   ['type' => 'melee', 'range' => 1],
   0
 );
@@ -431,10 +435,10 @@ $spell_cantrip = $rulesEngine->validateSpellCast(
 assert_test($spell_cantrip['is_valid'] === TRUE, 'Cantrip always valid');
 
 $spell_range = $rulesEngine->validateSpellCast(
-  ['id' => 1, 'is_defeated' => 0, 'position_q' => 0, 'position_r' => 0, 'entity_ref' => json_encode(['spell_slots' => [1 => 1]])],
+  ['id' => 1, 'is_defeated' => 0, 'position_h3' => $range_origin, 'entity_ref' => json_encode(['spell_slots' => [1 => 1]])],
   ['name' => 'Touch Spell', 'range' => 1],
   1,
-  [['id' => 2, 'is_defeated' => 0, 'position_q' => 5, 'position_r' => 0]],
+  [['id' => 2, 'is_defeated' => 0, 'position_h3' => $range_far]],
   0
 );
 assert_test($spell_range['is_valid'] === FALSE, 'Touch spell at distance 5 = out of range');

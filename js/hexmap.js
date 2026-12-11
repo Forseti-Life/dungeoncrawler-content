@@ -9234,8 +9234,8 @@ import { SpriteService } from './SpriteService.js';
       } else {
         params.delete('next_room_id');
       }
-      params.set('start_q', '0');
-      params.set('start_r', '0');
+      params.delete('start_q');
+      params.delete('start_r');
 
       window.location.assign(`${window.location.pathname}?${params.toString()}`);
     }
@@ -11137,8 +11137,6 @@ import { SpriteService } from './SpriteService.js';
           dungeon_level_id: this.launchContext?.dungeon_level_id || null,
           map_id: this.launchContext?.map_id || null,
           room_id: this.launchContext?.room_id || null,
-          start_q: this.launchContext?.start_q ?? null,
-          start_r: this.launchContext?.start_r ?? null,
         },
         launchCharacter: {
           id: this.launchCharacter?.id || null,
@@ -14319,12 +14317,8 @@ import { SpriteService } from './SpriteService.js';
         params.set('character_id', String(characterId));
       }
       params.set('room_id', String(nextRoomId));
-      if (q != null && Number.isFinite(Number(q))) {
-        params.set('start_q', String(Number(q)));
-      }
-      if (r != null && Number.isFinite(Number(r))) {
-        params.set('start_r', String(Number(r)));
-      }
+      params.delete('start_q');
+      params.delete('start_r');
 
       window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`);
     },
@@ -14337,27 +14331,33 @@ import { SpriteService } from './SpriteService.js';
         || this.launchCharacter?.instance_id
         || null;
 
-      if (!campaignId || !nextRoomId || !resolvedEntityRef) {
+      if (!campaignId || !nextRoomId || !resolvedEntityRef
+        || q == null || r == null || !Number.isInteger(Number(q)) || !Number.isInteger(Number(r))) {
+        return;
+      }
+      const hex = this.canvas?.app?.findHexByCoords(Number(q), Number(r))?.roomHexData;
+      const targetH3 = String(hex?.hex_id || '').trim().toLowerCase();
+      if (!targetH3) {
         return;
       }
 
-      fetch(`/api/campaign/${campaignId}/entity/${resolvedEntityRef}/move`, {
+      return fetch(`/api/campaign/${campaignId}/entity/${encodeURIComponent(resolvedEntityRef)}/move`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-        body: JSON.stringify({
-          locationType: 'room',
-          locationRef: nextRoomId,
-          stateData: {
-            placement: {
-              room_id: nextRoomId,
-              hex: {
-                q: Number.isFinite(Number(q)) ? Number(q) : 0,
-                r: Number.isFinite(Number(r)) ? Number(r) : 0,
-              },
-            },
-          },
-        }),
-      }).catch((err) => console.warn('[Location] Entity move persist failed:', err));
+        credentials: 'same-origin',
+        body: JSON.stringify({ targetH3 }),
+      })
+        .then(async (response) => {
+          if (!response.ok) {
+            throw new Error(`Entity move persist failed (${response.status}).`);
+          }
+          await response.json().catch(() => null);
+          return true;
+        })
+        .catch((err) => {
+          console.warn('[Location] Entity move persist failed:', err);
+          return false;
+        });
     },
 
     /**

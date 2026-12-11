@@ -418,8 +418,7 @@ class RoomSceneEncounterCoordinator {
         'actions_remaining' => 3,
         'attacks_this_turn' => 0,
         'reaction_available' => 1,
-        'position_q' => (int) ($participant['position_q'] ?? 0),
-        'position_r' => (int) ($participant['position_r'] ?? 0),
+        'position_h3' => strtolower(trim((string) ($participant['position_h3'] ?? ''))),
         'is_defeated' => !empty($entity['state']['is_defeated']),
       ];
     }
@@ -498,8 +497,11 @@ class RoomSceneEncounterCoordinator {
         'initiative_roll' => $initiative_roll,
         'initiative_total' => $initiative_total,
         'initiative' => $initiative_total,
-        'position_q' => $entity['placement']['hex']['q'] ?? 0,
-        'position_r' => $entity['placement']['hex']['r'] ?? 0,
+        'position_h3' => strtolower(trim((string) (
+          $entity['placement']['h3_index_res14']
+          ?? $entity['placement']['hex']['h3_index_res14']
+          ?? ''
+        ))),
       ];
     }
 
@@ -512,8 +514,7 @@ class RoomSceneEncounterCoordinator {
         'initiative_roll' => 1,
         'initiative_total' => 1,
         'initiative' => 1,
-        'position_q' => 0,
-        'position_r' => 0,
+        'position_h3' => '',
       ];
     }
 

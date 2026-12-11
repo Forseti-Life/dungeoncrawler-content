@@ -36,6 +36,7 @@ class NativeH3ScopeService {
     int $display_resolution = 14,
     ?H3ScopeBudget $budget = NULL,
     bool $follow_actor_dungeon = FALSE,
+    bool $full_district = FALSE,
   ): ?array {
     if ($campaign_id <= 0 || $actor_id <= 0 || trim($dungeon_id) === '' || $uid <= 0) {
       throw new \InvalidArgumentException('H3 scope requires campaign, dungeon, actor, and user identities.');
@@ -50,7 +51,7 @@ class NativeH3ScopeService {
     if (count($allowed) !== 1 || !$this->authorization->canPlayAsCharacter($campaign_id, $uid, $actor_id)) {
       throw new AccessDeniedHttpException('The selected actor is not an authorized campaign principal.');
     }
-    return $this->buildActorScope($campaign_id, $dungeon_id, $actor_id, $display_resolution, $budget, TRUE, $follow_actor_dungeon);
+    return $this->buildActorScope($campaign_id, $dungeon_id, $actor_id, $display_resolution, $budget, TRUE, $follow_actor_dungeon, $full_district);
   }
 
   /**
@@ -65,6 +66,7 @@ class NativeH3ScopeService {
     int $actor_id,
     int $display_resolution = 14,
     ?H3ScopeBudget $budget = NULL,
+    bool $full_district = FALSE,
   ): ?array {
     if ($campaign_id <= 0 || $actor_id <= 0 || trim($dungeon_id) === '') {
       throw new \InvalidArgumentException('H3 scope requires campaign, dungeon, and actor identities.');
@@ -72,7 +74,7 @@ class NativeH3ScopeService {
     if (!in_array($display_resolution, [9, 14], TRUE)) {
       throw new \InvalidArgumentException(sprintf('Unsupported H3 display resolution %d.', $display_resolution));
     }
-    return $this->buildActorScope($campaign_id, $dungeon_id, $actor_id, $display_resolution, $budget, FALSE, FALSE);
+    return $this->buildActorScope($campaign_id, $dungeon_id, $actor_id, $display_resolution, $budget, FALSE, FALSE, $full_district);
   }
 
   /**
@@ -86,6 +88,7 @@ class NativeH3ScopeService {
     ?H3ScopeBudget $budget,
     bool $playable_only,
     bool $follow_actor_dungeon,
+    bool $full_district = FALSE,
   ): ?array {
     $dungeons = $this->database->select('dc_campaign_maps', 'd')
       ->fields('d', ['campaign_id', 'dungeon_id', 'world_id', 'level_id', 'map_context_id'])
@@ -96,22 +99,24 @@ class NativeH3ScopeService {
       throw new \RuntimeException(sprintf('Campaign %d dungeon %s is missing or ambiguous.', $campaign_id, $dungeon_id));
     }
     $actor_query = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['id', 'instance_id', 'location_type', 'location_ref', 'last_room_id', 'position_q', 'position_r'])
+      ->fields('c', ['id', 'instance_id', 'position_h3', 'position_world_id', 'position_level_id'])
       ->condition('campaign_id', $campaign_id)
       ->condition('id', $actor_id);
     if ($playable_only) {
       $actor_query->condition('is_active', 1)->condition('type', 'pc');
     }
     $actor = $actor_query->execute()->fetchAssoc();
-    if (!is_array($actor) || trim((string) $actor['instance_id']) === '' || ($actor['location_type'] ?? '') !== 'room') {
-      throw new \RuntimeException(sprintf('Campaign %d actor %d has no authoritative room position.', $campaign_id, $actor_id));
+    $h3 = strtolower(trim((string) ($actor['position_h3'] ?? '')));
+    if (!is_array($actor) || trim((string) $actor['instance_id']) === '' || $h3 === '') {
+      throw new \RuntimeException(sprintf('Campaign %d actor %d has no authoritative H3 position.', $campaign_id, $actor_id));
     }
-    $room_id = trim((string) ($actor['location_ref'] ?? ''));
-    $q = $this->integerCoordinate($actor['position_q'] ?? NULL);
-    $r = $this->integerCoordinate($actor['position_r'] ?? NULL);
-    if ($room_id === '' || $q === FALSE || $r === FALSE) {
-      throw new \RuntimeException(sprintf('Campaign %d actor %d has an invalid room position.', $campaign_id, $actor_id));
+    $native = (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3);
+    if (!is_array($native)) {
+      throw new \RuntimeException(sprintf('Campaign %d actor %d H3 %s is unavailable.', $campaign_id, $actor_id, $h3));
     }
+    $room_id = (string) $native['room_id'];
+    $q = (int) $native['q'];
+    $r = (int) $native['r'];
 
     $combat_position = FALSE;
     $game = $this->runtimeState->loadGameState($campaign_id);
@@ -133,16 +138,16 @@ class NativeH3ScopeService {
         throw new \RuntimeException(sprintf('Campaign %d actor %d has ambiguous combat positions.', $campaign_id, $actor_id));
       }
       if ($matches !== []) {
-        $combat_q = $this->integerCoordinate($matches[0]['position_q'] ?? NULL);
-        $combat_r = $this->integerCoordinate($matches[0]['position_r'] ?? NULL);
+        $combat_h3 = strtolower(trim((string) ($matches[0]['position_h3'] ?? '')));
+        $combat_native = $combat_h3 !== '' ? (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $combat_h3) : NULL;
         if (($encounter['map_id'] ?? '') !== $dungeon_id
           || trim((string) ($encounter['room_id'] ?? '')) === ''
-          || $combat_q === FALSE || $combat_r === FALSE) {
+          || !is_array($combat_native)) {
           throw new \RuntimeException(sprintf('Campaign %d actor %d has an invalid combat map position.', $campaign_id, $actor_id));
         }
         $room_id = (string) $encounter['room_id'];
-        $q = $combat_q;
-        $r = $combat_r;
+        $q = (int) $combat_native['q'];
+        $r = (int) $combat_native['r'];
         $combat_position = TRUE;
       }
     }
@@ -182,12 +187,15 @@ class NativeH3ScopeService {
       $chunks,
     );
     $dungeon_ids = $scoped_dungeons['current'];
+    $district_r10 = H3SpatialHelper::h3CellParent($cell, 10);
     $query = $this->database->select('dungeoncrawler_content_h3_room_cells', 'c')
       ->fields('c', ['dungeon_id', 'room_id', 'h3_index', 'h3_chunk_res11', 'source_q', 'source_r'])
       ->condition('dungeon_id', $dungeon_ids, 'IN')
       ->condition('cell_role', 'room_hex')
-      ->condition('h3_resolution', 14)
-      ->condition('h3_chunk_res11', $chunks, 'IN');
+      ->condition('h3_resolution', 14);
+    if (!$full_district) {
+      $query->condition('h3_chunk_res11', $chunks, 'IN');
+    }
     $rows = $query
       ->range(0, H3ScopeBudget::MAX_GEOMETRIES + 1)
       ->execute();
@@ -198,6 +206,10 @@ class NativeH3ScopeService {
       $budget->reserve(geometries: 1, bindings: 1);
       $mapped_room = (string) $row['room_id'];
       $mapped_cell = strtolower((string) $row['h3_index']);
+      if ($full_district
+        && H3SpatialHelper::h3CellParent($mapped_cell, 10) !== $district_r10) {
+        continue;
+      }
       if ($row['h3_chunk_res11'] !== H3SpatialHelper::h3CellCenterIndex($mapped_cell, 11)) {
         throw new \RuntimeException(sprintf('Campaign %d room %s has an invalid chunk for H3 cell %s.', $campaign_id, $mapped_room, $mapped_cell));
       }
@@ -250,6 +262,11 @@ class NativeH3ScopeService {
       'h3_index_res14' => $cell,
       'h3_chunk_res11' => $center,
       'chunks' => $chunks,
+      'district_r10' => $district_r10,
+      'district_hex_count' => count($cells) > 0
+        ? array_sum(array_map('count', $cells))
+        : 0,
+      'full_district' => $full_district,
       'level_id' => $scoped_dungeons['level_id'],
       'world_id' => $scoped_dungeons['world_id'],
       'map_context_id' => $scoped_dungeons['map_context_id'],

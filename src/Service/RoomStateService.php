@@ -92,23 +92,22 @@ class RoomStateService implements ObjectStateProviderInterface {
     if (!$this->database->inTransaction()) {
       throw new \LogicException('Hex door changes require an action transaction.');
     }
-    if ($campaign_id <= 0 || $actor_id === '' || $room_id === '' || $hex_id === '' || $object_id === ''
-      || !is_int($coordinates['q'] ?? NULL) || !is_int($coordinates['r'] ?? NULL)) {
+    if ($campaign_id <= 0 || $actor_id === '' || $room_id === '' || $hex_id === '' || $object_id === '') {
       throw new \InvalidArgumentException('Hex door change requires campaign, hex and object identities.');
     }
     CampaignActorLock::acquire($this->database, $campaign_id);
     $actor = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['location_type', 'location_ref', 'position_q', 'position_r', 'position_h3', 'is_active'])
+      ->fields('c', ['position_h3', 'is_active'])
       ->condition('campaign_id', $campaign_id)
       ->condition('instance_id', $actor_id)
       ->range(0, 2)->forUpdate()->execute()->fetchAll(\PDO::FETCH_ASSOC);
-    if (count($actor) !== 1 || empty($actor[0]['is_active']) || ($actor[0]['location_type'] ?? NULL) !== 'room'
-      || !is_numeric($actor[0]['position_q'] ?? NULL) || !is_numeric($actor[0]['position_r'] ?? NULL)) {
+    $actor_h3 = count($actor) === 1 ? strtolower(trim((string) ($actor[0]['position_h3'] ?? ''))) : '';
+    if ($actor_h3 === '' || empty($actor[0]['is_active'])) {
       throw new \DomainException('The actor has no valid hex position.');
     }
     $resolver = new NativeRoomPositionResolver($this->database);
-    $from = $resolver->resolveWithDungeon($campaign_id, (string) $actor[0]['location_ref'], (int) $actor[0]['position_q'], (int) $actor[0]['position_r']);
-    $target = $resolver->resolveWithDungeon($campaign_id, $room_id, $coordinates['q'], $coordinates['r']);
+    $from = $resolver->findH3($campaign_id, $actor_h3);
+    $target = $resolver->findH3($campaign_id, strtolower($hex_id));
     if ($from === NULL || $target === NULL
       || $target['h3_index'] !== strtolower($hex_id)
       || strtolower((string) ($actor[0]['position_h3'] ?? '')) !== $from['h3_index']
@@ -158,7 +157,7 @@ class RoomStateService implements ObjectStateProviderInterface {
         $definition_id = (string) ($object['object_id'] ?? $object['id'] ?? $object['content_id'] ?? '');
         $instance_id = (string) ($object['object_instance_id'] ?? $object['instance_id'] ?? '');
         if ($instance_id === '') {
-          $instance_id = sprintf('%s:%d:%d:%s:%d', $room_id, $hex['q'], $hex['r'], $definition_id, $index);
+          $instance_id = sprintf('%s:%s:%s:%d', $room_id, $hex_id, $definition_id, $index);
         }
         if ($instance_id === $object_id) {
           $matches[] = [$hex_index, $index];
@@ -182,7 +181,8 @@ class RoomStateService implements ObjectStateProviderInterface {
     if (!is_array($state)) {
       throw new \UnexpectedValueException('The door hex visibility state is invalid.');
     }
-    if (!self::isHexVisible($state, $room_id, $room_id === (string) $actor[0]['location_ref'], $layout['hexes'][$hex_index])) {
+    $actor_in_room = is_array($from) && (string) ($from['room_id'] ?? '') === $room_id;
+    if (!self::isHexVisible($state, $room_id, $actor_in_room, $layout['hexes'][$hex_index])) {
       throw new \DomainException('The door hex is not visible.');
     }
     $object = &$layout['hexes'][$hex_index]['objects'][$object_index];
@@ -274,14 +274,20 @@ class RoomStateService implements ObjectStateProviderInterface {
 
     // Fetch runtime entity instances for this room.
     $entities_query = $this->database->select('dc_campaign_characters', 'e')
-      ->fields('e', ['instance_id', 'type', 'character_id', 'state_data'])
+      ->fields('e', ['instance_id', 'type', 'character_id', 'state_data', 'position_h3'])
       ->condition('campaign_id', $campaign_id)
-      ->condition('location_type', 'room')
-      ->condition('location_ref', $room_id)
       ->execute();
 
     $runtime_entities = [];
     while ($entity = $entities_query->fetchAssoc()) {
+      $h3 = strtolower(trim((string) ($entity['position_h3'] ?? '')));
+      if ($h3 === '') {
+        continue;
+      }
+      $native = (new NativeRoomPositionResolver($this->database))->findH3($campaign_id, $h3);
+      if (!is_array($native) || (string) $native['room_id'] !== $room_id) {
+        continue;
+      }
       $entity_state = json_decode($entity['state_data'] ?? '{}', TRUE);
       if (!is_array($entity_state)) {
         $entity_state = [];

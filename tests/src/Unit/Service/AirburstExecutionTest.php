@@ -192,15 +192,13 @@ class AirburstExecutionTest extends UnitTestCase {
         'id' => 1,
         'entity_id' => 'caster',
         'team' => 'players',
-        'position_q' => 0,
-        'position_r' => 0,
+        'position_h3' => '8e754e64992d6df',
         'entity_ref' => '{"entity_id":"caster"}',
       ], [
         'id' => 2,
         'entity_id' => 'target',
         'team' => 'foes',
-        'position_q' => 1,
-        'position_r' => 0,
+        'position_h3' => '8e754e64992d6df',
         'entity_ref' => '{"entity_id":"target","fortitude_save":0}',
       ]],
     ]);
