@@ -344,6 +344,8 @@ final class PublishedDistrictCopyService {
     $room['metadata']['campaign_source']['campaign_copy'] = TRUE;
     $room['metadata']['campaign_source']['source_version_id'] = (string) $package['source_version_id'];
     $map_data['rooms'] = [$room];
+    $map_data['active_room_id'] = $surface_id;
+    $map_data['current_room_id'] = $surface_id;
     $this->database->insert('dc_campaign_districts')
       ->fields([
         'campaign_id' => $campaign_id,
