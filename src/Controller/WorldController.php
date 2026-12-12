@@ -91,6 +91,7 @@ class WorldController extends ControllerBase {
           <div class="world-storyline-globe__actions" role="group" aria-label="Globe view controls">
             <button type="button" data-world-storyline-zoom-in>Zoom in</button>
             <button type="button" data-world-storyline-zoom-out>Zoom out</button>
+            <button type="button" data-world-storyline-highest-density>Highest density</button>
             <button type="button" data-world-storyline-reset>Reset</button>
           </div>
         </div>'),

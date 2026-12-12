@@ -2,13 +2,14 @@
   'use strict';
 
   const COLOR_STEPS = [
-    '#f5d37a',
-    '#efb45b',
-    '#e88d4f',
-    '#d95c48',
-    '#b63c55',
-    '#7f2e62',
+    '#ffb3a7',
+    '#ff8b79',
+    '#f46252',
+    '#d9413a',
+    '#b92732',
+    '#841b2b',
   ];
+  const EMPTY_COLOR = '#244b6b';
 
   const AUTO_RESOLUTIONS = [
     { altitude: 2.5, resolution: 5 },
@@ -50,6 +51,7 @@
         const details = root.querySelector('[data-world-storyline-details]');
         const zoomIn = root.querySelector('[data-world-storyline-zoom-in]');
         const zoomOut = root.querySelector('[data-world-storyline-zoom-out]');
+        const highestDensity = root.querySelector('[data-world-storyline-highest-density]');
         const reset = root.querySelector('[data-world-storyline-reset]');
         const GlobeFactory = window.Globe;
         let globe = null;
@@ -98,18 +100,44 @@
             ));
           summary.textContent = `R${resolution} · ${data.cell_count.toLocaleString()} occupied hex${data.cell_count === 1 ? '' : 'es'} · ${payload.storyline_count.toLocaleString()} published storylines`;
           legend.replaceChildren();
-          [1, maximum].filter((value, index, values) => index === 0 || values[0] !== value).forEach((count) => {
-            const item = document.createElement('span');
-            const swatch = document.createElement('i');
-            swatch.style.backgroundColor = colorForCount(count, maximum);
-            item.append(swatch, document.createTextNode(`${count}${count === 1 ? ' storyline' : ' storylines'}`));
-            legend.append(item);
-          });
+          const emptyItem = document.createElement('span');
+          const emptySwatch = document.createElement('i');
+          emptySwatch.style.backgroundColor = EMPTY_COLOR;
+          emptyItem.append(emptySwatch, document.createTextNode('0 storylines'));
+          legend.append(emptyItem);
+          const occupiedItem = document.createElement('span');
+          const occupiedSwatch = document.createElement('i');
+          occupiedSwatch.style.background = `linear-gradient(90deg, ${COLOR_STEPS[0]}, ${COLOR_STEPS.at(-1)})`;
+          occupiedItem.append(
+            occupiedSwatch,
+            document.createTextNode(maximum === 1 ? '1 storyline' : `1–${maximum} storylines`),
+          );
+          legend.append(occupiedItem);
         };
 
         const resize = () => {
           if (!globe) return;
           globe.width(canvas.clientWidth).height(canvas.clientHeight);
+        };
+
+        const focusHighestDensity = () => {
+          if (!payload || !globe) return;
+          const data = payload.resolutions[String(resolution)];
+          const feature = data.features.reduce((highest, candidate) => (
+            !highest || candidate.properties.count > highest.properties.count ? candidate : highest
+          ), null);
+          if (!feature) return;
+          const altitudeByResolution = {
+            5: 1.8, 6: 1.25, 7: 0.8, 8: 0.48, 9: 0.28,
+            10: 0.16, 11: 0.09, 12: 0.05, 13: 0.025,
+          };
+          view = {
+            lat: feature.properties.center.latitude,
+            lng: feature.properties.center.longitude,
+            altitude: altitudeByResolution[resolution] || 0.2,
+          };
+          globe.pointOfView(view, 850);
+          showDetails(feature);
         };
 
         const setAuto = () => {
@@ -144,7 +172,7 @@
                 view = nextView;
                 setAuto();
               });
-            globe.globeMaterial().color.set('#142337');
+            globe.globeMaterial().color.set(EMPTY_COLOR);
             resize();
             renderResolution(resolution);
             resizeObserver(canvas, resize);
@@ -171,6 +199,7 @@
           globe.pointOfView(view, 350);
           setAuto();
         });
+        highestDensity.addEventListener('click', focusHighestDensity);
         reset.addEventListener('click', () => {
           if (!globe) return;
           view = { lat: 24, lng: -20, altitude: 1.75 };
