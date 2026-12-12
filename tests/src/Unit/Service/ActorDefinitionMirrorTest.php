@@ -75,4 +75,44 @@ class ActorDefinitionMirrorTest extends UnitTestCase {
     );
   }
 
+  public function testCanonicalStateNormalizesNativeAbilityScoreObjects(): void {
+    $mirror = (new \ReflectionClass(ActorDefinitionMirror::class))
+      ->newInstanceWithoutConstructor();
+    $actors = $this->createMock(CharacterManager::class);
+    $actors->method('extractHotColumnsFromData')->willReturn([
+      'experience_points' => 0,
+      'hp_current' => 10,
+      'hp_max' => 10,
+      'armor_class' => 10,
+    ]);
+    (new \ReflectionProperty($mirror, 'actors'))->setValue($mirror, $actors);
+    $project = new \ReflectionMethod($mirror, 'definitionState');
+    $project->setAccessible(TRUE);
+
+    $state = $project->invoke($mirror, [
+      'schema_version' => 'character-state-v1',
+      'name' => 'Marta',
+      'class' => 'investigator',
+      'level' => 2,
+      'conditions' => [],
+      'ability_scores' => [
+        'strength' => ['score' => 12, 'modifier' => 1],
+        'dexterity' => ['score' => 16, 'modifier' => 3],
+        'constitution' => ['score' => 12, 'modifier' => 1],
+        'intelligence' => ['score' => 16, 'modifier' => 3],
+        'wisdom' => ['score' => 12, 'modifier' => 1],
+        'charisma' => ['score' => 10, 'modifier' => 0],
+      ],
+    ]);
+
+    self::assertSame([
+      'strength' => 12,
+      'dexterity' => 16,
+      'constitution' => 12,
+      'intelligence' => 16,
+      'wisdom' => 12,
+      'charisma' => 10,
+    ], $state['abilities']);
+  }
+
 }

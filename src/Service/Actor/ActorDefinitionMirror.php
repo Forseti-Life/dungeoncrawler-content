@@ -389,7 +389,9 @@ class ActorDefinitionMirror {
       'ac' => $hot['armor_class'],
       'conditions' => $stored['conditions'],
     ];
-    $state['abilities'] = $this->canonicalAbilities((array) ($state['abilities'] ?? []));
+    $state['abilities'] = $this->canonicalAbilities((array) (
+      $state['abilities'] ?? $stored['ability_scores'] ?? []
+    ));
     $state['skills'] = $this->canonicalSkills((array) ($state['skills'] ?? []));
     $state['spells'] = $this->canonicalSpells((array) ($state['spells'] ?? []));
     return $state;
@@ -409,12 +411,13 @@ class ActorDefinitionMirror {
     ];
     $canonical = [];
     foreach ($aliases as $name => $alias) {
-      if (is_numeric($abilities[$name] ?? NULL)) {
-        $canonical[$name] = (int) $abilities[$name];
-        continue;
+      $value = $abilities[$name] ?? $abilities[$alias] ?? NULL;
+      if (is_array($value)) {
+        $value = $value['score'] ?? $value['value'] ?? $value['base'] ?? NULL;
       }
-      if (is_numeric($abilities[$alias] ?? NULL)) {
-        $canonical[$name] = (int) $abilities[$alias];
+      if (is_numeric($value)) {
+        $canonical[$name] = (int) $value;
+        continue;
       }
     }
     return $canonical;
