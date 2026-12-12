@@ -192,9 +192,9 @@ assert(
 assert(
   chatPanelSource.includes("window.addEventListener('dungeoncrawler:game-events', this._handleGameEvents);")
     && chatPanelSource.includes("window.removeEventListener('dungeoncrawler:game-events', this._handleGameEvents);")
-    && chatPanelSource.includes('this._roomHistoryHasEncounterTranscript')
-    && chatPanelSource.includes('this.renderPersistedEncounterEventHistory();'),
-  'v2 chat consumes authoritative encounter event stream and seeds persisted transcript once per room'
+    && chatPanelSource.includes("this.bus.on('runtime:events-batch'")
+    && !chatPanelSource.includes('this.renderPersistedEncounterEventHistory();'),
+  'v2 chat consumes the coordinator event batch as its single encounter transcript path'
 );
 assert(
   encounterSystemSource.includes("this.bus.on('combat:round-changed', (d) => this.announceRoundChange(d))")

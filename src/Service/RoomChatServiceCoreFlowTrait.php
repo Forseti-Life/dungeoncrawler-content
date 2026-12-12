@@ -182,11 +182,13 @@ trait RoomChatServiceCoreFlowTrait {
    *   The injected chat message, or NULL if nothing was injected.
    */
 
-  public function injectRoomSceneNarratorIntroIfNeeded(array &$dungeon_data, string $room_id): ?array {
-    return $this->roomChatHistoryProjector->injectRoomSceneNarratorIntroIfNeeded(
+  public function buildRoomSceneNarratorIntro(
+    array $dungeon_data,
+    string $room_id,
+  ): string {
+    return $this->roomChatHistoryProjector->buildRoomSceneNarratorIntroForDungeon(
       $dungeon_data,
       $room_id,
-      self::MAX_MESSAGES_PER_ROOM
     );
   }
 
@@ -689,20 +691,15 @@ trait RoomChatServiceCoreFlowTrait {
       '@message' => substr($message, 0, 100),
     ]);
 
-    // Bridge into the hierarchical chat session system.
-    // This dual-writes to the normalized dc_chat_messages table via NarrationEngine.
-    $stage_started_at = hrtime(true);
-    $this->bridgeToSessionSystem(
-      $campaign_id, $dungeon_id, $room_id, $dungeon_data, $room_index,
-      $speaker, $message, $type, $character_id, $channel,
-      is_array($new_message['sensory_scope'] ?? NULL)
-        ? $new_message['sensory_scope']
-        : []
-    );
-    $this->recordDebugStage('bridge_to_session_system', $stage_started_at);
-    $this->reportProgress($progress_callback, 'conversation_bridged', [
-      'channel' => $channel,
-    ] + $this->buildEncounterProgressSnapshotFromDungeonData($dungeon_data));
+    if ($channel !== 'room') {
+      $this->bridgeToSessionSystem(
+        $campaign_id, $dungeon_id, $room_id, $dungeon_data, $room_index,
+        $speaker, $message, $type, $character_id, $channel,
+        is_array($new_message['sensory_scope'] ?? NULL)
+          ? $new_message['sensory_scope']
+          : []
+      );
+    }
 
     // Generate AI response (GM for room channel, NPC for private channels).
     $gm_result = [];

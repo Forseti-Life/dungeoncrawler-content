@@ -769,181 +769,18 @@ trait RoomChatServiceChannelAndSessionTrait {
     if ($this->narrationEngine === NULL) {
       return;
     }
-
-    try {
-      if ($channel === 'room') {
-        // Player room chat is already the authoritative dialogue surface, so
-        // bridge it directly into the normalized room session instead of
-        // triggering narration generation a second time.
-        if ($type === 'player' && $this->chatSessionManager !== NULL) {
-          $room_session = $this->ensureCanonicalRoomSession($campaign_id, $dungeon_id, $room_id, $dungeon_data);
-          $this->chatSessionManager->postMessage(
-            (int) $room_session['id'],
-            $campaign_id,
-            $speaker,
-            'player',
-            $character_id ? (string) $character_id : '',
-            $message,
-            'dialogue',
-            'public',
-            ['sensory_scope' => $sensory_scope],
-            TRUE
-          );
-          return;
-        }
-
-        // Non-player room events still route through NarrationEngine for
-        // perception-filtered narration.
-        $event = [
-          'type' => ($type === 'player') ? 'dialogue' : 'npc_speech',
-          'speaker' => $speaker,
-          'speaker_type' => $type,
-          'speaker_ref' => $character_id ? (string) $character_id : '',
-          'content' => $message,
-          'language' => 'Common',
-          'volume' => 'normal',
-          'perception_dc' => NULL,
-          'mechanical_data' => [
-            'sensory_scope' => $sensory_scope,
-          ],
-          'visibility' => 'public',
-        ];
-        try {
-          $event['speaker_actor'] = $character_id !== NULL
-            ? $this->resolveRoomChatActor(
-              $dungeon_data,
-              $character_id
-            )
-            : $this->resolveRoomChatActor(
-              $dungeon_data,
-              NULL,
-              $speaker
-            );
-        }
-        catch (\OutOfBoundsException $e) {
-          throw new \RuntimeException(
-            'Room chat session bridge requires a positioned speaker.',
-            0,
-            $e
-          );
-        }
-
-        // Build present_characters from room entities and PC.
-        $present_characters = $this->buildPresentCharactersFromDungeonData(
-          $dungeon_data, $room_index, $campaign_id
-        );
-
-        $this->narrationEngine->queueRoomEvent(
-          $campaign_id, $dungeon_id, $room_id, $event, $present_characters
-        );
-      }
-      else {
-        // Private channel (whisper/spell): record in dedicated session.
-        $this->bridgeChannelMessageToSession(
-          $campaign_id, $room_id, $channel, $speaker, $type, $character_id,
-          $message, $sensory_scope
-        );
-      }
-    }
-    catch (\Throwable $e) {
-      $this->logger->error('Session bridge error: @msg', ['@msg' => $e->getMessage()]);
-      throw $e;
-    }
-  }
-
-  /**
-   * Bridge a GM reply into the session system as a narrative event.
-   */
-
-  protected function bridgeGmReplyToSessionSystem(
-    int $campaign_id,
-    int|string $dungeon_id,
-    string $room_id,
-    string $narrative,
-    array $actions = [],
-    array $dice_rolls = [],
-    array $sensory_scope = []
-  ): void {
-    if ($this->chatSessionManager === NULL) {
+    if ($channel === 'room') {
       return;
     }
 
     try {
-      // Prefer canonical room session resolution via dungeon_data when available,
-      // but allow direct invocation (e.g., integration tests) where the campaign
-      // may not yet have any dungeon rows.
-      $room_session = [];
-      try {
-        $dungeon_snapshot = $this->loadLatestDungeonSnapshot($campaign_id, $room_id);
-        $room_session = $this->ensureCanonicalRoomSession(
-          $campaign_id,
-          $dungeon_id,
-          $room_id,
-          $dungeon_snapshot['dungeon_data'] ?? []
-        );
-      }
-      catch (\InvalidArgumentException $e) {
-        $room_session = $this->chatSessionManager->ensureRoomSession($campaign_id, $dungeon_id, $room_id);
-      }
-
-      if ($room_session === []) {
-        return;
-      }
-
-      // Post the GM narrative to the room session.
-      $this->chatSessionManager->postMessage(
-        (int) $room_session['id'],
-        $campaign_id,
-        'Game Master',
-        'gm',
-        '',
-        $narrative,
-        'narrative',
-        'public',
-        [
-          'actions' => array_map(fn($a) => ['type' => $a['type'] ?? '', 'name' => $a['name'] ?? ''], $actions),
-          'dice_rolls' => $dice_rolls,
-          'sensory_scope' => $sensory_scope,
-        ],
-        TRUE // feed up to dungeon + campaign
+      $this->bridgeChannelMessageToSession(
+        $campaign_id, $room_id, $channel, $speaker, $type, $character_id,
+        $message, $sensory_scope
       );
-
-      // If there were mechanical actions, also log to system log.
-      if (!empty($actions) || !empty($dice_rolls)) {
-        $sys_key = $this->chatSessionManager->systemLogSessionKey($campaign_id);
-        $sys_session = $this->chatSessionManager->loadSession($sys_key);
-        if (!$sys_session) {
-          // Ensure system log exists (tests may have only created the campaign root).
-          $this->chatSessionManager->ensureCampaignSessions($campaign_id);
-          $sys_session = $this->chatSessionManager->loadSession($sys_key);
-        }
-        if ($sys_session) {
-          $mechanical_summary = [];
-          foreach ($actions as $a) {
-            $mechanical_summary[] = ($a['name'] ?? 'Unknown') . ' (' . ($a['type'] ?? '') . ')';
-          }
-          foreach ($dice_rolls as $roll) {
-            $label = $roll['label'] ?? 'Roll';
-            $total = $roll['total'] ?? '?';
-            $mechanical_summary[] = "{$label}: {$total}";
-          }
-          $this->chatSessionManager->postMessage(
-            (int) $sys_session['id'],
-            $campaign_id,
-            'System',
-            'system',
-            '',
-            implode('; ', $mechanical_summary),
-            'mechanical',
-            'public',
-            ['actions' => $actions, 'dice_rolls' => $dice_rolls],
-            FALSE
-          );
-        }
-      }
     }
     catch (\Throwable $e) {
-      $this->logger->error('Session bridge GM reply error: @msg', ['@msg' => $e->getMessage()]);
+      $this->logger->error('Session bridge error: @msg', ['@msg' => $e->getMessage()]);
       throw $e;
     }
   }

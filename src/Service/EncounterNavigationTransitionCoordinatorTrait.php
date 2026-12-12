@@ -153,10 +153,11 @@ trait EncounterNavigationTransitionCoordinatorTrait {
       $events = array_merge($events, is_array($exit_result['events'] ?? NULL) ? $exit_result['events'] : []);
     }
 
+    $room_intro = $this->roomChatService->buildRoomSceneNarratorIntro($dungeon_data, $target_room_id);
     $events[] = GameEventLogger::buildEvent('room_entered', 'encounter', $actor_id, [
       'from_room' => $from_room,
       'to_room' => $target_room_id,
-    ], (string) ($room['description'] ?? $room['name'] ?? ''));
+    ], $room_intro !== '' ? $room_intro : (string) ($room['description'] ?? $room['name'] ?? ''));
     $events = array_values($events);
 
     $bootstrap_context = $this->resolveBootstrapEncounterInitialization($target_room_id, $game_state, $dungeon_data, $campaign_id, $actor_id, FALSE);
@@ -172,11 +173,7 @@ trait EncounterNavigationTransitionCoordinatorTrait {
     }
     $timing_breakdown['room_scene_events_ms'] = (microtime(TRUE) - $room_scene_events_started_at) * 1000.0;
 
-    // Persist the room-scene intro into the instantiated room chat so the UI can
-    // render the authoritative room description on room entry.
-    $room_intro_started_at = microtime(TRUE);
-    $this->roomChatService->injectRoomSceneNarratorIntroIfNeeded($dungeon_data, $target_room_id);
-    $timing_breakdown['room_intro_ms'] = (microtime(TRUE) - $room_intro_started_at) * 1000.0;
+    $timing_breakdown['room_intro_ms'] = 0.0;
 
     $receipt_build_started_at = microtime(TRUE);
     $transition_navigation_receipt = $this->buildTransitionNavigationReceipt(
@@ -268,11 +265,12 @@ trait EncounterNavigationTransitionCoordinatorTrait {
       $game_state['exploration']['previous_room'] = NULL;
     }
 
+    $room_intro = $this->roomChatService->buildRoomSceneNarratorIntro($dungeon_data, $room_id);
     $events = [
       GameEventLogger::buildEvent('room_entered', 'encounter', NULL, [
         'from_room' => NULL,
         'to_room' => $room_id,
-      ], (string) ($room['description'] ?? $room['name'] ?? '')),
+      ], $room_intro !== '' ? $room_intro : (string) ($room['description'] ?? $room['name'] ?? '')),
     ];
 
     if (!empty($bootstrap_context['combat_context']['should_trigger'])) {
@@ -284,7 +282,6 @@ trait EncounterNavigationTransitionCoordinatorTrait {
         $events,
         $this->startRoomSceneEncounter(NULL, $room_id, $game_state, $dungeon_data, $campaign_id, $room)
       );
-      $this->roomChatService->injectRoomSceneNarratorIntroIfNeeded($dungeon_data, $room_id);
     }
 
     return [

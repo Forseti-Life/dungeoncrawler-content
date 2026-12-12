@@ -160,7 +160,7 @@ assert_not_null($canonical_char_session, 'Canonical narrative load resolves thro
 assert_equals((int) $raw_char_session['id'], (int) $canonical_char_session['id'], 'Canonical narrative load reuses the existing character narrative session');
 
 // ============================================================================
-echo "\n--- Test 5: Post message to room with feed-up ---\n";
+echo "\n--- Test 5: Post one message to room storage ---\n";
 // ============================================================================
 $msg_id = $sessionManager->postMessage(
   (int) $room['id'],
@@ -172,7 +172,7 @@ $msg_id = $sessionManager->postMessage(
   'dialogue',
   'public',
   ['event_type' => 'npc_speech'],
-  TRUE // feed up
+  TRUE
 );
 
 assert_greater_than(0, $msg_id, 'Message posted with valid ID');
@@ -182,14 +182,12 @@ $room_msgs = $sessionManager->getMessages((int) $room['id'], 10);
 assert_equals(1, count($room_msgs), 'Room has 1 message');
 assert_equals('Innkeeper Hilda', $room_msgs[0]['speaker'], 'Room message speaker correct');
 
-// Check dungeon got a feed copy.
+// Parent projections are derived, never persisted message copies.
 $dungeon_msgs = $sessionManager->getMessages((int) $dungeon['id'], 10);
-assert_greater_than(0, count($dungeon_msgs), 'Dungeon received feed-up message');
-assert_equals($msg_id, (int) $dungeon_msgs[0]['source_message_id'], 'Dungeon message references source');
+assert_equals(0, count($dungeon_msgs), 'Dungeon has no copied message');
 
-// Check campaign root got a feed copy.
 $root_msgs = $sessionManager->getMessages((int) $root['id'], 10);
-assert_greater_than(0, count($root_msgs), 'Campaign root received feed-up');
+assert_equals(0, count($root_msgs), 'Campaign root has no copied message');
 
 // ============================================================================
 echo "\n--- Test 6: GM Private channel ---\n";
@@ -213,16 +211,8 @@ $priv_msg_id = $sessionManager->postMessage(
 
 assert_greater_than(0, $priv_msg_id, 'Private message posted');
 
-// Check it fed up to campaign root.
 $root_msgs_after = $sessionManager->getMessages((int) $root['id'], 20);
-$found_private = FALSE;
-foreach ($root_msgs_after as $m) {
-  if ($m['source_message_id'] == $priv_msg_id) {
-    $found_private = TRUE;
-    break;
-  }
-}
-assert_true($found_private, 'Private action fed up to campaign root');
+assert_equals(0, count($root_msgs_after), 'Private action remains in its single session');
 
 // ============================================================================
 echo "\n--- Test 7: Post message WITHOUT feed-up ---\n";

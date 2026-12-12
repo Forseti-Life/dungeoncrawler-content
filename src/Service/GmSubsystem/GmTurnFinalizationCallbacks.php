@@ -16,7 +16,6 @@ class GmTurnFinalizationCallbacks {
   protected \Closure $synchronizeExplicitRoomConversationState;
   protected \Closure $buildVisibleGmNarrative;
   protected \Closure $buildGmRoomResponsePayload;
-  protected \Closure $bridgeGmReplyToSessionSystem;
 
   public function __construct(
     callable $strip_player_visible_action_blocks,
@@ -27,8 +26,7 @@ class GmTurnFinalizationCallbacks {
     callable $filter_chat_blocked_navigation_actions,
     callable $synchronize_explicit_room_conversation_state,
     callable $build_visible_gm_narrative,
-    callable $build_gm_room_response_payload,
-    callable $bridge_gm_reply_to_session_system
+    callable $build_gm_room_response_payload
   ) {
     $this->stripPlayerVisibleActionBlocks = \Closure::fromCallable($strip_player_visible_action_blocks);
     $this->trimIncompleteNarrative = \Closure::fromCallable($trim_incomplete_narrative);
@@ -39,7 +37,6 @@ class GmTurnFinalizationCallbacks {
     $this->synchronizeExplicitRoomConversationState = \Closure::fromCallable($synchronize_explicit_room_conversation_state);
     $this->buildVisibleGmNarrative = \Closure::fromCallable($build_visible_gm_narrative);
     $this->buildGmRoomResponsePayload = \Closure::fromCallable($build_gm_room_response_payload);
-    $this->bridgeGmReplyToSessionSystem = \Closure::fromCallable($bridge_gm_reply_to_session_system);
   }
 
   public function stripPlayerVisibleActionBlocks(string $narrative): string {
@@ -99,26 +96,6 @@ class GmTurnFinalizationCallbacks {
     bool $suppress_npc_interjections = FALSE
   ): array {
     return ($this->buildGmRoomResponsePayload)($narrative, $actions, $dice_rolls, $suppress_npc_interjections);
-  }
-
-  public function bridgeGmReplyToSessionSystem(
-    int $campaign_id,
-    int|string $dungeon_id,
-    string $room_id,
-    string $narrative,
-    array $actions = [],
-    array $dice_rolls = [],
-    array $sensory_scope = []
-  ): void {
-    ($this->bridgeGmReplyToSessionSystem)(
-      $campaign_id,
-      $dungeon_id,
-      $room_id,
-      $narrative,
-      $actions,
-      $dice_rolls,
-      $sensory_scope
-    );
   }
 
 }

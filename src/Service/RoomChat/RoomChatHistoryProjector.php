@@ -77,125 +77,19 @@ final class RoomChatHistoryProjector {
   }
 
   /**
-   * Inject deterministic narrator scene intro when room chat is still empty.
+   * Build the one authoritative narrator description for an active district.
    */
-  public function injectRoomSceneNarratorIntroIfNeeded(
-    array &$dungeon_data,
+  public function buildRoomSceneNarratorIntroForDungeon(
+    array $dungeon_data,
     string $room_id,
-    int $max_messages_per_room
-  ): ?array {
-    if (!isset($dungeon_data['rooms']) || !is_array($dungeon_data['rooms'])) {
-      return NULL;
+  ): string {
+    $room = $this->findRoomByRoomId((array) ($dungeon_data['rooms'] ?? []), $room_id);
+    if ($room === []) {
+      return '';
     }
-
-    $room_index = $this->findRoomIndex($dungeon_data['rooms'], $room_id);
-    if ($room_index === NULL) {
-      return NULL;
-    }
-
-    if (!isset($dungeon_data['rooms'][$room_index]['chat']) || !is_array($dungeon_data['rooms'][$room_index]['chat'])) {
-      $dungeon_data['rooms'][$room_index]['chat'] = [];
-    }
-
-    $chat = $dungeon_data['rooms'][$room_index]['chat'];
-    if ($this->roomChatHasVisibleMessages($chat)) {
-      return NULL;
-    }
-
-    $updated = $this->ensureRoomSceneNarratorIntro($chat, $dungeon_data['rooms'][$room_index]);
-    if ($updated === $chat) {
-      return NULL;
-    }
-
-    $dungeon_data['rooms'][$room_index]['chat'] = $updated;
-
-    $chat_count = count($dungeon_data['rooms'][$room_index]['chat']);
-    if ($chat_count > $max_messages_per_room) {
-      $dungeon_data['rooms'][$room_index]['chat'] = array_slice(
-        $dungeon_data['rooms'][$room_index]['chat'],
-        $chat_count - $max_messages_per_room
-      );
-    }
-
-    return $dungeon_data['rooms'][$room_index]['chat'][0] ?? NULL;
-  }
-
-  /**
-   * Returns TRUE when a room chat log already contains player-visible content.
-   */
-  private function roomChatHasVisibleMessages(array $chat): bool {
-    foreach ($chat as $message) {
-      if (!is_array($message)) {
-        continue;
-      }
-      if (!empty($message['internal_log'])) {
-        continue;
-      }
-      $existing = trim((string) ($message['message'] ?? ''));
-      if ($existing !== '') {
-        return TRUE;
-      }
-    }
-    return FALSE;
-  }
-
-  /**
-   * Ensure room chat opens with the same grounded scene shown in the room view.
-   */
-  private function ensureRoomSceneNarratorIntro(array $chat, array $room_entry): array {
-    $description = trim((string) ($room_entry['description'] ?? ''));
-    if ($description === '') {
-      return $chat;
-    }
-
-    $intro_message = $this->buildRoomSceneNarratorIntro($room_entry);
-    if ($intro_message === '') {
-      return $chat;
-    }
-
-    foreach ($chat as $message) {
-      if (!is_array($message)) {
-        continue;
-      }
-      $existing = trim((string) ($message['message'] ?? ''));
-      if ($existing === '') {
-        continue;
-      }
-      $existing_speaker = trim((string) ($message['speaker'] ?? ''));
-      if ($existing === $intro_message && strcasecmp($existing_speaker, 'Narrator') === 0) {
-        return $chat;
-      }
-    }
-
-    array_unshift($chat, [
-      'speaker' => 'Narrator',
-      'message' => $intro_message,
-      'type' => 'narrator',
-      'channel' => 'room',
-      'timestamp' => $this->resolveRoomSceneIntroTimestamp($chat),
-      'character_id' => NULL,
-      'user_id' => 0,
-      'scene_intro' => TRUE,
-      'sensory_scope' => [
-        'schema_version' => 'room-chat-sensory-scope-v1',
-        'delivery' => 'broadcast',
-        'speaker_ref' => 'Narrator',
-        'speaker_character_id' => NULL,
-        'speech_volume' => 'narration',
-        'speech_range_ft' => 0,
-        'origin_hex' => NULL,
-        'room_id' => (string) (
-          $room_entry['room_id'] ?? $room_entry['id'] ?? ''
-        ),
-        'channel' => 'room',
-        'audience_actor_ids' => [],
-        'audience_character_ids' => [],
-        'visible_actor_ids' => [],
-        'visible_entity_ids' => [],
-      ],
-    ]);
-
-    return $chat;
+    return $this->buildRoomSceneNarratorIntro(
+      $this->resolveNarrativeRoomEntry($dungeon_data, $room),
+    );
   }
 
   /**
@@ -310,6 +204,57 @@ final class RoomChatHistoryProjector {
     return implode("\n\n", $parts);
   }
 
+  private function resolveNarrativeRoomEntry(
+    array $dungeon_data,
+    array $room,
+  ): array {
+    $surface = $room['metadata']['district_surface'] ?? NULL;
+    $groups = is_array($surface['groups'] ?? NULL) ? $surface['groups'] : [];
+    if ($groups === []) {
+      return $room;
+    }
+
+    $group_id = '';
+    foreach ((array) ($dungeon_data['entities'] ?? []) as $entity) {
+      if (!is_array($entity)) {
+        continue;
+      }
+      $type = strtolower(trim((string) ($entity['entity_type'] ?? '')));
+      if (!in_array($type, ['pc', 'player', 'player_character'], TRUE)) {
+        continue;
+      }
+      $h3 = strtolower(trim((string) (
+        $entity['placement']['h3_index_res14']
+        ?? $entity['placement']['hex']['h3_index_res14']
+        ?? ''
+      )));
+      if ($h3 === '') {
+        continue;
+      }
+      foreach ((array) ($room['hexes'] ?? []) as $hex) {
+        if (strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? ''))) !== $h3) {
+          continue;
+        }
+        $group_id = trim((string) ($hex['group_id'] ?? ''));
+        break 2;
+      }
+    }
+    if ($group_id === '') {
+      $group_id = trim((string) ($surface['entrance_group_id'] ?? ''));
+    }
+    foreach ($groups as $group) {
+      if (!is_array($group) || trim((string) ($group['group_id'] ?? '')) !== $group_id) {
+        continue;
+      }
+      return array_replace($room, [
+        'name' => trim((string) ($group['name'] ?? $group['label'] ?? '')),
+        'description' => trim((string) ($group['description'] ?? '')),
+        'room_type' => trim((string) ($group['room_type'] ?? '')),
+      ]);
+    }
+    return $room;
+  }
+
   /**
    * Normalize intro text for duplicate-comparison checks.
    */
@@ -321,27 +266,6 @@ final class RoomChatHistoryProjector {
     $content = preg_replace('/^(Narrator|Game Master):\s*/iu', '', $content, 1) ?? $content;
     $content = preg_replace('/\s+/u', ' ', trim($content)) ?? $content;
     return mb_strtolower(trim($content));
-  }
-
-  /**
-   * Place synthetic room intro before the first persisted room message.
-   */
-  private function resolveRoomSceneIntroTimestamp(array $chat): string {
-    foreach ($chat as $message) {
-      if (!is_array($message)) {
-        continue;
-      }
-      $timestamp = trim((string) ($message['timestamp'] ?? ''));
-      if ($timestamp === '') {
-        continue;
-      }
-      $unix = strtotime($timestamp);
-      if ($unix !== FALSE) {
-        return date('c', max(0, $unix - 1));
-      }
-    }
-
-    return date('c');
   }
 
   /**

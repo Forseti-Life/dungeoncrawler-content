@@ -328,7 +328,6 @@ trait RoomChatServiceGmPipelineTrait {
       $room_index,
       $dungeon_data,
       $chat,
-      $session_key,
       (string) ($checked_response['narrative'] ?? ''),
       $gm_context === []
         && is_array($checked_response['actions'] ?? NULL)
@@ -358,24 +357,7 @@ trait RoomChatServiceGmPipelineTrait {
           $this->synchronizeExplicitRoomConversationState($callback_dungeon_data, $callback_room_index, $callback_turn_intent, $callback_effective_direct_npc, $callback_room_npcs, $callback_latest_player_message, $callback_character_id, $callback_checked_response);
         },
         fn (string $callback_narrative, array $callback_actions = [], ?array $callback_state_diff = NULL, ?array $callback_navigation_result = NULL): string => $this->buildVisibleGmNarrative($callback_narrative, $callback_actions, $callback_state_diff, $callback_navigation_result),
-        fn (string $callback_narrative, array $callback_actions = [], array $callback_dice_rolls = [], bool $callback_suppress_npc_interjections = FALSE): array => $this->buildGmRoomResponsePayload($callback_narrative, $callback_actions, $callback_dice_rolls, $callback_suppress_npc_interjections),
-        fn (
-          int $callback_campaign_id,
-          int|string $callback_dungeon_id,
-          string $callback_room_id,
-          string $callback_narrative,
-          array $callback_actions = [],
-          array $callback_dice_rolls = [],
-          array $callback_sensory_scope = []
-        ) => $this->bridgeGmReplyToSessionSystem(
-          $callback_campaign_id,
-          $callback_dungeon_id,
-          $callback_room_id,
-          $callback_narrative,
-          $callback_actions,
-          $callback_dice_rolls,
-          $callback_sensory_scope
-        )
+        fn (string $callback_narrative, array $callback_actions = [], array $callback_dice_rolls = [], bool $callback_suppress_npc_interjections = FALSE): array => $this->buildGmRoomResponsePayload($callback_narrative, $callback_actions, $callback_dice_rolls, $callback_suppress_npc_interjections)
       ),
       self::MAX_MESSAGES_PER_ROOM
     );

@@ -64,7 +64,6 @@ class NavigationTransitionPipeline {
     }
 
     if ($navigation_success) {
-      $this->navigationRuntime->appendDestinationArrivalNarration($campaign_id, $dungeon_id, $dungeon_data, $navigation_result);
       $this->navigationRuntime->recordLocationTransition($dungeon_data, $room_meta, $navigation_result);
       $runtime_dungeon_id = trim((string) (
         $dungeon_data['dungeon_id']

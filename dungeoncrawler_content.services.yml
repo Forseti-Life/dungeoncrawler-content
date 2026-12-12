@@ -2147,8 +2147,6 @@ services:
       - '@dungeoncrawler_content.map_generator'
       - '@dungeoncrawler_content.state_validation_service'
       - '@dungeoncrawler_content.room_locator'
-      - '@dungeoncrawler_content.room_chat_history_projector'
-      - '@dungeoncrawler_content.ai_session_manager'
       - '@logger.factory'
       - '@?dungeoncrawler_content.exit_connector_authority'
 
@@ -2166,8 +2164,7 @@ services:
   dungeoncrawler_content.gm_transcript_persistence_pipeline:
     class: Drupal\dungeoncrawler_content\Service\GmSubsystem\GmTranscriptPersistencePipeline
     arguments:
-      - '@database'
-      - '@dungeoncrawler_content.ai_session_manager'
+      - '@dungeoncrawler_content.room_runtime_state_store'
 
   dungeoncrawler_content.gm_transcript_projector:
     class: Drupal\dungeoncrawler_content\Service\GmSubsystem\GmTranscriptProjector

@@ -304,7 +304,7 @@ class NarrationEngine {
     $room_session = $this->sessionManager->ensureRoomSession($campaign_id, $dungeon_id, $room_id);
     $room_session_id = (int) $room_session['id'];
 
-    $msg_id = $this->sessionManager->postMessage(
+    $this->sessionManager->postMessage(
       $room_session_id,
       $campaign_id,
       $event['speaker'] ?? 'Unknown',
@@ -322,31 +322,12 @@ class NarrationEngine {
           'perception_dc' => $event['perception_dc'] ?? NULL,
         ]
       ),
-      TRUE // feed up to dungeon + campaign
+      FALSE
     );
 
     $result['event_recorded'] = TRUE;
 
-    // 2. Record mechanical events to system log (no narration).
     if (in_array($event_type, self::MECHANICAL_EVENT_TYPES, TRUE)) {
-      $sys_session = $this->sessionManager->loadSession(
-        $this->sessionManager->systemLogSessionKey($campaign_id)
-      );
-      if ($sys_session) {
-        $this->sessionManager->postMessage(
-          (int) $sys_session['id'],
-          $campaign_id,
-          'System',
-          'system',
-          '',
-          $event['content'] ?? '',
-          'mechanical',
-          'public',
-          $event['mechanical_data'] ?? [],
-          FALSE, // don't feed up again (room already fed)
-          $msg_id // link back to the room event so both copies dedupe as one
-        );
-      }
       return $result;
     }
 

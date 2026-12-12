@@ -972,21 +972,6 @@ PROMPT;
       ]);
     }
 
-    // Bridge into hierarchical session system.
-    $stage_started_at = hrtime(true);
-    $this->bridgeNpcInterjectionToSessionSystem(
-      $campaign_id,
-      $dungeon_id,
-      $room_id,
-      $speaker_name,
-      $npc_dialogue,
-      $speaker_ref,
-      $npc_message['sensory_scope']
-    );
-    $this->recordDebugStage('npc.interjection_bridge_session_system', $stage_started_at, [
-      'npc_entity' => $speaker_ref,
-    ]);
-
     $this->logger->info('NPC interjection by @npc in room @room: @msg', [
       '@npc' => $speaker_name,
       '@room' => $room_id,

@@ -13,7 +13,7 @@ use Psr\Log\LoggerInterface;
  * Session hierarchy (each node is a dc_chat_sessions row):
  *
  *   campaign (root)
- *   ├── dungeon (per-dungeon aggregate, stored copy)
+ *   ├── dungeon (per-dungeon channel)
  *   │   └── room (objective reality — GM "God view")
  *   │       ├── character_narrative (per-character GM narration)
  *   │       └── encounter (combat-mode narration)
@@ -27,12 +27,8 @@ use Psr\Log\LoggerInterface;
  * surface and draft. They share this normalized storage but never feed into a
  * campaign runtime hierarchy.
  *
- * Feed-up rules:
- *   - ALL messages feed up to the campaign root (GM master memory).
- *   - Room messages feed up to dungeon.
- *   - character_narrative messages are the per-character filtered view.
- *   - Party/whisper/spell/gm_private feed up to campaign only.
- *   - System_log feeds to campaign + dungeon.
+ * Every message is written once to its owning session. Parent and aggregate
+ * surfaces are projections, never additional stored copies.
  *
  * Session keys are deterministic and hierarchical:
  *   campaign.{id}
@@ -66,21 +62,6 @@ class ChatSessionManager {
     'system_log',
     'encounter',
     'editor_gm',
-  ];
-
-  /**
-   * Session types that are always fed up to the campaign root.
-   */
-  const FEED_TO_CAMPAIGN = [
-    'dungeon',
-    'room',
-    'character_narrative',
-    'party',
-    'whisper',
-    'spell',
-    'gm_private',
-    'system_log',
-    'encounter',
   ];
 
   /**
@@ -649,7 +630,7 @@ class ChatSessionManager {
    * @param array $metadata
    *   Optional metadata (dice_rolls, actions, etc.)
    * @param bool $feed_up
-   *   Whether to propagate copies to parent sessions.
+   *   Retained for caller compatibility; messages are never copied.
    * @param int|null $source_message_id
    *   Originating message ID when this post is an additional representation of
    *   an event already recorded in another session (e.g. the system_log copy of
@@ -673,14 +654,6 @@ class ChatSessionManager {
     ?int $source_message_id = NULL
   ): int {
     $now = time();
-    $feed_targets = [];
-
-    // Determine feed targets based on session type.
-    if ($feed_up) {
-      $feed_targets = $this->resolveFeedTargets($session_id, $campaign_id);
-    }
-
-    // Insert the primary message.
     $message_id = (int) $this->database->insert('dc_chat_messages')
       ->fields([
         'session_id' => $session_id,
@@ -692,7 +665,7 @@ class ChatSessionManager {
         'message_type' => $message_type,
         'visibility' => $visibility,
         'metadata' => json_encode($metadata),
-        'feed_targets' => json_encode($feed_targets),
+        'feed_targets' => '[]',
         'source_message_id' => $source_message_id !== NULL && $source_message_id > 0 ? $source_message_id : NULL,
         'created' => $now,
       ])
@@ -708,101 +681,7 @@ class ChatSessionManager {
       ->condition('id', $session_id)
       ->execute();
 
-    // Feed-up: create copies in parent sessions.
-    // REQ (2026-09-01 RCA, campaign 928 duplicate action log): derived copies
-    // must always reference the ORIGINAL message, never an intermediate copy,
-    // so that every persisted representation of one logical event shares a
-    // single stable identity for downstream dedupe (see
-    // ChatSessionController::buildSystemLogDedupeKey()).
-    $origin_message_id = $source_message_id !== NULL && $source_message_id > 0
-      ? $source_message_id
-      : $message_id;
-    foreach ($feed_targets as $target_session_id) {
-      $this->database->insert('dc_chat_messages')
-        ->fields([
-          'session_id' => $target_session_id,
-          'campaign_id' => $campaign_id,
-          'speaker' => $speaker,
-          'speaker_type' => $speaker_type,
-          'speaker_ref' => $speaker_ref,
-          'message' => $message,
-          'message_type' => $message_type,
-          'visibility' => $visibility,
-          'metadata' => json_encode($metadata),
-          'feed_targets' => '[]',
-          'source_message_id' => $origin_message_id,
-          'created' => $now,
-        ])
-        ->execute();
-
-      // Update feed target session stats.
-      $this->database->update('dc_chat_sessions')
-        ->expression('message_count', 'message_count + 1')
-        ->fields([
-          'last_message_at' => $now,
-          'updated' => $now,
-        ])
-        ->condition('id', $target_session_id)
-        ->execute();
-    }
-
     return $message_id;
-  }
-
-  /**
-   * Resolve which parent sessions a message should feed into.
-   *
-   * @return int[]
-   *   Array of session IDs to receive feed copies.
-   */
-  protected function resolveFeedTargets(int $session_id, int $campaign_id): array {
-    $session = $this->loadSessionById($session_id);
-    if (!$session) {
-      return [];
-    }
-
-    $targets = [];
-    $type = $session['session_type'];
-
-    // Walk up the parent chain collecting feed targets.
-    // Room → feeds to dungeon parent.
-    // Dungeon → feeds to campaign parent.
-    // Everything feeds to campaign root eventually.
-    if ($session['parent_session_id'] !== NULL) {
-      $parent = $this->loadSessionById($session['parent_session_id']);
-      if ($parent) {
-        // Feed to immediate parent.
-        $targets[] = (int) $parent['id'];
-
-        // If parent is dungeon, also feed to campaign root.
-        if ($parent['parent_session_id'] !== NULL) {
-          $grandparent = $this->loadSessionById($parent['parent_session_id']);
-          if ($grandparent && $grandparent['session_type'] === 'campaign') {
-            $targets[] = (int) $grandparent['id'];
-          }
-        }
-
-        // If parent IS the campaign root, we're already feeding there.
-        // If this session is directly under campaign (party, gm_private, etc.),
-        // parent_session_id already points to the campaign root.
-      }
-    }
-
-    // Ensure campaign root is always included for eligible types.
-    if (in_array($type, self::FEED_TO_CAMPAIGN, TRUE)) {
-      $root = $this->loadSession($this->campaignSessionKey($campaign_id));
-      if ($root) {
-        $root_id = (int) $root['id'];
-        if (!in_array($root_id, $targets, TRUE)) {
-          $targets[] = $root_id;
-        }
-      }
-    }
-
-    // Remove self from targets (should never happen, but safety).
-    $targets = array_values(array_filter($targets, fn($t) => $t !== $session_id));
-
-    return $targets;
   }
 
   // =========================================================================

@@ -14,7 +14,7 @@ use Drupal\ai_conversation\Service\PromptManager;
 use Psr\Log\LoggerInterface;
 
 /**
- * Verifies mechanical events are mirrored to system-log reliably.
+ * Verifies mechanical events use one room-session storage lane.
  *
  * @group dungeoncrawler_content
  * @coversDefaultClass \Drupal\dungeoncrawler_content\Service\NarrationEngine
@@ -26,7 +26,10 @@ class NarrationEngineMechanicalSystemLogTest extends UnitTestCase {
    *
    * @covers ::queueRoomEvent
    */
-  public function testMechanicalEventEnsuresSystemLogSessionExists(): void {
+  public function testMechanicalEventUsesSingleRoomSession(): void {
+    if (!class_exists(\Drupal\ai_conversation\Service\AIApiService::class)) {
+      $this->markTestSkipped('ai_conversation service classes are unavailable in this test build.');
+    }
     $logger = $this->createMock(LoggerInterface::class);
     $logger_factory = $this->createMock(LoggerChannelFactoryInterface::class);
     $logger_factory->method('get')
@@ -40,25 +43,8 @@ class NarrationEngineMechanicalSystemLogTest extends UnitTestCase {
       ->with(77, 5, 'room-a')
       ->willReturn(['id' => 101]);
 
-    $session_manager->expects($this->once())
-      ->method('systemLogSessionKey')
-      ->with(77)
-      ->willReturn('campaign.77.system_log');
-
-    $session_manager->expects($this->once())
-      ->method('ensureCampaignSessions')
-      ->with(77);
-
-    $session_manager->expects($this->exactly(2))
-      ->method('loadSession')
-      ->with('campaign.77.system_log')
-      ->willReturnOnConsecutiveCalls(
-        NULL,
-        ['id' => 202]
-      );
-
     $post_calls = [];
-    $session_manager->expects($this->exactly(2))
+    $session_manager->expects($this->once())
       ->method('postMessage')
       ->willReturnCallback(function (
         int $session_id,
@@ -120,11 +106,9 @@ class NarrationEngineMechanicalSystemLogTest extends UnitTestCase {
     );
 
     $this->assertTrue($result['event_recorded']);
-    $this->assertCount(2, $post_calls);
+    $this->assertCount(1, $post_calls);
     $this->assertSame(101, $post_calls[0]['session_id'], 'Room session receives primary event.');
-    $this->assertSame(202, $post_calls[1]['session_id'], 'System-log session receives mirrored mechanical event.');
-    $this->assertSame('mechanical', $post_calls[1]['message_type']);
-    $this->assertFalse($post_calls[1]['feed_up']);
+    $this->assertFalse($post_calls[0]['feed_up']);
   }
 
 }

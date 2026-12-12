@@ -65,7 +65,6 @@ class GmTurnFinalizationService {
     int|string $room_index,
     array &$dungeon_data,
     array $chat,
-    string $session_key,
     string $narrative,
     array $actions,
     array $dice_rolls,
@@ -228,13 +227,10 @@ class GmTurnFinalizationService {
       $stage_started_at = hrtime(true);
       $persistence_result = $this->gmTranscriptPersistencePipeline->persistVisibleReply(
         $campaign_id,
-        $dungeon_id,
         $room_id,
         $room_index,
         $dungeon_data,
         $chat,
-        $session_key,
-        $narrative,
         $visible_gm_narrative,
         $actions,
         $dice_rolls,
@@ -246,29 +242,13 @@ class GmTurnFinalizationService {
           $value_actions,
           $value_dice_rolls,
           $value_suppress_npc_interjections
-        ),
-        function (int $value_campaign_id, int|string $value_dungeon_id, string $value_room_id, string $value_narrative, array $value_actions = [], array $value_dice_rolls = [], array $value_sensory_scope = []) use ($callbacks): void {
-          $callbacks->bridgeGmReplyToSessionSystem(
-            $value_campaign_id,
-            $value_dungeon_id,
-            $value_room_id,
-            $value_narrative,
-            $value_actions,
-            $value_dice_rolls,
-            $value_sensory_scope
-          );
-        }
+        )
       );
       $gm_message = is_array($persistence_result['gm_message'] ?? NULL) ? $persistence_result['gm_message'] : NULL;
       $dungeon_data = is_array($persistence_result['dungeon_data'] ?? NULL) ? $persistence_result['dungeon_data'] : $dungeon_data;
       $callbacks->recordDebugStage('gm.persist_reply', $stage_started_at, [
         'narrative_length' => strlen($narrative),
         'action_count' => count($actions),
-      ]);
-
-      $stage_started_at = hrtime(true);
-      $callbacks->recordDebugStage('gm.session_bridge', $stage_started_at, [
-        'session_key' => $session_key,
       ]);
 
       $this->logger->info('GM reply persisted in room @room (@chars chars, @actions_count mechanical actions)', [

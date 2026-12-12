@@ -4,7 +4,6 @@ namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
-use Drupal\dungeoncrawler_content\Service\RoomChat\RoomChatHistoryProjector;
 use Drupal\dungeoncrawler_content\Service\RoomChat\RoomLocator;
 use Psr\Log\LoggerInterface;
 
@@ -28,8 +27,6 @@ class NavigationRuntimeService {
   protected ?ExitConnectorAuthorityService $connectorDefinitionService;
   protected StateValidationService $stateValidationService;
   protected RoomLocator $roomLocator;
-  protected RoomChatHistoryProjector $roomChatHistoryProjector;
-  protected AiSessionManager $sessionManager;
   protected LoggerInterface $logger;
 
   public function __construct(
@@ -37,8 +34,6 @@ class NavigationRuntimeService {
     MapGeneratorService $map_generator,
     StateValidationService $state_validation_service,
     RoomLocator $room_locator,
-    RoomChatHistoryProjector $room_chat_history_projector,
-    AiSessionManager $session_manager,
     LoggerChannelFactoryInterface $logger_factory,
     ?ExitConnectorAuthorityService $connector_definition_service = NULL
   ) {
@@ -47,8 +42,6 @@ class NavigationRuntimeService {
     $this->connectorDefinitionService = $connector_definition_service;
     $this->stateValidationService = $state_validation_service;
     $this->roomLocator = $room_locator;
-    $this->roomChatHistoryProjector = $room_chat_history_projector;
-    $this->sessionManager = $session_manager;
     $this->logger = $logger_factory->get('dungeoncrawler_chat');
   }
 
@@ -345,77 +338,6 @@ class NavigationRuntimeService {
     if (count($dungeon_data['location_history']) > 50) {
       $dungeon_data['location_history'] = array_slice($dungeon_data['location_history'], -50);
     }
-  }
-
-  /**
-   * Append destination arrival narration to room chat/session.
-   */
-  public function appendDestinationArrivalNarration(
-    int $campaign_id,
-    int|string $dungeon_id,
-    array &$dungeon_data,
-    array $navigation_result
-  ): void {
-    $destination_room = is_array($navigation_result['new_room'] ?? NULL) ? $navigation_result['new_room'] : [];
-    $destination_room_id = (string) ($destination_room['room_id'] ?? '');
-    if ($destination_room_id === '') {
-      return;
-    }
-
-    if (!isset($dungeon_data['rooms']) || !is_array($dungeon_data['rooms'])) {
-      $dungeon_data['rooms'] = [];
-    }
-
-    $room_index = $this->roomLocator->findRoomIndex($dungeon_data['rooms'], $destination_room_id);
-    if ($room_index === NULL) {
-      throw new \RuntimeException(sprintf(
-        'Navigation arrival narration contract violation: destination room %s is not materialized in campaign %d dungeon payload.',
-        $destination_room_id,
-        $campaign_id
-      ));
-    }
-
-    if (!isset($dungeon_data['rooms'][$room_index]['chat']) || !is_array($dungeon_data['rooms'][$room_index]['chat'])) {
-      $dungeon_data['rooms'][$room_index]['chat'] = [];
-    }
-    if (trim((string) ($dungeon_data['rooms'][$room_index]['description'] ?? '')) === '') {
-      $dungeon_data['rooms'][$room_index]['description'] = (string) ($destination_room['description'] ?? '');
-    }
-    $this->roomChatHistoryProjector->injectRoomSceneNarratorIntroIfNeeded(
-      $dungeon_data,
-      $destination_room_id,
-      RoomChatService::MAX_MESSAGES_PER_ROOM
-    );
-
-    $destination_name = trim((string) ($destination_room['name'] ?? $navigation_result['destination'] ?? $destination_room_id));
-    $is_return_trip = $this->hasVisitedRoomId($dungeon_data, $destination_room_id);
-    $arrival_text = $is_return_trip
-      ? 'You return to ' . $destination_name . '.'
-      : 'You arrive at ' . $destination_name . '.';
-
-    $latest = end($dungeon_data['rooms'][$room_index]['chat']);
-    if (!is_array($latest) || ($latest['message'] ?? '') !== $arrival_text || ($latest['speaker'] ?? '') !== 'System') {
-      $dungeon_data['rooms'][$room_index]['chat'][] = [
-        'speaker' => 'System',
-        'message' => $arrival_text,
-        'type' => 'system',
-        'channel' => 'room',
-        'timestamp' => date('c'),
-        'character_id' => NULL,
-        'user_id' => 0,
-      ];
-
-      $chat_count = count($dungeon_data['rooms'][$room_index]['chat']);
-      if ($chat_count > RoomChatService::MAX_MESSAGES_PER_ROOM) {
-        $dungeon_data['rooms'][$room_index]['chat'] = array_slice(
-          $dungeon_data['rooms'][$room_index]['chat'],
-          $chat_count - RoomChatService::MAX_MESSAGES_PER_ROOM
-        );
-      }
-    }
-
-    $destination_session_key = $this->sessionManager->roomChatSessionKey($campaign_id, $destination_room_id);
-    $this->sessionManager->appendMessage($destination_session_key, $campaign_id, 'system', $arrival_text);
   }
 
   /**

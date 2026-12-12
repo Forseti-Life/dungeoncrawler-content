@@ -15,6 +15,44 @@ use Drupal\Tests\UnitTestCase;
  */
 class RoomChatHistoryProjectorTest extends UnitTestCase {
 
+  public function testNarratorIntroUsesPlayerDistrictGroupDescription(): void {
+    $projector = new RoomChatHistoryProjector();
+    $intro = $projector->buildRoomSceneNarratorIntroForDungeon([
+      'entities' => [[
+        'entity_type' => 'player_character',
+        'placement' => ['h3_index_res14' => 'actor-cell'],
+      ]],
+      'rooms' => [[
+        'room_id' => 'district',
+        'name' => 'Absalom City',
+        'description' => 'Generic district surface.',
+        'hexes' => [['h3_index_res14' => 'actor-cell', 'group_id' => 'tavern']],
+        'metadata' => [
+          'district_surface' => [
+            'entrance_group_id' => 'street',
+            'groups' => [
+              [
+                'group_id' => 'street',
+                'name' => 'District Ground',
+                'description' => 'Open streets.',
+              ],
+              [
+                'group_id' => 'tavern',
+                'name' => 'The Gilded Tankard',
+                'description' => 'Warm candlelight washes over the occupied tavern.',
+                'room_type' => 'chamber',
+              ],
+            ],
+          ],
+        ],
+      ]],
+    ], 'district');
+
+    $this->assertStringContainsString('The Gilded Tankard', $intro);
+    $this->assertStringContainsString('Warm candlelight washes over the occupied tavern.', $intro);
+    $this->assertStringNotContainsString('Generic district surface.', $intro);
+  }
+
   /**
    * @covers ::projectHistory
    */

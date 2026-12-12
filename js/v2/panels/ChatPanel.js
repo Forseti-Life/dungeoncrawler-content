@@ -3348,6 +3348,9 @@ export class ChatPanel {
     const lineType = (type === 'round_start' || type === 'turn_start') ? 'system' : 'gm';
     const isNarratorEvent = lineType === 'system'
       || actorName === 'Narrator'
+      || type === 'choose_not_to_act'
+      || type === 'npc_choose_not_to_act'
+      || type === 'auto_end_turn'
       || type === 'search'
       || type === 'room_entered'
       || /^You\s+(?:notice|find|spot|search)\b/i.test(message);
@@ -4577,11 +4580,6 @@ export class ChatPanel {
       }
       if (result?.success && result.data?.messages) {
         this.renderRoomChatHistory(result);
-        if ((this.activeChannel || 'room') === 'room') {
-          if (!this._roomHistoryHasEncounterTranscript) {
-            this.renderPersistedEncounterEventHistory();
-          }
-        }
         this.prefetchSessionViews();
         this.prefetchConnectedRoomContext();
       }
@@ -4665,46 +4663,6 @@ export class ChatPanel {
         this.roomChatInflight.delete(cacheKey);
       }
     }
-  }
-
-  /**
-   * Project the persisted encounter transcript from the coordinator's single
-   * committed event stream.
-   *
-   * ChatPanel no longer polls `/api/game/{id}/events` directly. The coordinator
-   * owns the one canonical cursor and its event buffer; ChatPanel renders that
-   * buffer as an idempotent projection (dedup by canonical event id). If the
-   * coordinator's authoritative event stream is unavailable, that is a runtime
-   * sync failure — it is reported to the RuntimeStateStore and surfaced through
-   * sync health rather than swallowed with a console warning.
-   */
-  renderPersistedEncounterEventHistory() {
-    const context = this.getChatContext();
-    if (!context.campaignId || !context.roomId) {
-      return;
-    }
-    const coordinator = this.stateManager?.hexmap?.gameCoordinator || null;
-    if (!coordinator || typeof coordinator.getRecentEvents !== 'function') {
-      coordinator?.runtimeStateStore?.noteSyncFailure?.({
-        code: 'chat_encounter_projection_unavailable',
-        source: 'chat-panel',
-        roomId: String(context.roomId || '').trim(),
-      });
-      return;
-    }
-    const events = coordinator.getRecentEvents(200) || [];
-    if (events.length === 0) {
-      return;
-    }
-    // Ordering metadata is derived from canonical event ids/sequence, so the
-    // room chat and system-log projections cannot describe different world
-    // moments.
-    const orderedEvents = [...events].sort(
-      (a, b) => Number(a?.id || 0) - Number(b?.id || 0),
-    );
-    this.handleGameEvents({ detail: { events: orderedEvents } }, {
-      activeRoomId: String(context.roomId || '').trim(),
-    });
   }
 
   async postSessionViewMessage(speaker, message, characterId) {
