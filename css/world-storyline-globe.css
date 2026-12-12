@@ -88,6 +88,10 @@
   font-weight: 700;
 }
 
+.world-storyline-globe__summary--warning {
+  color: #ffb3a7;
+}
+
 .world-storyline-globe__canvas {
   position: relative;
   width: 100%;
