@@ -98,7 +98,14 @@
               `${feature.properties.count} storyline${feature.properties.count === 1 ? '' : 's'} · R${resolution}<br>` +
               feature.properties.h3_index
             ));
-          summary.textContent = `R${resolution} · ${data.cell_count.toLocaleString()} occupied hex${data.cell_count === 1 ? '' : 'es'} · ${payload.storyline_count.toLocaleString()} published storylines`;
+          const missing = Number(data.missing_storyline_count || 0);
+          summary.textContent = `R${resolution} · ${data.cell_count.toLocaleString()} occupied hex${data.cell_count === 1 ? '' : 'es'} · ${data.total_storyline_count} unique storylines total`;
+          if (missing > 0) {
+            summary.classList.add('world-storyline-globe__summary--warning');
+          }
+          else {
+            summary.classList.remove('world-storyline-globe__summary--warning');
+          }
           legend.replaceChildren();
           const emptyItem = document.createElement('span');
           const emptySwatch = document.createElement('i');

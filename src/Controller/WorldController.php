@@ -348,6 +348,10 @@ class WorldController extends ControllerBase {
     }
 
     $resolutions = [];
+    $all_storyline_ids = array_fill_keys(array_values(array_filter(array_map(
+      static fn(array $row): string => trim((string) ($row['template_id'] ?? '')),
+      $storyline_rows,
+    ))), TRUE);
     foreach ($aggregates as $resolution => $entries) {
       $features = [];
       foreach ($entries as $entry) {
@@ -390,9 +394,24 @@ class WorldController extends ControllerBase {
         static fn(array $a, array $b): int => ($b['properties']['count'] <=> $a['properties']['count'])
           ?: strcmp($a['properties']['h3_index'], $b['properties']['h3_index']),
       );
+      $represented_storyline_ids = [];
+      foreach ($features as $feature) {
+        foreach ((array) ($feature['properties']['storylines'] ?? []) as $storyline) {
+          $represented_storyline_ids[(string) ($storyline['template_id'] ?? '')] = TRUE;
+        }
+      }
+      $missing_storyline_ids = array_values(array_diff(
+        array_keys($all_storyline_ids),
+        array_keys($represented_storyline_ids),
+      ));
+      sort($missing_storyline_ids, SORT_STRING);
       $resolutions[(string) $resolution] = [
         'resolution' => $resolution,
         'cell_count' => count($features),
+        'total_storyline_count' => count($all_storyline_ids),
+        'represented_storyline_count' => count($represented_storyline_ids),
+        'missing_storyline_count' => count($missing_storyline_ids),
+        'missing_storyline_ids' => $missing_storyline_ids,
         'max_count' => max([0, ...array_map(
           static fn(array $feature): int => (int) $feature['properties']['count'],
           $features,
