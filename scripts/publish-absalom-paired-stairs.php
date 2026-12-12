@@ -14,7 +14,27 @@ try {
   $database = \Drupal::database();
   $transaction = $database->startTransaction();
 
-  $anchor = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::latLngToH3Index(30.2672, -97.7431, 14);
+  $city_row = $database->select('dungeoncrawler_content_dungeon_editor_drafts', 'd')
+    ->fields('d', ['dungeon_payload'])
+    ->condition('dungeon_id', 'tpl_dungeon_absalom_city')
+    ->condition('status', 'published')
+    ->orderBy('revision', 'DESC')
+    ->range(0, 1)
+    ->execute()
+    ->fetchAssoc();
+  if (!is_array($city_row)) {
+    throw new \RuntimeException('absalom_city_published_district_missing');
+  }
+  $city = json_decode((string) $city_row['dungeon_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
+  $origin = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::districtOrigin($city);
+  if ($origin === NULL) {
+    throw new \RuntimeException('absalom_city_h3_origin_missing');
+  }
+  $anchor = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::latLngToH3Index(
+    (float) $origin['latitude'],
+    (float) $origin['longitude'],
+    14,
+  );
   $q_start = 13;
   $r = -31;
   $h3_cells = [];

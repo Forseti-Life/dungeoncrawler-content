@@ -389,7 +389,81 @@ class ActorDefinitionMirror {
       'ac' => $hot['armor_class'],
       'conditions' => $stored['conditions'],
     ];
+    $state['abilities'] = $this->canonicalAbilities((array) ($state['abilities'] ?? []));
+    $state['skills'] = $this->canonicalSkills((array) ($state['skills'] ?? []));
+    $state['spells'] = $this->canonicalSpells((array) ($state['spells'] ?? []));
     return $state;
+  }
+
+  /**
+   * Project native ability aliases to the canonical full-name contract.
+   */
+  private function canonicalAbilities(array $abilities): array {
+    $aliases = [
+      'strength' => 'str',
+      'dexterity' => 'dex',
+      'constitution' => 'con',
+      'intelligence' => 'int',
+      'wisdom' => 'wis',
+      'charisma' => 'cha',
+    ];
+    $canonical = [];
+    foreach ($aliases as $name => $alias) {
+      if (is_numeric($abilities[$name] ?? NULL)) {
+        $canonical[$name] = (int) $abilities[$name];
+        continue;
+      }
+      if (is_numeric($abilities[$alias] ?? NULL)) {
+        $canonical[$name] = (int) $abilities[$alias];
+      }
+    }
+    return $canonical;
+  }
+
+  /**
+   * Project native proficiency-bearing skills to canonical modifier rows.
+   */
+  private function canonicalSkills(array $skills): array {
+    $canonical = [];
+    foreach ($skills as $skill) {
+      if (!is_array($skill)
+        || trim((string) ($skill['name'] ?? '')) === ''
+        || !is_numeric($skill['modifier'] ?? NULL)) {
+        continue;
+      }
+      $canonical[] = [
+        'name' => (string) $skill['name'],
+        'modifier' => (int) $skill['modifier'],
+      ];
+    }
+    return $canonical;
+  }
+
+  /**
+   * Flatten native spellcasting state to canonical spell IDs.
+   */
+  private function canonicalSpells(array $spells): array {
+    $canonical = [];
+    if (array_is_list($spells)) {
+      foreach ($spells as $spell) {
+        if (is_string($spell) && trim($spell) !== '') {
+          $canonical[] = trim($spell);
+        }
+      }
+    }
+    else {
+      foreach ($spells as $key => $values) {
+        if (in_array($key, ['tradition', 'casting_ability', 'slots', 'slots_used'], TRUE)) {
+          continue;
+        }
+        foreach ((array) $values as $spell) {
+          if (is_string($spell) && trim($spell) !== '') {
+            $canonical[] = trim($spell);
+          }
+        }
+      }
+    }
+    return array_values(array_unique($canonical));
   }
 
   public function attachCharacterSheet(string $actor_id, int $character_id, string $role, array $provenance, AccountInterface $principal): array {

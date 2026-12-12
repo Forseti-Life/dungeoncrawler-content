@@ -2758,12 +2758,26 @@ class StorylineAuthoringDraftService {
     );
     $rows = [];
     $findings = [];
+    $district_ids = [];
+    foreach ($dungeon_editor->listDungeons() as $dungeon) {
+      if (($dungeon['kind'] ?? NULL) === 'district') {
+        $district_ids[(string) ($dungeon['dungeon_id'] ?? '')] = TRUE;
+      }
+    }
+    foreach ($dungeon_editor->listDrafts(NULL) as $dungeon) {
+      if (($dungeon['kind'] ?? NULL) === 'district') {
+        $district_ids[(string) ($dungeon['dungeon_id'] ?? '')] = TRUE;
+      }
+    }
     foreach ((array) ($draft['payload']['objects']['dungeons']['generation_specs'] ?? []) as $spec) {
       if (!is_array($spec)) {
         continue;
       }
       $id = trim((string) ($spec['dungeon_id'] ?? ''));
       if ($id === '') {
+        continue;
+      }
+      if (!isset($district_ids[$id])) {
         continue;
       }
       $placement = $dungeon_editor->districtWorldPlacement($id);
