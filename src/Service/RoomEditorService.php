@@ -2596,6 +2596,15 @@ class RoomEditorService {
       $snapshot = is_array($placement['definition_snapshot'] ?? NULL)
         ? $placement['definition_snapshot']
         : NULL;
+      $portrait_snapshot = $snapshot;
+      if ($profile === 'publication' && $family === 'actor' && $portrait_snapshot === NULL) {
+        try {
+          $portrait_snapshot = $this->definitions->placementSnapshot('actor', $definition_id);
+        }
+        catch (\OutOfBoundsException) {
+          $portrait_snapshot = NULL;
+        }
+      }
       $snapshot_matches = $snapshot !== NULL && CanonicalDefinitionService::placementSnapshotMatches(
         $snapshot,
         $family,
@@ -2611,8 +2620,9 @@ class RoomEditorService {
       }
       if ($profile === 'publication'
         && $family === 'actor'
+        && $portrait_snapshot !== NULL
         && trim((string) (
-          $snapshot['payload']['state_data']['portrait'] ?? ''
+          $portrait_snapshot['payload']['state_data']['portrait'] ?? ''
         )) === '') {
         $errors[] = $this->finding(
           'actor_placement_portrait_missing',

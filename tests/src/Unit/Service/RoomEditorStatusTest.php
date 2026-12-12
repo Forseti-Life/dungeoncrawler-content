@@ -196,6 +196,37 @@ class RoomEditorStatusTest extends TestCase {
     $this->assertNotContains('definition_snapshot_invalid', array_column($validation['findings'], 'code'));
   }
 
+  public function testActiveDraftActorPortraitUsesCurrentCanonicalSnapshot(): void {
+    $placement = $this->object();
+    $placement['anchor_hex'] = ['q' => 0, 'r' => 0];
+    $placement['definition_ref'] = [
+      'family' => 'actor',
+      'definition_id' => 'guide',
+      'version' => '1.0.1',
+    ];
+    $definitions = $this->createMock(CanonicalDefinitionService::class);
+    $definitions->method('placementSnapshot')->willReturn([
+      'payload' => ['state_data' => ['portrait' => '/portrait.webp']],
+    ]);
+    $definitions->method('definitionExists')->willReturn(TRUE);
+    $service = new RoomEditorService(
+      $this->createMock(Connection::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(UuidInterface::class),
+      $definitions,
+    );
+
+    $validation = $service->validateAggregate(
+      $this->draft(['placements' => [$placement]])['room'],
+      'publication',
+    );
+
+    $this->assertNotContains(
+      'actor_placement_portrait_missing',
+      array_column($validation['findings'], 'code'),
+    );
+  }
+
   public function testPublishedPayloadMarksUnavailableLegacySnapshot(): void {
     $validation = $this->service()->validatePublishedPayload(
       $this->draft(['placements' => [$this->object()]])['room'],
