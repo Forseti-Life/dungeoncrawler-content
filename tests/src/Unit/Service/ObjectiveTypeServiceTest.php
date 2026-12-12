@@ -135,4 +135,19 @@ class ObjectiveTypeServiceTest extends UnitTestCase {
     $this->assertStringContainsString('next_story_location', implode('; ', $errors));
   }
 
+  public function testCanonicalLocationIdSatisfiesTravelObjectiveContracts(): void {
+    $service = new ObjectiveTypeService();
+    foreach ([
+      ['type' => 'explore', 'objective_id' => 'reach-room'],
+      ['type' => 'escort', 'objective_id' => 'escort-clan'],
+    ] as $objective) {
+      $errors = $service->validateObjectiveDefinition($objective + [
+        'description' => 'Reach the anchored room.',
+        'location_id' => 'room-a',
+        'completion_criteria' => ['kind' => 'flag', 'metric' => 'arrived', 'required_value' => TRUE],
+      ]);
+      $this->assertSame([], $errors);
+    }
+  }
+
 }

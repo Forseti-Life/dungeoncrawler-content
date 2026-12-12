@@ -110,6 +110,10 @@ class ObjectiveTypeService {
 
     foreach ((array) ($definition['object_contract']['required_fields'] ?? []) as $field) {
       $value = $objective[$field] ?? NULL;
+      if (($field === 'location' || $field === 'destination')
+        && ($value === NULL || $value === '')) {
+        $value = $objective['location_id'] ?? NULL;
+      }
       $is_empty_array = is_array($value) && $value === [];
       if ($value === NULL || $value === '' || $is_empty_array) {
         $errors[] = "{$path}: missing required field {$field}";
@@ -202,7 +206,7 @@ class ObjectiveTypeService {
     if (!empty($objective['destination']) || array_key_exists('npc_id', $objective)) {
       return 'escort';
     }
-    if (!empty($objective['location']) || array_key_exists('discovered', $objective)) {
+    if (!empty($objective['location']) || !empty($objective['location_id']) || array_key_exists('discovered', $objective)) {
       return 'explore';
     }
     if (isset($objective['target_count'])) {

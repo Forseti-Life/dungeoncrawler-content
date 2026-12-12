@@ -967,6 +967,10 @@
           "type": "string",
           "description": "Room or scene ID for explore, or the location context for another objective."
         },
+        "location_id": {
+          "type": "string",
+          "description": "Canonical room, scene, or district anchor used by runtime playability checks."
+        },
         "wayfinding_hint": {
           "type": "string",
           "maxLength": 1000,

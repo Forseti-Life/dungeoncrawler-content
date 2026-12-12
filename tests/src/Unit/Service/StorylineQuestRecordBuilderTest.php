@@ -1113,6 +1113,20 @@ class StorylineQuestRecordBuilderTest extends UnitTestCase {
     $this->assertSame([], (new ObjectiveTypeService())->validateObjectivePhases($record['objectives_schema']));
   }
 
+  public function testCanonicalLocationIdDoesNotPublishLegacyLocationFields(): void {
+    $objective = $this->builder()->objective([
+      'objective_id' => 'escort-clan',
+      'type' => 'escort',
+      'location_id' => 'north-road',
+      'description' => 'Escort the clan.',
+    ]);
+
+    $this->assertSame('north-road', $objective['location_id']);
+    $this->assertArrayNotHasKey('destination', $objective);
+    $this->assertArrayNotHasKey('destination_id', $objective);
+    $this->assertArrayNotHasKey('location', $objective);
+  }
+
   /**
    * A counted objective takes its count from the row and nowhere else.
    *

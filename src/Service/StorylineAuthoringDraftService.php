@@ -2060,7 +2060,7 @@ class StorylineAuthoringDraftService {
       throw new \InvalidArgumentException('storyline_library_character_limit_invalid');
     }
     $query = $this->database->select('dc_campaign_characters', 'c')
-      ->fields('c', ['instance_id', 'name', 'role', 'level', 'location_ref', 'character_data'])
+      ->fields('c', ['instance_id', 'name', 'role', 'level', 'character_data'])
       ->condition('campaign_id', 0)
       ->condition('type', 'npc')
       ->condition('status', 2, '<>')
@@ -2078,7 +2078,10 @@ class StorylineAuthoringDraftService {
       }
       $data = json_decode((string) $row['character_data'], TRUE);
       $description = is_array($data) ? trim((string) ($data['description'] ?? '')) : '';
-      $haystack = mb_strtolower(implode(' ', [$row['name'], $row['instance_id'], $row['role'], $row['location_ref'], $description]));
+      $home_location = is_array($data) ? trim((string) (
+        $data['home_location'] ?? $data['location_id'] ?? ''
+      )) : '';
+      $haystack = mb_strtolower(implode(' ', [$row['name'], $row['instance_id'], $row['role'], $home_location, $description]));
       foreach ($terms as $term) {
         if (!str_contains($haystack, $term)) {
           continue 2;
@@ -2089,7 +2092,7 @@ class StorylineAuthoringDraftService {
         'name' => (string) $row['name'],
         'role' => (string) $row['role'],
         'level' => (int) $row['level'],
-        'home_location' => (string) $row['location_ref'],
+        'home_location' => $home_location,
         'description' => mb_substr($description, 0, 200),
         'gives_quests' => in_array((string) $row['role'], self::QUEST_GIVER_ROLES, TRUE),
       ];
@@ -4551,13 +4554,9 @@ class StorylineAuthoringDraftService {
       if ($draft['status'] !== 'editing') {
         throw new \DomainException('storyline_draft_not_editable');
       }
-      $validation = $this->validateDraft($draft_id);
-      if (!$validation['valid']) {
-        throw new StorylineDraftValidationException('storyline_draft_validation_failed', $this->validationFindings($validation));
-      }
       $payload = $draft['payload'];
       $tasks = array_column($payload['process_flow']['tasks'] ?? [], NULL, 'task_id');
-      $storyline_id = (string) ($validation['definition']['template_id'] ?? '');
+      $storyline_id = (string) ($this->previewTemplateDefinition($draft_id)['template_id'] ?? '');
       if ($storyline_id === '') {
         throw new \LogicException('storyline_draft_quest_template_storyline_id_missing');
       }

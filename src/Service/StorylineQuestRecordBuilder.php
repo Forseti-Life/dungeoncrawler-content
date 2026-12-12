@@ -65,13 +65,20 @@ final class StorylineQuestRecordBuilder {
       'next_step' => trim((string) ($row['next_step'] ?? '')),
       'depends_on' => [],
     ];
+    $location_id = trim((string) ($row['location_id'] ?? ''));
     foreach (self::TARGET_FIELDS[$type] ?? [] as $draft_field => $canonical_fields) {
+      if ($location_id !== '' && in_array($draft_field, ['location', 'destination'], TRUE)) {
+        continue;
+      }
       $value = trim((string) ($row[$draft_field] ?? ''));
       if ($value !== '') {
         foreach ($canonical_fields as $canonical_field) {
           $objective[$canonical_field] = $value;
         }
       }
+    }
+    if ($location_id !== '') {
+      $objective['location_id'] = $location_id;
     }
     $requires_check = trim((string) ($row['requires_check'] ?? ''));
     if ($requires_check !== '') {
