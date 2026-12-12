@@ -3270,6 +3270,19 @@ export class ChatPanel {
         maxRenderedCanonicalId = canonicalId;
       }
       const eventType = String(gameEvent?.type || '').trim().toLowerCase();
+      if (
+        ['turn_start', 'choose_not_to_act', 'npc_choose_not_to_act', 'auto_end_turn'].includes(eventType)
+        || (
+          eventType === 'search'
+          && String(gameEvent?.data?.trigger || '').trim().toLowerCase() === 'turn_start'
+          && (
+            !Array.isArray(gameEvent?.data?.discoveries)
+            || gameEvent.data.discoveries.length === 0
+          )
+        )
+      ) {
+        continue;
+      }
 
       const chatLine = this.buildEncounterEventChatLine(gameEvent);
       if (chatLine) {

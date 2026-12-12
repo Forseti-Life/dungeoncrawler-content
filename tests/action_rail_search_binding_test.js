@@ -197,6 +197,12 @@ assert(
   'v2 chat consumes the coordinator event batch as its single encounter transcript path'
 );
 assert(
+  chatPanelSource.includes("['turn_start', 'choose_not_to_act', 'npc_choose_not_to_act', 'auto_end_turn'].includes(eventType)")
+    && chatPanelSource.includes("String(gameEvent?.data?.trigger || '').trim().toLowerCase() === 'turn_start'")
+    && chatPanelSource.includes('gameEvent.data.discoveries.length === 0'),
+  'v2 chat suppresses automatic turn and empty-search chatter without changing the event cursor'
+);
+assert(
   encounterSystemSource.includes("this.bus.on('combat:round-changed', (d) => this.announceRoundChange(d))")
     && encounterSystemSource.includes("this.bus.on('combat:turn-changed',  (d) => this.announceTurnChange(d))")
     && encounterSystemSource.includes("console.info('[EncounterFlow] round_start'")
