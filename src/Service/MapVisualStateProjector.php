@@ -1445,6 +1445,14 @@ class MapVisualStateProjector {
       ?? $hex['hex_id']
       ?? ''
     )));
+    $scope_mapping = $native_scope['cells_by_room'][$room_id][$h3] ?? NULL;
+    if ($native_scope !== NULL) {
+      if ($h3 === '' || !is_string($scope_mapping) || $scope_mapping === '') {
+        return NULL;
+      }
+      [, , $display_q, $display_r] = NativeH3ScopeService::cellCoordinates($scope_mapping);
+      return ['q' => $display_q, 'r' => $display_r];
+    }
     $native_room = $native_hex_ids[$room_id] ?? NULL;
     if (is_array($native_room)) {
       if ($h3 !== '' && isset($native_room['cells'][$h3])) {
@@ -1457,12 +1465,6 @@ class MapVisualStateProjector {
           return ['q' => $parts[0], 'r' => $parts[1]];
         }
       }
-    }
-    if ($h3 !== '' && isset($native_scope['cells_by_room'][$room_id][$h3])) {
-      if (!is_int($hex['q'] ?? NULL) || !is_int($hex['r'] ?? NULL)) {
-        throw new \DomainException(sprintf('Native H3 placement %s has no visual coordinates.', $h3));
-      }
-      return ['q' => $hex['q'], 'r' => $hex['r']];
     }
     return $this->resolveVisualPlacementHexAnchor($placement);
   }

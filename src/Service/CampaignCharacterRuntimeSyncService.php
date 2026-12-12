@@ -344,6 +344,36 @@ class CampaignCharacterRuntimeSyncService {
       $record_identity_ms += round((hrtime(true) - $stage_started_at) / 1000000, 2);
       $instance_id = trim((string) ($record['instance_id'] ?? ''));
       $is_preferred_actor = $preferred_actor_id !== '' && $instance_id === $preferred_actor_id;
+      $record_h3 = strtolower(trim((string) ($record['position_h3'] ?? '')));
+      if ($preserve_native_actor_placement) {
+        if ($record_h3 === '') {
+          if ($is_preferred_actor) {
+            throw new \RuntimeException(sprintf(
+              'Campaign %d selected actor %s has no authoritative H3 position.',
+              $campaign_id,
+              $instance_id,
+            ));
+          }
+          continue;
+        }
+        $record_room_id = $this->resolveRecordRoomId($record);
+        $is_in_scope = $this->payloadContainsH3(
+          $dungeon_payload,
+          $record_room_id !== '' ? $record_room_id : $active_room_id,
+          $record_h3,
+        );
+        if (!$is_in_scope) {
+          if ($is_preferred_actor) {
+            throw new \RuntimeException(sprintf(
+              'Campaign %d selected actor %s H3 %s is missing from the current scope.',
+              $campaign_id,
+              $instance_id,
+              $record_h3,
+            ));
+          }
+          continue;
+        }
+      }
       $record_room_id = $this->resolveRecordRoomId($record);
       $room_id = $is_preferred_actor
         ? $active_room_id
@@ -812,6 +842,7 @@ class CampaignCharacterRuntimeSyncService {
     );
     $query->fields('cc', ['id', 'campaign_id', 'instance_id', 'name', 'portrait', 'state_data', 'character_data', 'uid', 'source_character_id', 'hp_current', 'hp_max', 'armor_class', 'position_h3', 'position_world_id', 'position_level_id']);
     $query->addField('a', 'room_id', 'runtime_room_id');
+    $query->addField('a', 'entity_payload', 'runtime_entity_payload');
     $records = $query
       ->condition('cc.campaign_id', $campaign_id)
       ->condition('cc.type', 'npc')
@@ -839,7 +870,21 @@ class CampaignCharacterRuntimeSyncService {
       $record_room_id = $this->resolveRecordRoomId($record);
       $runtime_room_id = trim((string) ($record['runtime_room_id'] ?? ''));
       $authoritative_room_id = $record_room_id !== '' ? $record_room_id : $runtime_room_id;
-      if ($authoritative_room_id !== '' && $authoritative_room_id !== $active_room_id) {
+      $runtime_entity = json_decode(
+        (string) ($record['runtime_entity_payload'] ?? '{}'),
+        TRUE,
+        512,
+        JSON_THROW_ON_ERROR,
+      );
+      $runtime_h3 = strtolower(trim((string) (
+        $runtime_entity['placement']['h3_index_res14']
+        ?? $runtime_entity['placement']['hex']['h3_index_res14']
+        ?? ''
+      )));
+      if ($preserve_native_actor_placement
+        && ($runtime_h3 === ''
+          || !$this->payloadContainsH3($dungeon_payload, $active_room_id, $runtime_h3)
+          || ($authoritative_room_id !== '' && $authoritative_room_id !== $active_room_id))) {
         $record_id = (int) ($record['id'] ?? 0);
         $dungeon_payload['entities'] = array_values(array_filter(
           (array) ($dungeon_payload['entities'] ?? []),
@@ -853,6 +898,9 @@ class CampaignCharacterRuntimeSyncService {
           }
         ));
         continue;
+      }
+      if ($runtime_h3 !== '') {
+        $record['position_h3'] = $runtime_h3;
       }
       $character_data = $this->decodeCharacterData($record);
       $runtime_equipment = array_values(is_array($state['equipment'] ?? NULL) ? $state['equipment'] : []);
@@ -1792,6 +1840,35 @@ class CampaignCharacterRuntimeSyncService {
       $h3,
     );
     return is_array($native) ? (string) $native['room_id'] : '';
+  }
+
+  /**
+   * Whether an authoritative actor H3 is present in the loaded room slice.
+   */
+  protected function payloadContainsH3(
+    array $dungeon_payload,
+    string $room_id,
+    string $h3,
+  ): bool {
+    $room_id = trim($room_id);
+    $h3 = strtolower(trim($h3));
+    if ($room_id === '' || $h3 === '') {
+      return FALSE;
+    }
+    foreach ((array) ($dungeon_payload['rooms'] ?? []) as $room) {
+      if (!is_array($room)
+        || trim((string) ($room['room_id'] ?? '')) !== $room_id) {
+        continue;
+      }
+      foreach ((array) ($room['hexes'] ?? []) as $hex) {
+        if (is_array($hex)
+          && strtolower(trim((string) ($hex['h3_index_res14'] ?? $hex['h3_index'] ?? ''))) === $h3) {
+          return TRUE;
+        }
+      }
+      return FALSE;
+    }
+    return FALSE;
   }
 
   /**

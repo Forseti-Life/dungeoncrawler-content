@@ -14,6 +14,35 @@ use Drupal\Tests\UnitTestCase;
  */
 class MapVisualStateProjectorTest extends UnitTestCase {
 
+  public function testOffScopeActorH3UnloadsInsteadOfUsingStaleCoordinates(): void {
+    $loaded_h3 = '8e754e64992d6df';
+    $actor_h3 = \Drupal\dungeoncrawler_content\Support\H3SpatialHelper::h3CellAtOffset($loaded_h3, 20, 0);
+    $marker = ['campaign_source' => ['h3_normalization' => 'native_h3_level_space']];
+    $result = (new MapVisualStateProjector())->project([
+      'active_room_id' => 'room',
+      'rooms' => [
+        'room' => [
+          'room_id' => 'room',
+          'metadata' => $marker,
+          'hexes' => [['q' => 4, 'r' => -12, 'h3_index_res14' => $loaded_h3]],
+        ],
+      ],
+      'entities' => [[
+        'entity_type' => 'npc',
+        'instance_id' => 'npc-off-scope',
+        'placement' => [
+          'room_id' => 'room',
+          'h3_index_res14' => $actor_h3,
+          'hex' => ['q' => 4, 'r' => -12, 'h3_index_res14' => $actor_h3],
+        ],
+      ]],
+    ], [], [], [
+      'cells_by_room' => ['room' => [$loaded_h3 => '4:-12:0:0']],
+    ]);
+
+    $this->assertSame([], $result['occupants']['entities']);
+  }
+
   public function testNativeScopeH3PlacesActorWhenRoomLayoutH3IsStale(): void {
     $old_h3 = '8e2aacb258e659f';
     $actor_h3 = '8e2a134d459e59f';
