@@ -154,6 +154,20 @@ class ObjectImageServiceTest extends UnitTestCase {
     $this->assertSame('generated_image_missing', $warnings[0]['code']);
   }
 
+  public function testMissingStorylineCoverUsesStorylineDraftTarget(): void {
+    $repository = $this->createMock(GeneratedImageRepository::class);
+    $repository->expects($this->once())
+      ->method('loadImagesForObject')
+      ->with('dungeoncrawler_content_storyline_authoring_drafts', 'draft-1', NULL, 'cover', 'original')
+      ->willReturn([]);
+    $validation = new ObjectImageValidationService($repository);
+
+    $warnings = $validation->warnings('storyline', 'draft-1');
+
+    $this->assertSame('generated_image_missing', $warnings[0]['code']);
+    $this->assertSame('storyline', $warnings[0]['context']['object_type']);
+  }
+
   public function testLinkedDefinitionImageHasNoMissingImageWarning(): void {
     $repository = $this->createMock(GeneratedImageRepository::class);
     $repository->method('loadImagesForObject')->willReturn([['file_uri' => 'public://tools.png']]);

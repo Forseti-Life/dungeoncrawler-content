@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Drupal\dungeoncrawler_content\Service;
 
+use Drupal\Core\Database\Connection;
+
 /**
  * Reports missing generated assets without blocking validation.
  */
@@ -11,6 +13,7 @@ final class ObjectImageValidationService {
 
   public function __construct(
     private readonly GeneratedImageRepository $repository,
+    private readonly ?Connection $database = NULL,
   ) {}
 
   /**
@@ -26,9 +29,14 @@ final class ObjectImageValidationService {
       $object_id,
       $payload,
     );
-    foreach ($this->repository->loadImagesForObject($table_name, $linked_object_id, NULL, $slot, $variant) as $row) {
-      if (trim((string) ($this->repository->resolveClientUrl($row) ?? '')) !== '') {
-        return [];
+    $object_ids = $type === 'storyline' && $this->database !== NULL
+      ? ObjectImageService::storylineLineageDraftIds($this->database, $linked_object_id)
+      : [$linked_object_id];
+    foreach ($object_ids as $candidate_id) {
+      foreach ($this->repository->loadImagesForObject($table_name, $candidate_id, NULL, $slot, $variant) as $row) {
+        if (trim((string) ($this->repository->resolveClientUrl($row) ?? '')) !== '') {
+          return [];
+        }
       }
     }
     return [[

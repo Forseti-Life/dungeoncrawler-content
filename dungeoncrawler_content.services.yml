@@ -1047,7 +1047,7 @@ services:
 
   dungeoncrawler_content.object_image_validation:
     class: Drupal\dungeoncrawler_content\Service\ObjectImageValidationService
-    arguments: ['@dungeoncrawler_content.generated_image_repository']
+    arguments: ['@dungeoncrawler_content.generated_image_repository', '@database']
 
   dungeoncrawler_content.object_image:
     class: Drupal\dungeoncrawler_content\Service\ObjectImageService

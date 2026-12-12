@@ -28,7 +28,9 @@ final class ObjectImageService {
     // A storyline's cover belongs to the storyline, not one draft: covers are
     // stored on the draft they were generated for and read across every draft
     // of the same storyline, newest first.
-    $object_ids = $type === 'storyline' ? $this->storylineLineageDraftIds($linked_object_id) : [$linked_object_id];
+    $object_ids = $type === 'storyline'
+      ? self::storylineLineageDraftIds(\Drupal::database(), $linked_object_id)
+      : [$linked_object_id];
     $rows = [];
     foreach ($object_ids as $lineage_id) {
       array_push($rows, ...$this->repository->loadImagesForObject($table_name, $lineage_id, NULL, $slot, $variant));
@@ -64,8 +66,8 @@ final class ObjectImageService {
    * @return array<int, string>
    *   Draft IDs sharing the given draft's storyline, the draft itself first.
    */
-  private function storylineLineageDraftIds(string $draft_id): array {
-    $database = \Drupal::database();
+  public static function storylineLineageDraftIds(\Drupal\Core\Database\Connection $database, string $draft_id): array {
+    $draft_id = trim($draft_id);
     $template_id = (string) $database->query(
       'SELECT COALESCE(published_template_id, source_template_id) FROM {dungeoncrawler_content_storyline_authoring_drafts} WHERE draft_id = :d',
       [':d' => $draft_id]
@@ -228,6 +230,9 @@ final class ObjectImageService {
     }
     if ($type === 'terrain') {
       return ['dungeoncrawler_content_terrain_images', $object_id, 'tile', 'original'];
+    }
+    if ($type === 'storyline') {
+      return ['dungeoncrawler_content_storyline_authoring_drafts', $object_id, 'cover', 'original'];
     }
     throw new \InvalidArgumentException('object_image_target_invalid');
   }

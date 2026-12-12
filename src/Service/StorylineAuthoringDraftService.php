@@ -50,6 +50,7 @@ class StorylineAuthoringDraftService {
     'authored_questline_edges' => 'draft_operation',
     'actor_character_sheets' => 'actor_sheet_build',
     'dungeon_room_validation' => 'dungeon_editor',
+    'storyline_image' => 'image_editor',
     'storyline_dependencies' => 'draft_operation',
     'world_placement' => 'world_editor',
   ];
@@ -59,6 +60,7 @@ class StorylineAuthoringDraftService {
   private const FINDING_FIX_ROUTES = [
     'storyline_dungeon_invalid' => 'dungeon_editor',
     'storyline_room_invalid' => 'room_editor',
+    'generated_image_missing' => 'image_editor',
     'actor_sheet_missing' => 'actor_sheet_build',
     'actor_placement_missing' => 'draft_operation',
     'actor_placement_unknown' => 'draft_operation',
@@ -1461,6 +1463,13 @@ class StorylineAuthoringDraftService {
       'valid' => TRUE,
       'errors' => [],
       'warnings' => $this->validateAuthoredQuestlineEdgeProjection($draft['payload'] ?? [], $definition),
+    ];
+    $image_findings = $this->imageValidation?->warnings('storyline', $draft_id) ?? [];
+    $stages['storyline_image'] = [
+      'valid' => TRUE,
+      'errors' => [],
+      'warnings' => array_column($image_findings, 'message'),
+      'findings' => $image_findings,
     ];
     $stage_summaries = [];
     $blocking_errors = [];
