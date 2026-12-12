@@ -45,6 +45,15 @@ storyline-management:
     - core/drupal
     - core/once
 
+storyline-explorer:
+  css:
+    theme:
+      css/storyline-explorer.css: {}
+  dependencies:
+    - dungeoncrawler_content/character-sheet
+    - dungeoncrawler_content/storyline-management
+    - dungeoncrawler_content/world-game-flow
+
 # Base library for character creation steps with shared dependencies
 character-step-base:
   css:
@@ -449,6 +458,21 @@ world-game-flow:
   dependencies:
     - dungeoncrawler_content/diagram-framework
     - dungeoncrawler_content/architecture
+    - core/drupal
+    - core/once
+
+globe-gl:
+  js:
+    https://unpkg.com/globe.gl@2.41.0/dist/globe.gl.min.js: { type: external, minified: true }
+
+world-storyline-globe:
+  css:
+    theme:
+      css/world-storyline-globe.css: {}
+  js:
+    js/world-storyline-globe.js: {}
+  dependencies:
+    - dungeoncrawler_content/globe-gl
     - core/drupal
     - core/once
 

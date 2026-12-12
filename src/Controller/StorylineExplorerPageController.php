@@ -70,57 +70,19 @@ class StorylineExplorerPageController extends ControllerBase {
       $graph
     );
 
-    $build = [
-      '#type' => 'container',
-      '#attributes' => [
-        'class' => ['container', 'py-4', 'py-lg-5', 'world-game-flow', 'storyline-explorer-page'],
-      ],
-      '#attached' => [
-        'library' => [
-          'dungeoncrawler_content/world-game-flow',
-        ],
-      ],
-      '#cache' => [
-        'max-age' => 0,
-        'contexts' => ['user', 'url.query_args'],
-      ],
-    ];
-
-    $build['hero'] = [
-      '#type' => 'container',
-      '#attributes' => ['class' => ['card', 'mb-4']],
-      'body' => [
-        '#type' => 'container',
-        '#attributes' => ['class' => ['card-body']],
-        'title' => [
-          '#type' => 'html_tag',
-          '#tag' => 'h1',
-          '#attributes' => ['class' => ['h3', 'mb-2']],
-          '#value' => (string) $this->t('Storyline Explorer'),
-        ],
-        'summary' => [
-          '#type' => 'html_tag',
-          '#tag' => 'p',
-          '#attributes' => ['class' => ['mb-0']],
-          '#value' => (string) $this->t('Refine storyline validator contracts and validate canonical process flow, graph edges, and Mermaid projections for template-library quests.'),
-        ],
-      ],
-    ];
-
-    $build['filters'] = $this->buildFilterSection(
+    $filters = $this->buildFilterSection(
       $templates,
       $selected_template_id,
       $linked_quest_template_ids,
       $unlinked_quest_template_ids,
       $selected_quest_id
     );
-    $build['validator_top_status'] = $this->buildTopLevelValidatorStatusCard($diagnostics);
-
-    $build['canonical_storylines'] = $this->buildCanonicalStorylinesTable(
+    $validator_top_status = $this->buildTopLevelValidatorStatusCard($diagnostics);
+    $canonical_storylines = $this->buildCanonicalStorylinesTable(
       $templates,
       $selected_template_id
     );
-    $build['validator'] = $this->buildValidationSummaryCard(
+    $validator = $this->buildValidationSummaryCard(
       $selected_template_id,
       $selected_template['template_data'] ?? [],
       $graph,
@@ -128,10 +90,10 @@ class StorylineExplorerPageController extends ControllerBase {
       $selected_quest_linked,
       $diagnostics
     );
-    $build['flow'] = $this->buildCanonicalProcessFlowTable($selected_template_id, $selected_template['template_data'] ?? []);
-    $build['trace'] = $this->buildStorylineTraceAccordion($selected_template_id, $selected_template['template_data'] ?? []);
+    $flow = $this->buildCanonicalProcessFlowTable($selected_template_id, $selected_template['template_data'] ?? []);
+    $trace = $this->buildStorylineTraceAccordion($selected_template_id, $selected_template['template_data'] ?? []);
 
-    $build['graph'] = [
+    $graph_section = [
       '#type' => 'container',
       '#attributes' => ['class' => ['card', 'mb-4']],
       'body' => [
@@ -150,19 +112,52 @@ class StorylineExplorerPageController extends ControllerBase {
         ],
       ],
     ];
-    $build['player_party_graph'] = $this->buildPlayerPartyPerspectiveCard(
+    $player_party_graph = $this->buildPlayerPartyPerspectiveCard(
       $selected_template_id,
       $player_party_projection
     );
-    $build['happy_path'] = $this->buildHappyPathStoryCard(
+    $happy_path = $this->buildHappyPathStoryCard(
       $selected_template_id,
       $player_party_projection
     );
 
-    $build['nodes'] = $this->buildNodesTable($graph['nodes'], (string) $this->t('Canonical Nodes'));
-    $build['edges'] = $this->buildEdgesTable($graph['edges'], (string) $this->t('Canonical Edges'));
-
-    return $build;
+    return [
+      '#theme' => 'storyline_explorer_page',
+      '#selected_template_id' => $selected_template_id,
+      '#selected_template_name' => (string) (
+        $selected_template['name']
+        ?? ($selected_template_id !== '' ? $selected_template_id : $this->t('Select a storyline'))
+      ),
+      '#metrics' => [
+        ['value' => strtoupper((string) ($diagnostics['validator_status'] ?? 'unavailable')), 'label' => (string) $this->t('Validator')],
+        ['value' => count($graph['nodes']), 'label' => (string) $this->t('Canonical nodes')],
+        ['value' => count($graph['edges']), 'label' => (string) $this->t('Canonical edges')],
+        ['value' => count($linked_quest_template_ids), 'label' => (string) $this->t('Linked quests')],
+      ],
+      '#filters' => $filters,
+      '#validator_top_status' => $validator_top_status,
+      '#validator' => $validator,
+      '#flow' => $flow,
+      '#trace' => $trace,
+      '#graph' => $graph_section,
+      '#player_party_graph' => $player_party_graph,
+      '#happy_path' => $happy_path,
+      '#canonical_storylines' => $canonical_storylines,
+      '#nodes' => $this->buildNodesTable($graph['nodes'], (string) $this->t('Canonical Nodes')),
+      '#edges' => $this->buildEdgesTable($graph['edges'], (string) $this->t('Canonical Edges')),
+      '#storylines_url' => Url::fromRoute('dungeoncrawler_content.storyline_management')->toString(),
+      '#builder_url' => Url::fromRoute('dungeoncrawler_content.gm_storyline_builder')->toString(),
+      '#editor_suite_url' => Url::fromRoute('dungeoncrawler_content.editor_suite')->toString(),
+      '#attached' => [
+        'library' => [
+          'dungeoncrawler_content/storyline-explorer',
+        ],
+      ],
+      '#cache' => [
+        'max-age' => 0,
+        'contexts' => ['user', 'url.query_args'],
+      ],
+    ];
   }
 
   /**

@@ -1,0 +1,86 @@
+<div class="dc-character-list world-game-flow storyline-explorer">
+  <header class="dc-character-list__header storyline-explorer__header">
+    <div>
+      <span class="storyline-explorer__eyebrow">Canonical analysis</span>
+      <h1 class="dc-character-list__title">Storyline Explorer</h1>
+      <p class="storyline-explorer__subtitle">{{ selected_template_name }}</p>
+      {% if selected_template_id %}
+        <code class="storyline-explorer__template-id">{{ selected_template_id }}</code>
+      {% endif %}
+    </div>
+    <div class="dc-sheet__nav-actions">
+      <a href="{{ storylines_url }}" class="dc-btn dc-btn-secondary">Storylines</a>
+      <a href="{{ editor_suite_url }}" class="dc-btn dc-btn-secondary">Editor Suite</a>
+      <a href="{{ builder_url }}" class="dc-btn dc-btn-primary">Open Storyline Builder</a>
+    </div>
+  </header>
+
+  <section class="storyline-metrics storyline-explorer__metrics" aria-label="Storyline explorer metrics">
+    {% for metric in metrics %}
+      <div class="storyline-metrics__card">
+        <strong>{{ metric.value }}</strong>
+        <span>{{ metric.label }}</span>
+      </div>
+    {% endfor %}
+  </section>
+
+  <section class="storyline-explorer__filters" aria-label="Storyline selection">
+    {{ filters }}
+  </section>
+
+  {{ validator_top_status }}
+
+  <nav class="storyline-explorer__tabs" aria-label="Explorer sections">
+    <a href="#storyline-explorer-validation">Validation</a>
+    <a href="#storyline-explorer-flow">Process flow</a>
+    <a href="#storyline-explorer-graph">Graph</a>
+    <a href="#storyline-explorer-records">Records</a>
+  </nav>
+
+  <section id="storyline-explorer-validation" class="storyline-explorer__section">
+    <div class="storyline-explorer__section-heading">
+      <div>
+        <span class="storyline-explorer__eyebrow">Overview</span>
+        <h2>Validation and contracts</h2>
+      </div>
+    </div>
+    {{ validator }}
+  </section>
+
+  <section id="storyline-explorer-flow" class="storyline-explorer__section">
+    <div class="storyline-explorer__section-heading">
+      <div>
+        <span class="storyline-explorer__eyebrow">Authoring model</span>
+        <h2>Process flow</h2>
+      </div>
+    </div>
+    {{ flow }}
+    {{ trace }}
+  </section>
+
+  <section id="storyline-explorer-graph" class="storyline-explorer__section">
+    <div class="storyline-explorer__section-heading">
+      <div>
+        <span class="storyline-explorer__eyebrow">Runtime model</span>
+        <h2>Graphs and player path</h2>
+      </div>
+    </div>
+    {{ graph }}
+    <div class="storyline-explorer__perspective-grid">
+      {{ player_party_graph }}
+      {{ happy_path }}
+    </div>
+  </section>
+
+  <details id="storyline-explorer-records" class="storyline-explorer__records">
+    <summary>
+      <span>Canonical records</span>
+      <small>Storyline, node, and edge evidence</small>
+    </summary>
+    <div class="storyline-explorer__records-body">
+      {{ canonical_storylines }}
+      {{ nodes }}
+      {{ edges }}
+    </div>
+  </details>
+</div>

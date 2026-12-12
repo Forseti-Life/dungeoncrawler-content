@@ -3,10 +3,14 @@
 namespace Drupal\dungeoncrawler_content\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
+use Drupal\Core\Database\Connection;
+use Drupal\Core\Render\Markup;
 use Drupal\Core\Url;
 use Drupal\Component\Utility\Html;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\HttpFoundation\JsonResponse;
 
 /**
  * Controller for the World/Lore page.
@@ -23,11 +27,14 @@ class WorldController extends ControllerBase {
    */
   protected GeneratedImageRepository $imageRepository;
 
+  protected ?Connection $database;
+
   /**
    * Constructs the world controller.
    */
-  public function __construct(GeneratedImageRepository $image_repository) {
+  public function __construct(GeneratedImageRepository $image_repository, ?Connection $database = NULL) {
     $this->imageRepository = $image_repository;
+    $this->database = $database;
   }
 
   /**
@@ -36,6 +43,7 @@ class WorldController extends ControllerBase {
   public static function create(ContainerInterface $container): static {
     return new static(
       $container->get('dungeoncrawler_content.generated_image_repository'),
+      $container->get('database'),
     );
   }
 
@@ -47,6 +55,65 @@ class WorldController extends ControllerBase {
    */
   public function index() {
     $build = [];
+
+    $build['storyline_globe'] = [
+      '#type' => 'container',
+      '#attributes' => [
+        'class' => ['world-storyline-globe', 'mb-5'],
+        'data-world-storyline-globe' => '',
+      ],
+      'header' => [
+        '#markup' => '<div class="world-storyline-globe__header">
+          <div>
+            <span class="world-storyline-globe__eyebrow">Canonical world density</span>
+            <h2>Storylines Across the World</h2>
+            <p>Rotate and zoom the globe, or choose an H3 resolution to compare where published storylines are concentrated.</p>
+          </div>
+          <a class="btn btn-outline-warning" href="' . Url::fromRoute('dungeoncrawler_content.storyline_management')->toString() . '">Open Storyline Library</a>
+        </div>',
+      ],
+      'toolbar' => [
+        '#markup' => Markup::create('<div class="world-storyline-globe__toolbar">
+          <label>Resolution
+            <select data-world-storyline-resolution>
+              <option value="auto">Auto with zoom</option>
+              <option value="5">R5 · continental</option>
+              <option value="6">R6 · regional</option>
+              <option value="7" selected>R7 · metro</option>
+              <option value="8">R8 · city</option>
+              <option value="9">R9 · district group</option>
+              <option value="10">R10 · district</option>
+              <option value="11">R11 · neighborhood</option>
+              <option value="12">R12 · block</option>
+              <option value="13">R13 · local</option>
+            </select>
+          </label>
+          <div class="world-storyline-globe__actions" role="group" aria-label="Globe view controls">
+            <button type="button" data-world-storyline-zoom-in>Zoom in</button>
+            <button type="button" data-world-storyline-zoom-out>Zoom out</button>
+            <button type="button" data-world-storyline-reset>Reset</button>
+          </div>
+        </div>'),
+      ],
+      'summary' => [
+        '#markup' => '<div class="world-storyline-globe__summary" data-world-storyline-summary aria-live="polite">Loading canonical storyline locations…</div>',
+      ],
+      'canvas' => [
+        '#markup' => '<div class="world-storyline-globe__canvas" data-world-storyline-canvas aria-label="Interactive 3D globe showing storyline density"></div>',
+      ],
+      'legend' => [
+        '#markup' => '<div class="world-storyline-globe__legend" data-world-storyline-legend></div>',
+      ],
+      'details' => [
+        '#markup' => '<aside class="world-storyline-globe__details" data-world-storyline-details aria-live="polite">
+          <strong>Select a hex</strong>
+          <span>Click any highlighted H3 cell to inspect its storylines.</span>
+        </aside>',
+      ],
+      'hint' => [
+        '#markup' => '<p class="world-storyline-globe__hint">Drag to rotate · scroll or use buttons to zoom · finer H3 resolutions reveal more precise district locations</p>',
+      ],
+    ];
 
     $build['intro'] = [
       '#type' => 'container',
@@ -172,8 +239,202 @@ class WorldController extends ControllerBase {
     ];
 
     $build['#attached']['library'][] = 'dungeoncrawler_content/game-cards';
+    $build['#attached']['library'][] = 'dungeoncrawler_content/world-storyline-globe';
+    $build['#attached']['drupalSettings']['dungeoncrawlerWorldStorylineGlobe'] = [
+      'dataUrl' => Url::fromRoute('dungeoncrawler_content.world_storyline_density')->toString(),
+      'explorerUrl' => Url::fromRoute('dungeoncrawler_content.storyline_explorer')->toString(),
+    ];
 
     return $build;
+  }
+
+  /**
+   * Public H3 aggregates for the storyline globe.
+   */
+  public function storylineDensity(): JsonResponse {
+    if (!($this->database instanceof Connection)) {
+      return new JsonResponse([
+        'error' => [
+          'code' => 'world_storyline_density_unavailable',
+          'message' => 'Storyline density storage is unavailable.',
+        ],
+      ], 503);
+    }
+
+    $storyline_rows = $this->database->select('dc_canonical_storylines', 's')
+      ->fields('s', ['template_id', 'name', 'template_data'])
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    $district_rows = $this->database->select('dungeoncrawler_content_dungeons', 'd')
+      ->fields('d', ['dungeon_id', 'dungeon_data', 'publication_status'])
+      ->condition('publication_status', 'published')
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+
+    $response = new JsonResponse($this->buildStorylineDensityPayload($storyline_rows, $district_rows));
+    $response->headers->set('Cache-Control', 'public, max-age=300');
+    return $response;
+  }
+
+  /**
+   * Aggregate canonical storyline district locations at H3 resolutions 5-13.
+   */
+  protected function buildStorylineDensityPayload(array $storyline_rows, array $district_rows): array {
+    $districts = [];
+    foreach ($district_rows as $row) {
+      $payload = json_decode((string) ($row['dungeon_data'] ?? ''), TRUE);
+      $metadata = is_array($payload['metadata'] ?? NULL) ? $payload['metadata'] : [];
+      $origin = is_array($metadata['h3_origin'] ?? NULL) ? $metadata['h3_origin'] : [];
+      $dungeon_id = trim((string) ($row['dungeon_id'] ?? ''));
+      if ($dungeon_id === ''
+        || !is_numeric($origin['latitude'] ?? NULL)
+        || !is_numeric($origin['longitude'] ?? NULL)) {
+        continue;
+      }
+      $districts[$dungeon_id] = [
+        'dungeon_id' => $dungeon_id,
+        'latitude' => (float) $origin['latitude'],
+        'longitude' => (float) $origin['longitude'],
+        'world_id' => trim((string) ($metadata['world_id'] ?? '')),
+        'level_id' => (int) ($metadata['level_id'] ?? 0),
+      ];
+    }
+
+    $aggregates = array_fill_keys(range(5, 13), []);
+    foreach ($storyline_rows as $storyline_row) {
+      $template_id = trim((string) ($storyline_row['template_id'] ?? ''));
+      $template_data = json_decode((string) ($storyline_row['template_data'] ?? ''), TRUE);
+      if ($template_id === '' || !is_array($template_data)) {
+        continue;
+      }
+      $dungeon_ids = $this->collectStorylineDungeonIds($template_data);
+      foreach ($dungeon_ids as $dungeon_id) {
+        $district = $districts[$dungeon_id] ?? NULL;
+        if ($district === NULL) {
+          continue;
+        }
+        for ($resolution = 5; $resolution <= 13; $resolution++) {
+          $cell = H3SpatialHelper::latLngToH3Index(
+            $district['latitude'],
+            $district['longitude'],
+            $resolution,
+          );
+          $entry = &$aggregates[$resolution][$cell];
+          $entry ??= [
+            'h3_index' => $cell,
+            'resolution' => $resolution,
+            'storylines' => [],
+            'districts' => [],
+            'world_ids' => [],
+            'level_ids' => [],
+          ];
+          $entry['storylines'][$template_id] = [
+            'template_id' => $template_id,
+            'name' => (string) ($storyline_row['name'] ?? $template_id),
+          ];
+          $entry['districts'][$dungeon_id] = [
+            'dungeon_id' => $dungeon_id,
+            'world_id' => $district['world_id'],
+            'level_id' => $district['level_id'],
+          ];
+          if ($district['world_id'] !== '') {
+            $entry['world_ids'][$district['world_id']] = TRUE;
+          }
+          $entry['level_ids'][(string) $district['level_id']] = TRUE;
+          unset($entry);
+        }
+      }
+    }
+
+    $resolutions = [];
+    foreach ($aggregates as $resolution => $entries) {
+      $features = [];
+      foreach ($entries as $entry) {
+        $center = H3SpatialHelper::h3CellCenter($entry['h3_index']);
+        $boundary = array_map(
+          static fn(array $vertex): array => [
+            rad2deg($vertex['longitude_radians']),
+            rad2deg($vertex['latitude_radians']),
+          ],
+          H3SpatialHelper::h3CellBoundary($entry['h3_index']),
+        );
+        if ($boundary !== []) {
+          $boundary[] = $boundary[0];
+        }
+        $storylines = array_values($entry['storylines']);
+        $district_list = array_values($entry['districts']);
+        usort($storylines, static fn(array $a, array $b): int => strcasecmp($a['name'], $b['name']));
+        usort($district_list, static fn(array $a, array $b): int => strcmp($a['dungeon_id'], $b['dungeon_id']));
+        $features[] = [
+          'type' => 'Feature',
+          'geometry' => [
+            'type' => 'Polygon',
+            'coordinates' => [$boundary],
+          ],
+          'properties' => [
+            'h3_index' => $entry['h3_index'],
+            'resolution' => $entry['resolution'],
+            'count' => count($storylines),
+            'district_count' => count($district_list),
+            'center' => $center,
+            'storylines' => $storylines,
+            'districts' => $district_list,
+            'world_ids' => array_keys($entry['world_ids']),
+            'level_ids' => array_map('intval', array_keys($entry['level_ids'])),
+          ],
+        ];
+      }
+      usort(
+        $features,
+        static fn(array $a, array $b): int => ($b['properties']['count'] <=> $a['properties']['count'])
+          ?: strcmp($a['properties']['h3_index'], $b['properties']['h3_index']),
+      );
+      $resolutions[(string) $resolution] = [
+        'resolution' => $resolution,
+        'cell_count' => count($features),
+        'max_count' => max([0, ...array_map(
+          static fn(array $feature): int => (int) $feature['properties']['count'],
+          $features,
+        )]),
+        'features' => $features,
+      ];
+    }
+
+    return [
+      'generated_at' => time(),
+      'minimum_resolution' => 5,
+      'maximum_resolution' => 13,
+      'storyline_count' => count($storyline_rows),
+      'district_count' => count($districts),
+      'resolutions' => $resolutions,
+    ];
+  }
+
+  /**
+   * Collect unique published district references from a canonical template.
+   *
+   * @return array<int, string>
+   */
+  private function collectStorylineDungeonIds(array $value): array {
+    $ids = [];
+    $walk = static function (mixed $node) use (&$walk, &$ids): void {
+      if (!is_array($node)) {
+        return;
+      }
+      if (($node['asset_type'] ?? NULL) === 'dungeon') {
+        $id = trim((string) ($node['asset_id'] ?? ''));
+        if ($id !== '') {
+          $ids[$id] = TRUE;
+        }
+      }
+      foreach ($node as $child) {
+        $walk($child);
+      }
+    };
+    $walk($value);
+    $result = array_keys($ids);
+    sort($result, SORT_STRING);
+    return $result;
   }
 
 }

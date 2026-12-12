@@ -1,0 +1,82 @@
+<?php
+
+namespace Drupal\Tests\dungeoncrawler_content\Unit\Controller;
+
+use Drupal\dungeoncrawler_content\Controller\WorldController;
+use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
+use Drupal\Tests\UnitTestCase;
+
+/**
+ * @group dungeoncrawler_content
+ */
+class WorldControllerDensityTest extends UnitTestCase {
+
+  public function testDensityAggregatesUniqueStorylinesAtEveryResolution(): void {
+    $controller = new class($this->createMock(GeneratedImageRepository::class)) extends WorldController {
+      public function buildDensity(array $storylines, array $districts): array {
+        return $this->buildStorylineDensityPayload($storylines, $districts);
+      }
+    };
+    $storyline_a = [
+      'template_id' => 'story-a',
+      'name' => 'Story A',
+      'template_data' => json_encode([
+        'asset_references' => [
+          ['asset_type' => 'dungeon', 'asset_id' => 'district-a'],
+          ['asset_type' => 'dungeon', 'asset_id' => 'district-a'],
+        ],
+      ], JSON_THROW_ON_ERROR),
+    ];
+    $storyline_b = [
+      'template_id' => 'story-b',
+      'name' => 'Story B',
+      'template_data' => json_encode([
+        'asset_references' => [
+          ['asset_type' => 'dungeon', 'asset_id' => 'district-a'],
+        ],
+      ], JSON_THROW_ON_ERROR),
+    ];
+    $district = [
+      'dungeon_id' => 'district-a',
+      'publication_status' => 'published',
+      'dungeon_data' => json_encode([
+        'kind' => 'district',
+        'metadata' => [
+          'h3_origin' => ['latitude' => 30.2672, 'longitude' => -97.7431],
+          'world_id' => 'Forseti',
+          'level_id' => 0,
+        ],
+      ], JSON_THROW_ON_ERROR),
+    ];
+    $other_district = [
+      'dungeon_id' => 'district-b',
+      'publication_status' => 'published',
+      'dungeon_data' => json_encode([
+        'kind' => 'district',
+        'metadata' => [
+          'h3_origin' => ['latitude' => 40.7128, 'longitude' => -74.0060],
+          'world_id' => 'Forseti',
+          'level_id' => 0,
+        ],
+      ], JSON_THROW_ON_ERROR),
+    ];
+
+    $payload = $controller->buildDensity([$storyline_a, $storyline_b], [$district, $other_district]);
+
+    $this->assertSame(range(5, 13), array_map('intval', array_keys($payload['resolutions'])));
+    $this->assertSame(2, $payload['storyline_count']);
+    $this->assertSame(2, $payload['district_count']);
+    foreach ($payload['resolutions'] as $resolution) {
+      $this->assertCount(1, $resolution['features']);
+      $feature = $resolution['features'][0];
+      $this->assertSame(2, $feature['properties']['count']);
+      $this->assertSame(1, $feature['properties']['district_count']);
+      $this->assertSame('Polygon', $feature['geometry']['type']);
+      $this->assertSame(
+        $feature['geometry']['coordinates'][0][0],
+        end($feature['geometry']['coordinates'][0]),
+      );
+    }
+  }
+
+}

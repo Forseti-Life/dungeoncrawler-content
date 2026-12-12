@@ -38,6 +38,9 @@ class WorldControllerTest extends BrowserTestBase {
     $this->assertSession()->linkByHrefExists('https://github.com/Forseti-Life/dungeoncrawler-content');
     $this->assertSession()->pageTextContains('alternative to Foundry Virtual Tabletop');
     $this->assertSession()->pageTextContains('future we are working toward');
+    $this->assertSession()->elementExists('css', '[data-world-storyline-globe]');
+    $this->assertSession()->pageTextContains('Storylines Across the World');
+    $this->assertSession()->elementExists('css', '[data-world-storyline-resolution]');
     $this->assertSession()->pageTextContains('Worlds Hosted by Anyone');
     $this->assertSession()->pageTextContains('A Network of Peers');
     $this->assertSession()->pageTextContains('actors, settings, storylines');
@@ -70,6 +73,19 @@ class WorldControllerTest extends BrowserTestBase {
 
     // Page should be publicly accessible without authentication.
     $this->assertSession()->statusCodeNotEquals(403);
+  }
+
+  /**
+   * The public density endpoint returns the complete H3 drill-down range.
+   */
+  public function testStorylineDensityEndpointReturnsH3ResolutionRange(): void {
+    $this->drupalGet('/api/world/storyline-density');
+    $this->assertSession()->statusCodeEquals(200);
+    $payload = json_decode((string) $this->getSession()->getPage()->getContent(), TRUE, 512, JSON_THROW_ON_ERROR);
+
+    $this->assertSame(5, $payload['minimum_resolution']);
+    $this->assertSame(13, $payload['maximum_resolution']);
+    $this->assertSame(range(5, 13), array_map('intval', array_keys($payload['resolutions'])));
   }
 
 }

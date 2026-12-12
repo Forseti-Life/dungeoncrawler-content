@@ -1,0 +1,187 @@
+.world-storyline-globe {
+  padding: 1.25rem;
+  border: 1px solid rgba(231, 189, 114, 0.28);
+  border-radius: 1.25rem;
+  background:
+    radial-gradient(circle at 50% 20%, rgba(39, 72, 99, 0.55), transparent 48%),
+    linear-gradient(145deg, rgba(8, 12, 20, 0.98), rgba(18, 27, 41, 0.96));
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.28);
+}
+
+.world-storyline-globe__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1.25rem;
+  margin-bottom: 1rem;
+}
+
+.world-storyline-globe__eyebrow {
+  color: #e7bd72;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.world-storyline-globe h2 {
+  margin: 0.25rem 0 0.35rem;
+  color: #fff8e6;
+  font-family: 'Cinzel', serif;
+}
+
+.world-storyline-globe p {
+  max-width: 52rem;
+  margin-bottom: 0;
+  color: rgba(232, 238, 246, 0.72);
+}
+
+.world-storyline-globe__toolbar {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.65rem;
+}
+
+.world-storyline-globe__toolbar label {
+  display: grid;
+  gap: 0.3rem;
+  color: rgba(255, 248, 230, 0.82);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.world-storyline-globe__toolbar select,
+.world-storyline-globe__actions button {
+  border: 1px solid rgba(231, 189, 114, 0.32);
+  border-radius: 0.55rem;
+  background: rgba(7, 11, 18, 0.9);
+  color: #fff8e6;
+}
+
+.world-storyline-globe__toolbar select {
+  min-width: 13rem;
+  padding: 0.55rem 0.7rem;
+}
+
+.world-storyline-globe__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.world-storyline-globe__actions button {
+  padding: 0.55rem 0.75rem;
+}
+
+.world-storyline-globe__actions button:hover,
+.world-storyline-globe__actions button:focus {
+  border-color: #e7bd72;
+  color: #e7bd72;
+}
+
+.world-storyline-globe__summary {
+  min-height: 1.5rem;
+  margin-bottom: 0.65rem;
+  color: rgba(255, 248, 230, 0.86);
+  font-weight: 700;
+}
+
+.world-storyline-globe__canvas {
+  position: relative;
+  width: 100%;
+  height: clamp(28rem, 62vh, 46rem);
+  overflow: hidden;
+  border: 1px solid rgba(231, 189, 114, 0.22);
+  border-radius: 1rem;
+  background:
+    radial-gradient(circle at center, rgba(24, 44, 66, 0.8), rgba(5, 8, 14, 1) 68%);
+  touch-action: none;
+}
+
+.world-storyline-globe__canvas canvas {
+  display: block;
+}
+
+.world-storyline-globe__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  margin-top: 0.75rem;
+  color: rgba(232, 238, 246, 0.72);
+  font-size: 0.8rem;
+}
+
+.world-storyline-globe__legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.world-storyline-globe__legend i {
+  width: 0.8rem;
+  height: 0.8rem;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 0.2rem;
+}
+
+.world-storyline-globe__details {
+  display: grid;
+  gap: 0.35rem;
+  min-height: 4.5rem;
+  margin-top: 0.9rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid rgba(231, 189, 114, 0.2);
+  border-radius: 0.75rem;
+  background: rgba(8, 12, 20, 0.62);
+  color: rgba(232, 238, 246, 0.8);
+}
+
+.world-storyline-globe__details strong {
+  color: #fff8e6;
+}
+
+.world-storyline-globe__storylines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.world-storyline-globe__storylines a {
+  padding: 0.3rem 0.5rem;
+  border-radius: 0.45rem;
+  background: rgba(231, 189, 114, 0.12);
+  color: #e7bd72;
+  text-decoration: none;
+}
+
+.world-storyline-globe__hint {
+  margin-top: 0.65rem !important;
+  font-size: 0.78rem;
+}
+
+@media (max-width: 767.98px) {
+  .world-storyline-globe {
+    padding: 0.9rem;
+  }
+
+  .world-storyline-globe__header,
+  .world-storyline-globe__toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .world-storyline-globe__toolbar select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .world-storyline-globe__actions button {
+    flex: 1;
+  }
+
+  .world-storyline-globe__canvas {
+    height: 32rem;
+  }
+}

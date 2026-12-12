@@ -292,6 +292,29 @@ function dungeoncrawler_content_theme(array $existing, string $type, string $the
       'template' => 'storyline-archived-list',
       'path' => $path . '/templates',
     ],
+    'storyline_explorer_page' => [
+      'variables' => [
+        'selected_template_id' => '',
+        'selected_template_name' => '',
+        'metrics' => [],
+        'filters' => [],
+        'validator_top_status' => [],
+        'validator' => [],
+        'flow' => [],
+        'trace' => [],
+        'graph' => [],
+        'player_party_graph' => [],
+        'happy_path' => [],
+        'canonical_storylines' => [],
+        'nodes' => [],
+        'edges' => [],
+        'storylines_url' => NULL,
+        'builder_url' => NULL,
+        'editor_suite_url' => NULL,
+      ],
+      'template' => 'storyline-explorer-page',
+      'path' => $path . '/templates',
+    ],
 
     // Campaign entry point - tavern entrance where players select characters.
     'campaign_tavernentrance' => [
