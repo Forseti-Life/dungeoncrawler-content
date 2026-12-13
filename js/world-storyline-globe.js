@@ -9,7 +9,7 @@
     '#155ca7',
     '#0c3f7d',
   ];
-  const EMPTY_COLOR = '#515b67';
+  const EMPTY_COLOR = '#73777d';
 
   const AUTO_RESOLUTIONS = [
     { altitude: 2.5, resolution: 5 },
@@ -140,9 +140,12 @@
           ), null);
           if (!feature) return;
           const altitudeByResolution = {
-            5: 1.8, 6: 1.25, 7: 0.8, 8: 0.48, 9: 0.28,
-            10: 0.16, 11: 0.09, 12: 0.05, 13: 0.025,
+            5: 0.8, 6: 0.4, 7: 0.2, 8: 0.1, 9: 0.06,
+            10: 0.035, 11: 0.02, 12: 0.012, 13: 0.007,
           };
+          automatic = false;
+          resolutionInput.value = String(resolution);
+          if (level) level.textContent = `H3 R${resolution} · Manual`;
           view = {
             lat: feature.properties.center.latitude,
             lng: feature.properties.center.longitude,
@@ -187,6 +190,7 @@
             globe.globeMaterial().color.set(EMPTY_COLOR);
             resize();
             renderResolution(resolution);
+            focusHighestDensity();
             resizeObserver(canvas, resize);
           }
           catch (error) {
@@ -217,7 +221,9 @@
         highestDensity.addEventListener('click', focusHighestDensity);
         reset.addEventListener('click', () => {
           if (!globe) return;
-          view = { lat: 24, lng: -20, altitude: 1.75 };
+          automatic = true;
+          resolutionInput.value = 'auto';
+          view = { lat: 24, lng: -20, altitude: 2.8 };
           globe.pointOfView(view, 650);
           setAuto();
         });

@@ -89,4 +89,34 @@ class WorldControllerDensityTest extends UnitTestCase {
     }
   }
 
+  public function testPolarH3BoundariesStayLocallyUnwrapped(): void {
+    $controller = new class($this->createMock(GeneratedImageRepository::class)) extends WorldController {
+      public function buildDensity(array $storylines, array $districts): array {
+        return $this->buildStorylineDensityPayload($storylines, $districts);
+      }
+    };
+    $payload = $controller->buildDensity([[
+      'template_id' => 'polar-story',
+      'name' => 'Polar Story',
+      'template_data' => json_encode([
+        'asset_references' => [['asset_type' => 'dungeon', 'asset_id' => 'polar-district']],
+      ], JSON_THROW_ON_ERROR),
+    ]], [[
+      'dungeon_id' => 'polar-district',
+      'dungeon_data' => json_encode([
+        'kind' => 'district',
+        'metadata' => [
+          'h3_origin' => ['latitude' => 89.995, 'longitude' => 174.6],
+          'world_id' => 'Forseti',
+          'level_id' => 0,
+        ],
+      ], JSON_THROW_ON_ERROR),
+    ]]);
+
+    foreach ($payload['resolutions']['7']['features'] as $feature) {
+      $longitudes = array_column($feature['geometry']['coordinates'][0], 0);
+      $this->assertLessThan(180.0, max($longitudes) - min($longitudes));
+    }
+  }
+
 }

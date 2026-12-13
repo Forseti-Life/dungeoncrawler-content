@@ -371,13 +371,20 @@ class WorldController extends ControllerBase {
       $features = [];
       foreach ($entries as $entry) {
         $center = H3SpatialHelper::h3CellCenter($entry['h3_index']);
-        $boundary = array_map(
-          static fn(array $vertex): array => [
-            rad2deg($vertex['longitude_radians']),
-            rad2deg($vertex['latitude_radians']),
-          ],
-          H3SpatialHelper::h3CellBoundary($entry['h3_index']),
-        );
+        $polar_marker = abs($center['latitude']) > 85.0;
+        $boundary = $polar_marker
+          ? $this->polarMarkerBoundary($center, (int) $entry['resolution'])
+          : array_map(
+            static function (array $vertex) use ($center): array {
+              $longitude = rad2deg($vertex['longitude_radians']);
+              $delta = fmod($longitude - $center['longitude'] + 540.0, 360.0) - 180.0;
+              return [
+                $center['longitude'] + $delta,
+                rad2deg($vertex['latitude_radians']),
+              ];
+            },
+            H3SpatialHelper::h3CellBoundary($entry['h3_index']),
+          );
         if ($boundary !== []) {
           $boundary[] = $boundary[0];
         }
@@ -394,6 +401,7 @@ class WorldController extends ControllerBase {
           'properties' => [
             'h3_index' => $entry['h3_index'],
             'resolution' => $entry['resolution'],
+            'polar_marker' => $polar_marker,
             'count' => count($storylines),
             'district_count' => count($district_list),
             'center' => $center,
@@ -445,6 +453,29 @@ class WorldController extends ControllerBase {
       'district_count' => count($districts),
       'resolutions' => $resolutions,
     ];
+  }
+
+  /**
+   * A compact six-sided display marker for H3 cells around a geographic pole.
+   *
+   * Globe polygon triangulation cannot safely render an H3 boundary that
+   * intentionally surrounds the pole and crosses every longitude. The marker
+   * keeps the canonical center and identity while avoiding a globe-spanning
+   * fill; nonpolar cells continue to use exact H3 boundaries.
+   */
+  private function polarMarkerBoundary(array $center, int $resolution): array {
+    $scale = max(0.0, $resolution - 5);
+    $latitude_radius = max(0.002, 0.08 * (0.7 ** $scale));
+    $longitude_radius = max(0.01, 0.35 * (0.7 ** $scale));
+    $boundary = [];
+    for ($point = 0; $point < 6; $point++) {
+      $angle = ($point * M_PI / 3.0) - (M_PI / 6.0);
+      $boundary[] = [
+        $center['longitude'] + cos($angle) * $longitude_radius,
+        max(-89.999, min(89.999, $center['latitude'] + sin($angle) * $latitude_radius)),
+      ];
+    }
+    return $boundary;
   }
 
   /**
