@@ -67,8 +67,14 @@ class WorldControllerDensityTest extends UnitTestCase {
     $this->assertSame(2, $payload['storyline_count']);
     $this->assertSame(2, $payload['district_count']);
     foreach ($payload['resolutions'] as $resolution) {
-      $this->assertCount(1, $resolution['features']);
-      $feature = $resolution['features'][0];
+      $this->assertSame(1, $resolution['cell_count']);
+      $this->assertGreaterThan($resolution['cell_count'], $resolution['display_cell_count']);
+      $occupied = array_values(array_filter(
+        $resolution['features'],
+        static fn(array $feature): bool => $feature['properties']['count'] > 0,
+      ));
+      $this->assertCount(1, $occupied);
+      $feature = $occupied[0];
       $this->assertSame(2, $feature['properties']['count']);
       $this->assertSame(1, $feature['properties']['district_count']);
       $this->assertSame(2, $resolution['total_storyline_count']);

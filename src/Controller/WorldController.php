@@ -88,6 +88,7 @@ class WorldController extends ControllerBase {
               <option value="13">R13 · local</option>
             </select>
           </label>
+          <output class="world-storyline-globe__level" data-world-storyline-level aria-live="polite">H3 R7 · Auto</output>
           <div class="world-storyline-globe__actions" role="group" aria-label="Globe view controls">
             <button type="button" data-world-storyline-zoom-in>Zoom in</button>
             <button type="button" data-world-storyline-zoom-out>Zoom out</button>
@@ -353,6 +354,20 @@ class WorldController extends ControllerBase {
       $storyline_rows,
     ))), TRUE);
     foreach ($aggregates as $resolution => $entries) {
+      $occupied_cells = array_keys($entries);
+      $context_radius = $resolution <= 7 ? 3 : ($resolution <= 10 ? 2 : 1);
+      foreach ($occupied_cells as $occupied_cell) {
+        foreach (H3SpatialHelper::h3GridDisk($occupied_cell, $context_radius) as $context_cell) {
+          $entries[$context_cell] ??= [
+            'h3_index' => $context_cell,
+            'resolution' => $resolution,
+            'storylines' => [],
+            'districts' => [],
+            'world_ids' => [],
+            'level_ids' => [],
+          ];
+        }
+      }
       $features = [];
       foreach ($entries as $entry) {
         $center = H3SpatialHelper::h3CellCenter($entry['h3_index']);
@@ -407,7 +422,9 @@ class WorldController extends ControllerBase {
       sort($missing_storyline_ids, SORT_STRING);
       $resolutions[(string) $resolution] = [
         'resolution' => $resolution,
-        'cell_count' => count($features),
+        'cell_count' => count($occupied_cells),
+        'display_cell_count' => count($features),
+        'context_cell_count' => count($features) - count($occupied_cells),
         'total_storyline_count' => count($all_storyline_ids),
         'represented_storyline_count' => count($represented_storyline_ids),
         'missing_storyline_count' => count($missing_storyline_ids),

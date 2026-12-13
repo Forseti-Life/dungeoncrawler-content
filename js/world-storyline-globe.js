@@ -24,6 +24,7 @@
   ];
 
   function colorForCount(count, maximum) {
+    if (count <= 0) return EMPTY_COLOR;
     if (maximum <= 1) return COLOR_STEPS[0];
     const ratio = Math.max(0, Math.min(1, count / maximum));
     return COLOR_STEPS[Math.min(COLOR_STEPS.length - 1, Math.floor(ratio * COLOR_STEPS.length))];
@@ -46,6 +47,7 @@
         const settings = drupalSettings.dungeoncrawlerWorldStorylineGlobe || {};
         const canvas = root.querySelector('[data-world-storyline-canvas]');
         const resolutionInput = root.querySelector('[data-world-storyline-resolution]');
+        const level = root.querySelector('[data-world-storyline-level]');
         const summary = root.querySelector('[data-world-storyline-summary]');
         const legend = root.querySelector('[data-world-storyline-legend]');
         const details = root.querySelector('[data-world-storyline-details]');
@@ -85,12 +87,15 @@
         const renderResolution = (nextResolution) => {
           if (!payload || !globe || !payload.resolutions[nextResolution]) return;
           resolution = nextResolution;
+          if (level) level.textContent = `H3 R${resolution} · ${automatic ? 'Auto' : 'Manual'}`;
           const data = payload.resolutions[String(resolution)];
           const maximum = Math.max(1, data.max_count);
           globe
             .polygonsData(data.features)
             .polygonGeoJsonGeometry((feature) => feature.geometry)
-            .polygonAltitude((feature) => 0.007 + (feature.properties.count / maximum) * 0.025)
+            .polygonAltitude((feature) => feature.properties.count > 0
+              ? 0.007 + (feature.properties.count / maximum) * 0.025
+              : 0.003)
             .polygonCapColor((feature) => colorForCount(feature.properties.count, maximum))
             .polygonSideColor((feature) => colorForCount(feature.properties.count, maximum))
             .polygonStrokeColor(() => 'rgba(226, 238, 248, 0.92)')
@@ -99,7 +104,7 @@
               feature.properties.h3_index
             ));
           const missing = Number(data.missing_storyline_count || 0);
-          summary.textContent = `R${resolution} · ${data.cell_count.toLocaleString()} occupied hex${data.cell_count === 1 ? '' : 'es'} · ${data.total_storyline_count} unique storylines total`;
+          summary.textContent = `R${resolution} · ${data.cell_count.toLocaleString()} occupied hex${data.cell_count === 1 ? '' : 'es'} · ${data.display_cell_count.toLocaleString()} context hexes · ${data.total_storyline_count} unique storylines total`;
           if (missing > 0) {
             summary.classList.add('world-storyline-globe__summary--warning');
           }
@@ -192,7 +197,10 @@
         resolutionInput.addEventListener('change', () => {
           automatic = resolutionInput.value === 'auto';
           if (!automatic) renderResolution(Number(resolutionInput.value));
-          else setAuto();
+          else {
+            setAuto();
+            if (level) level.textContent = `H3 R${resolution} · Auto`;
+          }
         });
         zoomIn.addEventListener('click', () => {
           if (!globe) return;

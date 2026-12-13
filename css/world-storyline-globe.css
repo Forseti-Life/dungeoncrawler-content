@@ -65,6 +65,17 @@
   padding: 0.55rem 0.7rem;
 }
 
+.world-storyline-globe__level {
+  align-self: end;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid rgba(101, 185, 245, 0.45);
+  border-radius: 0.55rem;
+  background: rgba(36, 122, 201, 0.14);
+  color: #9bd5ff;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
 .world-storyline-globe__actions {
   display: flex;
   flex-wrap: wrap;
