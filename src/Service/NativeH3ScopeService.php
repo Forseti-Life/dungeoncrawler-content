@@ -336,7 +336,7 @@ class NativeH3ScopeService {
   }
 
   /**
-   * Select already-copied districts explicitly sharing this map identity.
+   * Select copied districts by world and signed level, not content grouping.
    *
    * @return array{
    *   level_id:int,
@@ -365,8 +365,7 @@ class NativeH3ScopeService {
       $candidate_identity = $this->mapRowIdentity($row);
       if ($candidate_identity !== NULL
         && $candidate_identity['world_id'] === $identity['world_id']
-        && in_array($candidate_identity['level_id'], $levels, TRUE)
-        && $candidate_identity['map_context_id'] === $identity['map_context_id']) {
+        && in_array($candidate_identity['level_id'], $levels, TRUE)) {
         if ($counts[$row['dungeon_id']] !== 1) {
           throw new \RuntimeException(sprintf('Campaign %d dungeon %s is missing or ambiguous.', $campaign_id, $row['dungeon_id']));
         }
@@ -467,7 +466,7 @@ class NativeH3ScopeService {
     $map_context_id = $map['map_context_id'] ?? NULL;
     if (!is_string($world_id) || trim($world_id) !== $world_id || $world_id === ''
       || (!is_int($level_id) && !is_numeric($level_id))
-      || !is_string($map_context_id) || trim($map_context_id) !== $map_context_id || $map_context_id === '') {
+      || ($map_context_id !== NULL && (!is_string($map_context_id) || trim($map_context_id) !== $map_context_id))) {
       return NULL;
     }
     return [

@@ -3,6 +3,7 @@
 namespace Drupal\dungeoncrawler_content\Service;
 
 use Drupal\Core\Database\Connection;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 
 /**
  * CRUD and sync for canonical dungeon connector definitions.
@@ -69,6 +70,7 @@ class ConnectorDefinitionService {
     }
     $endpoint_hexes = $this->requireConnectorEndpointHexes($data);
     $endpoint_h3 = $this->resolveConnectorEndpointH3Indexes($data, $endpoint_hexes);
+    $this->assertInterDistrictH3Adjacency(array_replace($data, $endpoint_h3));
     $connection_id = $this->deriveConnectionId($data);
     $now = time();
 
@@ -128,6 +130,51 @@ class ConnectorDefinitionService {
       throw $exception;
     }
     return $ids;
+  }
+
+  /**
+   * Require native cell adjacency and canonical membership for district edges.
+   */
+  public function assertInterDistrictH3Adjacency(array $data): void {
+    if (empty($data['to_dungeon_id'])) {
+      return;
+    }
+    $id = (string) ($data['connection_id'] ?? 'new');
+    $from = strtolower(trim((string) ($data['from_h3_index_res14'] ?? '')));
+    $to = strtolower(trim((string) ($data['to_h3_index_res14'] ?? '')));
+    if ($from === '' || $to === '' || H3SpatialHelper::h3CellResolution($from) !== 14
+      || H3SpatialHelper::h3CellResolution($to) !== 14) {
+      throw new \RuntimeException("Connector $id requires native R14 endpoint cells.");
+    }
+    if (($data['kind'] ?? '') !== 'stairs') {
+      throw new \RuntimeException("Connector $id cannot authorize a horizontal district crossing; use native H3 movement.");
+    }
+    $levels = isset($data['from_level_id'], $data['to_level_id'])
+      && abs((int) $data['from_level_id'] - (int) $data['to_level_id']) === 1;
+    $neighbors = in_array($to, H3SpatialHelper::h3GridDisk($from, 1), TRUE);
+    if (!$levels || !$neighbors) {
+      throw new \RuntimeException("Connector $id has nonadjacent native H3/level endpoints: $from -> $to.");
+    }
+    foreach ([
+      [(string) $data['dungeon_id'], $from, 'from_level_id'],
+      [(string) $data['to_dungeon_id'], $to, 'to_level_id'],
+    ] as [$district, $h3, $level_field]) {
+      $package = $this->database->select('dungeoncrawler_content_district_copy_packages', 'p')
+        ->fields('p', ['world_id', 'level_id'])
+        ->condition('dungeon_id', $district)
+        ->orderBy('published_at', 'DESC')
+        ->range(0, 1)->execute()->fetchAssoc();
+      $exists = $this->database->select('dungeoncrawler_content_h3_room_cells', 'h')
+        ->condition('dungeon_id', $district)
+        ->condition('h3_index', $h3)
+        ->condition('h3_resolution', 14)
+        ->condition('cell_role', 'room_hex')
+        ->countQuery()->execute()->fetchField();
+      if (!is_array($package) || $package['world_id'] !== ($data['world_id'] ?? NULL)
+        || (int) $package['level_id'] !== (int) $data[$level_field] || (int) $exists === 0) {
+        throw new \RuntimeException("Connector $id endpoint $h3 is not in district $district at its declared world/level.");
+      }
+    }
   }
 
   /**

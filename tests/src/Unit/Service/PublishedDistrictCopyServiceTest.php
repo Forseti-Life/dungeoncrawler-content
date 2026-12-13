@@ -8,6 +8,7 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Queue\QueueFactory;
 use Drupal\dungeoncrawler_content\Service\Generation\CanonicalRoomProjectionService;
 use Drupal\dungeoncrawler_content\Service\InventoryManagementService;
+use Drupal\dungeoncrawler_content\Service\ConnectorDefinitionService;
 use Drupal\dungeoncrawler_content\Service\PublishedDistrictCopyService;
 use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\Tests\UnitTestCase;
@@ -23,6 +24,7 @@ final class PublishedDistrictCopyServiceTest extends UnitTestCase {
       $this->createMock(CanonicalRoomProjectionService::class),
       $this->createMock(QueueFactory::class),
       $this->createMock(InventoryManagementService::class),
+      $this->createMock(ConnectorDefinitionService::class),
     );
     $entry = H3SpatialHelper::latLngToH3Index(90.0, 0.0, 14);
     $package = [

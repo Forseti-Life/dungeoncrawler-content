@@ -64,9 +64,6 @@ class NativeH3DistrictLoader {
         continue;
       }
       $source_context = $metadata['map_context_id'] ?? '';
-      if ($source_context === '') {
-        continue;
-      }
       if (!is_string($source_context)
         || trim($source_context) !== $source_context
         || !is_string($metadata['world_id'] ?? NULL)
@@ -76,8 +73,7 @@ class NativeH3DistrictLoader {
         throw new \RuntimeException(sprintf('Published district %s has an invalid canonical H3 world, level, or map context identity.', $source['dungeon_id']));
       }
       if ($metadata['world_id'] === $world_id
-        && $metadata['level_id'] === $level_id
-        && $source_context === $context) {
+        && $metadata['level_id'] === $level_id) {
         $selected[] = $source;
       }
     }
@@ -149,6 +145,7 @@ class NativeH3DistrictLoader {
       if (!isset($runtime_by_source[$from_source], $runtime_by_source[$to_source])) {
         continue;
       }
+      $this->connectors->assertInterDistrictH3Adjacency($row);
       $from_room = $this->runtimeSurfaceRoomId(
         $campaign_id,
         $runtime_by_source[$from_source],

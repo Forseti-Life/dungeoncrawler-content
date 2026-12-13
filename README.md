@@ -65,7 +65,14 @@ R11 chunk plus its actual neighboring chunks.
 
 Cross-layer stairs are explicit connector edges. A connector maps one
 level-qualified H3 endpoint to another, so source A and destination B may be
-different H3 cells. Elevation identifies when a stair threshold is crossed;
+the same H3 cell or native neighbors on adjacent signed levels. Horizontal
+travel between districts uses native H3 adjacency on the same world/level:
+no special connector or shared map context is required. Terrain and occupancy
+still govern passability. Inter-district connectors authorize level changes only.
+The connector owner checks both endpoints belong to the declared districts
+and world/level before saving or copying the edge. Campaign copying never
+shifts a district to conceal an invalid connector. Elevation identifies when
+a stair threshold is crossed;
 the connector supplies the exact target world, level, H3, direction, state, and
 passability. The destination chunk neighborhood is then loaded around B.
 Neither transition nor occupancy may be authorized from a destination room.
@@ -79,6 +86,16 @@ All callers use `PublishedDistrictCopyService::runtimeDistrictId()`; native
 movement remains authoritative on `(campaign, world, level, H3)`.
 The copy also initializes published room items through the existing inventory
 owner, including adjacent districts, before play can consume the room.
+
+`tests/district_connector_h3_adjacency_test.php` audits live inter-district
+edges and their copy packages. Use `REPAIR_DISTRICT_H3=1` for a rollback-only
+rebuild of their derived cells from the published district origins through
+`DungeonEditorService`; add `APPLY_DISTRICT_H3=1` to persist a verified repair.
+Horizontal room-link records do not confer H3 adjacency or permit jumping
+across empty space. This repair does not reposition authored rooms.
+`tests/native_district_boundary_movement_test.php` verifies connector-free
+movement across district/context boundaries, world/level isolation, and terrain
+passability using rollback-only native cells.
 
 Client/server resynchronization is visible in the shared map/chat waiting
 status and shell sync banner, including action retries and delayed actor/event

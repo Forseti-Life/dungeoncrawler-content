@@ -146,6 +146,7 @@ try {
   $rooms = $database->select('dc_campaign_districts', 'r')
     ->fields('r', ['room_id', 'layout_data', 'contents_data'])
     ->condition('campaign_id', $campaign_id)
+    ->condition('room_id', $active['room_id'])
     ->execute()
     ->fetchAll(\PDO::FETCH_ASSOC);
   if (count($rooms) < 1) {
@@ -167,6 +168,7 @@ try {
   $map_row = $database->select('dc_campaign_maps', 'm')
     ->fields('m', ['dungeon_id', 'dungeon_data'])
     ->condition('campaign_id', $campaign_id)
+    ->condition('dungeon_id', $active['dungeon_id'])
     ->execute()
     ->fetchAssoc();
   $map_data = json_decode((string) ($map_row['dungeon_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
@@ -213,6 +215,7 @@ try {
   $map_id = (string) $database->select('dc_campaign_maps', 'm')
     ->fields('m', ['dungeon_id'])
     ->condition('campaign_id', $campaign_id)
+    ->condition('dungeon_id', $active['dungeon_id'])
     ->range(0, 1)
     ->execute()
     ->fetchField();
