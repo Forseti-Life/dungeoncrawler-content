@@ -126,4 +126,48 @@ class WorldControllerDensityTest extends UnitTestCase {
     }
   }
 
+  public function testDistrictMarkersUsePublishedNamesAndNativeOrigins(): void {
+    $controller = new class($this->createMock(GeneratedImageRepository::class)) extends WorldController {
+      public function buildDensity(array $storylines, array $districts): array {
+        return $this->buildStorylineDensityPayload($storylines, $districts);
+      }
+    };
+    $rows = [];
+    foreach ([
+      ['pole', 'NorthPole District', 90.0, 0.0, 0],
+      ['city', 'Absalom City', 30.2674, -97.7435, 0],
+      ['sewer', 'Absalom Sewer District', 30.2674, -97.7435, -1],
+      ['other', 'Unmarked District', 40.0, -75.0, 0],
+    ] as [$id, $name, $latitude, $longitude, $level]) {
+      $rows[] = [
+        'dungeon_id' => $id,
+        'dungeon_data' => json_encode([
+          'name' => $name,
+          'metadata' => [
+            'h3_origin' => ['latitude' => $latitude, 'longitude' => $longitude],
+            'world_id' => 'Forseti',
+            'level_id' => $level,
+          ],
+        ], JSON_THROW_ON_ERROR),
+      ];
+    }
+    $payload = $controller->buildDensity([], $rows);
+    $markers = $payload['district_markers'];
+    $this->assertSame(['pole', 'city', 'sewer'], array_column($markers, 'dungeon_id'));
+    $this->assertSame('North Pole District', $markers[0]['name']);
+    $this->assertSame('North Pole', $markers[0]['family']);
+    $this->assertSame(90.0, $markers[0]['latitude']);
+    $this->assertSame(0.0, $markers[0]['longitude']);
+    $this->assertSame(-1, $markers[2]['level_id']);
+    foreach ($markers as $marker) {
+      $this->assertSame('Forseti', $marker['world_id']);
+      foreach (range(5, 13) as $resolution) {
+        $this->assertSame(
+          H3SpatialHelper::latLngToH3Index($marker['latitude'], $marker['longitude'], $resolution),
+          $marker['h3_indexes'][$resolution],
+        );
+      }
+    }
+  }
+
 }

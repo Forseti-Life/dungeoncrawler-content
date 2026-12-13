@@ -46,6 +46,12 @@ Highest density uses the current filters and fits the native hex, updating
 zoom without changing H3 resolution. The console prints the version on every
 initialization and logs both layer counts and the current render state.
 
+North Pole and Absalom published districts have gold pin/label annotations
+at their stored origins, filtered by world and level. Districts of the same
+family within one selected-resolution H3 cell share a badge; hover the badge
+for the individual names. This noninteractive annotation layer does not change
+storyline counts or geographic placement.
+
 Focused globe checks:
 `./vendor/bin/phpunit tests/src/Unit/Controller/WorldControllerDensityTest.php`
 and `WORLD_GLOBE_URL=https://dungeoncrawler.forseti.life/world node --test tests/browser/world-storyline-globe.test.cjs`.

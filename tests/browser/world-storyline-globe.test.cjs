@@ -60,6 +60,13 @@ test('native H3 caps, picking and selectors on the deployed globe', { skip: !url
     assert.equal(await control('resolution').inputValue(), '7');
     assert.equal(await page.locator('.world-storyline-globe__toolbar select').count(), 4);
     assert.equal(await page.locator('.world-storyline-globe__toolbar button').count(), 1);
+    const markerNames = await page.evaluate(() => window.testGlobe.htmlElementsData().flatMap((marker) => marker.districts.map((district) => district.name)));
+    assert.ok(markerNames.includes('North Pole District'));
+    assert.ok(markerNames.includes('Absalom City'));
+    assert.ok(!markerNames.includes('Absalom Sewer District'));
+    assert.ok(await page.evaluate(() => window.testGlobe.htmlElementsData().every((marker) => marker.world_id === 'Forseti' && marker.level_id === 0)));
+    await page.waitForFunction(() => [...document.querySelectorAll('.world-storyline-globe__district-label')]
+      .some((label) => label.textContent === 'Absalom City' && label.getBoundingClientRect().width > 0));
 
     const inspect = async () => page.evaluate(() => {
       const globe = window.testGlobe;
@@ -136,6 +143,9 @@ test('native H3 caps, picking and selectors on the deployed globe', { skip: !url
     await control('resolution').selectOption('7');
     await control('level').selectOption('-1');
     await settle();
+    const undergroundNames = await page.evaluate(() => window.testGlobe.htmlElementsData().flatMap((marker) => marker.districts.map((district) => district.name)));
+    assert.ok(undergroundNames.includes('Absalom Sewer District'));
+    assert.ok(!undergroundNames.includes('North Pole District'));
     assert.match(await control('details').innerText(), /Select a hex/);
     assert.ok(await page.evaluate(() => window.testGlobe.polygonsData().every((feature) => (
       feature.properties.count === (feature.properties.worlds.Forseti?.['-1']?.count || 0)
@@ -156,8 +166,25 @@ test('native H3 caps, picking and selectors on the deployed globe', { skip: !url
     const polarPixels = await inspect();
     await page.screenshot({ path: '/tmp/world-globe-verified-polar.png' });
     assert.ok(polarPixels.blueRatio > 0.001 && polarPixels.blueRatio < 0.3, JSON.stringify(polarPixels));
+    assert.ok(await page.evaluate(() => [...document.querySelectorAll('[data-district-family="North Pole"]')]
+      .some((marker) => marker.style.display !== 'none' && marker.querySelector('.world-storyline-globe__district-label').textContent.startsWith('North Pole'))));
+    await page.evaluate(() => {
+      const globe = window.testGlobe;
+      const marker = globe.htmlElementsData().find((item) => item.family === 'Absalom' && item.latitude > 39 && item.districts.length > 1);
+      globe.pointOfView({ lat: marker.latitude, lng: marker.longitude, altitude: 0.0018 }, 0);
+    });
+    await settle();
+    assert.ok(await page.evaluate(() => [...document.querySelectorAll('[data-district-family="Absalom"] .world-storyline-globe__district-label')]
+      .some((label) => {
+        const box = label.getBoundingClientRect();
+        return label.textContent.includes('districts') && label.title.includes('Absalom Docks') &&
+          box.x >= 0 && box.y >= 0 && box.right <= window.innerWidth && box.bottom <= window.innerHeight;
+      })));
+    await page.mouse.move(20, 20);
+    await page.screenshot({ path: '/tmp/world-globe-verified-absalom.png' });
     await control('world').selectOption('Browser fixture');
     await settle();
+    assert.equal(await page.evaluate(() => window.testGlobe.htmlElementsData().length), 0);
     assert.equal(await control('level').inputValue(), '2');
     assert.equal(await control('level').locator('option').count(), 1);
     assert.match(await control('summary').innerText(), /1 occupied hexes · 1 unique storylines/);
@@ -171,7 +198,7 @@ test('native H3 caps, picking and selectors on the deployed globe', { skip: !url
     await page.mouse.move(20, 20);
     await page.screenshot({ path: '/tmp/world-globe-verified-default.png' });
     assert.equal(requests, 1, 'Selector changes must reuse the fetched payload');
-    assert.ok(versions.some((version) => version.includes('20261213.8')));
+    assert.ok(versions.some((version) => version.includes('20261213.9')));
     assert.deepEqual(errors, []);
   }
   finally {

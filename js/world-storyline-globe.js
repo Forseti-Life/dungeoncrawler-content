@@ -1,7 +1,7 @@
 (function (Drupal, drupalSettings, once) {
   'use strict';
 
-  const UI_VERSION = 'world-storyline-globe-20261213.8';
+  const UI_VERSION = 'world-storyline-globe-20261213.9';
   const EMPTY_COLOR = '#73777d';
   const COLORS = ['#9bd5ff', '#65b9f5', '#3f9be5', '#247ac9', '#155ca7', '#0c3f7d'];
   const ZOOM_ALTITUDES = Array.from({ length: 16 }, (_, index) => 2.8 * (0.35 ** index));
@@ -23,7 +23,7 @@
       const roots = [...context.querySelectorAll('[data-world-storyline-globe]')];
       if (context instanceof Element && context.matches('[data-world-storyline-globe]')) roots.push(context);
       once('world-storyline-globe', roots).forEach((root) => {
-        console.info('[world-storyline-globe]', UI_VERSION, { polygonLayers: 1, outlineLayers: 1 });
+        console.info('[world-storyline-globe]', UI_VERSION, { polygonLayers: 1, outlineLayers: 1, markerLayers: 1 });
         const settings = drupalSettings.dungeoncrawlerWorldStorylineGlobe;
         const element = (name) => {
           const result = root.querySelector(`[data-world-storyline-${name}]`);
@@ -97,10 +97,22 @@
           });
           const occupied = features.filter((feature) => feature.properties.count > 0);
           const maximum = Math.max(1, ...occupied.map((feature) => feature.properties.count));
+          const markerGroups = new Map();
+          payload.district_markers.filter((marker) => (
+            marker.world_id === selectedWorld && marker.level_id === selectedLevel
+          )).forEach((marker) => {
+            const key = `${marker.family}:${marker.h3_indexes[String(resolution)]}`;
+            if (!markerGroups.has(key)) markerGroups.set(key, { ...marker, districts: [] });
+            markerGroups.get(key).districts.push(marker);
+          });
+          const markers = [...markerGroups.values()].map((marker) => ({
+            ...marker,
+            label: marker.districts.length === 1 ? marker.name : `${marker.family} · ${marker.districts.length} districts`,
+          }));
           globe.polygonCapColor((feature) => {
             const count = feature.properties.count;
             return count === 0 ? EMPTY_COLOR : COLORS[Math.min(5, Math.ceil(count / maximum * 6) - 1)];
-          }).polygonsData(features).pathsData(features);
+          }).polygonsData(features).pathsData(features).htmlElementsData(markers);
           highestDensity.disabled = occupied.length === 0;
           const total = payload.world_storyline_counts[selectedWorld][String(selectedLevel)];
           selectionSummary = `${selectedWorld} · Level ${selectedLevel} · H3 R${resolution} · ${occupied.length} occupied hexes · ${total} unique storylines`;
@@ -116,7 +128,8 @@
           });
           console.info('[world-storyline-globe]', UI_VERSION, {
             world: selectedWorld, level: selectedLevel, resolution,
-            polygonLayers: 1, outlineLayers: 1, polygons: features.length, occupiedCells: occupied.length,
+            polygonLayers: 1, outlineLayers: 1, markerLayers: 1, markerGroups: markers.length,
+            polygons: features.length, occupiedCells: occupied.length,
           });
         };
         const focusHighestDensity = () => {
@@ -177,6 +190,22 @@
               .pathStroke(1.2)
               .pathTransitionDuration(0)
               .pointerEventsFilter((object) => object.__globeObjType !== 'path')
+              .htmlLat((marker) => marker.latitude)
+              .htmlLng((marker) => marker.longitude)
+              .htmlAltitude(0.0000003)
+              .htmlElement((marker) => {
+                const element = document.createElement('div');
+                element.className = 'world-storyline-globe__district-marker';
+                element.dataset.districtFamily = marker.family;
+                const pin = document.createElement('span');
+                pin.className = 'world-storyline-globe__district-pin';
+                const label = document.createElement('span');
+                label.className = 'world-storyline-globe__district-label';
+                label.textContent = marker.label;
+                label.title = marker.districts.map((district) => district.name).join('\n');
+                element.append(pin, label);
+                return element;
+              })
               .polygonLabel((feature) => `${feature.properties.count} storylines · R${resolution}<br>${feature.properties.h3_index}`)
               .onPolygonClick(showDetails)
               .onGlobeClick(clearDetails)

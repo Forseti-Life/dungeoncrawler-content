@@ -321,10 +321,36 @@ class WorldController extends ControllerBase {
       }
       $districts[$dungeon_id] = [
         'dungeon_id' => $dungeon_id,
+        'name' => (string) ($payload['name'] ?? ''),
         'latitude' => (float) $origin['latitude'],
         'longitude' => (float) $origin['longitude'],
         'world_id' => trim((string) ($metadata['world_id'] ?? '')),
         'level_id' => (int) ($metadata['level_id'] ?? 0),
+      ];
+    }
+
+    $district_markers = [];
+    foreach ($districts as $district) {
+      if (!preg_match('/^(North\s*Pole|Absalom)\b/i', $district['name'], $match)) {
+        continue;
+      }
+      $indexes = [];
+      foreach (range(5, 13) as $resolution) {
+        $indexes[$resolution] = H3SpatialHelper::latLngToH3Index(
+          $district['latitude'],
+          $district['longitude'],
+          $resolution,
+        );
+      }
+      $district_markers[] = [
+        'dungeon_id' => $district['dungeon_id'],
+        'name' => preg_replace('/^North\s*Pole/i', 'North Pole', $district['name']),
+        'family' => strcasecmp($match[1], 'Absalom') === 0 ? 'Absalom' : 'North Pole',
+        'world_id' => $district['world_id'] !== '' ? $district['world_id'] : 'default',
+        'level_id' => $district['level_id'],
+        'latitude' => $district['latitude'],
+        'longitude' => $district['longitude'],
+        'h3_indexes' => $indexes,
       ];
     }
 
@@ -551,6 +577,7 @@ class WorldController extends ControllerBase {
       'maximum_resolution' => 13,
       'storyline_count' => count($storyline_rows),
       'district_count' => count($districts),
+      'district_markers' => $district_markers,
       'available_worlds' => $available_worlds,
       'default_world' => $default_world,
       'world_levels' => $world_levels,
