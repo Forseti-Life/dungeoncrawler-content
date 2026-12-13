@@ -27,6 +27,31 @@ Legacy combat mutation endpoints under `/api/combat/*` are non-canonical support
 
 ### Native H3 Location and Layer Edges
 
+The public `/world` storyline globe aggregates published district origins
+at H3 R5-R13. Its single polygon layer uses native H3 boundaries: the API
+preserves counterclockwise GeoJSON rings, and the Globe.gl adapter reverses
+them for D3's clockwise spherical convention. Gray means no storyline entry;
+only positive selected-world/level counts are blue. No polar display markers
+or globe-sized polygon extrusions are used. One noninteractive perimeter
+layer draws the same boundaries at a scale-safe altitude, rather than using
+Globe.gl's fixed-height strokes above the camera at fine zoom.
+
+Rendering order is World -> available Level -> H3 feature projection ->
+replace the polygon and perimeter layers -> update counts, legend and details.
+Defaults are Forseti, Level 0 and R7; initial highest-density framing selects
+numeric zoom 8 for the current R7 hotspot. World/Level/H3 changes redraw from
+the one fetched payload without page reloads or moving the camera. Zoom 1-16
+changes only camera altitude; wheel zoom synchronizes its nearest number.
+Highest density uses the current filters and fits the native hex, updating
+zoom without changing H3 resolution. The console prints the version on every
+initialization and logs both layer counts and the current render state.
+
+Focused globe checks:
+`./vendor/bin/phpunit tests/src/Unit/Controller/WorldControllerDensityTest.php`
+and `WORLD_GLOBE_URL=https://dungeoncrawler.forseti.life/world node --test tests/browser/world-storyline-globe.test.cjs`.
+The opt-in browser test checks rendered pixels, native-cell picking, resolution
+replacement, level filtering, numeric zoom, polar coverage and console errors.
+
 Every map-placed campaign object is keyed by campaign/world, signed level, and
 H3 R14 cell. Room IDs and local q/r values are projections used for content and
 rendering, not movement identity. Runtime streaming remains an actor-centered

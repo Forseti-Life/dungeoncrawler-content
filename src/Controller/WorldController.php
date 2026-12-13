@@ -86,7 +86,6 @@ class WorldController extends ControllerBase {
           </label>
           <label>H3 resolution
             <select data-world-storyline-resolution>
-              <option value="auto">Auto</option>
               <option value="5">R5</option>
               <option value="6">R6</option>
               <option value="7" selected>R7</option>
@@ -98,10 +97,8 @@ class WorldController extends ControllerBase {
               <option value="13">R13</option>
             </select>
           </label>
-          <output class="world-storyline-globe__level" data-world-storyline-h3-level aria-live="polite">H3 R7 · Manual</output>
           <label>Zoom
             <select data-world-storyline-zoom>
-              <option value="auto" selected>TBD</option>
               <option value="1">1</option>
               <option value="2">2</option>
               <option value="3">3</option>
@@ -109,7 +106,15 @@ class WorldController extends ControllerBase {
               <option value="5">5</option>
               <option value="6">6</option>
               <option value="7">7</option>
-              <option value="8">8</option>
+              <option value="8" selected>8</option>
+              <option value="9">9</option>
+              <option value="10">10</option>
+              <option value="11">11</option>
+              <option value="12">12</option>
+              <option value="13">13</option>
+              <option value="14">14</option>
+              <option value="15">15</option>
+              <option value="16">16</option>
             </select>
           </label>
           <div class="world-storyline-globe__actions" role="group" aria-label="Globe view controls">
@@ -133,7 +138,7 @@ class WorldController extends ControllerBase {
         </aside>',
       ],
       'hint' => [
-        '#markup' => '<p class="world-storyline-globe__hint">Drag to rotate · scroll or use buttons to zoom · finer H3 resolutions reveal more precise district locations</p>',
+        '#markup' => '<p class="world-storyline-globe__hint">Drag to rotate · scroll or select a zoom number · H3 resolution changes hex size, not camera zoom · Highest density centers the current selection</p>',
       ],
     ];
 
@@ -408,20 +413,15 @@ class WorldController extends ControllerBase {
       $features = [];
       foreach ($entries as $entry) {
         $center = H3SpatialHelper::h3CellCenter($entry['h3_index']);
-        $polar_marker = abs($center['latitude']) > 85.0;
-        $boundary = $polar_marker
-          ? $this->polarMarkerBoundary($center, (int) $entry['resolution'])
-          : array_map(
-            static function (array $vertex) use ($center): array {
-              $longitude = rad2deg($vertex['longitude_radians']);
-              $delta = fmod($longitude - $center['longitude'] + 540.0, 360.0) - 180.0;
-              return [
-                $center['longitude'] + $delta,
-                rad2deg($vertex['latitude_radians']),
-              ];
-            },
-            H3SpatialHelper::h3CellBoundary($entry['h3_index']),
-          );
+        $boundary = array_map(
+          static function (array $vertex): array {
+            return [
+              rad2deg($vertex['longitude_radians']),
+              rad2deg($vertex['latitude_radians']),
+            ];
+          },
+          H3SpatialHelper::h3CellBoundary($entry['h3_index']),
+        );
         if ($boundary !== []) {
           $boundary[] = $boundary[0];
         }
@@ -483,7 +483,6 @@ class WorldController extends ControllerBase {
           'properties' => [
             'h3_index' => $entry['h3_index'],
             'resolution' => $entry['resolution'],
-            'polar_marker' => $polar_marker,
             'count' => count($storylines),
             'district_count' => count($district_list),
             'center' => $center,
@@ -559,29 +558,6 @@ class WorldController extends ControllerBase {
       'world_storyline_counts' => $world_storyline_counts,
       'resolutions' => $resolutions,
     ];
-  }
-
-  /**
-   * A compact six-sided display marker for H3 cells around a geographic pole.
-   *
-   * Globe polygon triangulation cannot safely render an H3 boundary that
-   * intentionally surrounds the pole and crosses every longitude. The marker
-   * keeps the canonical center and identity while avoiding a globe-spanning
-   * fill; nonpolar cells continue to use exact H3 boundaries.
-   */
-  private function polarMarkerBoundary(array $center, int $resolution): array {
-    $scale = max(0.0, $resolution - 5);
-    $latitude_radius = max(0.002, 0.08 * (0.7 ** $scale));
-    $longitude_radius = max(0.01, 0.35 * (0.7 ** $scale));
-    $boundary = [];
-    for ($point = 0; $point < 6; $point++) {
-      $angle = ($point * M_PI / 3.0) - (M_PI / 6.0);
-      $boundary[] = [
-        $center['longitude'] + cos($angle) * $longitude_radius,
-        max(-89.999, min(89.999, $center['latitude'] + sin($angle) * $latitude_radius)),
-      ];
-    }
-    return $boundary;
   }
 
   /**

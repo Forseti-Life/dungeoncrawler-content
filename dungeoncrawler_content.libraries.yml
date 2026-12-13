@@ -467,7 +467,7 @@ globe-gl:
     https://unpkg.com/globe.gl@2.41.0/dist/globe.gl.min.js: { type: external, minified: true }
 
 world-storyline-globe:
-  version: 20261213-world-level-3
+  version: 20261213-world-globe-8
   css:
     theme:
       css/world-storyline-globe.css: {}
@@ -476,6 +476,7 @@ world-storyline-globe:
   dependencies:
     - dungeoncrawler_content/globe-gl
     - core/drupal
+    - core/drupalSettings
     - core/once
 
 dungeoncrawler_roadmap:

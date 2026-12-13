@@ -4,6 +4,7 @@ namespace Drupal\Tests\dungeoncrawler_content\Unit\Controller;
 
 use Drupal\dungeoncrawler_content\Controller\WorldController;
 use Drupal\dungeoncrawler_content\Service\GeneratedImageRepository;
+use Drupal\dungeoncrawler_content\Support\H3SpatialHelper;
 use Drupal\Tests\UnitTestCase;
 
 /**
@@ -89,7 +90,7 @@ class WorldControllerDensityTest extends UnitTestCase {
     }
   }
 
-  public function testPolarH3BoundariesStayLocallyUnwrapped(): void {
+  public function testPolarH3BoundariesPreserveNativeGeometry(): void {
     $controller = new class($this->createMock(GeneratedImageRepository::class)) extends WorldController {
       public function buildDensity(array $storylines, array $districts): array {
         return $this->buildStorylineDensityPayload($storylines, $districts);
@@ -113,9 +114,15 @@ class WorldControllerDensityTest extends UnitTestCase {
       ], JSON_THROW_ON_ERROR),
     ]]);
 
-    foreach ($payload['resolutions']['7']['features'] as $feature) {
-      $longitudes = array_column($feature['geometry']['coordinates'][0], 0);
-      $this->assertLessThan(180.0, max($longitudes) - min($longitudes));
+    foreach ($payload['resolutions'] as $data) {
+      foreach ($data['features'] as $feature) {
+        $native = array_map(static fn(array $vertex): array => [
+          rad2deg($vertex['longitude_radians']),
+          rad2deg($vertex['latitude_radians']),
+        ], H3SpatialHelper::h3CellBoundary($feature['properties']['h3_index']));
+        $native[] = $native[0];
+        $this->assertSame($native, $feature['geometry']['coordinates'][0]);
+      }
     }
   }
 
