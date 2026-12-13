@@ -126,6 +126,17 @@ class WorldController extends ControllerBase {
       'summary' => [
         '#markup' => '<div class="world-storyline-globe__summary" data-world-storyline-summary aria-live="polite">Loading canonical storyline locations…</div>',
       ],
+      'coverage' => [
+        '#markup' => '<section class="world-storyline-globe__coverage">
+          <div data-world-storyline-coverage aria-live="polite">Loading H3 database coverage…</div>
+          <p>Database-wide distinct cells across all worlds and levels. Represented cells include parents of finer stored cells; this measures cell presence, not complete terrain or surface-area coverage.</p>
+          <div class="world-storyline-globe__coverage-table"><table data-world-storyline-coverage-table>
+            <caption>Database coverage at every H3 resolution</caption>
+            <thead><tr><th scope="col">Resolution</th><th scope="col">Globe cells</th><th scope="col">Stored cells</th><th scope="col">Represented cells</th><th scope="col">Cell coverage</th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+        </section>',
+      ],
       'canvas' => [
         '#markup' => '<div class="world-storyline-globe__canvas" data-world-storyline-canvas aria-label="Interactive 3D globe showing storyline or placed-object density"></div>',
       ],
@@ -300,7 +311,19 @@ class WorldController extends ControllerBase {
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
 
-    $response = new JsonResponse($this->buildStorylineDensityPayload($storyline_rows, $district_rows));
+    $stored_cells = $this->database->select('dungeoncrawler_content_h3_room_cells', 'h')
+      ->fields('h', ['h3_index', 'h3_resolution'])
+      ->distinct()
+      ->execute();
+    $payload = $this->buildStorylineDensityPayload($storyline_rows, $district_rows);
+    $payload['resolution_coverage'] = H3SpatialHelper::resolutionCoverageInventory(
+      (static function () use ($stored_cells): \Generator {
+        while (($row = $stored_cells->fetchAssoc()) !== FALSE) {
+          yield $row;
+        }
+      })(),
+    );
+    $response = new JsonResponse($payload);
     $response->headers->set('Cache-Control', 'public, max-age=300');
     return $response;
   }

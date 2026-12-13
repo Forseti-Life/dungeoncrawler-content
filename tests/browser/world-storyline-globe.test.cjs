@@ -11,6 +11,7 @@ test('native H3 caps, picking and selectors on the deployed globe', { skip: !url
     const errors = [];
     const versions = [];
     let requests = 0;
+    let inventory;
     page.on('pageerror', (error) => errors.push(error.message));
     page.on('console', (message) => {
       if (message.type() === 'error') errors.push(message.text());
@@ -39,6 +40,7 @@ test('native H3 caps, picking and selectors on the deployed globe', { skip: !url
     await page.route('**/api/world/storyline-density*', async (route) => {
       const response = await route.fetch();
       const payload = await response.json();
+      inventory = payload.resolution_coverage;
       // An original browser-only world exercises selection without writing live records.
       payload.available_worlds.push('Browser fixture');
       payload.world_levels['Browser fixture'] = [2];
@@ -61,6 +63,14 @@ test('native H3 caps, picking and selectors on the deployed globe', { skip: !url
     assert.equal(await control('resolution').inputValue(), '7');
     assert.equal(await page.locator('.world-storyline-globe__toolbar select').count(), 4);
     assert.equal(await page.locator('.world-storyline-globe__toolbar button').count(), 1);
+    assert.equal(await control('coverage-table').locator('tbody tr').count(), 16);
+    for (const value of Object.values(inventory)) {
+      const cells = await control('coverage-table').locator(`[data-h3-resolution="${value.resolution}"]`).locator('th, td').allTextContents();
+      assert.equal(cells[1], value.globe_cell_count.toLocaleString('en-US'));
+      assert.ok(cells[2].startsWith(value.database_cell_count.toLocaleString('en-US')));
+      assert.equal(cells[3], value.represented_cell_count.toLocaleString('en-US'));
+      assert.equal(cells[4], `${value.coverage_percent.toFixed(15)}%`);
+    }
     const markerNames = await page.evaluate(() => window.testGlobe.htmlElementsData().flatMap((marker) => marker.districts.map((district) => district.name)));
     assert.ok(markerNames.includes('North Pole District'));
     assert.ok(markerNames.includes('Absalom City'));
@@ -98,6 +108,7 @@ test('native H3 caps, picking and selectors on the deployed globe', { skip: !url
       await control('canvas').scrollIntoViewIfNeeded();
       const pixels = await inspect();
       assert.deepEqual(pixels.resolutions, [resolution]);
+      assert.match(await control('coverage').innerText(), new RegExp(`^R${resolution} globe:`));
       assert.ok(pixels.blueRatio > 0.001, `R${resolution}: missing blue hex ${JSON.stringify(pixels)}`);
       // Object hotspots can occupy several neighboring cells, unlike a single storyline-origin cap.
       assert.ok(pixels.blueRatio < (resolution === 14 ? 0.5 : 0.3), `R${resolution}: globe-spanning blue cap ${JSON.stringify(pixels)}`);
@@ -215,7 +226,7 @@ test('native H3 caps, picking and selectors on the deployed globe', { skip: !url
     await page.mouse.move(20, 20);
     await page.screenshot({ path: '/tmp/world-globe-verified-default.png' });
     assert.equal(requests, 1, 'Selector changes must reuse the fetched payload');
-    assert.ok(versions.some((version) => version.includes('20261213.10')));
+    assert.ok(versions.some((version) => version.includes('20261213.11')));
     assert.deepEqual(errors, []);
   }
   finally {

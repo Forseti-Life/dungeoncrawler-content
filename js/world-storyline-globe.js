@@ -1,7 +1,7 @@
 (function (Drupal, drupalSettings, once) {
   'use strict';
 
-  const UI_VERSION = 'world-storyline-globe-20261213.10';
+  const UI_VERSION = 'world-storyline-globe-20261213.11';
   const EMPTY_COLOR = '#73777d';
   const COLORS = ['#9bd5ff', '#65b9f5', '#3f9be5', '#247ac9', '#155ca7', '#0c3f7d'];
   const ZOOM_ALTITUDES = Array.from({ length: 16 }, (_, index) => 2.8 * (0.35 ** index));
@@ -37,6 +37,8 @@
         const zoomInput = element('zoom');
         const highestDensity = element('highest-density');
         const summary = element('summary');
+        const coverage = element('coverage');
+        const coverageTable = element('coverage-table');
         const legend = element('legend');
         const details = element('details');
         let globe;
@@ -48,6 +50,7 @@
         let view = { lat: 24, lng: -20, altitude: ZOOM_ALTITUDES[7] };
         let selectionSummary = '';
         const metric = () => resolution === 14 ? 'placed objects' : 'storylines';
+        const formatCoverage = (inventory) => `${inventory.coverage_percent.toFixed(15)}%`;
 
         const updateSummary = () => {
           if (globe) {
@@ -56,6 +59,10 @@
           }
           zoomInput.value = String(zoomNumber(view.altitude));
           summary.textContent = `${selectionSummary} · Zoom ≈ ${zoomInput.value}`;
+          if (payload) {
+            const inventory = payload.resolution_coverage[String(resolution)];
+            coverage.textContent = `R${resolution} globe: ${inventory.globe_cell_count.toLocaleString('en-US')} cells · Database: ${inventory.database_cell_count.toLocaleString('en-US')} stored · ${inventory.represented_cell_count.toLocaleString('en-US')} represented · Cell coverage: ${formatCoverage(inventory)}`;
+          }
         };
         const clearDetails = () => {
           details.textContent = `Select a hex to inspect its ${metric()}. Gray means no entry.`;
@@ -174,6 +181,27 @@
             const response = await fetch(settings.dataUrl, { headers: { Accept: 'application/json' } });
             if (!response.ok) throw new Error(`Density API returned HTTP ${response.status}`);
             payload = await response.json();
+            const body = coverageTable.querySelector('tbody');
+            Object.values(payload.resolution_coverage).forEach((inventory) => {
+              const row = document.createElement('tr');
+              row.dataset.h3Resolution = String(inventory.resolution);
+              [
+                `R${inventory.resolution}`,
+                inventory.globe_cell_count.toLocaleString('en-US'),
+                inventory.database_cell_count.toLocaleString('en-US'),
+                inventory.represented_cell_count.toLocaleString('en-US'),
+                formatCoverage(inventory),
+              ].forEach((value, index) => {
+                const cell = document.createElement(index === 0 ? 'th' : 'td');
+                if (index === 0) cell.scope = 'row';
+                cell.textContent = value;
+                row.append(cell);
+              });
+              if (inventory.excluded_index_count > 0) {
+                row.cells[2].append(document.createTextNode(` (${inventory.excluded_index_count} invalid/misclassified excluded)`));
+              }
+              body.append(row);
+            });
             selectedWorld = payload.default_world;
             worldInput.replaceChildren(...payload.available_worlds.map((value) => new Option(
               value, value, false, value === selectedWorld,

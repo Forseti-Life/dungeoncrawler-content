@@ -55,6 +55,7 @@ final class H3SpatialHelper {
          int isValidCell(H3Index h);
          int isPentagon(H3Index h);
          int getResolution(H3Index h);
+         H3Error getNumCells(int res, long long* out);
          H3Error cellToParent(H3Index h, int parentRes, H3Index* parent);
          H3Error cellToChildrenSize(H3Index h, int childRes, long long* out);
          H3Error cellToChildren(H3Index h, int childRes, H3Index* children);
@@ -211,6 +212,63 @@ final class H3SpatialHelper {
       throw new \InvalidArgumentException(sprintf('Expected a valid H3 cell, got "%s".', $h3_index));
     }
     return (int) $ffi->getResolution($cell[0]);
+  }
+
+  /**
+   * Count stored cells and their represented parent cells at every resolution.
+   */
+  public static function resolutionCoverageInventory(iterable $rows): array {
+    $ffi = self::getH3Ffi();
+    $stored = array_fill_keys(range(0, 15), []);
+    $excluded = array_fill_keys(range(0, 15), 0);
+    $seen = [];
+    foreach ($rows as $row) {
+      $resolution = filter_var($row['h3_resolution'] ?? NULL, FILTER_VALIDATE_INT);
+      $index = $row['h3_index'] ?? NULL;
+      if (!is_string($index) || $resolution === FALSE || $resolution < 0 || $resolution > 15) {
+        throw new \InvalidArgumentException('Stored H3 inventory requires index strings and resolutions 0-15.');
+      }
+      $normalized = strtolower(trim($index));
+      $key = $resolution . ':' . $normalized;
+      if (isset($seen[$key])) {
+        continue;
+      }
+      $seen[$key] = TRUE;
+      if (!preg_match('/^[0-9a-f]{1,16}$/D', $normalized)) {
+        $excluded[$resolution]++;
+        continue;
+      }
+      $cell = self::parseCanonicalH3Index($normalized);
+      if ($ffi->isValidCell($cell[0]) !== 1 || $ffi->getResolution($cell[0]) !== $resolution) {
+        $excluded[$resolution]++;
+        continue;
+      }
+      $stored[$resolution][$normalized] = TRUE;
+    }
+    $represented = $stored;
+    $inventory = [];
+    for ($resolution = 15; $resolution >= 0; $resolution--) {
+      if ($resolution < 15) {
+        foreach (array_keys($represented[$resolution + 1]) as $child) {
+          $represented[$resolution][self::h3CellParent($child, $resolution)] = TRUE;
+        }
+      }
+      $total = $ffi->new('long long[1]');
+      $error = (int) $ffi->getNumCells($resolution, $total);
+      if ($error !== 0 || (int) $total[0] <= 0) {
+        throw new \RuntimeException("libh3 getNumCells failed at resolution $resolution (error $error).");
+      }
+      $inventory[$resolution] = [
+        'resolution' => $resolution,
+        'globe_cell_count' => (int) $total[0],
+        'database_cell_count' => count($stored[$resolution]),
+        'represented_cell_count' => count($represented[$resolution]),
+        'excluded_index_count' => $excluded[$resolution],
+        'coverage_percent' => count($represented[$resolution]) / (int) $total[0] * 100,
+      ];
+    }
+    ksort($inventory, SORT_NUMERIC);
+    return $inventory;
   }
 
   /**

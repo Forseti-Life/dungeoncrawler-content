@@ -37,6 +37,13 @@ use object counts at R14. Details expose family totals, not object snapshots.
 Zero-object cells stay gray. No extra control or overlay layer is added.
 The R14 summary explicitly reports dataset-wide objects missing a geographic
 origin; these are not assigned invented coordinates or silently counted as mapped.
+The coverage table lists R0-R15 global cell totals from native libh3, distinct
+directly stored cells, represented cells and cell-count coverage percentage.
+Represented cells include deduplicated parents of finer stored cells, never
+invented children of coarser cells. Coverage is database-wide across worlds,
+levels and campaign copies, independent of visualization filters. Invalid or
+misclassified stored indexes are explicitly excluded and reported. A represented
+coarse cell means some data exists within it, not full terrain or exact area coverage.
 Its single polygon layer uses native H3 boundaries: the API
 preserves counterclockwise GeoJSON rings, and the Globe.gl adapter reverses
 them for D3's clockwise spherical convention. Gray means no storyline entry;
