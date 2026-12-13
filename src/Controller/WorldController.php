@@ -74,7 +74,7 @@ class WorldController extends ControllerBase {
       ],
       'toolbar' => [
         '#markup' => Markup::create('<div class="world-storyline-globe__toolbar">
-          <label>Resolution
+          <label>H3 resolution
             <select data-world-storyline-resolution>
               <option value="auto">Auto with zoom</option>
               <option value="5">R5 · continental</option>
@@ -88,7 +88,21 @@ class WorldController extends ControllerBase {
               <option value="13">R13 · local</option>
             </select>
           </label>
-          <output class="world-storyline-globe__level" data-world-storyline-level aria-live="polite">H3 R7 · Auto</output>
+          <output class="world-storyline-globe__level" data-world-storyline-h3-level aria-live="polite">H3 R7 · Auto</output>
+          <label>Zoom
+            <select data-world-storyline-zoom>
+              <option value="globe">Globe</option>
+              <option value="continent">Continent</option>
+              <option value="region">Region</option>
+              <option value="local">Local</option>
+              <option value="detail">Detail</option>
+            </select>
+          </label>
+          <label>World level
+            <select data-world-storyline-level>
+              <option value="0" selected>Level 0</option>
+            </select>
+          </label>
           <div class="world-storyline-globe__actions" role="group" aria-label="Globe view controls">
             <button type="button" data-world-storyline-zoom-in>Zoom in</button>
             <button type="button" data-world-storyline-zoom-out>Zoom out</button>
@@ -130,6 +144,7 @@ class WorldController extends ControllerBase {
           </div>
         </div>',
       ],
+
     ];
 
     $build['lore'] = [
@@ -303,6 +318,7 @@ class WorldController extends ControllerBase {
     }
 
     $aggregates = array_fill_keys(range(5, 13), []);
+    $level_storyline_ids = [];
     foreach ($storyline_rows as $storyline_row) {
       $template_id = trim((string) ($storyline_row['template_id'] ?? ''));
       $template_data = json_decode((string) ($storyline_row['template_data'] ?? ''), TRUE);
@@ -326,7 +342,9 @@ class WorldController extends ControllerBase {
             'h3_index' => $cell,
             'resolution' => $resolution,
             'storylines' => [],
+            'storylines_by_level' => [],
             'districts' => [],
+            'districts_by_level' => [],
             'world_ids' => [],
             'level_ids' => [],
           ];
@@ -334,11 +352,15 @@ class WorldController extends ControllerBase {
             'template_id' => $template_id,
             'name' => (string) ($storyline_row['name'] ?? $template_id),
           ];
+          $level_key = (string) $district['level_id'];
+          $entry['storylines_by_level'][$level_key][$template_id] = $entry['storylines'][$template_id];
           $entry['districts'][$dungeon_id] = [
             'dungeon_id' => $dungeon_id,
             'world_id' => $district['world_id'],
             'level_id' => $district['level_id'],
           ];
+          $entry['districts_by_level'][$level_key][$dungeon_id] = $entry['districts'][$dungeon_id];
+          $level_storyline_ids[$level_key][$template_id] = TRUE;
           if ($district['world_id'] !== '') {
             $entry['world_ids'][$district['world_id']] = TRUE;
           }
@@ -362,7 +384,9 @@ class WorldController extends ControllerBase {
             'h3_index' => $context_cell,
             'resolution' => $resolution,
             'storylines' => [],
+            'storylines_by_level' => [],
             'districts' => [],
+            'districts_by_level' => [],
             'world_ids' => [],
             'level_ids' => [],
           ];
@@ -390,6 +414,24 @@ class WorldController extends ControllerBase {
         }
         $storylines = array_values($entry['storylines']);
         $district_list = array_values($entry['districts']);
+        $levels = [];
+        $level_keys = array_values(array_unique(array_merge(
+          array_keys($entry['storylines_by_level']),
+          array_keys($entry['districts_by_level']),
+        )));
+        sort($level_keys, SORT_NUMERIC);
+        foreach ($level_keys as $level_key) {
+          $level_storylines = array_values($entry['storylines_by_level'][$level_key] ?? []);
+          $level_districts = array_values($entry['districts_by_level'][$level_key] ?? []);
+          usort($level_storylines, static fn(array $a, array $b): int => strcasecmp($a['name'], $b['name']));
+          usort($level_districts, static fn(array $a, array $b): int => strcmp($a['dungeon_id'], $b['dungeon_id']));
+          $levels[(string) $level_key] = [
+            'count' => count($level_storylines),
+            'district_count' => count($level_districts),
+            'storylines' => $level_storylines,
+            'districts' => $level_districts,
+          ];
+        }
         usort($storylines, static fn(array $a, array $b): int => strcasecmp($a['name'], $b['name']));
         usort($district_list, static fn(array $a, array $b): int => strcmp($a['dungeon_id'], $b['dungeon_id']));
         $features[] = [
@@ -407,6 +449,7 @@ class WorldController extends ControllerBase {
             'center' => $center,
             'storylines' => $storylines,
             'districts' => $district_list,
+            'levels' => $levels,
             'world_ids' => array_keys($entry['world_ids']),
             'level_ids' => array_map('intval', array_keys($entry['level_ids'])),
           ],
@@ -445,12 +488,22 @@ class WorldController extends ControllerBase {
       ];
     }
 
+    $available_levels = array_map('intval', array_keys($level_storyline_ids));
+    sort($available_levels, SORT_NUMERIC);
+    $level_storyline_counts = [];
+    foreach ($level_storyline_ids as $level_id => $storyline_ids) {
+      $level_storyline_counts[(string) $level_id] = count($storyline_ids);
+    }
+
     return [
       'generated_at' => time(),
       'minimum_resolution' => 5,
       'maximum_resolution' => 13,
       'storyline_count' => count($storyline_rows),
       'district_count' => count($districts),
+      'available_levels' => $available_levels,
+      'default_level' => in_array(0, $available_levels, TRUE) ? 0 : ($available_levels[0] ?? 0),
+      'level_storyline_counts' => $level_storyline_counts,
       'resolutions' => $resolutions,
     ];
   }

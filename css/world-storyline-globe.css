@@ -82,6 +82,45 @@
   gap: 0.45rem;
 }
 
+.world-storyline-globe__layers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  margin: 0 0 0.65rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid rgba(231, 189, 114, 0.18);
+  border-radius: 0.65rem;
+}
+
+.world-storyline-globe__layers legend {
+  float: none;
+  width: auto;
+  margin: 0 0 0.2rem;
+  color: rgba(255, 248, 230, 0.72);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.world-storyline-globe__layers button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  border: 1px solid rgba(231, 189, 114, 0.32);
+  border-radius: 0.45rem;
+  background: rgba(36, 122, 201, 0.14);
+  color: rgba(232, 238, 246, 0.82);
+  font-size: 0.82rem;
+  padding: 0.35rem 0.55rem;
+}
+
+.world-storyline-globe__layers button[aria-pressed="false"] {
+  background: rgba(81, 91, 103, 0.12);
+  color: rgba(232, 238, 246, 0.45);
+  text-decoration: line-through;
+}
+
 .world-storyline-globe__actions button {
   padding: 0.55rem 0.75rem;
 }
