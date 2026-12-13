@@ -131,7 +131,7 @@ class WorldController extends ControllerBase {
           <div data-world-storyline-coverage aria-live="polite">Loading H3 database coverage…</div>
           <p>Database-wide distinct cells across all worlds and levels. Represented cells include parents of finer stored cells; this measures cell presence, not complete terrain or surface-area coverage.</p>
           <div class="world-storyline-globe__coverage-table"><table data-world-storyline-coverage-table>
-            <caption>Database coverage at every H3 resolution</caption>
+            <caption>Database coverage at the selected H3 resolution</caption>
             <thead><tr><th scope="col">Resolution</th><th scope="col">Globe cells</th><th scope="col">Stored cells</th><th scope="col">Represented cells</th><th scope="col">Cell coverage</th></tr></thead>
             <tbody></tbody>
           </table></div>

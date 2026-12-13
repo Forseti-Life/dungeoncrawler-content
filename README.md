@@ -37,7 +37,9 @@ use object counts at R14. Details expose family totals, not object snapshots.
 Zero-object cells stay gray. No extra control or overlay layer is added.
 The R14 summary explicitly reports dataset-wide objects missing a geographic
 origin; these are not assigned invented coordinates or silently counted as mapped.
-The coverage table lists R0-R15 global cell totals from native libh3, distinct
+The API supplies R0-R15 inventory; the coverage table shows only the currently
+selected H3 resolution and replaces its row when that selection changes.
+It lists global cell totals from native libh3, distinct
 directly stored cells, represented cells and cell-count coverage percentage.
 Represented cells include deduplicated parents of finer stored cells, never
 invented children of coarser cells. Coverage is database-wide across worlds,
