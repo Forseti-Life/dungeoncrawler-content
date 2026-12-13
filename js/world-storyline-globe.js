@@ -2,14 +2,14 @@
   'use strict';
 
   const COLOR_STEPS = [
-    '#ffb3a7',
-    '#ff8b79',
-    '#f46252',
-    '#d9413a',
-    '#b92732',
-    '#841b2b',
+    '#9bd5ff',
+    '#65b9f5',
+    '#3f9be5',
+    '#247ac9',
+    '#155ca7',
+    '#0c3f7d',
   ];
-  const EMPTY_COLOR = '#244b6b';
+  const EMPTY_COLOR = '#515b67';
 
   const AUTO_RESOLUTIONS = [
     { altitude: 2.5, resolution: 5 },
@@ -93,7 +93,7 @@
             .polygonAltitude((feature) => 0.007 + (feature.properties.count / maximum) * 0.025)
             .polygonCapColor((feature) => colorForCount(feature.properties.count, maximum))
             .polygonSideColor((feature) => colorForCount(feature.properties.count, maximum))
-            .polygonStrokeColor(() => 'rgba(255, 244, 214, 0.72)')
+            .polygonStrokeColor(() => 'rgba(226, 238, 248, 0.92)')
             .polygonLabel((feature) => (
               `${feature.properties.count} storyline${feature.properties.count === 1 ? '' : 's'} · R${resolution}<br>` +
               feature.properties.h3_index
@@ -110,14 +110,14 @@
           const emptyItem = document.createElement('span');
           const emptySwatch = document.createElement('i');
           emptySwatch.style.backgroundColor = EMPTY_COLOR;
-          emptyItem.append(emptySwatch, document.createTextNode('0 storylines'));
+          emptyItem.append(emptySwatch, document.createTextNode('Gray: no entry'));
           legend.append(emptyItem);
           const occupiedItem = document.createElement('span');
           const occupiedSwatch = document.createElement('i');
           occupiedSwatch.style.background = `linear-gradient(90deg, ${COLOR_STEPS[0]}, ${COLOR_STEPS.at(-1)})`;
           occupiedItem.append(
             occupiedSwatch,
-            document.createTextNode(maximum === 1 ? '1 storyline' : `1–${maximum} storylines`),
+            document.createTextNode(maximum === 1 ? 'Blue: 1 storyline' : `Blue: 1–${maximum} storylines`),
           );
           legend.append(occupiedItem);
         };
