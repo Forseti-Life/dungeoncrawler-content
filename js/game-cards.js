@@ -26,7 +26,7 @@
  * rather than queried via client-side JavaScript.
  */
 
-(function ($, Drupal) {
+(function (Drupal, once) {
   'use strict';
 
   /**
@@ -45,14 +45,15 @@
       // Add enhanced rarity glow effect on hover for legendary items.
       // The .legendary-glow class is defined in css/game-cards.css
       // and provides an intensified golden glow effect.
-      $(context).find('.item-card--legendary').once('dc-legendary').each(function () {
-        $(this).on('mouseenter', function () {
-          $(this).addClass('legendary-glow');
-        }).on('mouseleave', function () {
-          $(this).removeClass('legendary-glow');
+      once('dc-legendary', '.item-card--legendary', context).forEach(function (card) {
+        card.addEventListener('mouseenter', function () {
+          card.classList.add('legendary-glow');
+        });
+        card.addEventListener('mouseleave', function () {
+          card.classList.remove('legendary-glow');
         });
       });
     }
   };
 
-})(jQuery, Drupal);
+})(Drupal, once);

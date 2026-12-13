@@ -13,6 +13,7 @@ game-cards:
   dependencies:
     - core/drupal
     - core/jquery
+    - core/once
 
 spellcatalogue:
   css:
