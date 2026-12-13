@@ -1,7 +1,7 @@
 (function (Drupal, drupalSettings) {
   'use strict';
 
-  const UI_VERSION = 'world-storyline-globe-20261213.5';
+  const UI_VERSION = 'world-storyline-globe-20261213.6';
   const COLOR_STEPS = [
     '#9bd5ff',
     '#65b9f5',
@@ -23,6 +23,16 @@
     { altitude: 0.06, resolution: 12 },
     { altitude: 0, resolution: 13 },
   ];
+  const ZOOM_ALTITUDES = {
+    1: 2.8,
+    2: 1.8,
+    3: 0.95,
+    4: 0.45,
+    5: 0.22,
+    6: 0.1,
+    7: 0.05,
+    8: 0.02,
+  };
 
   function colorForCount(count, maximum) {
     if (count <= 0) return EMPTY_COLOR;
@@ -55,18 +65,16 @@
         const canvas = root.querySelector('[data-world-storyline-canvas]');
         const resolutionInput = root.querySelector('[data-world-storyline-resolution]');
         const zoomInput = root.querySelector('[data-world-storyline-zoom]');
+        const worldInput = root.querySelector('[data-world-storyline-world]');
         const worldLevelInput = root.querySelector('[data-world-storyline-level]');
         const level = root.querySelector('[data-world-storyline-h3-level]');
         const summary = root.querySelector('[data-world-storyline-summary]');
         const legend = root.querySelector('[data-world-storyline-legend]');
         const details = root.querySelector('[data-world-storyline-details]');
-        const zoomIn = root.querySelector('[data-world-storyline-zoom-in]');
-        const zoomOut = root.querySelector('[data-world-storyline-zoom-out]');
         const highestDensity = root.querySelector('[data-world-storyline-highest-density]');
-        const reset = root.querySelector('[data-world-storyline-reset]');
         const controlsReady = [
-          canvas, resolutionInput, zoomInput, worldLevelInput, level, summary,
-          legend, details, zoomIn, zoomOut, highestDensity, reset,
+          canvas, resolutionInput, zoomInput, worldInput, worldLevelInput, level, summary,
+          legend, details, highestDensity,
         ].every(Boolean);
         if (!controlsReady) {
           console.warn('[world-storyline-globe]', UI_VERSION, JSON.stringify({
@@ -74,26 +82,23 @@
             canvas: Boolean(canvas),
             resolution: Boolean(resolutionInput),
             zoom: Boolean(zoomInput),
+            world: Boolean(worldInput),
             worldLevel: Boolean(worldLevelInput),
             h3Level: Boolean(level),
             summary: Boolean(summary),
             legend: Boolean(legend),
             details: Boolean(details),
-            zoomIn: Boolean(zoomIn),
-            zoomOut: Boolean(zoomOut),
             highestDensity: Boolean(highestDensity),
-            reset: Boolean(reset),
           }));
           if (root.dataset.worldStorylineGlobeInitialized === 'waiting') return;
           root.dataset.worldStorylineGlobeInitialized = 'waiting';
           const observer = new MutationObserver(() => {
             if (root.querySelectorAll(
               '[data-world-storyline-canvas], [data-world-storyline-resolution], [data-world-storyline-zoom], ' +
-              'select[data-world-storyline-level], [data-world-storyline-h3-level], ' +
+              'select[data-world-storyline-world], select[data-world-storyline-level], [data-world-storyline-h3-level], ' +
               '[data-world-storyline-summary], [data-world-storyline-legend], ' +
-              '[data-world-storyline-details], [data-world-storyline-zoom-in], [data-world-storyline-zoom-out], ' +
-              '[data-world-storyline-highest-density], [data-world-storyline-reset]'
-            ).length >= 12) {
+              '[data-world-storyline-details], [data-world-storyline-highest-density]'
+            ).length >= 10) {
               observer.disconnect();
               delete root.dataset.worldStorylineGlobeInitialized;
               Drupal.attachBehaviors(root);
@@ -114,6 +119,7 @@
         let globe = null;
         let payload = null;
         let resolution = 7;
+        let selectedWorld = 'Forseti';
         let worldLevel = 0;
         let automatic = true;
         let showContextLayer = true;
@@ -142,36 +148,41 @@
           details.append(list);
         };
 
+        const featureForSelection = (feature) => {
+          const data = feature.properties.worlds?.[selectedWorld]?.[String(worldLevel)] || {
+            count: 0,
+            district_count: 0,
+            storylines: [],
+            districts: [],
+          };
+          return {
+            ...feature,
+            properties: {
+              ...feature.properties,
+              count: Number(data.count || 0),
+              district_count: Number(data.district_count || 0),
+              storylines: data.storylines || [],
+              districts: data.districts || [],
+            },
+          };
+        };
+
+        const selectedFeatures = (data) => data.features.map(featureForSelection);
+
         const renderResolution = (nextResolution) => {
           if (!payload || !globe || !payload.resolutions[nextResolution]) return;
           resolution = nextResolution;
           if (level) level.textContent = `H3 R${resolution} · ${automatic ? 'Auto' : 'Manual'}`;
           const data = payload.resolutions[String(resolution)];
-          const levelKey = String(worldLevel);
-          const levelFeatures = data.features.map((feature) => {
-            const levelData = feature.properties.levels?.[levelKey] || {
-              count: 0,
-              district_count: 0,
-              storylines: [],
-              districts: [],
-            };
-            return {
-              ...feature,
-              properties: {
-                ...feature.properties,
-                count: Number(levelData.count || 0),
-                district_count: Number(levelData.district_count || 0),
-                storylines: levelData.storylines || [],
-                districts: levelData.districts || [],
-              },
-            };
-          });
+          const levelFeatures = selectedFeatures(data);
           const occupiedFeatures = levelFeatures.filter((feature) => feature.properties.count > 0);
           const visibleFeatures = levelFeatures.filter((feature) => (
             feature.properties.count > 0 ? showRecordLayer : showContextLayer
           ));
           const maximum = Math.max(1, ...occupiedFeatures.map((feature) => feature.properties.count));
-          const levelTotal = Number(payload.level_storyline_counts?.[levelKey] || 0);
+          const levelTotal = Number(
+            payload.world_storyline_counts?.[selectedWorld]?.[String(worldLevel)] || 0
+          );
           globe
             .polygonsData(visibleFeatures)
             .polygonGeoJsonGeometry((feature) => feature.geometry)
@@ -188,7 +199,7 @@
               feature.properties.h3_index
             ));
           const missing = Number(data.missing_storyline_count || 0);
-          summary.textContent = `Level ${worldLevel} · R${resolution} · ${occupiedFeatures.length.toLocaleString()} occupied hex${occupiedFeatures.length === 1 ? '' : 'es'} · ${levelTotal} unique storylines total`;
+          summary.textContent = `${selectedWorld} · Level ${worldLevel} · R${resolution} · ${occupiedFeatures.length.toLocaleString()} occupied hex${occupiedFeatures.length === 1 ? '' : 'es'} · ${levelTotal} unique storylines total`;
           console.info('[world-storyline-globe]', UI_VERSION, {
             resolution,
             automatic,
@@ -197,6 +208,7 @@
             visiblePolygons: visibleFeatures.length,
             occupiedCells: data.cell_count,
             selectedWorldLevel: worldLevel,
+            selectedWorld,
             occupiedLevelCells: occupiedFeatures.length,
             contextCells: data.display_cell_count - occupiedFeatures.length,
           });
@@ -230,19 +242,7 @@
         const focusHighestDensity = () => {
           if (!payload || !globe) return;
           const data = payload.resolutions[String(resolution)];
-          const candidates = data.features.map((feature) => {
-            const levelData = feature.properties.levels?.[String(worldLevel)] || { count: 0, storylines: [], districts: [], district_count: 0 };
-            return {
-              ...feature,
-              properties: {
-                ...feature.properties,
-                count: Number(levelData.count || 0),
-                district_count: Number(levelData.district_count || 0),
-                storylines: levelData.storylines || [],
-                districts: levelData.districts || [],
-              },
-            };
-          }).filter((feature) => feature.properties.count > 0);
+          const candidates = selectedFeatures(data).filter((feature) => feature.properties.count > 0);
           const feature = candidates.reduce((highest, candidate) => (
             !highest || candidate.properties.count > highest.properties.count ? candidate : highest
           ), null);
@@ -296,7 +296,16 @@
                 setAuto();
               });
             globe.globeMaterial().color.set(EMPTY_COLOR);
-            const levels = payload.available_levels || [0];
+            const worlds = payload.available_worlds || ['default'];
+            selectedWorld = worlds.includes('Forseti') ? 'Forseti' : (payload.default_world || worlds[0]);
+            worldInput.replaceChildren(...worlds.map((worldId) => {
+              const option = document.createElement('option');
+              option.value = worldId;
+              option.textContent = worldId;
+              option.selected = worldId === selectedWorld;
+              return option;
+            }));
+            const levels = payload.world_levels?.[selectedWorld] || [0];
             worldLevel = levels.includes(0) ? 0 : Number(payload.default_level || levels[0]);
             worldLevelInput.replaceChildren(...levels.map((levelId) => {
               const option = document.createElement('option');
@@ -327,44 +336,32 @@
           }
         });
         zoomInput.addEventListener('change', () => {
-          const altitude = {
-            globe: 2.8,
-            continent: 1.8,
-            region: 0.8,
-            local: 0.2,
-            detail: 0.06,
-          }[zoomInput.value];
+          const altitude = ZOOM_ALTITUDES[Number(zoomInput.value)];
           if (!globe || !Number.isFinite(altitude)) return;
           view.altitude = altitude;
           globe.pointOfView(view, 500);
           if (automatic) setAuto();
+        });
+        worldInput.addEventListener('change', () => {
+          selectedWorld = worldInput.value;
+          const levels = payload?.world_levels?.[selectedWorld] || [0];
+          worldLevel = levels.includes(0) ? 0 : levels[0];
+          worldLevelInput.replaceChildren(...levels.map((levelId) => {
+            const option = document.createElement('option');
+            option.value = String(levelId);
+            option.textContent = `Level ${levelId}`;
+            option.selected = Number(levelId) === worldLevel;
+            return option;
+          }));
+          renderResolution(resolution);
+          focusHighestDensity();
         });
         worldLevelInput.addEventListener('change', () => {
           worldLevel = Number(worldLevelInput.value);
           renderResolution(resolution);
           focusHighestDensity();
         });
-        zoomIn.addEventListener('click', () => {
-          if (!globe) return;
-          view.altitude = Math.max(0.012, view.altitude * 0.72);
-          globe.pointOfView(view, 350);
-          setAuto();
-        });
-        zoomOut.addEventListener('click', () => {
-          if (!globe) return;
-          view.altitude = Math.min(4, view.altitude * 1.4);
-          globe.pointOfView(view, 350);
-          setAuto();
-        });
         highestDensity.addEventListener('click', focusHighestDensity);
-        reset.addEventListener('click', () => {
-          if (!globe) return;
-          automatic = true;
-          resolutionInput.value = 'auto';
-          view = { lat: 24, lng: -20, altitude: 2.8 };
-          globe.pointOfView(view, 650);
-          setAuto();
-        });
         console.info('[world-storyline-globe]', UI_VERSION, {
           configuredLayerCount: 2,
           defaultResolution: resolution,
