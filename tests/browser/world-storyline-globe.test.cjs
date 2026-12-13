@@ -43,6 +43,7 @@ test('native H3 caps, picking and selectors on the deployed globe', { skip: !url
       payload.available_worlds.push('Browser fixture');
       payload.world_levels['Browser fixture'] = [2];
       payload.world_storyline_counts['Browser fixture'] = { 2: 1 };
+      payload.world_object_counts['Browser fixture'] = { 2: 0 };
       for (const data of Object.values(payload.resolutions)) {
         data.features[0].properties.worlds['Browser fixture'] = {
           2: { count: 1, storylines: [{ template_id: 'browser-fixture', name: 'Globe UI fixture' }] },
@@ -90,7 +91,7 @@ test('native H3 caps, picking and selectors on the deployed globe', { skip: !url
         resolutions: [...new Set(globe.polygonsData().map((feature) => feature.properties.resolution))],
       };
     });
-    for (const resolution of [5, 7, 13]) {
+    for (const resolution of [5, 7, 13, 14]) {
       await control('resolution').selectOption(String(resolution));
       await control('highest-density').click();
       await settle();
@@ -98,7 +99,8 @@ test('native H3 caps, picking and selectors on the deployed globe', { skip: !url
       const pixels = await inspect();
       assert.deepEqual(pixels.resolutions, [resolution]);
       assert.ok(pixels.blueRatio > 0.001, `R${resolution}: missing blue hex ${JSON.stringify(pixels)}`);
-      assert.ok(pixels.blueRatio < 0.3, `R${resolution}: globe-spanning blue cap ${JSON.stringify(pixels)}`);
+      // Object hotspots can occupy several neighboring cells, unlike a single storyline-origin cap.
+      assert.ok(pixels.blueRatio < (resolution === 14 ? 0.5 : 0.3), `R${resolution}: globe-spanning blue cap ${JSON.stringify(pixels)}`);
       assert.ok(pixels.grayRatio > 0.5, `R${resolution}: missing gray background ${JSON.stringify(pixels)}`);
       const points = await page.evaluate(() => {
         const globe = window.testGlobe;
@@ -135,7 +137,14 @@ test('native H3 caps, picking and selectors on the deployed globe', { skip: !url
       await page.waitForTimeout(200);
       await page.mouse.click(points.empty.x, points.empty.y);
       await page.waitForTimeout(100);
-      assert.match(await control('details').innerText(), /^0 storylines/);
+      assert.match(await control('details').innerText(), resolution === 14 ? /^0 placed objects/ : /^0 storylines/);
+      if (resolution === 14) {
+        assert.match(await control('summary').innerText(), /placed objects/);
+        assert.match(await control('legend').innerText(), /placed objects/);
+        assert.ok(await page.evaluate(() => window.testGlobe.polygonsData().every((feature) => (
+          feature.properties.count === (feature.properties.worlds.Forseti?.['0']?.object_count || 0)
+        ))));
+      }
       await page.screenshot({ path: `/tmp/world-globe-verified-r${resolution}.png` });
       console.log(`R${resolution}:`, pixels);
     }
@@ -150,6 +159,14 @@ test('native H3 caps, picking and selectors on the deployed globe', { skip: !url
     assert.ok(await page.evaluate(() => window.testGlobe.polygonsData().every((feature) => (
       feature.properties.count === (feature.properties.worlds.Forseti?.['-1']?.count || 0)
     ))));
+    await control('resolution').selectOption('14');
+    await control('highest-density').click();
+    await settle();
+    assert.ok(await page.evaluate(() => window.testGlobe.polygonsData().every((feature) => (
+      feature.properties.count === (feature.properties.worlds.Forseti?.['-1']?.object_count || 0)
+    ))));
+    assert.match(await control('details').innerText(), /placed objects/);
+    await control('resolution').selectOption('7');
     await control('level').selectOption('0');
     await control('zoom').selectOption('1');
     await settle();
@@ -198,7 +215,7 @@ test('native H3 caps, picking and selectors on the deployed globe', { skip: !url
     await page.mouse.move(20, 20);
     await page.screenshot({ path: '/tmp/world-globe-verified-default.png' });
     assert.equal(requests, 1, 'Selector changes must reuse the fetched payload');
-    assert.ok(versions.some((version) => version.includes('20261213.9')));
+    assert.ok(versions.some((version) => version.includes('20261213.10')));
     assert.deepEqual(errors, []);
   }
   finally {

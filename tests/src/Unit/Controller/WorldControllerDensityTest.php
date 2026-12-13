@@ -64,7 +64,7 @@ class WorldControllerDensityTest extends UnitTestCase {
 
     $payload = $controller->buildDensity([$storyline_a, $storyline_b], [$district, $other_district]);
 
-    $this->assertSame(range(5, 13), array_map('intval', array_keys($payload['resolutions'])));
+    $this->assertSame(range(5, 14), array_map('intval', array_keys($payload['resolutions'])));
     $this->assertSame(2, $payload['storyline_count']);
     $this->assertSame(2, $payload['district_count']);
     foreach ($payload['resolutions'] as $resolution) {
@@ -161,13 +161,60 @@ class WorldControllerDensityTest extends UnitTestCase {
     $this->assertSame(-1, $markers[2]['level_id']);
     foreach ($markers as $marker) {
       $this->assertSame('Forseti', $marker['world_id']);
-      foreach (range(5, 13) as $resolution) {
+      foreach (range(5, 14) as $resolution) {
         $this->assertSame(
           H3SpatialHelper::latLngToH3Index($marker['latitude'], $marker['longitude'], $resolution),
           $marker['h3_indexes'][$resolution],
         );
       }
     }
+  }
+
+  public function testObjectHeatmapCountsAnchorsAndFiltersWorldAndLevel(): void {
+    $controller = new class($this->createMock(GeneratedImageRepository::class)) extends WorldController {
+      public function buildDensity(array $storylines, array $districts): array {
+        return $this->buildStorylineDensityPayload($storylines, $districts);
+      }
+    };
+    $origin = ['latitude' => 30.2674, 'longitude' => -97.7435];
+    $object = static fn(string $id, string $family): array => [
+      'instance_id' => $id,
+      'definition_ref' => ['family' => $family],
+      'anchor_hex' => ['q' => 2, 'r' => -1, 'h3_index_res14' => 'stale-embedded-index'],
+      'footprint' => [['q' => 0, 'r' => 0], ['q' => 1, 'r' => 0]],
+    ];
+    $rows = [];
+    foreach ([
+      ['surface', 'Forseti', 0, [$object('a', 'item'), $object('a', 'item'), $object('b', 'actor')]],
+      ['cave', 'Forseti', -1, [$object('a', 'item')]],
+      ['other', 'Other world', 0, [$object('a', 'obstacle')]],
+    ] as [$id, $world, $level, $objects]) {
+      $rows[] = ['dungeon_id' => $id, 'dungeon_data' => json_encode([
+        'kind' => 'district',
+        'metadata' => [
+          'h3_origin' => $origin, 'world_id' => $world, 'level_id' => $level,
+          'compiled_surface' => ['placements' => $objects],
+        ],
+      ], JSON_THROW_ON_ERROR)];
+    }
+    $rows[] = ['dungeon_id' => 'unlocated', 'dungeon_data' => json_encode([
+      'kind' => 'district', 'metadata' => ['compiled_surface' => ['placements' => [$object('missing', 'item')]]],
+    ], JSON_THROW_ON_ERROR)];
+    $payload = $controller->buildDensity([], $rows);
+    $cell = H3SpatialHelper::projectDungeonLevelCell('surface', 2, -1, 'district', $origin)['h3_index'];
+    $occupied = array_values(array_filter($payload['resolutions'][14]['features'],
+      static fn(array $feature): bool => $feature['properties']['h3_index'] === $cell));
+    $this->assertCount(1, $occupied);
+    $worlds = $occupied[0]['properties']['worlds'];
+    $this->assertSame(2, $worlds['Forseti'][0]['object_count']);
+    $this->assertSame(['item' => 1, 'actor' => 1], $worlds['Forseti'][0]['object_families']);
+    $this->assertSame(1, $worlds['Forseti'][-1]['object_count']);
+    $this->assertSame(1, $worlds['Other world'][0]['object_count']);
+    $this->assertSame(['Forseti' => [0 => 2, -1 => 1], 'Other world' => [0 => 1]], $payload['world_object_counts']);
+    $this->assertSame([-1, 0], $payload['world_levels']['Forseti']);
+    $this->assertGreaterThan(1, count($payload['resolutions'][14]['features']));
+    $this->assertSame([], $payload['resolutions'][13]['features']);
+    $this->assertSame(1, $payload['unlocated_object_count']);
   }
 
 }

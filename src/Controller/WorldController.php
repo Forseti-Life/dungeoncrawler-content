@@ -66,8 +66,8 @@ class WorldController extends ControllerBase {
         '#markup' => '<div class="world-storyline-globe__header">
           <div>
             <span class="world-storyline-globe__eyebrow">Canonical world density</span>
-            <h2>Storylines Across the World</h2>
-            <p>Rotate and zoom the globe, or choose an H3 resolution to compare where published storylines are concentrated.</p>
+            <h2>World Heatmaps</h2>
+            <p>Compare published storylines at R5–R13, or choose R14 to see placed-object density in the selected world and level.</p>
           </div>
           <a class="btn btn-outline-warning" href="' . Url::fromRoute('dungeoncrawler_content.storyline_management')->toString() . '">Open Storyline Library</a>
         </div>',
@@ -95,6 +95,7 @@ class WorldController extends ControllerBase {
               <option value="11">R11</option>
               <option value="12">R12</option>
               <option value="13">R13</option>
+              <option value="14">R14 · Placed objects</option>
             </select>
           </label>
           <label>Zoom
@@ -126,7 +127,7 @@ class WorldController extends ControllerBase {
         '#markup' => '<div class="world-storyline-globe__summary" data-world-storyline-summary aria-live="polite">Loading canonical storyline locations…</div>',
       ],
       'canvas' => [
-        '#markup' => '<div class="world-storyline-globe__canvas" data-world-storyline-canvas aria-label="Interactive 3D globe showing storyline density"></div>',
+        '#markup' => '<div class="world-storyline-globe__canvas" data-world-storyline-canvas aria-label="Interactive 3D globe showing storyline or placed-object density"></div>',
       ],
       'legend' => [
         '#markup' => '<div class="world-storyline-globe__legend" data-world-storyline-legend></div>',
@@ -138,7 +139,7 @@ class WorldController extends ControllerBase {
         </aside>',
       ],
       'hint' => [
-        '#markup' => '<p class="world-storyline-globe__hint">Drag to rotate · scroll or select a zoom number · H3 resolution changes hex size, not camera zoom · Highest density centers the current selection</p>',
+        '#markup' => '<p class="world-storyline-globe__hint">Drag to rotate · scroll or select a zoom number · R5–R13: storylines · R14: placed-object anchors · Highest density centers the current selection</p>',
       ],
     ];
 
@@ -305,10 +306,11 @@ class WorldController extends ControllerBase {
   }
 
   /**
-   * Aggregate canonical storyline district locations at H3 resolutions 5-13.
+   * Aggregate storyline origins at R5-R14 and placed-object anchors at R14.
    */
   protected function buildStorylineDensityPayload(array $storyline_rows, array $district_rows): array {
     $districts = [];
+    $unlocated_object_count = 0;
     foreach ($district_rows as $row) {
       $payload = json_decode((string) ($row['dungeon_data'] ?? ''), TRUE);
       $metadata = is_array($payload['metadata'] ?? NULL) ? $payload['metadata'] : [];
@@ -317,6 +319,9 @@ class WorldController extends ControllerBase {
       if ($dungeon_id === ''
         || !is_numeric($origin['latitude'] ?? NULL)
         || !is_numeric($origin['longitude'] ?? NULL)) {
+        $unlocated_object_count += count(array_unique(array_column(
+          (array) ($metadata['compiled_surface']['placements'] ?? []), 'instance_id',
+        )));
         continue;
       }
       $districts[$dungeon_id] = [
@@ -326,6 +331,7 @@ class WorldController extends ControllerBase {
         'longitude' => (float) $origin['longitude'],
         'world_id' => trim((string) ($metadata['world_id'] ?? '')),
         'level_id' => (int) ($metadata['level_id'] ?? 0),
+        'placements' => (array) ($metadata['compiled_surface']['placements'] ?? []),
       ];
     }
 
@@ -335,7 +341,7 @@ class WorldController extends ControllerBase {
         continue;
       }
       $indexes = [];
-      foreach (range(5, 13) as $resolution) {
+      foreach (range(5, 14) as $resolution) {
         $indexes[$resolution] = H3SpatialHelper::latLngToH3Index(
           $district['latitude'],
           $district['longitude'],
@@ -354,7 +360,7 @@ class WorldController extends ControllerBase {
       ];
     }
 
-    $aggregates = array_fill_keys(range(5, 13), []);
+    $aggregates = array_fill_keys(range(5, 14), []);
     $world_level_storyline_ids = [];
     foreach ($storyline_rows as $storyline_row) {
       $template_id = trim((string) ($storyline_row['template_id'] ?? ''));
@@ -368,7 +374,7 @@ class WorldController extends ControllerBase {
         if ($district === NULL) {
           continue;
         }
-        for ($resolution = 5; $resolution <= 13; $resolution++) {
+        for ($resolution = 5; $resolution <= 14; $resolution++) {
           $cell = H3SpatialHelper::latLngToH3Index(
             $district['latitude'],
             $district['longitude'],
@@ -409,6 +415,54 @@ class WorldController extends ControllerBase {
           $entry['level_ids'][(string) $district['level_id']] = TRUE;
           unset($entry);
         }
+      }
+    }
+
+    $world_object_counts = [];
+    foreach ($districts as $district) {
+      $world = $district['world_id'] !== '' ? $district['world_id'] : 'default';
+      $level = (string) $district['level_id'];
+      $world_level_storyline_ids[$world][$level] ??= [];
+      $world_object_counts[$world][$level] ??= 0;
+      $seen = [];
+      foreach ($district['placements'] as $placement) {
+        if (!is_array($placement) || !is_string($placement['instance_id'] ?? NULL)
+          || trim($placement['instance_id']) === ''
+          || !is_int($placement['anchor_hex']['q'] ?? NULL)
+          || !is_int($placement['anchor_hex']['r'] ?? NULL)
+          || !is_string($placement['definition_ref']['family'] ?? NULL)
+          || trim($placement['definition_ref']['family']) === '') {
+          throw new \RuntimeException('world_object_heatmap_placement_invalid:' . $district['dungeon_id']);
+        }
+        if (isset($seen[$placement['instance_id']])) {
+          continue;
+        }
+        $seen[$placement['instance_id']] = TRUE;
+        $cell = H3SpatialHelper::projectDungeonLevelCell(
+          $district['dungeon_id'],
+          $placement['anchor_hex']['q'],
+          $placement['anchor_hex']['r'],
+          'district',
+          ['latitude' => $district['latitude'], 'longitude' => $district['longitude']],
+        )['h3_index'];
+        $entry = &$aggregates[14][$cell];
+        $entry ??= [
+          'h3_index' => $cell,
+          'resolution' => 14,
+          'storylines' => [],
+          'storylines_by_level' => [],
+          'storylines_by_world_level' => [],
+          'districts' => [],
+          'districts_by_level' => [],
+          'districts_by_world_level' => [],
+          'world_ids' => [],
+          'level_ids' => [],
+        ];
+        $family = $placement['definition_ref']['family'];
+        $entry['objects_by_world_level'][$world][$level][$family] =
+          ($entry['objects_by_world_level'][$world][$level][$family] ?? 0) + 1;
+        $world_object_counts[$world][$level]++;
+        unset($entry);
       }
     }
 
@@ -475,6 +529,7 @@ class WorldController extends ControllerBase {
         $world_keys = array_values(array_unique(array_merge(
           array_keys($entry['storylines_by_world_level']),
           array_keys($entry['districts_by_world_level']),
+          array_keys($entry['objects_by_world_level'] ?? []),
         )));
         sort($world_keys, SORT_STRING);
         foreach ($world_keys as $world_key) {
@@ -482,6 +537,7 @@ class WorldController extends ControllerBase {
           $world_level_keys = array_values(array_unique(array_merge(
             array_keys($entry['storylines_by_world_level'][$world_key] ?? []),
             array_keys($entry['districts_by_world_level'][$world_key] ?? []),
+            array_keys($entry['objects_by_world_level'][$world_key] ?? []),
           )));
           sort($world_level_keys, SORT_NUMERIC);
           foreach ($world_level_keys as $world_level_key) {
@@ -494,6 +550,8 @@ class WorldController extends ControllerBase {
               'district_count' => count($world_districts),
               'storylines' => $world_storylines,
               'districts' => $world_districts,
+              'object_count' => array_sum($entry['objects_by_world_level'][$world_key][$world_level_key] ?? []),
+              'object_families' => $entry['objects_by_world_level'][$world_key][$world_level_key] ?? [],
             ];
           }
           $worlds[$world_key] = $world_levels;
@@ -573,8 +631,10 @@ class WorldController extends ControllerBase {
 
     return [
       'generated_at' => time(),
+      'world_object_counts' => $world_object_counts,
+      'unlocated_object_count' => $unlocated_object_count,
       'minimum_resolution' => 5,
-      'maximum_resolution' => 13,
+      'maximum_resolution' => 14,
       'storyline_count' => count($storyline_rows),
       'district_count' => count($districts),
       'district_markers' => $district_markers,

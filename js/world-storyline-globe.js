@@ -1,7 +1,7 @@
 (function (Drupal, drupalSettings, once) {
   'use strict';
 
-  const UI_VERSION = 'world-storyline-globe-20261213.9';
+  const UI_VERSION = 'world-storyline-globe-20261213.10';
   const EMPTY_COLOR = '#73777d';
   const COLORS = ['#9bd5ff', '#65b9f5', '#3f9be5', '#247ac9', '#155ca7', '#0c3f7d'];
   const ZOOM_ALTITUDES = Array.from({ length: 16 }, (_, index) => 2.8 * (0.35 ** index));
@@ -47,6 +47,7 @@
         let resolution = 7;
         let view = { lat: 24, lng: -20, altitude: ZOOM_ALTITUDES[7] };
         let selectionSummary = '';
+        const metric = () => resolution === 14 ? 'placed objects' : 'storylines';
 
         const updateSummary = () => {
           if (globe) {
@@ -57,13 +58,21 @@
           summary.textContent = `${selectionSummary} · Zoom ≈ ${zoomInput.value}`;
         };
         const clearDetails = () => {
-          details.textContent = 'Select a hex to inspect its storylines. Gray means no entry.';
+          details.textContent = `Select a hex to inspect its ${metric()}. Gray means no entry.`;
         };
         const showDetails = (feature) => {
           details.replaceChildren();
           const title = document.createElement('strong');
-          title.textContent = `${feature.properties.count} storylines · R${resolution} · ${feature.properties.h3_index}`;
+          title.textContent = `${feature.properties.count} ${metric()} · R${resolution} · ${feature.properties.h3_index}`;
           details.append(title);
+          if (resolution === 14) {
+            Object.entries(feature.properties.object_families).forEach(([family, count]) => {
+              const item = document.createElement('span');
+              item.textContent = `${family}: ${count}`;
+              details.append(item);
+            });
+            return;
+          }
           feature.properties.storylines.forEach((storyline) => {
             const link = document.createElement('a');
             const url = new URL(settings.explorerUrl, window.location.href);
@@ -90,8 +99,9 @@
               ...feature,
               properties: {
                 ...feature.properties,
-                count: selection ? selection.count : 0,
+                count: resolution === 14 ? (selection?.object_count || 0) : (selection?.count || 0),
                 storylines: selection ? selection.storylines : [],
+                object_families: selection?.object_families || {},
               },
             };
           });
@@ -114,12 +124,17 @@
             return count === 0 ? EMPTY_COLOR : COLORS[Math.min(5, Math.ceil(count / maximum * 6) - 1)];
           }).polygonsData(features).pathsData(features).htmlElementsData(markers);
           highestDensity.disabled = occupied.length === 0;
-          const total = payload.world_storyline_counts[selectedWorld][String(selectedLevel)];
-          selectionSummary = `${selectedWorld} · Level ${selectedLevel} · H3 R${resolution} · ${occupied.length} occupied hexes · ${total} unique storylines`;
+          const total = resolution === 14
+            ? payload.world_object_counts[selectedWorld][String(selectedLevel)]
+            : payload.world_storyline_counts[selectedWorld][String(selectedLevel)];
+          selectionSummary = `${selectedWorld} · Level ${selectedLevel} · H3 R${resolution} · ${occupied.length} occupied hexes · ${total} ${resolution === 14 ? 'placed objects' : 'unique storylines'}`;
+          if (resolution === 14 && payload.unlocated_object_count > 0) {
+            selectionSummary += ` · ${payload.unlocated_object_count} dataset-wide objects lack a geographic origin`;
+          }
           updateSummary();
           clearDetails();
           legend.replaceChildren();
-          [[EMPTY_COLOR, 'Gray: no entry'], [COLORS[5], `Blue: 1–${maximum} storylines`]].forEach(([color, label]) => {
+          [[EMPTY_COLOR, 'Gray: no entry'], [COLORS[5], `Blue: 1–${maximum} ${metric()}`]].forEach(([color, label]) => {
             const item = document.createElement('span');
             const swatch = document.createElement('i');
             swatch.style.backgroundColor = color;
@@ -206,7 +221,7 @@
                 element.append(pin, label);
                 return element;
               })
-              .polygonLabel((feature) => `${feature.properties.count} storylines · R${resolution}<br>${feature.properties.h3_index}`)
+              .polygonLabel((feature) => `${feature.properties.count} ${metric()} · R${resolution}<br>${feature.properties.h3_index}`)
               .onPolygonClick(showDetails)
               .onGlobeClick(clearDetails)
               .onZoom((nextView) => { view = nextView; updateSummary(); });

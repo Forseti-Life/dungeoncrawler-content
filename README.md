@@ -28,7 +28,16 @@ Legacy combat mutation endpoints under `/api/combat/*` are non-canonical support
 ### Native H3 Location and Layer Edges
 
 The public `/world` storyline globe aggregates published district origins
-at H3 R5-R13. Its single polygon layer uses native H3 boundaries: the API
+at H3 R5-R13. R14 switches the same layer to a placed-object anchor heatmap
+from published compiled district placements. Each instance counts once per
+district at its anchor, regardless of footprint size; positions are projected
+through the canonical native H3 world-plane helper, not stale embedded indexes.
+World/level filters, legend, hover, selection details and Highest density all
+use object counts at R14. Details expose family totals, not object snapshots.
+Zero-object cells stay gray. No extra control or overlay layer is added.
+The R14 summary explicitly reports dataset-wide objects missing a geographic
+origin; these are not assigned invented coordinates or silently counted as mapped.
+Its single polygon layer uses native H3 boundaries: the API
 preserves counterclockwise GeoJSON rings, and the Globe.gl adapter reverses
 them for D3's clockwise spherical convention. Gray means no storyline entry;
 only positive selected-world/level counts are blue. No polar display markers
