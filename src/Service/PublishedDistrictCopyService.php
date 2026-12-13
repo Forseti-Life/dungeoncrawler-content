@@ -21,12 +21,19 @@ final class PublishedDistrictCopyService {
     private readonly Connection $database,
     private readonly CanonicalRoomProjectionService $projection,
     private readonly QueueFactory $queueFactory,
+    private readonly InventoryManagementService $inventory,
   ) {}
 
   /**
-   * Canonical campaign-play identity for a published district.
+   * Campaign-owned storage identity; native H3 remains world/level qualified.
    */
-  public function runtimeDistrictId(array $package): string {
+  public function runtimeDistrictId(array $package, int $campaign_id): string {
+    if ($campaign_id <= 0 || !is_string($package['world_id'] ?? NULL)
+      || trim($package['world_id']) === '' || !is_int($package['level_id'] ?? NULL)
+      || !is_string($package['source_dungeon_id'] ?? NULL)
+      || trim($package['source_dungeon_id']) === '') {
+      throw new \InvalidArgumentException('published_district_copy_identity_requires_campaign_world_level_source');
+    }
     $entry_h3 = strtolower(trim((string) ($package['entry_h3_index_res14'] ?? '')));
     if ($entry_h3 === '') {
       throw new \RuntimeException('published_district_copy_entry_h3_invalid');
@@ -35,7 +42,13 @@ final class PublishedDistrictCopyService {
     if ($district_id === '') {
       throw new \RuntimeException('published_district_copy_district_h3_invalid');
     }
-    return strtolower($district_id);
+    $namespace = json_encode([
+      $campaign_id,
+      $package['world_id'],
+      $package['level_id'],
+      $package['source_dungeon_id'],
+    ], JSON_THROW_ON_ERROR);
+    return strtolower($district_id) . ':' . hash('sha256', $namespace);
   }
 
   /**
@@ -275,14 +288,14 @@ final class PublishedDistrictCopyService {
    *   Copied campaign district identities.
    */
   public function copyIntoCampaign(int $campaign_id, string $runtime_dungeon_id, array $package, int $timestamp): array {
-    $runtime_dungeon_id = $this->runtimeDistrictId($package);
+    $runtime_dungeon_id = $this->runtimeDistrictId($package, $campaign_id);
     if ($campaign_id <= 0) {
       throw new \InvalidArgumentException('published_district_copy_target_invalid');
     }
     $source_dungeon_id = (string) $package['source_dungeon_id'];
     $surface_id = $runtime_dungeon_id;
     $existing = $this->database->select('dc_campaign_maps', 'm')
-      ->fields('m', ['dungeon_id'])
+      ->fields('m', ['dungeon_id', 'source_dungeon_id', 'world_id', 'level_id'])
       ->condition('campaign_id', $campaign_id)
       ->condition('dungeon_id', $runtime_dungeon_id)
       ->range(0, 2)
@@ -296,6 +309,15 @@ final class PublishedDistrictCopyService {
       ));
     }
     if (count($existing) === 1) {
+      if ($existing[0]['source_dungeon_id'] !== $source_dungeon_id
+        || $existing[0]['world_id'] !== $package['world_id']
+        || (int) $existing[0]['level_id'] !== $package['level_id']) {
+        throw new \RuntimeException(sprintf(
+          'Campaign %d copied district %s does not match source %s world %s level %d.',
+          $campaign_id, $runtime_dungeon_id, $source_dungeon_id,
+          $package['world_id'], $package['level_id'],
+        ));
+      }
       $h3_count = (int) $this->database->select('dungeoncrawler_content_h3_room_cells', 'h')
         ->condition('dungeon_id', $runtime_dungeon_id)
         ->condition('room_id', $surface_id)
@@ -400,6 +422,7 @@ final class PublishedDistrictCopyService {
       (string) $package['entry_h3_index_res14'],
       $timestamp,
     );
+    $this->inventory->initializeRoomItems($campaign_id, $surface_id, (array) ($contents['items'] ?? []), TRUE);
 
     return [
       'runtime_dungeon_id' => $runtime_dungeon_id,
@@ -490,8 +513,9 @@ final class PublishedDistrictCopyService {
     $tuple_mode = FALSE;
     if (count($source_package_rows) === 1) {
       $source_package = json_decode((string) $source_package_rows[0]['package_payload'], TRUE, 512, JSON_THROW_ON_ERROR);
-      $source_district_id = $this->runtimeDistrictId($source_package);
-      $tuple_mode = $source_district_id === (string) $source_map['dungeon_id'];
+      $tuple_mode = ($source_package['world_id'] ?? NULL) === $source_map['world_id']
+        && ($source_package['level_id'] ?? NULL) === (int) $source_map['level_id']
+        && ($source_package['map_context_id'] ?? NULL) === $source_map['map_context_id'];
       if ($tuple_mode) {
         $source_world = trim((string) (
           $source_map['world_id'] ?? $source_package_rows[0]['world_id'] ?? ''
@@ -520,7 +544,7 @@ final class PublishedDistrictCopyService {
               512,
               JSON_THROW_ON_ERROR,
             );
-            $adjacent_source_ids[$target_source_id] = $this->runtimeDistrictId($adjacent_package);
+            $adjacent_source_ids[$target_source_id] = $this->runtimeDistrictId($adjacent_package, $campaign_id);
           }
         }
       }
@@ -876,16 +900,9 @@ final class PublishedDistrictCopyService {
         count($rows),
       ));
     }
-    $package = $this->loadPublishedSource([
-      'kind' => 'published_dungeon',
-      'dungeon_id' => $source_dungeon_id,
-    ]);
-    if (!is_array($package)) {
-      throw new \RuntimeException('published_district_copy_source_not_district:' . $source_dungeon_id);
-    }
     return [
       'runtime_dungeon_id' => (string) $rows[0]['dungeon_id'],
-      'surface_id' => $this->runtimeDistrictId($package),
+      'surface_id' => (string) $rows[0]['dungeon_id'],
     ];
   }
 

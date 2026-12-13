@@ -70,6 +70,16 @@ the connector supplies the exact target world, level, H3, direction, state, and
 passability. The destination chunk neighborhood is then loaded around B.
 Neither transition nor occupancy may be authorized from a destination room.
 
+Published district copies use a bounded, deterministic storage namespace
+containing the native R10 prefix and a digest of campaign/world/signed-level/
+source identity. The digest names the copy; it is not a payload checksum or
+publication-validation gate. Surface and cave copies may share exactly the
+same native H3 cells without sharing mutable campaign rows or H3 storage.
+All callers use `PublishedDistrictCopyService::runtimeDistrictId()`; native
+movement remains authoritative on `(campaign, world, level, H3)`.
+The copy also initializes published room items through the existing inventory
+owner, including adjacent districts, before play can consume the room.
+
 Client/server resynchronization is visible in the shared map/chat waiting
 status and shell sync banner, including action retries and delayed actor/event
 updates. Sync notices take priority over ordinary loading, remain until the

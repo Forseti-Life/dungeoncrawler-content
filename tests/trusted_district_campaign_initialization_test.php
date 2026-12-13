@@ -24,14 +24,50 @@ $transaction = $database->startTransaction('trusted_district_campaign_test');
 $account_switcher->switchTo(User::load(1));
 
 try {
+  $district_copies = \Drupal::service('dungeoncrawler_content.published_district_copy');
+  $north_pole_source = [
+    'kind' => 'published_dungeon',
+    'dungeon_id' => 'new-dungeon-fc96cdcf',
+  ];
+  $north_pole = $district_copies->loadPublishedSource($north_pole_source);
+  $north_pole_cave = $district_copies->loadPublishedSource([
+    'kind' => 'published_dungeon',
+    'dungeon_id' => 'new-dungeon-79c43765',
+  ]);
+  if ($north_pole['entry_h3_index_res14'] !== $north_pole_cave['entry_h3_index_res14']) {
+    throw new \RuntimeException('The North Pole regression requires matching H3 entries at levels 0 and -1.');
+  }
+  $north_pole_campaign = \Drupal::service('dungeoncrawler_content.campaign_initialization')->initializeCampaign(
+    1, 'North Pole Copy Identity Gate', 'classic_dungeon', 'normal', $north_pole_source,
+  );
+  $north_pole_maps = $database->select('dc_campaign_maps', 'm')
+    ->fields('m', ['dungeon_id', 'source_dungeon_id', 'level_id'])
+    ->condition('campaign_id', $north_pole_campaign)
+    ->condition('source_dungeon_id', [$north_pole_source['dungeon_id'], 'new-dungeon-79c43765'], 'IN')
+    ->execute()->fetchAll(\PDO::FETCH_ASSOC);
+  if (count($north_pole_maps) !== 2
+    || count(array_unique(array_column($north_pole_maps, 'dungeon_id'))) !== 2
+    || count(array_unique(array_column($north_pole_maps, 'level_id'))) !== 2) {
+    throw new \RuntimeException('The North Pole surface and cave must be separate campaign copies.');
+  }
+  foreach ($north_pole_maps as $map) {
+    $count = (int) $database->select('dc_campaign_districts', 'r')
+      ->condition('campaign_id', $north_pole_campaign)
+      ->condition('room_id', $map['dungeon_id'])
+      ->countQuery()->execute()->fetchField();
+    if ($count !== 1) {
+      throw new \RuntimeException('Each North Pole copied map requires its own district surface.');
+    }
+  }
   $copy_package = $database->select('dungeoncrawler_content_district_copy_packages', 'p')
     ->fields('p', ['version_id', 'dungeon_id'])
-    ->condition('dungeon_id', 'tpl_dungeon_absalom_city')
+    ->condition('dungeon_id', $north_pole_source['dungeon_id'])
+    ->orderBy('published_at', 'DESC')
     ->range(0, 1)
     ->execute()
     ->fetchAssoc();
   if (!is_array($copy_package)) {
-    throw new \RuntimeException('The current Absalom district has no publication-ready copy package.');
+    throw new \RuntimeException('The current North Pole district has no publication-ready copy package.');
   }
 
   $initializer = \Drupal::service('dungeoncrawler_content.campaign_initialization');
@@ -49,6 +85,42 @@ try {
   if ($campaign_id <= 0) {
     throw new \RuntimeException('Trusted district campaign initialization failed.');
   }
+  $native_resolver = new NativeRoomPositionResolver($database);
+  foreach ([0, -1] as $level) {
+    $first_tuple = $native_resolver->findTuple($north_pole_campaign, 'Forseti', $level, $north_pole['entry_h3_index_res14']);
+    $second_tuple = $native_resolver->findTuple($campaign_id, 'Forseti', $level, $north_pole['entry_h3_index_res14']);
+    if (!is_array($first_tuple) || !is_array($second_tuple)
+      || $first_tuple['dungeon_id'] === $second_tuple['dungeon_id']) {
+      throw new \RuntimeException('Identical H3 positions must resolve independently in both campaigns and levels.');
+    }
+  }
+  $first_runtime_id = $district_copies->runtimeDistrictId($north_pole, $north_pole_campaign);
+  $existing_copy = $district_copies->copyIntoCampaign($north_pole_campaign, $first_runtime_id, $north_pole, time());
+  if (($existing_copy['copied'] ?? NULL) !== FALSE) {
+    throw new \RuntimeException('A repeated copy of the same campaign source must be idempotent.');
+  }
+  $database->update('dc_campaign_maps')
+    ->fields(['source_dungeon_id' => 'wrong-source'])
+    ->condition('campaign_id', $north_pole_campaign)
+    ->condition('dungeon_id', $first_runtime_id)
+    ->execute();
+  try {
+    $district_copies->copyIntoCampaign($north_pole_campaign, $first_runtime_id, $north_pole, time());
+    throw new \LogicException('A conflicting copied source must not be silently reused.');
+  }
+  catch (\RuntimeException $e) {
+    if (!str_contains($e->getMessage(), 'does not match source')) {
+      throw $e;
+    }
+  }
+  finally {
+    $database->update('dc_campaign_maps')
+      ->fields(['source_dungeon_id' => $north_pole_source['dungeon_id']])
+      ->condition('campaign_id', $north_pole_campaign)
+      ->condition('dungeon_id', $first_runtime_id)
+      ->execute();
+  }
+  printf("North Pole surface/cave creation and cross-campaign H3 isolation passed.\n");
 
   $campaign = $database->select('dc_campaigns', 'c')
     ->fields('c', ['campaign_data'])
@@ -56,6 +128,15 @@ try {
     ->execute()
     ->fetchAssoc();
   $campaign_data = json_decode((string) ($campaign['campaign_data'] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+  $active = $campaign_data['state']['active'] ?? [];
+  $profile = $campaign_data['profile'] ?? [];
+  if (($profile['launch_policy']['default_active_dungeon_id'] ?? NULL) !== ($active['dungeon_id'] ?? NULL)
+    || ($profile['launch_policy']['default_active_room_id'] ?? NULL) !== ($active['room_id'] ?? NULL)
+    || ($profile['starter_runtime_room_id'] ?? NULL) !== ($active['room_id'] ?? NULL)
+    || ($profile['narrative_hub_policy']['primary_room_id'] ?? NULL) !== ($active['room_id'] ?? NULL)
+    || ($profile['narrative_hub_policy']['quest_completion_room_id'] ?? NULL) !== ($active['room_id'] ?? NULL)) {
+    throw new \RuntimeException('Campaign launch and narrative profiles must reference the copied runtime identity.');
+  }
   $context = (array) ($campaign_data['init']['context'] ?? []);
   if (($context['source_kind'] ?? NULL) !== 'published_district_copy'
     || ($context['source_version_id'] ?? NULL) !== (string) $copy_package['version_id']) {
@@ -95,7 +176,7 @@ try {
     || (string) ($map_data['active_room_id'] ?? '') !== $district_id
     || (string) ($map_data['current_room_id'] ?? '') !== $district_id
     || (string) ($map_data['rooms'][0]['room_id'] ?? '') !== $district_id) {
-    throw new \RuntimeException('Trusted district copy must use one immutable r10 H3 identity for district and active-room surfaces.');
+    throw new \RuntimeException('Trusted district copy must use one campaign-scoped identity for district and active-room surfaces.');
   }
   $initial_layout = (string) $rooms[0]['layout_data'];
   $initial_contents = (string) $rooms[0]['contents_data'];

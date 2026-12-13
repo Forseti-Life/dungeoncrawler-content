@@ -589,11 +589,10 @@ class CampaignInitializationService {
     $published = is_array($package['published'] ?? NULL) ? $package['published'] : [];
     $aggregate = is_array($published['aggregate'] ?? NULL) ? $published['aggregate'] : [];
     $entrance_placement = is_array($published['entrance_placement'] ?? NULL) ? $published['entrance_placement'] : [];
-    $runtime_dungeon_id = $this->publishedDistrictCopy->runtimeDistrictId($package);
     $campaign_theme = trim((string) ($package['theme'] ?? 'authored'));
     $campaign_name = trim($name) !== '' ? trim($name) : (string) ($package['name'] ?? '');
     $published['source'] = array_replace((array) ($published['source'] ?? []), $source);
-    $campaign_profile = $this->buildPublishedDungeonCampaignProfile($published, $runtime_dungeon_id);
+    $campaign_profile = $this->buildPublishedDungeonCampaignProfile($published, '');
     $module_quest = $this->resolvePublishedModuleQuest($published);
     $transaction = $this->database->startTransaction('campaign_init_trusted_district_copy');
     try {
@@ -602,6 +601,12 @@ class CampaignInitializationService {
       if ($campaign_id <= 0) {
         throw new \RuntimeException('Campaign record creation failed.');
       }
+      $runtime_dungeon_id = $this->publishedDistrictCopy->runtimeDistrictId($package, $campaign_id);
+      $campaign_profile = $this->buildPublishedDungeonCampaignProfile($published, $runtime_dungeon_id);
+      $campaign_profile['starter_runtime_room_id'] = $runtime_dungeon_id;
+      $campaign_profile['launch_policy']['default_active_room_id'] = $runtime_dungeon_id;
+      $campaign_profile['narrative_hub_policy']['primary_room_id'] = $runtime_dungeon_id;
+      $campaign_profile['narrative_hub_policy']['quest_completion_room_id'] = $runtime_dungeon_id;
       $this->logTrustedCopyStage($operation_uuid, $campaign_id, $phase, $stage_started_at);
       $stage_started_at = hrtime(TRUE);
 
@@ -651,7 +656,7 @@ class CampaignInitializationService {
         (string) ($package['name'] ?? $entrance_room_id),
         (string) ($package['description'] ?? ''),
       );
-      $this->persistCampaignActiveState($campaign_id, $runtime_dungeon_id, $entrance_room_id, $now);
+      $this->persistCampaignActiveState($campaign_id, $runtime_dungeon_id, $entrance_room_id, $now, $campaign_profile);
       $this->logTrustedCopyStage($operation_uuid, $campaign_id, $phase, $stage_started_at);
       $stage_started_at = hrtime(TRUE);
 
@@ -937,7 +942,7 @@ class CampaignInitializationService {
       if (!is_array($package)) {
         throw new \RuntimeException('published_district_copy_package_missing');
       }
-      $runtime_dungeon_id = $this->publishedDistrictCopy->runtimeDistrictId($package);
+      $runtime_dungeon_id = $this->publishedDistrictCopy->runtimeDistrictId($package, $campaign_id);
       $transaction = $this->database->startTransaction('published_district_campaign_copy');
       try {
         $copy = $this->publishedDistrictCopy->copyIntoCampaign(
@@ -2244,7 +2249,8 @@ class CampaignInitializationService {
     int $campaign_id,
     string $dungeon_id,
     string $starter_room_id,
-    int $timestamp
+    int $timestamp,
+    ?array $profile = NULL,
   ): void {
     $campaign = $this->database->select('dc_campaigns', 'c')
       ->fields('c', ['campaign_data'])
@@ -2268,6 +2274,9 @@ class CampaignInitializationService {
     }
 
     $campaign_data['state'] = is_array($campaign_data['state'] ?? NULL) ? $campaign_data['state'] : [];
+    if ($profile !== NULL) {
+      $campaign_data['profile'] = $profile;
+    }
     $campaign_data['state']['active'] = [
       'dungeon_id' => trim($dungeon_id),
       'room_id' => trim($starter_room_id),
